@@ -77,7 +77,7 @@ accepted is answered when its request arrives. Five seconds after closing began,
 arrived in full, headers and body, and is still being answered is dropped; a request that has arrived in full is
 answered however long that takes. A kept-alive connection idle between requests may be closed at once. A connection closes
 once every request it has sent is answered; an answer prepared while closing that is the last one owed says that it
-ends the connection. An answer completed but not yet delivered at the moment closing begins may be cut short. A count other
+ends the connection. This covers an answer completed before closing began and not yet delivered. A count other
 than one is refused before anything is opened. The socket itself can only be checked by listening on it, which happens
 after the store is open: a start refused because of the descriptor or its address has already recorded its writer,
 created any missing key files and started its engines, and it closes them again.

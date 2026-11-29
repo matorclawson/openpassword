@@ -100,6 +100,25 @@ test('closing finishes whole requests past the deadline, and one reply never cut
   assert.equal(reply.length - reply.indexOf('\r\n\r\n') - 4, big.length)
 })
 
+test('closing delivers a reply completed before it began, and ends an idle connection at once', async (t) => {
+  const b = await broker(t)
+  const idle = await b.client()
+  idle.read()
+  idle.send('/quick')
+  await b.until(() => idle.text().includes('"ok":true'))
+  const unread = await b.client()
+  unread.send('/big')
+  await b.until(() => b.entered.includes('/big'))
+  await sleep(100)
+  const closed = b.api.close()
+  await within(idle.closed, 200) // well before the deadline
+  await sleep(600)
+  unread.read()
+  await within(Promise.all([unread.closed, closed]), 20000)
+  const reply = unread.text()
+  assert.equal(reply.length - reply.indexOf('\r\n\r\n') - 4, big.length)
+})
+
 test('closing answers every request a connection has already sent', async (t) => {
   const b = await broker(t)
   const both = await b.client()
