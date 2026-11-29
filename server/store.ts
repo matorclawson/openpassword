@@ -13,6 +13,7 @@ import {
   renameSync,
   unlinkSync,
   fsyncSync,
+  lstatSync,
 } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import supported from './store-format.json' with { type: 'json' }
@@ -150,6 +151,22 @@ function claimFormat(db: DatabaseSync) {
     throw error
   }
 }
+export class OperatorTokenError extends Error {
+  readonly code = 'operator_token_unusable'
+  constructor(detail: string) {
+    super('operator_token_unusable: ' + detail)
+  }
+}
+function operatorTokenIn(path: string) {
+  let token
+  try {
+    token = readPrivate(path)
+  } catch (error) {
+    throw new OperatorTokenError((error as Error).message)
+  }
+  if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) throw new OperatorTokenError('Invalid operator token')
+  return token
+}
 export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPPING_KEY_FILE) {
   const policy = process.env.OPENPASSWORD_REQUIRE_WRAPPED_MASTER
   if (policy !== undefined && !['0', '1'].includes(policy))
@@ -165,14 +182,16 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
     return external ? wrapPrefix + encrypt(external, fresh, wrapContext) : fresh.toString('hex')
   })
   const key = unlockMaster(material, external)
+  // An existing token is checked before the vault is touched; a missing one is created only after the format check.
+  const tokenFile = join(dir, 'operator.token')
+  if (lstatSync(tokenFile, { throwIfNoEntry: false })) operatorTokenIn(tokenFile)
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   let admin: string
   try {
     db.exec('PRAGMA busy_timeout=5000')
     claimFormat(db) // before any other change: a release that cannot read the vault leaves it as it was
-    const operatorToken = persistent(join(dir, 'operator.token'), opaque)
-    if (!/^[a-zA-Z0-9_-]{43}$/.test(operatorToken)) throw Error('Invalid operator token')
-    admin = digest(operatorToken)
+    persistent(tokenFile, opaque)
+    admin = digest(operatorTokenIn(tokenFile))
   } catch (error) {
     db.close()
     throw error

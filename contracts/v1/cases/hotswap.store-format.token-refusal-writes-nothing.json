@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {"op": "writer", "set": "earlier", "expect": {"writer": "earlier"}},
+    {"op": "operator_token", "how": "damage"},
+    {"op": "reopen", "expect": {"refused": "operator_token_unusable"}},
+    {"op": "writer", "expect": {"writer": "earlier"}},
+    {"op": "operator_token", "how": "restore"},
+    {"op": "reopen", "expect": {"refused": null}}
+  ]
+}
