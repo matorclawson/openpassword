@@ -10,7 +10,7 @@ export class StoreFormatError extends Error {
   }
 }
 const damaged = () => new StoreFormatError('store_format_unreadable', 'The vault format record is damaged.')
-const whole = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 1
+const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 
 // The recorded level, or null for a vault from before the record. Anything else under that name is damage: exactly one
 // row, id 1, with a positive level, a writer and a time. A later release may add columns.

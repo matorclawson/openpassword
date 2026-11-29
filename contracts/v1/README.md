@@ -26,8 +26,10 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `kept_writes` | | `claims`: keys still taken. `answers`: saved answers still stored |
 | `format` | | `level`: the store's format, or null without a record. `writer_recorded` |
 | `set_format` | `level` | the record now holds that level, as a newer release would leave it; null removes the record |
-| `damage_format` | `how` | the record is replaced by a damaged one: `extra_row` or `missing_column` |
-| `reopen` | | closes and opens the store again. `refused`: a store format code, or null |
+| `damage_format` | `how` | the record is replaced by a damaged one: `extra_row`, `missing_column` or `unsafe_level` |
+| `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
+| `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
+| `reopen` | | closes and opens the store again. `refused`: a store code, or null |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -56,12 +58,13 @@ The table `store_format` has one row (`id` 1): `level`, the oldest format a rele
 without the record is level 1. Opening a store records the writer and never raises the level. A release that finds a
 higher level than it reads, or a damaged record, refuses to open the store and changes no vault data and creates no
 credential file. A record is sound when the table holds exactly one row, `id` 1, with a positive whole `level` and
-`written` and a non-empty `writer`; a later release may add columns.
+`written`, neither above 2^53 - 1, and a non-empty `writer`; a later release may add columns.
 
 | code | meaning |
 | --- | --- |
 | `store_format_newer` | The store's level is higher than this release reads. |
 | `store_format_unreadable` | The record is not sound. |
+| `operator_token_unusable` | An existing operator token file is not a private regular file holding a token. Nothing in the vault is changed. |
 
 ## Console writes
 

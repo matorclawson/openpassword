@@ -1,14 +1,15 @@
 // The driver for this implementation: one JSON request per input line, one JSON reply per output line, until end of
 // input. See contracts/v1/README.md. Synthetic data only.
 import { createInterface } from 'node:readline'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
-import { StoreFormatError } from '../server/store.ts'
+import { OperatorTokenError, StoreFormatError } from '../server/store.ts'
 
 let api: ReturnType<typeof service> | undefined
 let home = ''
+let savedToken = ''
 // Replies are the only thing on standard output.
 console.log = console.warn = (...parts: unknown[]) => void process.stderr.write(parts.join(' ') + '\n')
 
@@ -27,10 +28,29 @@ async function handle(q: any) {
       await next.ready()
       api = next
     } catch (e) {
-      if (!(e instanceof StoreFormatError)) throw e
+      if (!(e instanceof StoreFormatError || e instanceof OperatorTokenError)) throw e
       return { refused: e.code }
     }
     return { refused: null }
+  }
+  if (q.op === 'writer') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      if (q.set !== undefined) db.prepare('UPDATE store_format SET writer=? WHERE id=1').run(q.set)
+      return { writer: String(db.prepare('SELECT writer FROM store_format WHERE id=1').get()!.writer) }
+    } finally {
+      db.close()
+    }
+  }
+  if (q.op === 'operator_token') {
+    // Replaces the token with unusable text, or puts the saved one back.
+    const file = join(home, 'operator.token')
+    if (q.how === 'damage') {
+      savedToken = readFileSync(file, 'utf8')
+      writeFileSync(file, 'unusable')
+    } else if (q.how === 'restore') writeFileSync(file, savedToken)
+    else throw Error('Unknown change')
+    return {}
   }
   if (q.op === 'damage_format') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
@@ -42,6 +62,8 @@ async function handle(q: any) {
           'INSERT INTO store_format VALUES(' + row + '),(2,1,\'0.0.0\',1)')
       else if (q.how === 'missing_column')
         db.exec('CREATE TABLE store_format(id INTEGER,level INTEGER);INSERT INTO store_format VALUES(1,1)')
+      else if (q.how === 'unsafe_level')
+        db.exec('CREATE TABLE store_format(id,level,writer,written);INSERT INTO store_format VALUES(1,1e300,\'0.0.0\',1)')
       else throw Error('Unknown damage')
       return {}
     } finally {

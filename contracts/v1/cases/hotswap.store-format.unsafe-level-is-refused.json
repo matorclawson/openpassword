@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"op": "damage_format", "how": "unsafe_level"},
+    {"op": "reopen", "expect": {"refused": "store_format_unreadable"}}
+  ]
+}
