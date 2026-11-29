@@ -38,20 +38,37 @@ The build compiles the two MIT-licensed engines from the module versions pinned 
 
 ## Returning to the release before an upgrade
 
-Use this only when the updater refuses `--rollback` and the newer release has to go. It puts back the previous release **together with the vault copy taken just before the upgrade**. Everything written since is lost: items, connections, members, rotations and revocations. A revoked grant works again, a replaced credential or token is accepted again, and a client that renewed its token since the upgrade has to be paired again. Take a [backup](operations.md#backups) first.
+Use this only when the updater refuses `--rollback` and the newer release has to go. It puts back the previous release **together with the vault copy taken just before the upgrade**. Take a [backup](operations.md#backups) first.
 
-It returns only to the release the last successful upgrade replaced, and needs that release still installed and its vault copy still recorded in `/opt/openpassword/upgrade-state/previous.json`. It has been rehearsed from 0.5.0 to 0.4.1, on a disposable Linux ARM64 systemd host with synthetic data, no swap and no dependent units, with the console on its default port, which the script expects.
+**What is lost.** Everything written since the upgrade: items and edits, new connections, grants, members, hosts and passkeys, settings, and the activity and audit records.
 
-On the broker host, by the person with server access. Copy [`deploy/return-to-previous.mjs`](../deploy/return-to-previous.mjs) to the host, check its SHA-256 against the copy you reviewed, then run both commands with sudo, from the directory holding the file:
+**What the command takes away again.** Before the older release starts, it applies to the restored vault what was revoked since the copy: grants, connections, members and hosts that are no longer active. It ends every console session.
+
+**What comes back, and is yours to redo** before traffic returns: a replaced credential is the old one again (the command lists those connections), and so are member tokens and sign-in passwords changed since; passkeys removed since return, and passkeys added since are gone; credential shares, private-vault sharing, stops, pauses, budgets and expiry changes revert; a client that renewed its token since the upgrade has to be paired again, and the token it replaced is accepted again until it expires or its grant is revoked. If the wrapping key was rotated since the upgrade, the older release needs the wrapping key that matches the copy: configure it before you begin.
+
+It returns only to the release the last successful upgrade replaced, and needs that release still installed and its vault copy recorded in `/opt/openpassword/upgrade-state/previous.json`. It expects the console on its default port.
+
+**Traffic.** Units that systemd stops together with OpenPassword, such as a proxy that requires the web service, are stopped and held until you run `open`. **Anything else that forwards to this host, such as an independent proxy or tunnel, you stop yourself before `begin`** and start again after `open`.
+
+On the broker host, by the person with server access, with sudo. Copy [`deploy/return.ts`](../deploy/return.ts) to the host, check its SHA-256 against the copy you reviewed, and install it once, from the directory holding the file:
 
 ```sh
-sudo install -m 0600 -o root -g root return-to-previous.mjs /root/openpassword-return.mjs
-sudo flock -n /opt/openpassword/upgrade-state/lock /opt/openpassword/releases/0.5.0/node/bin/node /root/openpassword-return.mjs 0.5.0 0.4.1
+sudo install -m 0600 -o root -g root return.ts /root/openpassword-return.ts
 ```
 
-The versions are the release now active and the one to return to. If the command ends at once and prints nothing, an upgrade holds the lock. Both services stop while it runs. It copies the current state to `upgrade-state/return-<time>`, restores the verified pre-upgrade copy, switches the release and unit files, starts the services and any units that systemd stopped along with them, and lists the grants that are active again. Revoke those in the console, then redo every other change you still need.
+Every command below runs under the updater's lock with the newer release's Node. The versions are the release now active and the one to return to.
 
-**Run it once.** If it stops after printing `Current state copied aside`, do not run it again: a second run can copy the already restored vault aside and report no grants to revoke. Keep the first copy and recover by hand from it, or from `previous.json`'s vault copy. The copies hold the same secrets as the vault. They stay readable by root only, and nothing deletes them: remove them once they are no longer needed.
+```sh
+ret() { sudo flock -n /opt/openpassword/upgrade-state/lock /opt/openpassword/releases/0.5.0/node/bin/node /root/openpassword-return.ts "$@"; }
+ret begin 0.5.0 0.4.1   # restore, apply revocations, start the older release; dependent units stay held
+ret open                # after you have redone what must be redone: let traffic back
+```
+
+If a command ends at once and prints nothing, an upgrade holds the lock. Between `begin` and `open`, the console answers on the host's loopback address only, unless something you did not stop forwards to it.
+
+**After an interruption** (a failure, a lost connection, a reboot) run `ret resume`: each step is recorded and repeating it is safe. Until `open` or `abandon` finishes, the updater refuses to run and the held units do not start, even after a reboot. To go back to the newer release with the state it had when you began, run `ret abandon`; if that is interrupted, run it again.
+
+The state from before the return stays in `upgrade-state/return-<time>`, with the list of what was revoked again beside it. It is the only record of what happened after the upgrade: keep it as evidence for as long as you need it, then remove it. It holds the same secrets as the vault and stays readable by root only.
 
 ## Recoverable operator backups
 
