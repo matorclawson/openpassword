@@ -26,7 +26,13 @@ test('the console rewrites and the broker use the same loopback address', () => 
   const rewrites = [...read('next.config.ts').matchAll(/http:\/\/([0-9.]+):/g)].map((m) => m[1])
   assert.ok(rewrites.length >= 3)
   for (const h of rewrites) assert.equal(h, '127.0.0.1')
-  assert.match(read('server/main.ts'), /host:\s*'127\.0\.0\.1'/)
+  // The broker listens only through server/listen.ts, which holds every address it accepts.
+  assert.match(read('server/main.ts'), /await listen\(api, held, /)
+  assert.doesNotMatch(read('server/main.ts'), /api\.listen\(/)
+  const listen = read('server/listen.ts')
+  const bound = [...listen.matchAll(/host:\s*'([^']+)'/g)].map((m) => m[1])
+  assert.deepEqual(bound, ['127.0.0.1', '127.0.0.1'])
+  assert.match(listen, /at\.address !== '127\.0\.0\.1'/)
 })
 
 test('the activation controller probes the console on the address the unit binds', () => {
