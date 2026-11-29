@@ -30,8 +30,10 @@ async function silentEngine(t: TestContext) {
     if (pid && alive(pid)) process.kill(pid, 'SIGKILL')
     rmSync(dir, { recursive: true, force: true })
   })
-  for (let i = 0; i < 100 && !existsSync(database + '.pid'); i++) await sleep(20)
-  pid = Number(readFileSync(database + '.pid', 'utf8'))
+  // The shell creates the file before it writes the number into it: wait for the whole line.
+  const written = () => (existsSync(database + '.pid') ? readFileSync(database + '.pid', 'utf8') : '')
+  for (let i = 0; i < 250 && !written().endsWith('\n'); i++) await sleep(20)
+  pid = Number(written())
   assert.ok(pid > 0 && alive(pid))
   const gone = async () => {
     for (let i = 0; i < 250 && alive(pid); i++) await sleep(20)

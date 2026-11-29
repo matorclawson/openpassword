@@ -24,6 +24,7 @@ export function activity(db: DatabaseSync, journal = false) {
   })
   const waiting = new Map<string, Set<() => void>>()
   let count = 0
+  let closed = false
   function read(scope: Audience, after?: number) {
     const args = scope.actor === undefined ? [scope.tenant] : [scope.tenant, scope.actor]
     const query = queries[args.length - 1]
@@ -31,9 +32,15 @@ export function activity(db: DatabaseSync, journal = false) {
       after === undefined ? query.latest.all(...args).reverse() : query.after.all(...args, after)
     return { events, cursor: Number(events.at(-1)?.id ?? after ?? 0) }
   }
+  function wakeAll() {
+    for (const group of waiting.values()) for (const wake of group) wake()
+  }
   return {
-    wakeAll() {
-      for (const group of waiting.values()) for (const wake of group) wake()
+    wakeAll,
+    // From now on a poll answers with what is stored, without waiting.
+    close() {
+      closed = true
+      wakeAll()
     },
     signal(tenant: string, actor: string) {
       for (const scope of [{ tenant }, { tenant, actor }])
@@ -48,7 +55,7 @@ export function activity(db: DatabaseSync, journal = false) {
       const scope = authorize()
       const page = read(scope, after)
       // No await between the durable read and registration on the broker event loop.
-      if (after === undefined || page.events.length || !wait || signal.aborted) return page
+      if (after === undefined || page.events.length || !wait || signal.aborted || closed) return page
       const k = key(scope)
       const group = waiting.get(k) ?? new Set<() => void>()
       if (count >= 4096 || group.size >= 512)
