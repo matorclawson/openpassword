@@ -10,6 +10,7 @@ const keyShape = /^[A-Za-z0-9_-]{16,100}$/
 // The saved answer can hold a one-time token, so it is kept briefly; the claim itself is kept much longer.
 const answerFor = 5 * 60_000
 const claimFor = 24 * 3600_000
+const sweepEvery = 60_000
 // Sign-in and sign-out manage the session the key is scoped to. Switching workspace is harmless to repeat, and a saved
 // answer must not stand in for a later switch. A revealed value is never stored a second time.
 const excluded: ReadonlySet<string> = new Set([
@@ -45,6 +46,21 @@ export function consoleWrites(
   const live = new Set<string>()
   const claims = new WeakMap<FastifyRequest, { session: string; tenant: string; key: string }>()
   const context = (s: string, key: string) => 'console-write/' + s + '/' + key
+  function sweep() {
+    db.prepare("UPDATE console_writes SET response='' WHERE at<=? AND response<>''").run(now() - answerFor)
+    db.prepare('DELETE FROM console_writes WHERE at<=?').run(now() - claimFor)
+  }
+  // Also on a timer and at start: a saved answer must not outlive its time just because no other change is made.
+  sweep()
+  const timer = setInterval(() => {
+    try {
+      sweep()
+    } catch (e) {
+      console.warn('Expired console answers were not cleared: ' + (e as Error).message)
+    }
+  }, sweepEvery)
+  timer.unref()
+  api.addHook('preClose', async () => clearInterval(timer))
   const refuse = (reply: FastifyReply, code: keyof typeof refusals) =>
     reply.code(refusals[code][0]).send({ code, detail: refusals[code][1], public: true })
 
@@ -102,8 +118,7 @@ export function consoleWrites(
       const t = target(r)
       if (!t) return
       if (typeof t.key !== 'string' || !keyShape.test(t.key)) return refuse(reply, 'write_key_invalid')
-      db.prepare("UPDATE console_writes SET response='' WHERE at<=? AND response<>''").run(now() - answerFor)
-      db.prepare('DELETE FROM console_writes WHERE at<=?').run(now() - claimFor)
+      sweep()
       const s = session(r)
       return answer(r, reply, s.token, s.tenant, t.key)
     },

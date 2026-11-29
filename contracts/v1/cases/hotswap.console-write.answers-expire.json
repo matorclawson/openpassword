@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {"op": "sign_in", "save": {"cookie": "cookie"}},
+    {"op": "call", "cookie": "$cookie", "method": "POST", "path": "/admin/connections", "key": "contract-key-000001",
+     "body": {"provider": "openai", "label": "first", "external_identity": "example", "secret": "synthetic"},
+     "expect": {"status": 200}},
+    {"op": "kept_writes", "expect": {"claims": 1, "answers": 1}},
+    {"op": "age_writes", "seconds": 301},
+    {"do": "switch"},
+    {"op": "kept_writes", "expect": {"claims": 1, "answers": 0}},
+    {"op": "age_writes", "seconds": 86400},
+    {"do": "switch"},
+    {"op": "kept_writes", "expect": {"claims": 0, "answers": 0}}
+  ]
+}
