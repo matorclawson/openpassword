@@ -3,7 +3,7 @@
     python3 hold-socket.py ADDRESS COMMAND [ARG...]     the port is appended to the command
 
 Prints the port. Then, per input line: "start" runs the command with the socket as descriptor 3 and prints its first
-line of output ("silent" if none comes); "stop" sends SIGTERM and prints the exit status ("hung" if it does not exit).
+line of output ("silent" if none comes); "stop" sends SIGTERM and prints the exit status ("hung" if it does not exit); "wait" only waits for the exit and prints it.
 Neither waits longer than WAIT seconds.
 """
 import os
@@ -65,8 +65,9 @@ try:
             os.close(write)
             output = read
             print(first_line(output), flush=True)
-        elif line.strip() == "stop":
-            os.kill(child, signal.SIGTERM)
+        elif line.strip() in ("stop", "wait"):
+            if line.strip() == "stop":
+                os.kill(child, signal.SIGTERM)
             status = reap(child)
             child = None
             os.close(output)

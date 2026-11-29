@@ -27,7 +27,7 @@ test('the console rewrites and the broker use the same loopback address', () => 
   assert.ok(rewrites.length >= 3)
   for (const h of rewrites) assert.equal(h, '127.0.0.1')
   // The broker listens only through server/listen.ts, which holds every address it accepts.
-  assert.match(read('server/main.ts'), /await listen\(api, held, /)
+  assert.match(read('server/main.ts'), /accept: \(opened\) => listen\(opened, held, /)
   assert.doesNotMatch(read('server/main.ts'), /api\.listen\(/)
   const listen = read('server/listen.ts')
   const bound = [...listen.matchAll(/host:\s*'([^']+)'/g)].map((m) => m[1])

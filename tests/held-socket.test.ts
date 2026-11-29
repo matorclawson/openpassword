@@ -3,7 +3,7 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { Agent, request } from 'node:http'
 import { connect } from 'node:net'
 import { once } from 'node:events'
@@ -13,12 +13,12 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const fixture = (name: string) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
-async function holder(t: TestContext, address: string) {
+async function holder(t: TestContext, address: string, env: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'op-held-'))
   const child = spawn(
     'python3',
     [fixture('hold-socket.py'), address, process.execPath, '--import', 'tsx', fixture('held-broker.ts'), dir],
-    { stdio: ['pipe', 'pipe', 'inherit'] },
+    { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...env } },
   )
   const exited = new Promise((done) => child.once('close', done))
   t.after(async () => {
@@ -38,6 +38,8 @@ async function holder(t: TestContext, address: string) {
     port,
     start: () => (child.stdin.write('start\n'), next()),
     stop: () => (child.stdin.write('stop\n'), next()),
+    // For a broker that is leaving by itself: a signal could arrive while it exits.
+    exited: () => (child.stdin.write('wait\n'), next()),
   }
 }
 // One connection per request, so that every answer shows who accepted it.
@@ -159,6 +161,68 @@ test('a held socket carries callers across a broker restart', async (t) => {
   }
   assert.ok(statuses.length > 20)
   assert.deepEqual([...new Set(statuses)], [200])
+  assert.equal(await held.stop(), '0')
+})
+
+async function until(condition: () => boolean, what: string) {
+  for (let i = 0; !condition(); i++) {
+    assert.ok(i < 2000, what)
+    await sleep(10)
+  }
+}
+
+test('a hold keeps a started broker off the vault, then from callers, until it is lifted', async (t) => {
+  const control = mkdtempSync(join(tmpdir(), 'op-hold-'))
+  t.after(() => rmSync(control, { recursive: true, force: true }))
+  const hold = join(control, 'hold'),
+    proof = join(control, 'proof')
+  writeFileSync(hold, 'wait')
+  const held = await holder(t, '127.0.0.1', { OPENPASSWORD_HOLD_FILE: hold, OPENPASSWORD_PROOF_FILE: proof })
+  assert.equal(await held.start(), 'starting')
+  const queued = call(held.port, '/health')
+  let answered = false
+  void queued.then(
+    () => (answered = true),
+    () => (answered = true),
+  )
+  await sleep(1500)
+  assert.equal(existsSync(join(held.dir, 'vault.sqlite')), false, 'the vault was touched while held')
+  assert.equal(existsSync(proof), false)
+  assert.equal(answered, false)
+
+  const proved = async (attempt: string) => {
+    writeFileSync(hold, 'prove ' + attempt)
+    await until(
+      () => existsSync(proof) && JSON.parse(readFileSync(proof, 'utf8')).attempt === attempt,
+      'No proof of ' + attempt,
+    )
+    const report = JSON.parse(readFileSync(proof, 'utf8'))
+    assert.equal(report.status, 'ok')
+    assert.ok(Number.isInteger(report.pid) && typeof report.version === 'string')
+  }
+  await proved('first')
+  assert.ok(existsSync(join(held.dir, 'vault.sqlite')))
+  await proved('second')
+  await sleep(300)
+  assert.equal(answered, false, 'a caller was answered before the hold was lifted')
+
+  // Told to wait after it opened the vault, the broker withdraws its proof and goes.
+  writeFileSync(hold, 'wait')
+  await until(() => existsSync(join(held.dir, 'left')), 'The broker did not let go')
+  assert.equal(existsSync(proof), false)
+  assert.equal(answered, false)
+  assert.equal(await held.exited(), '0')
+
+  assert.equal(await held.start(), 'starting')
+  await proved('third')
+  rmSync(hold)
+  assert.equal((await queued).status, 200)
+  assert.equal(await held.stop(), '0')
+
+  // Told to stop while waiting, it stops.
+  writeFileSync(hold, 'wait')
+  assert.equal(await held.start(), 'starting')
+  await sleep(1000)
   assert.equal(await held.stop(), '0')
 })
 
