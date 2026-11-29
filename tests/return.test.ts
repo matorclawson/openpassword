@@ -4,7 +4,18 @@ import * as fs from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
-import { advance, open, abandon, carryRevocations, units, type Journal, type Ops } from '../deploy/return.ts'
+import {
+  advance,
+  open,
+  abandon,
+  carryRevocations,
+  readJournal,
+  writeJournal,
+  reverseDependents,
+  units,
+  type Journal,
+  type Ops,
+} from '../deploy/return.ts'
 
 const start: Journal = {
   newer: '0.5.0',
@@ -12,7 +23,8 @@ const start: Journal = {
   data: '/state',
   store: '/copy',
   aside: '/aside',
-  dependents: ['edge.service'],
+  hold: ['edge.service', 'idle.service'],
+  restart: ['edge.service'],
   units: { older: ['old-broker', 'old-web'], newer: ['new-broker', 'new-web'] },
   step: 'begin',
 }
@@ -61,13 +73,17 @@ function host() {
       tick()
       assert.equal(h.data, 'older-restored')
       h.data = 'older-carried'
-      return { grants: [], connections: [], members: [], hosts: [], rotated: [] }
+      const none: string[] = []
+      return { grants: none, connections: none, members: none, hosts: none, apps: none, webhooks: none, codes: none, refresh: none, rotated: none }
     },
     activate: (version) => (tick(), void (h.release = version)),
     healthy: async (version) => {
       tick()
       assert.equal(h.release, version)
-      assert.equal(h.data, version === '0.4.1' ? 'older-carried' : 'newer', 'release and state disagree')
+      assert.ok(
+        version === '0.4.1' ? h.data === 'older-carried' : h.data === 'newer' || h.data === 'newer-written',
+        'release and state disagree',
+      )
     },
     report: () => tick(),
     finish: () => (tick(), void (h.journal = null)),
@@ -80,7 +96,7 @@ function isReturned(h: ReturnType<typeof host>['h']) {
   assert.equal(h.aside, 'newer')
   assert.equal(h.release, '0.4.1')
   assert.deepEqual([...h.running].sort(), [...units].sort())
-  assert.deepEqual([...h.held], ['edge.service'])
+  assert.deepEqual([...h.held].sort(), ['edge.service', 'idle.service'])
 }
 async function interrupted(run: () => unknown) {
   try {
@@ -105,7 +121,7 @@ test('a return interrupted anywhere is completed by resume, with dependents held
     h.crashAt = 0
     isReturned(h)
     open(h.journal!, ops)
-    assert.ok(h.running.has('edge.service'))
+    assert.ok(h.running.has('edge.service') && !h.running.has('idle.service'), 'only what ran is started again')
     assert.equal(h.held.size, 0)
     assert.equal(h.journal, null)
     if (!crashed) break
@@ -114,8 +130,46 @@ test('a return interrupted anywhere is completed by resume, with dependents held
 
 test('open is refused until the return is complete', () => {
   const { ops } = host()
-  for (const step of ['begin', 'copied', 'restored', 'switched', 'abandoning'] as const)
+  for (const step of ['begin', 'copied', 'restored', 'switched', 'abandoning', 'reverted'] as const)
     assert.throws(() => open({ ...start, step }, ops), /not complete/)
+})
+
+test('once traffic is being opened there is no going back', async () => {
+  for (let at = 1; ; at++) {
+    const { h, ops } = host()
+    await advance(h.journal!, ops)
+    h.calls = 0
+    h.crashAt = at
+    const crashed = await interrupted(() => open(h.journal!, ops))
+    h.crashAt = 0
+    if (!crashed) break
+    if (h.journal!.step === 'opening') {
+      await assert.rejects(abandon(h.journal!, ops), /would discard/)
+      await assert.rejects(advance(h.journal!, ops), /run open again/)
+    } else assert.ok(!h.running.has('edge.service'), 'traffic before it was recorded')
+    open(h.journal!, ops)
+    assert.equal(h.journal, null)
+    assert.equal(h.data, 'older-carried')
+  }
+})
+
+test('the journal and the updater fence are one file', () => {
+  const text = writeJournal(start)
+  assert.throws(() => JSON.parse(text), 'the updater must not be able to read it as its own journal')
+  assert.deepEqual(readJournal(text), start)
+  assert.equal(readJournal(null), null)
+  assert.throws(() => readJournal('{"version":"0.4.1"}'), /unfinished/)
+})
+
+test('every unit that stops with ours is held, running or not', () => {
+  const graph: Record<string, string> = {
+    'openpassword-web.service': 'ActiveState=active\nRequiredBy=edge.service idle.service\nBoundBy=',
+    'edge.service': 'RequiredBy=\nBoundBy=tunnel.service',
+  }
+  assert.deepEqual(
+    reverseDependents(units, (unit) => graph[unit] ?? 'RequiredBy=').sort(),
+    ['edge.service', 'idle.service', 'tunnel.service'],
+  )
 })
 
 test('abandon from any point puts the newer release and state back, and survives its own interruption', async () => {
@@ -129,14 +183,23 @@ test('abandon from any point puts the newer release and state back, and survives
       h.calls = 0
       h.crashAt = at
       const crashed = await interrupted(() => abandon(h.journal!, ops))
+      let written = false
       if (crashed) {
-        if (h.journal?.step === 'abandoning') await assert.rejects(advance(h.journal, ops), /run abandon again/)
+        if (h.journal?.step === 'abandoning' || h.journal?.step === 'reverted')
+          await assert.rejects(advance(h.journal, ops), /run abandon again/)
+        // Once the newer release has started it may take writes, which a repeat must keep.
+        if (h.release === '0.5.0' && h.journal?.step === 'reverted' && units.every((u) => h.running.has(u))) {
+          h.data = 'newer-written'
+          written = true
+        }
         h.crashAt = 0
         if (h.journal) await abandon(h.journal, ops)
       }
-      assert.equal(h.data, 'newer')
+      assert.equal(h.data, written ? 'newer-written' : 'newer')
       assert.equal(h.release, '0.5.0')
+      // An abandon of a return that never stopped anything leaves the idle unit as it was.
       assert.ok(h.running.has('edge.service') && units.every((u) => h.running.has(u)))
+      assert.ok(!h.running.has('idle.service'))
       assert.equal(h.held.size, 0)
       if (!crashed) break
     }
@@ -152,7 +215,13 @@ test('revocations made after the copy are applied to the restored vault, and ses
     const db = new DatabaseSync(join(dir, name, 'vault.sqlite'))
     db.exec(
       'CREATE TABLE grants(id TEXT PRIMARY KEY,active INTEGER);CREATE TABLE connections(id TEXT PRIMARY KEY,active INTEGER,revision INTEGER);' +
-        'CREATE TABLE members(id TEXT PRIMARY KEY,active INTEGER);CREATE TABLE cli_hosts(id TEXT PRIMARY KEY,revoked INTEGER);' +
+        'CREATE TABLE members(id TEXT PRIMARY KEY,active INTEGER);CREATE TABLE cli_hosts(id TEXT PRIMARY KEY,revoked INTEGER,ticket TEXT);' +
+        'CREATE TABLE delegation_apps(id TEXT PRIMARY KEY,active INTEGER,version INTEGER);' +
+        'CREATE TABLE delegation_codes(hash TEXT PRIMARY KEY,used INTEGER,revoked INTEGER);' +
+        'CREATE TABLE delegation_refresh(hash TEXT PRIMARY KEY,used INTEGER);' +
+        'CREATE TABLE webhook_sites(id TEXT PRIMARY KEY,active INTEGER,secret TEXT);' +
+        'CREATE TABLE pairs(id TEXT PRIMARY KEY,grant_id TEXT);CREATE TABLE intake_tickets(id TEXT PRIMARY KEY);' +
+        'CREATE TABLE setup_ticket(id INTEGER PRIMARY KEY,expires INTEGER);' +
         'CREATE TABLE sessions(token TEXT PRIMARY KEY);' +
         rows,
     )
@@ -163,14 +232,19 @@ test('revocations made after the copy are applied to the restored vault, and ses
     'restored',
     "INSERT INTO grants VALUES('kept',1),('revoked',1),('gone',1),('already',0);" +
       "INSERT INTO connections VALUES('same',1,1),('removed',1,1),('rotated',1,1);" +
-      "INSERT INTO members VALUES('stays',1),('left',1);INSERT INTO cli_hosts VALUES('ok',0),('lost',0);" +
-      "INSERT INTO sessions VALUES('old')",
+      "INSERT INTO members VALUES('stays',1),('left',1);INSERT INTO cli_hosts VALUES('ok',0,'unused'),('lost',0,NULL);" +
+      "INSERT INTO delegation_apps VALUES('app',1,1),('off',1,1);INSERT INTO delegation_codes VALUES('live',0,0),('spent',0,0),('cut',1,0);" +
+      "INSERT INTO delegation_refresh VALUES('fresh',0),('rolled',0);INSERT INTO webhook_sites VALUES('hook',1,'s1'),('dead',1,'s2');" +
+      "INSERT INTO pairs VALUES('waiting',NULL),('paired','kept');INSERT INTO intake_tickets VALUES('t');" +
+      "INSERT INTO setup_ticket VALUES(1,9999);INSERT INTO sessions VALUES('old')",
   )
   const aside = vault(
     'aside',
     "INSERT INTO grants VALUES('kept',1),('revoked',0),('already',1),('later',1);" +
       "INSERT INTO connections VALUES('same',1,1),('removed',0,1),('rotated',1,2);" +
-      "INSERT INTO members VALUES('stays',1),('left',0);INSERT INTO cli_hosts VALUES('ok',0),('lost',1)",
+      "INSERT INTO members VALUES('stays',1),('left',0);INSERT INTO cli_hosts VALUES('ok',0,NULL),('lost',1,NULL);" +
+      "INSERT INTO delegation_apps VALUES('app',1,1),('off',0,2);INSERT INTO delegation_codes VALUES('live',0,0),('spent',1,0),('cut',1,1);" +
+      "INSERT INTO delegation_refresh VALUES('fresh',0),('rolled',1);INSERT INTO webhook_sites VALUES('hook',1,'s1'),('dead',0,'')",
   )
   const before = fs.readFileSync(join(aside, 'vault.sqlite'))
   assert.deepEqual(carryRevocations(restored, aside), {
@@ -178,6 +252,10 @@ test('revocations made after the copy are applied to the restored vault, and ses
     connections: ['removed'],
     members: ['left'],
     hosts: ['lost'],
+    apps: ['off'],
+    webhooks: ['dead'],
+    codes: ['cut', 'spent'],
+    refresh: ['rolled'],
     rotated: ['rotated'],
   })
   assert.deepEqual(fs.readFileSync(join(aside, 'vault.sqlite')), before)
@@ -189,5 +267,13 @@ test('revocations made after the copy are applied to the restored vault, and ses
   assert.deepEqual(ids('SELECT id FROM grants WHERE active=1'), ['kept'])
   assert.deepEqual(ids('SELECT id FROM members WHERE active=1'), ['stays'])
   assert.deepEqual(ids('SELECT id FROM cli_hosts WHERE revoked=0'), ['ok'])
-  assert.equal(db.prepare('SELECT count(*) AS n FROM sessions').get()!.n, 0)
+  assert.deepEqual(ids('SELECT id FROM delegation_apps WHERE active=1'), ['app'])
+  assert.deepEqual(ids("SELECT id FROM webhook_sites WHERE secret<>''"), ['hook'])
+  assert.deepEqual(ids('SELECT hash AS id FROM delegation_codes WHERE used=0 AND revoked=0'), ['live'])
+  assert.deepEqual(ids('SELECT hash AS id FROM delegation_refresh WHERE used=0'), ['fresh'])
+  assert.deepEqual(ids('SELECT id FROM pairs'), ['paired'])
+  assert.deepEqual(ids('SELECT id FROM cli_hosts WHERE ticket IS NOT NULL'), [])
+  assert.equal(db.prepare('SELECT expires AS n FROM setup_ticket').get()!.n, 0)
+  for (const table of ['sessions', 'intake_tickets'])
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get()!.n, 0)
 })
