@@ -5,37 +5,46 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { FastifyInstance } from 'fastify'
 import releasePackage from '../package.json' with { type: 'json' }
 
-// `wait`: leave the vault alone. `prove`: open it and report health, but accept nobody. `open`: serve.
-export type Stage = 'wait' | 'prove' | 'open'
+// `wait`: leave the vault alone. `prove`: open it and report health for that attempt, but accept nobody. `open`: serve.
+export type Stage = { stage: 'wait' | 'open' } | { stage: 'prove'; attempt: string }
 // Only an absent file opens; anything that is not understood keeps holding.
 export function stageOf(text: string | null): Stage {
-  if (text === null) return 'open'
-  return text.trim() === 'prove' ? 'prove' : 'wait'
+  if (text === null) return { stage: 'open' }
+  const attempt = /^prove ([A-Za-z0-9-]{1,64})$/.exec(text.trim())?.[1]
+  return attempt ? { stage: 'prove', attempt } : { stage: 'wait' }
 }
 export function readStage(file: string): Stage {
   try {
     return stageOf(readFileSync(file, 'utf8'))
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'open' : 'wait'
+    return stageOf((error as NodeJS.ErrnoException).code === 'ENOENT' ? null : '')
   }
 }
-// Null once the process has been told to stop.
-async function reached(file: string, wanted: (stage: Stage) => boolean, stop: AbortSignal) {
-  while (!stop.aborted) {
-    const stage = readStage(file)
-    if (wanted(stage)) return stage
-    await sleep(20, undefined, { signal: stop }).catch(() => {})
+const pause = (stop: AbortSignal) => sleep(20, undefined, { signal: stop }).catch(() => {})
+// True once healthy. False if the attempt is no longer wanted, or the process was told to stop.
+async function healthy(api: FastifyInstance, within: number, wanted: () => boolean) {
+  let expired = false
+  const timer = setTimeout(() => (expired = true), within)
+  try {
+    while (wanted()) {
+      // A health check that never answers must not outlast the deadline.
+      let answer: { status?: string } | undefined
+      void api.inject('/health').then(
+        (response) => (answer = response.json()),
+        () => (answer = {}),
+      )
+      while (!answer && !expired && wanted()) await sleep(10)
+      if (answer?.status === 'ok') return true
+      if (expired) throw Error('The broker did not become healthy')
+      await sleep(50)
+    }
+    return false
+  } finally {
+    clearTimeout(timer)
   }
-  return null
 }
-async function healthy(api: FastifyInstance, within: number, stop: AbortSignal) {
-  const end = Date.now() + within
-  while (!stop.aborted) {
-    if ((await api.inject('/health')).json().status === 'ok') return
-    if (Date.now() > end) throw Error('The broker did not become healthy')
-    await sleep(50)
-  }
-}
+// Resolves with the serving broker, or with nothing once it has let go of the vault: told to stop, or told to wait after
+// it had opened it. An updater that writes `wait` must still see the process gone before it touches the vault.
 export async function startHeld<T extends FastifyInstance>(options: {
   holdFile?: string
   proofFile?: string
@@ -45,32 +54,62 @@ export async function startHeld<T extends FastifyInstance>(options: {
   healthyMs?: number
 }): Promise<T | undefined> {
   const { holdFile, proofFile, stop } = options
-  // The updater reads this. It names the process, so that an earlier broker's report cannot stand for this one.
-  const report = (result: { status: 'ok' | 'failed'; detail?: string }) => {
+  const stage = (): Stage => (holdFile ? readStage(holdFile) : { stage: 'open' })
+  const withdraw = () => {
+    if (proofFile) rmSync(proofFile, { force: true })
+  }
+  // The updater reads this. It names the attempt and the process, so that no other report can stand for them.
+  const report = (attempt: string, result: { status: 'ok' | 'failed'; detail?: string }) => {
     if (!proofFile) return
     const temporary = proofFile + '.writing'
-    writeFileSync(temporary, JSON.stringify({ ...result, version: releasePackage.version, pid: process.pid }))
+    const proof = { ...result, attempt, version: releasePackage.version, pid: process.pid }
+    writeFileSync(temporary, JSON.stringify(proof))
     renameSync(temporary, proofFile)
   }
-  if (proofFile) rmSync(proofFile, { force: true })
-  if (holdFile && !(await reached(holdFile, (stage) => stage !== 'wait', stop))) return
+  withdraw()
   let api: T | undefined
+  let proven: string | undefined
+  let proving: string | undefined
   try {
-    api = options.open()
-    if (holdFile && readStage(holdFile) !== 'open') {
-      await healthy(api, options.healthyMs ?? 20000, stop)
-      if (!stop.aborted) report({ status: 'ok' })
-      await reached(holdFile, (stage) => stage === 'open', stop)
+    while (!stop.aborted) {
+      const now = stage()
+      if (now.stage === 'open') {
+        withdraw()
+        proving = undefined
+        api ??= options.open()
+        await options.accept(api)
+        return api
+      }
+      if (now.stage === 'wait') {
+        withdraw()
+        // Once opened, the only way to leave the vault alone is to close and go.
+        if (api) break
+      } else if (proven !== now.attempt) {
+        withdraw()
+        proving = now.attempt
+        api ??= options.open()
+        const wanted = () => {
+          const current = stage()
+          return !stop.aborted && current.stage === 'prove' && current.attempt === now.attempt
+        }
+        if ((await healthy(api, options.healthyMs ?? 20000, wanted)) && wanted()) {
+          report(now.attempt, { status: 'ok' })
+          proven = now.attempt
+        }
+        continue
+      }
+      await pause(stop)
     }
-    if (stop.aborted) {
-      await api.close()
-      return
-    }
-    await options.accept(api)
-    return api
-  } catch (error) {
-    report({ status: 'failed', detail: (error as Error).message })
+    withdraw()
     await api?.close()
+  } catch (error) {
+    // Neither the report nor the close may replace the reason.
+    try {
+      if (proving) report(proving, { status: 'failed', detail: (error as Error).message })
+    } catch {}
+    try {
+      await api?.close()
+    } catch {}
     throw error
   }
 }

@@ -188,15 +188,31 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   assert.equal(existsSync(proof), false)
   assert.equal(answered, false)
 
-  writeFileSync(hold, 'prove')
-  await until(() => existsSync(proof), 'No proof was written')
-  const report = JSON.parse(readFileSync(proof, 'utf8'))
-  assert.equal(report.status, 'ok')
-  assert.ok(Number.isInteger(report.pid) && typeof report.version === 'string')
+  const proved = async (attempt: string) => {
+    writeFileSync(hold, 'prove ' + attempt)
+    await until(
+      () => existsSync(proof) && JSON.parse(readFileSync(proof, 'utf8')).attempt === attempt,
+      'No proof of ' + attempt,
+    )
+    const report = JSON.parse(readFileSync(proof, 'utf8'))
+    assert.equal(report.status, 'ok')
+    assert.ok(Number.isInteger(report.pid) && typeof report.version === 'string')
+  }
+  await proved('first')
   assert.ok(existsSync(join(held.dir, 'vault.sqlite')))
+  await proved('second')
   await sleep(300)
   assert.equal(answered, false, 'a caller was answered before the hold was lifted')
 
+  // Told to wait after it opened the vault, the broker withdraws its proof and goes.
+  writeFileSync(hold, 'wait')
+  await until(() => existsSync(join(held.dir, 'left')), 'The broker did not let go')
+  assert.equal(existsSync(proof), false)
+  assert.equal(answered, false)
+  assert.equal(await held.stop(), '0')
+
+  assert.equal(await held.start(), 'starting')
+  await proved('third')
   rmSync(hold)
   assert.equal((await queued).status, 200)
   assert.equal(await held.stop(), '0')

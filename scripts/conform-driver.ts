@@ -47,7 +47,7 @@ async function handle(q: any) {
       return { held: false, refused: e.code }
     }
   }
-  if (q.op === 'hold_stage') return { stage: stageOf(q.text ?? null) }
+  if (q.op === 'hold_stage') return { attempt: null, ...stageOf(q.text ?? null) }
   if (q.op === 'writer') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {

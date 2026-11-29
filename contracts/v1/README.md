@@ -22,7 +22,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
 | `call` | `cookie`, `method`, `path`, `body`, `key` | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
-| `hold_stage` | `text` (absent when there is no hold file) | `stage`: `wait`, `prove` or `open` |
+| `hold_stage` | `text` (absent when there is no hold file) | `stage`: `wait`, `prove` or `open`. `attempt`: the one to prove, or null |
 | `listen_plan` | `listen_pid` (`self`, `other` or absent), `listen_fds` (optional) | `held`: a socket was handed to the broker. `refused`: a socket code, or null |
 | `age_writes` | `seconds` | every saved console write is now that much older |
 | `kept_writes` | | `claims`: keys still taken. `answers`: saved answers still stored |
@@ -85,9 +85,12 @@ after the store is open: a start refused because of the descriptor or its addres
 created any missing key files and started its engines, and it closes them again.
 
 A held socket starts the broker whenever a caller is waiting, so an updater holds the broker itself, with a file it
-names in `OPENPASSWORD_HOLD_FILE`. Absent, the broker serves. Reading `prove`, it opens the store, becomes healthy and
-accepts nobody. Anything else keeps it from opening the store at all. When proving, it writes `status` (`ok` or
-`failed`), `version` and `pid` to `OPENPASSWORD_PROOF_FILE`.
+names in `OPENPASSWORD_HOLD_FILE`. Absent, the broker serves. Reading `prove ATTEMPT` (1 to 64 letters, digits or
+`-`), it opens the store, becomes healthy and accepts nobody. Anything else keeps it from opening the store. A broker
+that has opened the store and then reads anything but `prove` or absence closes and exits; an updater still waits for
+the process to be gone before it touches the store. For an attempt it writes `status` (`ok` or `failed`), `attempt`,
+`version` and `pid` to `OPENPASSWORD_PROOF_FILE`, `ok` only while that attempt is still asked for; each new attempt is
+checked afresh, and the report is removed when the stage moves on.
 
 | code | meaning |
 | --- | --- |

@@ -1,10 +1,12 @@
 {
   "steps": [
-    { "op": "hold_stage", "expect": { "stage": "open" } },
-    { "op": "hold_stage", "text": "wait", "expect": { "stage": "wait" } },
-    { "op": "hold_stage", "text": "prove\n", "expect": { "stage": "prove" } },
+    { "op": "hold_stage", "expect": { "stage": "open", "attempt": null } },
+    { "op": "hold_stage", "text": "wait", "expect": { "stage": "wait", "attempt": null } },
+    { "op": "hold_stage", "text": "prove a1-B2\n", "expect": { "stage": "prove", "attempt": "a1-B2" } },
+    { "op": "hold_stage", "text": "prove", "expect": { "stage": "wait" } },
+    { "op": "hold_stage", "text": "prove two words", "expect": { "stage": "wait" } },
     { "op": "hold_stage", "text": "", "expect": { "stage": "wait" } },
     { "op": "hold_stage", "text": "open", "expect": { "stage": "wait" } },
-    { "op": "hold_stage", "text": "PROVE", "expect": { "stage": "wait" } }
+    { "op": "hold_stage", "text": "PROVE a1", "expect": { "stage": "wait" } }
   ]
 }

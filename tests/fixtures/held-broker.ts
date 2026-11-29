@@ -17,7 +17,7 @@ process.once('SIGTERM', () => {
 // Held, the first line says that the broker has started; otherwise it says that it is serving.
 if (holdFile) console.log('starting')
 try {
-  await startHeld({
+  const serving = await startHeld({
     holdFile,
     proofFile: process.env.OPENPASSWORD_PROOF_FILE,
     stop: stop.signal,
@@ -32,6 +32,8 @@ try {
     accept: (opened) => listen(opened, held, Number(port)),
   })
   if (!holdFile) console.log('ready')
+  // Marks a broker that let go of the vault by itself.
+  else if (!serving && !stop.signal.aborted) writeFileSync(join(dir, 'left'), '')
 } catch (error) {
   if (!(error instanceof ListenError)) throw error
   console.log(error.code)

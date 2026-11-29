@@ -17,8 +17,10 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const)
     stop.abort()
     void api?.close()
   })
-process.on('SIGUSR2', () => api?.getDecorator<() => void>('beginDrain')())
-const serving = await startHeld({
+let serving: typeof api
+// A drain is for a serving broker: one that is still being proven ignores the signal.
+process.on('SIGUSR2', () => serving?.getDecorator<() => void>('beginDrain')())
+serving = await startHeld({
   holdFile: process.env.OPENPASSWORD_HOLD_FILE,
   proofFile: process.env.OPENPASSWORD_PROOF_FILE,
   stop: stop.signal,
