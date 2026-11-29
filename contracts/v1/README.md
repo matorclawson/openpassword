@@ -76,7 +76,8 @@ socket, listening on 127.0.0.1 at its configured port. While it closes it answer
 waiting activity reads return at once; a connection it has not accepted waits for the next broker, and a new one it has
 accepted is answered when its request arrives. Five seconds after closing began, a connection with no request that has
 arrived in full, headers and body, and is still being answered is dropped; a request that has arrived in full is
-answered however long that takes. A kept-alive connection idle between requests may be closed at once. A connection closes
+answered however long that takes. A kept-alive connection idle between requests may be closed at once, and one
+whose next request had only partly arrived together with the previous one counts as idle. A connection closes
 once every request it has sent is answered; an answer prepared while closing that is the last one owed says that it
 ends the connection. This covers an answer completed before closing began and not yet delivered. A count other
 than one is refused before anything is opened. The socket itself can only be checked by listening on it, which happens
