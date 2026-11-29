@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
+import { heldSocket, ListenError } from '../server/listen.ts'
 import { OperatorTokenError, StoreFormatError } from '../server/store.ts'
 
 let api: ReturnType<typeof service> | undefined
@@ -32,6 +33,18 @@ async function handle(q: any) {
       return { refused: e.code }
     }
     return { refused: null }
+  }
+  if (q.op === 'listen_plan') {
+    const env = {
+      LISTEN_PID: q.listen_pid === 'self' ? String(process.pid) : q.listen_pid === 'other' ? '1' : undefined,
+      LISTEN_FDS: q.listen_fds,
+    }
+    try {
+      return { held: heldSocket(env, process.pid), refused: null }
+    } catch (e) {
+      if (!(e instanceof ListenError)) throw e
+      return { held: false, refused: e.code }
+    }
   }
   if (q.op === 'writer') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))

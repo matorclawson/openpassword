@@ -1,0 +1,10 @@
+{
+  "steps": [
+    { "op": "listen_plan", "expect": { "held": false, "refused": null } },
+    { "op": "listen_plan", "listen_pid": "self", "listen_fds": "1", "expect": { "held": true, "refused": null } },
+    { "op": "listen_plan", "listen_pid": "other", "listen_fds": "1", "expect": { "held": false, "refused": null } },
+    { "op": "listen_plan", "listen_fds": "1", "expect": { "held": false, "refused": null } },
+    { "op": "listen_plan", "listen_pid": "self", "listen_fds": "2", "expect": { "held": false, "refused": "listen_socket_invalid" } },
+    { "op": "listen_plan", "listen_pid": "self", "expect": { "held": false, "refused": "listen_socket_invalid" } }
+  ]
+}
