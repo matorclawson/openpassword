@@ -117,8 +117,8 @@ const paths: Record<Tab, string> = {
   Workspace: '/workspace',
 }
 const stamp = (n: number) => new Date(n).toLocaleString()
-// Waits out a restart: no answer, an updating broker, or the console's proxy failing to reach it. Only for requests
-// that are safe to send again. An error the broker itself answered with is returned at once.
+// Waits out a restart: no answer, an updating broker, the console's proxy failing to reach it, or the first attempt
+// still being applied. Only for requests that are safe to send again. Any other answer is returned at once.
 async function retried(safe: boolean, attempt: () => Promise<Response>) {
   for (const wait of safe ? [500, 1000, 2000, 4000, 8000] : []) {
     try {
@@ -126,7 +126,10 @@ async function retried(safe: boolean, attempt: () => Promise<Response>) {
       const updating = r.status === 503 && r.headers.has('Retry-After')
       const unreached =
         [500, 502, 504].includes(r.status) && !r.headers.get('Content-Type')?.includes('json')
-      if (!updating && !unreached) return r
+      const applying =
+        r.status === 409 &&
+        (await r.clone().json().catch(() => null))?.code === 'write_in_progress'
+      if (!updating && !unreached && !applying) return r
     } catch {
       // The connection failed. The same request goes again.
     }
@@ -139,11 +142,12 @@ async function request(path: string, body?: unknown, method = body ? 'POST' : 'G
   const key =
     method !== 'GET' &&
     /^(admin|profile)\//.test(path) &&
-    !/^admin\/(login|logout|items\/[^/]+\/reveal)$/.test(path)
+    !/^admin\/(login|logout|switch|items\/[^/]+\/reveal)$/.test(path)
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
       : undefined
   const send = (proof?: string) =>
-    retried(!!key, () =>
+    // Switching workspace needs no key to be safe to repeat.
+    retried(!!key || path === 'admin/switch', () =>
       fetch('/api/' + path, {
         method,
         cache: 'no-store',

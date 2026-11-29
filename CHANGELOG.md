@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A console change sent twice is applied once.** `/admin/` and `/profile/` writes accept an `Idempotency-Key`; the console sends one and reuses it while it waits out a restart. See [the contract cases](contracts/v1/README.md). Sign-in, sign-out and revealing a stored value are outside this.
+- **A console change sent twice is applied once.** `/admin/` and `/profile/` writes accept an `Idempotency-Key`; the console sends one and reuses it while it waits out a restart. See [the contract cases](contracts/v1/README.md). Sign-in, sign-out, switching workspace and revealing a stored value are outside this.
 
 ## 0.5.0 · unreleased
 
