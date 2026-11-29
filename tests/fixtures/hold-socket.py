@@ -27,6 +27,20 @@ def reap(pid):
     os.waitpid(pid, 0)
     return "hung"
 
+
+def first_line(fd):
+    end = time.monotonic() + WAIT
+    data = b""
+    while b"\n" not in data:
+        left = end - time.monotonic()
+        if left <= 0 or not select.select([fd], [], [], left)[0]:
+            return "silent"
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        data += chunk
+    return data.split(b"\n")[0].decode().strip()
+
 listener = socket.socket()
 listener.bind((sys.argv[1], 0))
 listener.listen(128)
@@ -49,14 +63,13 @@ try:
                 os.environ["LISTEN_FDS"] = "1"
                 os.execvp(sys.argv[2], sys.argv[2:] + [str(port)])
             os.close(write)
-            output = os.fdopen(read)
-            ready = select.select([output], [], [], WAIT)[0]
-            print(output.readline().strip() if ready else "silent", flush=True)
+            output = read
+            print(first_line(output), flush=True)
         elif line.strip() == "stop":
             os.kill(child, signal.SIGTERM)
             status = reap(child)
             child = None
-            output.close()
+            os.close(output)
             print(status, flush=True)
 finally:
     if child:
