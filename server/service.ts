@@ -1,4 +1,5 @@
 import { engines, claimEngineOwner } from './engines.ts'
+import { heldClose } from './held-close.ts'
 import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
@@ -160,6 +161,7 @@ function createService(
     ...(limits.held ? { return503OnClosing: false } : {}),
     ...(proxies ? { trustProxy: proxies } : {}),
   })
+  if (limits.held) heldClose(api)
   const { db, admin, seal, open } = store(dir)
   db.exec(
     'CREATE TABLE IF NOT EXISTS model_custodians(connection TEXT PRIMARY KEY, origin TEXT NOT NULL)',
