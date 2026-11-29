@@ -38,6 +38,11 @@ case "${1:-}" in
     for path in "$root" "$root/releases" "$runtime" "$runtime/node" "$runtime/node/bin" "$runtime/node/bin/node" "$runtime/deploy" "$runtime/deploy/upgrade.ts"; do
       root_owned "$path"
     done
+    # Releases with a vault format record load this beside the updater; earlier ones do not ship it.
+    if [ -e "$runtime/server/store-record.ts" ]; then
+      root_owned "$runtime/server"
+      root_owned "$runtime/server/store-record.ts"
+    fi
     exec "$runtime/node/bin/node" "$runtime/deploy/upgrade.ts" "$1"
     ;;
   --install)

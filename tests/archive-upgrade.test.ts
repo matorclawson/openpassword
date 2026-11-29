@@ -614,15 +614,22 @@ test('an upgraded vault prevents activation of a writer without generation check
 test('a vault format the target release cannot read prevents activation', () => {
   const f = fenceFixture()
   try {
-    f.db.exec('CREATE TABLE store_format(id INTEGER PRIMARY KEY,level INTEGER);INSERT INTO store_format VALUES(1,1)')
+    f.db.exec("CREATE TABLE store_format(id INTEGER,level INTEGER,writer TEXT,written INTEGER);INSERT INTO store_format VALUES(1,1,'0.0.0',1)")
     refuseVaultDowngrade(f.older, f.data)
     f.db.exec('UPDATE store_format SET level=2')
     assert.throws(() => refuseVaultDowngrade(f.older, f.data), /store_format_newer/)
     fs.mkdirSync(join(f.newer, 'server'), { recursive: true })
     fs.writeFileSync(join(f.newer, 'server/store-format.json'), '{"format":2}')
     refuseVaultDowngrade(f.newer, f.data)
-    f.db.exec('DELETE FROM store_format')
-    assert.throws(() => refuseVaultDowngrade(f.newer, f.data), /store_format_unreadable/)
+    for (const damage of [
+      "INSERT INTO store_format VALUES(2,1,'0.0.0',1)",
+      'DELETE FROM store_format WHERE id=2;ALTER TABLE store_format DROP COLUMN writer',
+      "ALTER TABLE store_format ADD COLUMN writer TEXT;UPDATE store_format SET writer='0.0.0';DELETE FROM store_format",
+      'DROP TABLE store_format;CREATE VIEW store_format AS SELECT 1 AS id',
+    ]) {
+      f.db.exec(damage)
+      assert.throws(() => refuseVaultDowngrade(f.newer, f.data), /store_format_unreadable/, damage)
+    }
   } finally {
     f.db.close()
     cleanup(f.dir)

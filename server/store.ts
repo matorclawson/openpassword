@@ -17,6 +17,8 @@ import {
 import { isAbsolute, join, relative, sep } from 'node:path'
 import supported from './store-format.json' with { type: 'json' }
 import releasePackage from '../package.json' with { type: 'json' }
+import { recordedLevel, StoreFormatError } from './store-record.ts'
+export { StoreFormatError }
 
 export const opaque = () => randomBytes(32).toString('base64url')
 export const digest = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex')
@@ -129,35 +131,23 @@ export function rotateWrappingKey(dir: string, previous: string, next: string) {
 function claimFormat(db: DatabaseSync) {
   db.exec('BEGIN IMMEDIATE')
   try {
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_format'").get()) {
-      const level = db.prepare('SELECT level FROM store_format WHERE id=1').get()?.level
-      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1)
-        throw new StoreFormatError('store_format_unreadable', 'The vault format record is damaged.')
-      if (level > supported.format)
-        throw new StoreFormatError(
-          'store_format_newer',
-          'The vault uses format ' + level + ' and this release reads up to ' + supported.format +
-            '. Start the newer release.',
-        )
-    } else
+    const level = recordedLevel(db)
+    if (level !== null && level > supported.format)
+      throw new StoreFormatError(
+        'store_format_newer',
+        'The vault uses format ' + level + ' and this release reads up to ' + supported.format +
+          '. Start the newer release.',
+      )
+    if (level === null) {
       db.exec(
         'CREATE TABLE store_format(id INTEGER PRIMARY KEY CHECK(id=1),level INTEGER NOT NULL,writer TEXT NOT NULL,written INTEGER NOT NULL)',
       )
-    db.prepare(
-      'INSERT INTO store_format VALUES(1,1,?,?) ON CONFLICT(id) DO UPDATE SET writer=excluded.writer,written=excluded.written',
-    ).run(releasePackage.version, Date.now())
+      db.prepare('INSERT INTO store_format VALUES(1,1,?,?)').run(releasePackage.version, Date.now())
+    } else db.prepare('UPDATE store_format SET writer=?,written=? WHERE id=1').run(releasePackage.version, Date.now())
     db.exec('COMMIT')
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
-  }
-}
-export class StoreFormatError extends Error {
-  constructor(
-    readonly code: 'store_format_newer' | 'store_format_unreadable',
-    detail: string,
-  ) {
-    super(code + ': ' + detail)
   }
 }
 export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPPING_KEY_FILE) {
@@ -175,13 +165,14 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
     return external ? wrapPrefix + encrypt(external, fresh, wrapContext) : fresh.toString('hex')
   })
   const key = unlockMaster(material, external)
-  const operatorToken = persistent(join(dir, 'operator.token'), opaque)
-  if (!/^[a-zA-Z0-9_-]{43}$/.test(operatorToken)) throw Error('Invalid operator token')
-  const admin = digest(operatorToken)
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  let admin: string
   try {
     db.exec('PRAGMA busy_timeout=5000')
-    claimFormat(db) // before any other change: a release that cannot read the store leaves it as it was
+    claimFormat(db) // before any other change: a release that cannot read the vault leaves it as it was
+    const operatorToken = persistent(join(dir, 'operator.token'), opaque)
+    if (!/^[a-zA-Z0-9_-]{43}$/.test(operatorToken)) throw Error('Invalid operator token')
+    admin = digest(operatorToken)
   } catch (error) {
     db.close()
     throw error

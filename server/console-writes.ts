@@ -11,8 +11,9 @@ const keyShape = /^[A-Za-z0-9_-]{16,100}$/
 const answerFor = 5 * 60_000
 const claimFor = 24 * 3600_000
 const sweepEvery = 60_000
-// Sign-in and sign-out manage the session the key is scoped to. Switching workspace is harmless to repeat, and a saved
-// answer must not stand in for a later switch. A revealed value is never stored a second time.
+// Sign-in and sign-out manage the session the key is scoped to. A saved answer must not stand in for a later workspace
+// switch; the console sends a switch once, because a late repeat could undo a newer one. A revealed value is never
+// stored a second time.
 const excluded: ReadonlySet<string> = new Set([
   '/admin/login',
   '/admin/logout',

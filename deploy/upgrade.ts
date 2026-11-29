@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { recordedLevel } from '../server/store-record.ts'
 
 const root = '/opt/openpassword'
 const releases = join(root, 'releases')
@@ -238,9 +239,8 @@ export function refuseVaultDowngrade(targetDir: string | null, stateDir: string 
   if (!fs.existsSync(vault)) return
   const db = new DatabaseSync(vault, { readOnly: true })
   try {
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_format'").get()) {
-      const level = db.prepare('SELECT level FROM store_format WHERE id=1').get()?.level
-      ensure(typeof level === 'number' && Number.isInteger(level) && level >= 1, 'store_format_unreadable: the vault format record is damaged')
+    const level = recordedLevel(db)
+    if (level !== null) {
       const reads = readableFormat(targetDir)
       ensure(level <= reads, 'store_format_newer: the vault uses format ' + level + ' and that release reads up to ' + reads)
     }

@@ -32,6 +32,22 @@ async function handle(q: any) {
     }
     return { refused: null }
   }
+  if (q.op === 'damage_format') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      const row = "1,1,'0.0.0',1"
+      db.exec('DROP TABLE store_format')
+      if (q.how === 'extra_row')
+        db.exec('CREATE TABLE store_format(id INTEGER,level INTEGER,writer TEXT,written INTEGER);' +
+          'INSERT INTO store_format VALUES(' + row + '),(2,1,\'0.0.0\',1)')
+      else if (q.how === 'missing_column')
+        db.exec('CREATE TABLE store_format(id INTEGER,level INTEGER);INSERT INTO store_format VALUES(1,1)')
+      else throw Error('Unknown damage')
+      return {}
+    } finally {
+      db.close()
+    }
+  }
   if (q.op === 'format' || q.op === 'set_format') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {

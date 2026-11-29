@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **The vault records its format.** A release refuses to open, and the updater refuses to activate, a release that cannot read the vault. This is the base for returning to the previous release after new writes; releases from before the record are still held back by the earlier checks.
-- **A console change sent twice is applied once.** `/admin/` and `/profile/` writes accept an `Idempotency-Key`; the console sends one and reuses it while it waits out a restart. Saved answers are removed after five minutes even when nothing else is written. See [the contract cases](contracts/v1/README.md). Sign-in, sign-out, switching workspace and revealing a stored value are outside this.
+- **A console change sent twice is applied once.** `/admin/` and `/profile/` writes accept an `Idempotency-Key`; the console sends one and reuses it while it waits out a restart. Saved answers older than five minutes are removed at the next cleanup (at start, about once a minute, or before a keyed change), even when nothing else is written. See [the contract cases](contracts/v1/README.md). Sign-in, sign-out, switching workspace and revealing a stored value are outside this.
 
 ## 0.5.0 · unreleased
 
