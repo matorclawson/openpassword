@@ -1,0 +1,60 @@
+// The driver for this implementation: one JSON request per input line, one JSON reply per output line, until end of
+// input. See contracts/v1/README.md. Synthetic data only.
+import { createInterface } from 'node:readline'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { service } from '../server/service.ts'
+
+let api: ReturnType<typeof service> | undefined
+let home = ''
+// Replies are the only thing on standard output.
+console.log = console.warn = (...parts: unknown[]) => void process.stderr.write(parts.join(' ') + '\n')
+
+async function handle(q: any) {
+  if (q.op === 'open') {
+    home = q.dir
+    api = service(home)
+    await api.ready()
+    return {}
+  }
+  if (!api) throw Error('Nothing is open')
+  if (q.op === 'sign_in') {
+    const r = await api.inject({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { token: readFileSync(join(home, 'operator.token'), 'utf8') },
+    })
+    if (r.statusCode !== 200) throw Error('Sign-in refused')
+    return { cookie: String(r.headers['set-cookie']).split(';')[0] }
+  }
+  if (q.op === 'drain') {
+    api.getDecorator<() => void>('beginDrain')()
+    return {}
+  }
+  if (q.op === 'call') {
+    const r = await api.inject({
+      method: q.method,
+      url: q.path,
+      headers: { cookie: q.cookie, ...(q.key === undefined ? {} : { 'idempotency-key': q.key }) },
+      ...(q.body === undefined ? {} : { payload: q.body }),
+    })
+    const body = r.json()
+    return {
+      status: r.statusCode,
+      code: body?.code ?? null,
+      replayed: r.headers['openpassword-replayed'] === 'true',
+      body,
+    }
+  }
+  throw Error('Unknown operation')
+}
+for await (const line of createInterface({ input: process.stdin })) {
+  let reply: object
+  try {
+    reply = { ok: true, result: await handle(JSON.parse(line)) }
+  } catch (e) {
+    reply = { ok: false, error: 'other', message: (e as Error).message }
+  }
+  process.stdout.write(JSON.stringify(reply) + '\n')
+}
+await api?.close()

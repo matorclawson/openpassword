@@ -1,0 +1,91 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "drain"
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000001",
+      "body": {
+        "provider": "openai",
+        "label": "first",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 503,
+        "replayed": false
+      }
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "counts": {
+        "body.connections": 0
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000001",
+      "body": {
+        "provider": "openai",
+        "label": "first",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 200,
+        "replayed": false
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000001",
+      "body": {
+        "provider": "openai",
+        "label": "first",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 200,
+        "replayed": true
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "counts": {
+        "body.connections": 1
+      }
+    }
+  ]
+}

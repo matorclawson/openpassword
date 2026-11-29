@@ -1,0 +1,109 @@
+// A console write that is sent again with the same Idempotency-Key is answered from the first attempt and has no
+// second effect, so a caller can safely retry across an upgrade. The key is claimed after any passkey approval and
+// before the route runs. A claim whose answer was never saved (a crash, a server error) is never run again.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { DatabaseSync } from 'node:sqlite'
+import { digest } from './store.ts'
+
+const keyShape = /^[A-Za-z0-9_-]{16,100}$/
+// The saved answer can hold a one-time token, so it is kept briefly; the claim itself is kept much longer.
+const answerFor = 5 * 60_000
+const claimFor = 24 * 3600_000
+// Sign-in and sign-out manage the session the key is scoped to. A revealed value is never stored a second time.
+const excluded: ReadonlySet<string> = new Set(['/admin/login', '/admin/logout', '/admin/items/:id/reveal'])
+
+// Closed set. Callers and contract cases compare the code, never the text.
+const refusals = {
+  write_key_invalid: [400, 'Idempotency-Key must be 16 to 100 letters, digits, "-" or "_"'],
+  write_key_reused: [409, 'This Idempotency-Key was used for a different request'],
+  write_in_progress: [409, 'This change is still being applied. Try again shortly'],
+  write_outcome_unknown: [409, 'This change may or may not have been applied. Check before making it again'],
+  write_completed: [409, 'This change was already applied. Its answer is no longer kept'],
+} as const
+
+export function consoleWrites(
+  api: FastifyInstance,
+  db: DatabaseSync,
+  session: (r: FastifyRequest) => { token: string },
+  seal: (value: unknown, context: string) => string,
+  open: (value: string, context: string) => any,
+  now: () => number,
+) {
+  db.exec(`CREATE TABLE IF NOT EXISTS console_writes(session TEXT NOT NULL,key TEXT NOT NULL,at INTEGER NOT NULL,request TEXT NOT NULL,response TEXT,PRIMARY KEY(session,key));
+    CREATE INDEX IF NOT EXISTS console_writes_age ON console_writes(at)`)
+  // Claims this process is still working on. A claim that is not here and has no answer was interrupted.
+  const live = new Set<string>()
+  const claims = new WeakMap<FastifyRequest, { session: string; key: string }>()
+  const context = (s: string, key: string) => 'console-write/' + s + '/' + key
+  const refuse = (reply: FastifyReply, code: keyof typeof refusals) =>
+    reply.code(refusals[code][0]).send({ code, detail: refusals[code][1], public: true })
+
+  function target(r: FastifyRequest) {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(r.method)) return null
+    const path = r.routeOptions.url ?? ''
+    if (!(path.startsWith('/admin/') || path.startsWith('/profile/')) || excluded.has(path)) return null
+    const key = r.headers['idempotency-key']
+    return key === undefined ? null : { key }
+  }
+  const fingerprint = (r: FastifyRequest) => digest(JSON.stringify([r.method, r.url, r.body ?? null]))
+
+  // Answers a request whose key is already claimed. Returns nothing when the key is free.
+  function answer(r: FastifyRequest, reply: FastifyReply, s: string, key: string) {
+    const row = db.prepare('SELECT at,request,response FROM console_writes WHERE session=? AND key=?').get(s, key)
+    if (!row) return
+    if (open(String(row.request), context(s, key) + '/request') !== fingerprint(r))
+      return refuse(reply, 'write_key_reused')
+    if (row.response === null)
+      return refuse(reply, live.has(context(s, key)) ? 'write_in_progress' : 'write_outcome_unknown')
+    if (!row.response || Number(row.at) <= now() - answerFor) return refuse(reply, 'write_completed')
+    const saved = open(String(row.response), context(s, key)) as { status: number; type: string; body: string }
+    return reply.code(saved.status).header('OpenPassword-Replayed', 'true').type(saved.type).send(saved.body)
+  }
+
+  api.addHook('onSend', async (r, reply, payload) => {
+    const claim = claims.get(r)
+    if (!claim) return payload
+    claims.delete(r)
+    const { session: s, key } = claim
+    live.delete(context(s, key))
+    const status = reply.statusCode
+    // A refusal changed nothing, so the same key may be tried again. After a server error nobody knows.
+    if (status >= 400 && status < 500)
+      db.prepare('DELETE FROM console_writes WHERE session=? AND key=?').run(s, key)
+    else if (status < 300 && (typeof payload === 'string' || payload == null)) {
+      const type = String(reply.getHeader('content-type') ?? 'application/json; charset=utf-8')
+      db.prepare('UPDATE console_writes SET at=?,response=? WHERE session=? AND key=?').run(
+        now(),
+        seal({ status, type, body: payload ?? '' }, context(s, key)),
+        s,
+        key,
+      )
+    }
+    return payload
+  })
+
+  return {
+    // Before passkey approval: a repeat of a finished change must not ask for, or spend, a second approval.
+    replay: async (r: FastifyRequest, reply: FastifyReply) => {
+      const t = target(r)
+      if (!t) return
+      if (typeof t.key !== 'string' || !keyShape.test(t.key)) return refuse(reply, 'write_key_invalid')
+      db.prepare("UPDATE console_writes SET response='' WHERE at<=? AND response<>''").run(now() - answerFor)
+      db.prepare('DELETE FROM console_writes WHERE at<=?').run(now() - claimFor)
+      return answer(r, reply, session(r).token, t.key)
+    },
+    // After passkey approval: take the key, or answer from whoever took it while the approval was being checked.
+    claim: async (r: FastifyRequest, reply: FastifyReply) => {
+      const t = target(r)
+      if (!t) return
+      const key = String(t.key),
+        s = session(r).token
+      const taken = db
+        .prepare('INSERT OR IGNORE INTO console_writes VALUES(?,?,?,?,NULL)')
+        .run(s, key, now(), seal(fingerprint(r), context(s, key) + '/request'))
+      if (!taken.changes) return answer(r, reply, s, key)
+      live.add(context(s, key))
+      claims.set(r, { session: s, key })
+    },
+  }
+}

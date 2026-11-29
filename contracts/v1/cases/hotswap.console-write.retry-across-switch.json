@@ -1,0 +1,121 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000001",
+      "body": {
+        "provider": "openai",
+        "label": "first",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 200,
+        "replayed": false
+      },
+      "save": {
+        "id": "body.connection_id"
+      }
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000001",
+      "body": {
+        "provider": "openai",
+        "label": "first",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 200,
+        "replayed": true,
+        "body.connection_id": "$id"
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "counts": {
+        "body.connections": 1
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000001",
+      "body": {
+        "provider": "openai",
+        "label": "changed",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 409,
+        "code": "write_key_reused"
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "counts": {
+        "body.connections": 1
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "key": "contract-key-000002",
+      "body": {
+        "provider": "openai",
+        "label": "second",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 200,
+        "replayed": false
+      }
+    },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "counts": {
+        "body.connections": 2
+      }
+    }
+  ]
+}

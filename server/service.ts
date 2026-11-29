@@ -1,4 +1,5 @@
 import { engines, claimEngineOwner } from './engines.ts'
+import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
@@ -673,7 +674,11 @@ function createService(
     })
     reply.header('Set-Cookie', cookie(s))
   }
+  const writes = consoleWrites(api, db, session, seal, open, now)
+  // Order matters: passkey approval, registered by consoleAuth, runs between these two.
+  api.addHook('preHandler', writes.replay)
   const consoleOwner = consoleAuth(api, db, origin, admin, session, startSession, seal, open, send)
+  api.addHook('preHandler', writes.claim)
   api.post('/admin/login', async (r, reply) => {
     const { token } = z.object({ token: name }).parse(r.body)
     const member =
