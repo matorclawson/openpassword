@@ -3,8 +3,10 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
+import { connect } from 'node:net'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +27,11 @@ async function holder(t: TestContext, address: string) {
     rmSync(dir, { recursive: true, force: true })
   })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
-  const next = async () => String((await lines.next()).value)
+  const next = async () => {
+    const line = await Promise.race([lines.next(), sleep(40000, undefined, { ref: false })])
+    if (!line) throw Error('The holder did not answer')
+    return String(line.value)
+  }
   const port = Number(await next())
   return {
     dir,
@@ -77,9 +83,24 @@ test('a held socket carries callers across a broker restart', async (t) => {
   // A waiting reader is answered when the broker closes, long before its own 20 seconds.
   const began = Date.now()
   const waiting = call(held.port, '/admin/activity?after=' + cursor + '&wait=20000', headers)
-  await sleep(500)
-  assert.equal(await held.stop(), '0')
+  for (let attempt = 0; !existsSync(join(held.dir, 'waiting')); attempt++) {
+    assert.ok(attempt < 1000, 'The waiting read did not arrive')
+    await sleep(10)
+  }
+  // A connection the broker has accepted, with its request still to come. The later answer shows it was accepted.
+  const early = connect(held.port, '127.0.0.1')
+  t.after(() => void early.destroy())
+  await once(early, 'connect')
+  assert.equal((await call(held.port, '/health')).status, 200)
+  const stopping = held.stop()
   assert.equal((await waiting).status, 200)
+  let answer = ''
+  early.setEncoding('utf8').on('data', (chunk) => (answer += chunk))
+  const ended = once(early, 'close')
+  early.write('GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+  await ended
+  assert.match(answer, /^HTTP\/1\.1 200 /)
+  assert.equal(await stopping, '0')
   assert.ok(Date.now() - began < 10000)
 
   // With no broker at all, a connection waits and the next broker answers it with the same session.
@@ -110,12 +131,15 @@ test('a held socket carries callers across a broker restart', async (t) => {
     }
     await Promise.all(sent)
   })()
-  await sleep(300)
-  assert.equal(await held.stop(), '0')
-  assert.equal(await held.start(), 'ready')
-  await sleep(300)
-  running = false
-  await load
+  try {
+    await sleep(300)
+    assert.equal(await held.stop(), '0')
+    assert.equal(await held.start(), 'ready')
+    await sleep(300)
+  } finally {
+    running = false
+    await load
+  }
   assert.ok(statuses.length > 20)
   assert.deepEqual([...new Set(statuses)], [200])
   assert.equal(await held.stop(), '0')

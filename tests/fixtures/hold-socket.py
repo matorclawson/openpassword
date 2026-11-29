@@ -3,12 +3,29 @@
     python3 hold-socket.py ADDRESS COMMAND [ARG...]     the port is appended to the command
 
 Prints the port. Then, per input line: "start" runs the command with the socket as descriptor 3 and prints its first
-line of output; "stop" sends SIGTERM and prints the exit status.
+line of output ("silent" if none comes); "stop" sends SIGTERM and prints the exit status ("hung" if it does not exit).
+Neither waits longer than WAIT seconds.
 """
 import os
+import select
 import signal
 import socket
 import sys
+import time
+
+WAIT = 30
+
+
+def reap(pid):
+    end = time.monotonic() + WAIT
+    while time.monotonic() < end:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return os.waitstatus_to_exitcode(status)
+        time.sleep(0.02)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    return "hung"
 
 listener = socket.socket()
 listener.bind((sys.argv[1], 0))
@@ -33,13 +50,15 @@ try:
                 os.execvp(sys.argv[2], sys.argv[2:] + [str(port)])
             os.close(write)
             output = os.fdopen(read)
-            print(output.readline().strip(), flush=True)
+            ready = select.select([output], [], [], WAIT)[0]
+            print(output.readline().strip() if ready else "silent", flush=True)
         elif line.strip() == "stop":
             os.kill(child, signal.SIGTERM)
-            status = os.waitpid(child, 0)[1]
+            status = reap(child)
             child = None
             output.close()
-            print(os.waitstatus_to_exitcode(status), flush=True)
+            print(status, flush=True)
 finally:
     if child:
         os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
