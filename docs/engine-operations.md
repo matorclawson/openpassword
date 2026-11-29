@@ -72,10 +72,10 @@ If a command ends at once and prints nothing, an upgrade holds the lock. Between
 | --- | --- | --- | --- |
 | `ret begin` | `ret resume` | `ret abandon` | after `ret open` |
 | after `begin` finished, before `open` | nothing needed | `ret abandon` | after `ret open` |
-| `ret open` | `ret open` again | none: traffic may have reached the older release | when `open` finishes |
-| `ret abandon` | `ret abandon` again, which keeps anything the newer release accepted once it had started | this is it | when `abandon` finishes |
+| `ret open` | `ret open` again | none: traffic may have reached the older release | possibly already, from the moment `open` lifts the holds |
+| `ret abandon` | `ret abandon` again, which keeps anything the newer release accepted once it had started | this is it | possibly already, from the moment `abandon` lifts the holds |
 
-Until `open` or `abandon` finishes, the updater refuses to run, with a message that quotes `RETURN IN`. Held units do not start, even after a reboot.
+Both `open` and `abandon` lift the holds and start units before they finish, so traffic can return while the command is still running, even if it then fails and has to be repeated. Until a hold is lifted, a held unit does not start, even after a reboot. Until `open` or `abandon` finishes, the updater refuses to run, with a message that quotes `RETURN IN`.
 
 The state from before the return stays in `upgrade-state/return-<time>`, with the list of what was revoked again beside it. It is the only record of what happened after the upgrade: keep it as evidence for as long as you need it, then remove it. It holds the same secrets as the vault and stays readable by root only.
 
