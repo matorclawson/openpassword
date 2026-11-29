@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify'
 import releasePackage from '../package.json' with { type: 'json' }
 
 // `wait`: leave the vault alone. `prove`: open it and report health for that attempt, but accept nobody. `open`: serve.
-export type Stage = { stage: 'wait' | 'open' } | { stage: 'prove'; attempt: string }
+export type Stage = { stage: 'wait' } | { stage: 'open' } | { stage: 'prove'; attempt: string }
 // Only an absent file opens; anything that is not understood keeps holding.
 export function stageOf(text: string | null): Stage {
   if (text === null) return { stage: 'open' }
@@ -29,10 +29,13 @@ async function healthy(api: FastifyInstance, within: number, wanted: () => boole
     while (wanted()) {
       // A health check that never answers must not outlast the deadline.
       let answer: { status?: string } | undefined
-      void api.inject('/health').then(
-        (response) => (answer = response.json()),
-        () => (answer = {}),
-      )
+      void api
+        .inject('/health')
+        .then((response) => response.json())
+        .then(
+          (body: { status?: string } | null) => (answer = body ?? {}),
+          () => (answer = {}),
+        )
       while (!answer && !expired && wanted()) await sleep(10)
       if (answer?.status === 'ok') return true
       if (expired) throw Error('The broker did not become healthy')
@@ -82,6 +85,7 @@ export async function startHeld<T extends FastifyInstance>(options: {
       }
       if (now.stage === 'wait') {
         withdraw()
+        proving = undefined
         // Once opened, the only way to leave the vault alone is to close and go.
         if (api) break
       } else if (proven !== now.attempt) {
@@ -105,7 +109,10 @@ export async function startHeld<T extends FastifyInstance>(options: {
   } catch (error) {
     // Neither the report nor the close may replace the reason.
     try {
-      if (proving) report(proving, { status: 'failed', detail: (error as Error).message })
+      const current = stage()
+      // Only an attempt that is still asked for gets a failure written for it.
+      if (!stop.aborted && current.stage === 'prove' && current.attempt === proving)
+        report(current.attempt, { status: 'failed', detail: (error as Error).message })
     } catch {}
     try {
       await api?.close()

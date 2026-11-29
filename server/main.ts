@@ -4,6 +4,7 @@ import { heldSocket, listen } from './listen.ts'
 import { startHeld } from './hold.ts'
 import { resolve } from 'node:path'
 import { homedir } from 'node:os'
+import type { FastifyInstance } from 'fastify'
 process.umask(0o077)
 const dir = resolve(process.env.OPENPASSWORD_HOME || homedir() + '/.openpassword')
 const held = heldSocket(process.env, process.pid)
@@ -17,7 +18,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const)
     stop.abort()
     void api?.close()
   })
-let serving: typeof api
+let serving: FastifyInstance | undefined
 // A drain is for a serving broker: one that is still being proven ignores the signal.
 process.on('SIGUSR2', () => serving?.getDecorator<() => void>('beginDrain')())
 serving = await startHeld({

@@ -38,6 +38,8 @@ async function holder(t: TestContext, address: string, env: Record<string, strin
     port,
     start: () => (child.stdin.write('start\n'), next()),
     stop: () => (child.stdin.write('stop\n'), next()),
+    // For a broker that is leaving by itself: a signal could arrive while it exits.
+    exited: () => (child.stdin.write('wait\n'), next()),
   }
 }
 // One connection per request, so that every answer shows who accepted it.
@@ -209,7 +211,7 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   await until(() => existsSync(join(held.dir, 'left')), 'The broker did not let go')
   assert.equal(existsSync(proof), false)
   assert.equal(answered, false)
-  assert.equal(await held.stop(), '0')
+  assert.equal(await held.exited(), '0')
 
   assert.equal(await held.start(), 'starting')
   await proved('third')

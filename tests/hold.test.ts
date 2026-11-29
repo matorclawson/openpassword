@@ -78,3 +78,28 @@ test('a broker that was never asked to prove writes no report when it fails to o
   )
   assert.equal(existsSync(b.proof), false)
 })
+
+test('a close that fails after a withdrawal writes no failure for the cancelled attempt', async (t) => {
+  const b = setup(t, async () => {
+    writeFileSync(b.hold, 'wait')
+    return 'ok'
+  })
+  b.api.close = (async () => {
+    throw Error('close failed')
+  }) as unknown as FastifyInstance['close']
+  writeFileSync(b.hold, 'prove a')
+  await assert.rejects(b.start(), /close failed/)
+  assert.equal(existsSync(b.proof), false)
+})
+
+test('a health answer that cannot be read counts as unhealthy', async (t) => {
+  const b = setup(t, async () => 'ok')
+  b.api.inject = (async () => ({
+    json: () => {
+      throw Error('not JSON')
+    },
+  })) as unknown as FastifyInstance['inject']
+  writeFileSync(b.hold, 'prove a')
+  await assert.rejects(b.start({ healthyMs: 100 }), /did not become healthy/)
+  assert.equal(b.seen.closed, 1)
+})
