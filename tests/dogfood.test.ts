@@ -122,6 +122,8 @@ test(
     await kill()
     await start()
     const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+    // The broker writes the same file: wait for its transaction instead of failing at once.
+    db.exec('PRAGMA busy_timeout=5000')
     t.after(() => db.close())
     // Freeze the actual scheduler, persist the human decision, and kill the broker
     // before it can receive a lease. The new broker must apply that one decision.
