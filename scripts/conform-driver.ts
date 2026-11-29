@@ -3,6 +3,7 @@
 import { createInterface } from 'node:readline'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 
 let api: ReturnType<typeof service> | undefined
@@ -30,6 +31,22 @@ async function handle(q: any) {
   if (q.op === 'drain') {
     api.getDecorator<() => void>('beginDrain')()
     return {}
+  }
+  // Both look at the store itself: the table is part of the contract.
+  if (q.op === 'age_writes' || q.op === 'kept_writes') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      if (q.op === 'age_writes') {
+        db.prepare('UPDATE console_writes SET at=at-?').run(q.seconds * 1000)
+        return {}
+      }
+      const row = db
+        .prepare("SELECT count(*) AS claims, count(NULLIF(response,'')) AS answers FROM console_writes")
+        .get()!
+      return { claims: Number(row.claims), answers: Number(row.answers) }
+    } finally {
+      db.close()
+    }
   }
   if (q.op === 'call') {
     const r = await api.inject({

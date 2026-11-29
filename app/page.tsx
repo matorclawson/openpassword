@@ -146,8 +146,8 @@ async function request(path: string, body?: unknown, method = body ? 'POST' : 'G
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
       : undefined
   const send = (proof?: string) =>
-    // Switching workspace needs no key to be safe to repeat.
-    retried(!!key || path === 'admin/switch', () =>
+    // Without a key a request is sent once: a late repeat of a workspace switch could undo a newer one.
+    retried(!!key, () =>
       fetch('/api/' + path, {
         method,
         cache: 'no-store',

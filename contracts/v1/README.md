@@ -22,6 +22,8 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
 | `call` | `cookie`, `method`, `path`, `body`, `key` | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
+| `age_writes` | `seconds` | every saved console write is now that much older |
+| `kept_writes` | | `claims`: keys still taken. `answers`: saved answers still stored |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -47,7 +49,9 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 
 `/admin/` and `/profile/` writes sent with an `Idempotency-Key` header are applied at most once per signed-in session
 and key. A repeat within five minutes receives the saved answer with `OpenPassword-Replayed: true`, without a second
-passkey approval. The key stays claimed for 24 hours. Once the route has been reached the key is spent, refusals
+passkey approval. The saved answer is removed after those five minutes and the claim after 24 hours, whether or not
+another change is made: a broker clears them when it opens the store and at least once a minute while it runs.
+The key stays claimed for 24 hours. Once the route has been reached the key is spent, refusals
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.

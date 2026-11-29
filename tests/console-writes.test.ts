@@ -134,3 +134,16 @@ test('an approved change is replayed without a second approval, on an early rout
     2,
   )
 })
+
+test('saved answers and claims expire while nothing else is written', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const b = await broker(t)
+  await b.write(key, 'one')
+  const row = () => b.db.prepare('SELECT response FROM console_writes').get()
+  b.db.prepare('UPDATE console_writes SET at=at-301000').run()
+  t.mock.timers.tick(60000)
+  assert.equal(row()!.response, '')
+  b.db.prepare('UPDATE console_writes SET at=at-86400000').run()
+  t.mock.timers.tick(60000)
+  assert.equal(row(), undefined)
+})
