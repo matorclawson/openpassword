@@ -1,4 +1,5 @@
 import { engines, claimEngineOwner } from './engines.ts'
+import { heldClose } from './held-close.ts'
 import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
@@ -102,7 +103,8 @@ export function grantRate(value: string | undefined) {
     console.warn('OPENPASSWORD_GRANT_RATE=0: the per-grant request ceiling is disabled')
   return rate
 }
-export type Limits = { engineBin?: string; trustProxy?: string; grantPerMinute?: number }
+// `held`: the listening socket outlives this process (see listen.ts).
+export type Limits = { engineBin?: string; trustProxy?: string; grantPerMinute?: number; held?: boolean }
 export function service(
   dir: string,
   origin = 'http://localhost:3000',
@@ -155,8 +157,11 @@ function createService(
   const api = Fastify({
     bodyLimit: 65536,
     routerOptions: { maxParamLength: 200 },
+    // With a held socket the next broker takes new connections, so a request that still reaches this one is answered.
+    ...(limits.held ? { return503OnClosing: false } : {}),
     ...(proxies ? { trustProxy: proxies } : {}),
   })
+  if (limits.held) heldClose(api)
   const { db, admin, seal, open } = store(dir)
   db.exec(
     'CREATE TABLE IF NOT EXISTS model_custodians(connection TEXT PRIMARY KEY, origin TEXT NOT NULL)',
@@ -645,6 +650,8 @@ function createService(
       ...(err instanceof Refusal && status < 500 ? { public: true } : {}),
     })
   })
+  // Waiting readers are answered at once, so that closing does not sit out their wait.
+  api.addHook('preClose', async () => feed.close())
   api.addHook('onClose', async () => {
     await infrastructure?.close()
     db.close()

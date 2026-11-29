@@ -39,12 +39,15 @@ function readPrivate(path: string) {
     closeSync(fd)
   }
 }
-function persistent(path: string, create: () => string) {
+function createOnce(path: string, create: () => string) {
   try {
     writeFileSync(path, create(), { mode: 0o600, flag: 'wx' })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
+}
+function persistent(path: string, create: () => string) {
+  createOnce(path, create)
   return readPrivate(path)
 }
 function encrypt(key: Buffer, data: Buffer, aad: string) {
@@ -184,14 +187,17 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
   const key = unlockMaster(material, external)
   // An existing token is checked before the vault is touched; a missing one is created only after the format check.
   const tokenFile = join(dir, 'operator.token')
-  if (lstatSync(tokenFile, { throwIfNoEntry: false })) operatorTokenIn(tokenFile)
+  let token = lstatSync(tokenFile, { throwIfNoEntry: false }) ? operatorTokenIn(tokenFile) : undefined
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   let admin: string
   try {
     db.exec('PRAGMA busy_timeout=5000')
     claimFormat(db) // before any other change: a release that cannot read the vault leaves it as it was
-    persistent(tokenFile, opaque)
-    admin = digest(operatorTokenIn(tokenFile))
+    if (token === undefined) {
+      createOnce(tokenFile, opaque)
+      token = operatorTokenIn(tokenFile)
+    }
+    admin = digest(token)
   } catch (error) {
     db.close()
     throw error

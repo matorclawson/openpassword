@@ -22,6 +22,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
 | `call` | `cookie`, `method`, `path`, `body`, `key` | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
+| `listen_plan` | `listen_pid` (`self`, `other` or absent), `listen_fds` (optional) | `held`: a socket was handed to the broker. `refused`: a socket code, or null |
 | `age_writes` | `seconds` | every saved console write is now that much older |
 | `kept_writes` | | `claims`: keys still taken. `answers`: saved answers still stored |
 | `format` | | `level`: the store's format, or null without a record. `writer_recorded` |
@@ -65,6 +66,26 @@ credential file. A record is sound when the table holds exactly one row, `id` 1,
 | `store_format_newer` | The store's level is higher than this release reads. |
 | `store_format_unreadable` | The record is not sound. |
 | `operator_token_unusable` | An existing operator token file is not a private regular file holding a token. Nothing in the vault is changed. |
+
+## Held socket
+
+A service manager may keep the listening socket and hand it to the broker as descriptor 3, naming the process in
+`LISTEN_PID` and the count in `LISTEN_FDS`. Variables naming another process are ignored. The broker takes exactly one
+socket, listening on 127.0.0.1 at its configured port. While it closes it answers the requests that still reach it, and
+waiting activity reads return at once; a connection it has not accepted waits for the next broker, and a new one it has
+accepted is answered when its request arrives. Five seconds after closing began, a connection with no request that has
+arrived in full, headers and body, and is still being answered is dropped; a request that has arrived in full is
+answered however long that takes. A kept-alive connection idle between requests may be closed at once. A connection closes
+once every request it has sent is answered; an answer prepared while closing that is the last one owed says that it
+ends the connection. This covers an answer completed before closing began and not yet delivered. A count other
+than one is refused before anything is opened. The socket itself can only be checked by listening on it, which happens
+after the store is open: a start refused because of the descriptor or its address has already recorded its writer,
+created any missing key files and started its engines, and it closes them again.
+
+| code | meaning |
+| --- | --- |
+| `listen_socket_invalid` | The count is not exactly one, or the descriptor cannot be listened on. |
+| `listen_socket_foreign` | The socket is not on 127.0.0.1 at the configured port. |
 
 ## Console writes
 
