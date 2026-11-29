@@ -221,6 +221,8 @@ test('revocations made after the copy are applied to the restored vault, and ses
         'CREATE TABLE delegation_refresh(hash TEXT PRIMARY KEY,used INTEGER);' +
         'CREATE TABLE webhook_sites(id TEXT PRIMARY KEY,active INTEGER,secret TEXT);' +
         'CREATE TABLE pairs(id TEXT PRIMARY KEY,grant_id TEXT);CREATE TABLE intake_tickets(id TEXT PRIMARY KEY);' +
+        'CREATE TABLE host_pairs(pair TEXT PRIMARY KEY REFERENCES pairs(id) ON DELETE CASCADE,host TEXT);' +
+        'CREATE TABLE pk_attempts(id TEXT PRIMARY KEY);CREATE TABLE private_deposits(ticket TEXT PRIMARY KEY);' +
         'CREATE TABLE setup_ticket(id INTEGER PRIMARY KEY,expires INTEGER);' +
         'CREATE TABLE sessions(token TEXT PRIMARY KEY);' +
         rows,
@@ -235,7 +237,8 @@ test('revocations made after the copy are applied to the restored vault, and ses
       "INSERT INTO members VALUES('stays',1),('left',1);INSERT INTO cli_hosts VALUES('ok',0,'unused'),('lost',0,NULL);" +
       "INSERT INTO delegation_apps VALUES('app',1,1),('off',1,1);INSERT INTO delegation_codes VALUES('live',0,0),('spent',0,0),('cut',1,0);" +
       "INSERT INTO delegation_refresh VALUES('fresh',0),('rolled',0);INSERT INTO webhook_sites VALUES('hook',1,'s1'),('dead',1,'s2');" +
-      "INSERT INTO pairs VALUES('waiting',NULL),('paired','kept');INSERT INTO intake_tickets VALUES('t');" +
+      "INSERT INTO pairs VALUES('waiting',NULL),('approved','kept');INSERT INTO host_pairs VALUES('waiting','ok'),('approved','ok');" +
+      "INSERT INTO intake_tickets VALUES('t');INSERT INTO pk_attempts VALUES('a');INSERT INTO private_deposits VALUES('d');" +
       "INSERT INTO setup_ticket VALUES(1,9999);INSERT INTO sessions VALUES('old')",
   )
   const aside = vault(
@@ -271,9 +274,9 @@ test('revocations made after the copy are applied to the restored vault, and ses
   assert.deepEqual(ids("SELECT id FROM webhook_sites WHERE secret<>''"), ['hook'])
   assert.deepEqual(ids('SELECT hash AS id FROM delegation_codes WHERE used=0 AND revoked=0'), ['live'])
   assert.deepEqual(ids('SELECT hash AS id FROM delegation_refresh WHERE used=0'), ['fresh'])
-  assert.deepEqual(ids('SELECT id FROM pairs'), ['paired'])
   assert.deepEqual(ids('SELECT id FROM cli_hosts WHERE ticket IS NOT NULL'), [])
   assert.equal(db.prepare('SELECT expires AS n FROM setup_ticket').get()!.n, 0)
-  for (const table of ['sessions', 'intake_tickets'])
+  // Pairings go, approved ones included; the grant an approval made stays.
+  for (const table of ['sessions', 'intake_tickets', 'pairs', 'host_pairs', 'pk_attempts', 'private_deposits'])
     assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get()!.n, 0)
 })

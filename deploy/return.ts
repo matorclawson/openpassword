@@ -192,11 +192,12 @@ export function carryRevocations(restored: string, before: string): Carried {
     const end = (table: string, sql: string) => has(older!, table) && older!.exec(sql)
     if (has(older, 'cli_hosts')) older.exec('UPDATE cli_hosts SET ticket=NULL')
     end('setup_ticket', 'UPDATE setup_ticket SET expires=0')
-    if (has(older, 'pairs')) {
-      end('host_pairs', 'DELETE FROM host_pairs WHERE pair IN (SELECT id FROM pairs WHERE grant_id IS NULL)')
-      older.exec('DELETE FROM pairs WHERE grant_id IS NULL')
-    }
+    // A pairing row, approved or not, is one still waiting to be redeemed: the grant itself is a row of its own.
     for (const table of [
+      'host_pairs',
+      'pairs',
+      'pk_attempts',
+      'private_deposits',
       'sessions',
       'session_members',
       'pair_receipts',
@@ -279,7 +280,13 @@ async function main() {
       systemctl('daemon-reload')
     },
     release: (names) => {
-      for (const name of names) fs.rmSync(join('/etc/systemd/system', name + '.d', holdName), { force: true })
+      for (const name of names) {
+        const dir = join('/etc/systemd/system', name + '.d')
+        if (!fs.existsSync(dir)) continue
+        fs.rmSync(join(dir, holdName), { force: true })
+        // Gone for good before the journal can be: a hold must not outlive the record of it.
+        syncDir(dir)
+      }
       systemctl('daemon-reload')
     },
     stop: (names) => {
@@ -313,6 +320,8 @@ async function main() {
       fs.rmSync(next, { force: true })
       fs.symlinkSync(join(root, 'releases', version), next)
       fs.renameSync(next, link)
+      // On disk before the journal says the release was switched.
+      syncDir(root)
       units.forEach((unit, i) => atomic(join('/etc/systemd/system', unit), texts[i], 0o644))
       systemctl('daemon-reload')
     },

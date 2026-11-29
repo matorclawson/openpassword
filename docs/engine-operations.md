@@ -66,7 +66,16 @@ ret open                # after you have redone what must be redone: let traffic
 
 If a command ends at once and prints nothing, an upgrade holds the lock. Between `begin` and `open`, the console answers on the host's loopback address only, unless something you did not stop forwards to it.
 
-**After an interruption** (a failure, a lost connection, a reboot) run `ret resume`: each step is recorded and repeating it is safe. Until `open` or `abandon` finishes, the updater refuses to run and the held units do not start, even after a reboot. To go back to the newer release with the state it had when you began, run `ret abandon`; if that is interrupted, run it again, which keeps anything the newer release accepted once it had started. After `open` has begun there is no abandon: traffic may have reached the older release, so run `open` again. An attempt to upgrade meanwhile fails with a message that quotes `RETURN IN`.
+**After an interruption** (a failure, a lost connection, a reboot) repeat according to how far it got. Each step is recorded and repeating it is safe.
+
+| Interrupted | Run | Going back to the newer release | Traffic |
+| --- | --- | --- | --- |
+| `ret begin` | `ret resume` | `ret abandon` | after `ret open` |
+| after `begin` finished, before `open` | nothing needed | `ret abandon` | after `ret open` |
+| `ret open` | `ret open` again | none: traffic may have reached the older release | when `open` finishes |
+| `ret abandon` | `ret abandon` again, which keeps anything the newer release accepted once it had started | this is it | when `abandon` finishes |
+
+Until `open` or `abandon` finishes, the updater refuses to run, with a message that quotes `RETURN IN`. Held units do not start, even after a reboot.
 
 The state from before the return stays in `upgrade-state/return-<time>`, with the list of what was revoked again beside it. It is the only record of what happened after the upgrade: keep it as evidence for as long as you need it, then remove it. It holds the same secrets as the vault and stays readable by root only.
 
