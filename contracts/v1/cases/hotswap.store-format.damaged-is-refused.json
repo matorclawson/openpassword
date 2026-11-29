@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {"op": "sign_in", "save": {"cookie": "cookie"}},
+    {"op": "damage_format", "how": "extra_row"},
+    {"op": "reopen", "expect": {"refused": "store_format_unreadable"}},
+    {"op": "damage_format", "how": "missing_column"},
+    {"op": "reopen", "expect": {"refused": "store_format_unreadable"}},
+    {"op": "set_format", "level": null},
+    {"op": "reopen", "expect": {"refused": null}},
+    {"op": "call", "cookie": "$cookie", "method": "GET", "path": "/admin/workspace", "expect": {"status": 200}}
+  ]
+}

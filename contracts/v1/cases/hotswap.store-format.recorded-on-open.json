@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {"op": "sign_in", "save": {"cookie": "cookie"}},
+    {"op": "set_format", "level": null},
+    {"op": "format", "expect": {"level": null, "writer_recorded": false}},
+    {"do": "switch"},
+    {"op": "format", "expect": {"level": 1, "writer_recorded": true}},
+    {"op": "call", "cookie": "$cookie", "method": "GET", "path": "/admin/workspace", "expect": {"status": 200}}
+  ]
+}

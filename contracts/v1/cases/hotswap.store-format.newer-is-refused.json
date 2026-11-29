@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {"op": "sign_in", "save": {"cookie": "cookie"}},
+    {"op": "format", "expect": {"level": 1, "writer_recorded": true}},
+    {"op": "set_format", "level": 2},
+    {"op": "reopen", "expect": {"refused": "store_format_newer"}},
+    {"op": "format", "expect": {"level": 2}},
+    {"op": "set_format", "level": 0},
+    {"op": "reopen", "expect": {"refused": "store_format_unreadable"}},
+    {"op": "set_format", "level": 1},
+    {"op": "reopen", "expect": {"refused": null}},
+    {"op": "call", "cookie": "$cookie", "method": "GET", "path": "/admin/workspace", "expect": {"status": 200}}
+  ]
+}
