@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 import { heldSocket, ListenError } from '../server/listen.ts'
+import { stageOf } from '../server/hold.ts'
 import { OperatorTokenError, StoreFormatError } from '../server/store.ts'
 
 let api: ReturnType<typeof service> | undefined
@@ -46,6 +47,7 @@ async function handle(q: any) {
       return { held: false, refused: e.code }
     }
   }
+  if (q.op === 'hold_stage') return { stage: stageOf(q.text ?? null) }
   if (q.op === 'writer') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {

@@ -1,0 +1,10 @@
+{
+  "steps": [
+    { "op": "hold_stage", "expect": { "stage": "open" } },
+    { "op": "hold_stage", "text": "wait", "expect": { "stage": "wait" } },
+    { "op": "hold_stage", "text": "prove\n", "expect": { "stage": "prove" } },
+    { "op": "hold_stage", "text": "", "expect": { "stage": "wait" } },
+    { "op": "hold_stage", "text": "open", "expect": { "stage": "wait" } },
+    { "op": "hold_stage", "text": "PROVE", "expect": { "stage": "wait" } }
+  ]
+}

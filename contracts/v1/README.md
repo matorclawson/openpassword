@@ -22,6 +22,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
 | `call` | `cookie`, `method`, `path`, `body`, `key` | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
+| `hold_stage` | `text` (absent when there is no hold file) | `stage`: `wait`, `prove` or `open` |
 | `listen_plan` | `listen_pid` (`self`, `other` or absent), `listen_fds` (optional) | `held`: a socket was handed to the broker. `refused`: a socket code, or null |
 | `age_writes` | `seconds` | every saved console write is now that much older |
 | `kept_writes` | | `claims`: keys still taken. `answers`: saved answers still stored |
@@ -81,6 +82,11 @@ ends the connection. This covers an answer completed before closing began and no
 than one is refused before anything is opened. The socket itself can only be checked by listening on it, which happens
 after the store is open: a start refused because of the descriptor or its address has already recorded its writer,
 created any missing key files and started its engines, and it closes them again.
+
+A held socket starts the broker whenever a caller is waiting, so an updater holds the broker itself, with a file it
+names in `OPENPASSWORD_HOLD_FILE`. Absent, the broker serves. Reading `prove`, it opens the store, becomes healthy and
+accepts nobody. Anything else keeps it from opening the store at all. When proving, it writes `status` (`ok` or
+`failed`), `version` and `pid` to `OPENPASSWORD_PROOF_FILE`.
 
 | code | meaning |
 | --- | --- |
