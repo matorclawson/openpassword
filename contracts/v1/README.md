@@ -72,7 +72,10 @@ credential file. A record is sound when the table holds exactly one row, `id` 1,
 A service manager may keep the listening socket and hand it to the broker as descriptor 3, naming the process in
 `LISTEN_PID` and the count in `LISTEN_FDS`. Variables naming another process are ignored. The broker takes exactly one
 socket, listening on 127.0.0.1 at its configured port. While it closes it answers the requests that still reach it, and
-waiting activity reads return at once; a connection it has not accepted waits for the next broker.
+waiting activity reads return at once; a connection it has not accepted waits for the next broker, and one it has
+accepted is answered when its request arrives. The socket itself can only be checked by listening on it, which happens
+after the store is open: a start refused with a socket code has already recorded its writer, created any missing key
+files and started its engines, and it closes them again.
 
 | code | meaning |
 | --- | --- |
