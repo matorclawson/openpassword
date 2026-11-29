@@ -15,6 +15,8 @@ import {
   fsyncSync,
 } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import supported from './store-format.json' with { type: 'json' }
+import releasePackage from '../package.json' with { type: 'json' }
 
 export const opaque = () => randomBytes(32).toString('base64url')
 export const digest = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex')
@@ -122,6 +124,42 @@ export function rotateWrappingKey(dir: string, previous: string, next: string) {
   writeWrappedMaster(dir, unlockMaster(material, oldKey), newKey)
   unlockMaster(readPrivate(join(dir, 'master.key')), newKey)
 }
+// The store names the oldest format a release must read to open it, and the release that last opened it. Opening never
+// raises the level: while it stays where the previous release can read it, that release can take the store back.
+function claimFormat(db: DatabaseSync) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_format'").get()) {
+      const level = db.prepare('SELECT level FROM store_format WHERE id=1').get()?.level
+      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1)
+        throw new StoreFormatError('store_format_unreadable', 'The vault format record is damaged.')
+      if (level > supported.format)
+        throw new StoreFormatError(
+          'store_format_newer',
+          'The vault uses format ' + level + ' and this release reads up to ' + supported.format +
+            '. Start the newer release.',
+        )
+    } else
+      db.exec(
+        'CREATE TABLE store_format(id INTEGER PRIMARY KEY CHECK(id=1),level INTEGER NOT NULL,writer TEXT NOT NULL,written INTEGER NOT NULL)',
+      )
+    db.prepare(
+      'INSERT INTO store_format VALUES(1,1,?,?) ON CONFLICT(id) DO UPDATE SET writer=excluded.writer,written=excluded.written',
+    ).run(releasePackage.version, Date.now())
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+export class StoreFormatError extends Error {
+  constructor(
+    readonly code: 'store_format_newer' | 'store_format_unreadable',
+    detail: string,
+  ) {
+    super(code + ': ' + detail)
+  }
+}
 export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPPING_KEY_FILE) {
   const policy = process.env.OPENPASSWORD_REQUIRE_WRAPPED_MASTER
   if (policy !== undefined && !['0', '1'].includes(policy))
@@ -141,8 +179,15 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
   if (!/^[a-zA-Z0-9_-]{43}$/.test(operatorToken)) throw Error('Invalid operator token')
   const admin = digest(operatorToken)
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  try {
+    db.exec('PRAGMA busy_timeout=5000')
+    claimFormat(db) // before any other change: a release that cannot read the store leaves it as it was
+  } catch (error) {
+    db.close()
+    throw error
+  }
   db.exec(`
-    PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+    PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY, label TEXT NOT NULL);
     INSERT OR IGNORE INTO workspaces VALUES('default','My workspace');
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, tenant TEXT NOT NULL, expires INTEGER NOT NULL);

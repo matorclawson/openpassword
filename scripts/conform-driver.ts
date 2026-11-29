@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
+import { StoreFormatError } from '../server/store.ts'
 
 let api: ReturnType<typeof service> | undefined
 let home = ''
@@ -17,6 +18,35 @@ async function handle(q: any) {
     api = service(home)
     await api.ready()
     return {}
+  }
+  if (q.op === 'reopen') {
+    await api?.close()
+    api = undefined
+    try {
+      const next = service(home)
+      await next.ready()
+      api = next
+    } catch (e) {
+      if (!(e instanceof StoreFormatError)) throw e
+      return { refused: e.code }
+    }
+    return { refused: null }
+  }
+  if (q.op === 'format' || q.op === 'set_format') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      if (q.op === 'set_format') {
+        if (q.level === null) db.exec('DROP TABLE store_format')
+        else db.prepare('UPDATE store_format SET level=? WHERE id=1').run(q.level)
+        return {}
+      }
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_format'").get())
+        return { level: null, writer_recorded: false }
+      const row = db.prepare('SELECT level,writer FROM store_format WHERE id=1').get()!
+      return { level: Number(row.level), writer_recorded: !!row.writer }
+    } finally {
+      db.close()
+    }
   }
   if (!api) throw Error('Nothing is open')
   if (q.op === 'sign_in') {

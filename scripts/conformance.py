@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "contracts", "v1", "cases")
-STEP_KEYS = {"op", "do", "cookie", "method", "path", "key", "body", "seconds", "expect", "counts", "save"}
+STEP_KEYS = {"op", "do", "cookie", "method", "path", "key", "body", "seconds", "level", "expect", "counts", "save"}
 
 
 class Failed(Exception):

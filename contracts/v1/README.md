@@ -24,6 +24,9 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `age_writes` | `seconds` | every saved console write is now that much older |
 | `kept_writes` | | `claims`: keys still taken. `answers`: saved answers still stored |
+| `format` | | `level`: the store's format, or null without a record. `writer_recorded` |
+| `set_format` | `level` | the record now holds that level, as a newer release would leave it; null removes the record |
+| `reopen` | | closes and opens the store again. `refused`: a store format code, or null |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -44,6 +47,18 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 | `write_in_progress` | 409 | The first attempt is still running. |
 | `write_outcome_unknown` | 409 | The first attempt was interrupted or failed with a server error. It is not run again. |
 | `write_answer_expired` | 409 | The first attempt was answered, with success or refusal, and the answer is no longer kept. |
+
+## Store format
+
+The table `store_format` has one row (`id` 1): `level`, the oldest format a release must read to open the store;
+`writer`, the version that last opened it; `written`, when, in milliseconds. This contract is level 1, and a store
+without the record is level 1. Opening a store records the writer and never raises the level. A release that finds a
+higher level than it reads, or a damaged record, refuses to open the store and changes nothing in it.
+
+| code | meaning |
+| --- | --- |
+| `store_format_newer` | The store's level is higher than this release reads. |
+| `store_format_unreadable` | The record is missing its row or does not hold a positive whole number. |
 
 ## Console writes
 

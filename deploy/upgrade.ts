@@ -224,12 +224,26 @@ export function refuseHostProofDowngrade(fromDir: string | null, toDir: string |
       ' unredeemed host-bound enrollment token(s) would become plain bearer credentials. Revoke them in the console first, then retry.',
   )
 }
+// The newest store format a release reads. Releases from before the record read the first.
+function readableFormat(releaseDir: string) {
+  const file = join(releaseDir, 'server/store-format.json')
+  if (!fs.existsSync(file)) return 1
+  const format: unknown = JSON.parse(fs.readFileSync(file, 'utf8')).format
+  ensure(typeof format === 'number' && Number.isInteger(format) && format >= 1, 'Invalid release store format')
+  return format
+}
 export function refuseVaultDowngrade(targetDir: string | null, stateDir: string | null) {
   if (!targetDir || !stateDir) return
   const vault = join(stateDir, 'vault.sqlite')
   if (!fs.existsSync(vault)) return
   const db = new DatabaseSync(vault, { readOnly: true })
   try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_format'").get()) {
+      const level = db.prepare('SELECT level FROM store_format WHERE id=1').get()?.level
+      ensure(typeof level === 'number' && Number.isInteger(level) && level >= 1, 'store_format_unreadable: the vault format record is damaged')
+      const reads = readableFormat(targetDir)
+      ensure(level <= reads, 'store_format_newer: the vault uses format ' + level + ' and that release reads up to ' + reads)
+    }
     if (!fs.existsSync(join(targetDir,'server/engines.ts')) && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='engine_cursor'").get())
       throw Error('Restore the matching pre-upgrade snapshot before starting a release without workflow support.')
     if (!fs.existsSync(join(targetDir, 'server/passkeys.ts'))) {

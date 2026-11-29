@@ -611,6 +611,24 @@ test('an upgraded vault prevents activation of a writer without generation check
   }
 })
 
+test('a vault format the target release cannot read prevents activation', () => {
+  const f = fenceFixture()
+  try {
+    f.db.exec('CREATE TABLE store_format(id INTEGER PRIMARY KEY,level INTEGER);INSERT INTO store_format VALUES(1,1)')
+    refuseVaultDowngrade(f.older, f.data)
+    f.db.exec('UPDATE store_format SET level=2')
+    assert.throws(() => refuseVaultDowngrade(f.older, f.data), /store_format_newer/)
+    fs.mkdirSync(join(f.newer, 'server'), { recursive: true })
+    fs.writeFileSync(join(f.newer, 'server/store-format.json'), '{"format":2}')
+    refuseVaultDowngrade(f.newer, f.data)
+    f.db.exec('DELETE FROM store_format')
+    assert.throws(() => refuseVaultDowngrade(f.newer, f.data), /store_format_unreadable/)
+  } finally {
+    f.db.close()
+    cleanup(f.dir)
+  }
+})
+
 test('enrolled passkeys prevent an installer downgrade that drops action approvals', () => {
   const f = fenceFixture()
   try {
