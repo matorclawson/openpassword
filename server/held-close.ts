@@ -1,30 +1,48 @@
 // With a held socket the broker closes while callers are still arriving. It has to end soon, answering what it can.
 import type { FastifyInstance } from 'fastify'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 
-export function heldClose(api: FastifyInstance, silenceMs = 5000) {
-  const silent = new Set<Socket>()
+export function heldClose(api: FastifyInstance, intakeMs = 5000) {
+  // Each open connection, with the requests it has been admitted with and not yet been fully answered.
+  const owed = new Map<Socket, Set<IncomingMessage>>()
+  const retiring = new WeakSet<Socket>()
   let closing = false
+  let late = false
+  // A request that has arrived whole is answered however long that takes. Anything else has until the deadline.
+  const awaited = (pending: Set<IncomingMessage>) => [...pending].some((request) => request.complete)
+  // Only ever acts on the one connection: another's answer may still be on its way out.
+  function settle(socket: Socket) {
+    const pending = owed.get(socket)
+    if (!closing || !pending) return
+    if (!pending.size) {
+      retiring.add(socket)
+      socket.end(() => socket.destroy())
+    } else if (late && !awaited(pending)) socket.destroy()
+  }
   api.server.on('connection', (socket: Socket) => {
-    silent.add(socket)
-    socket.once('close', () => silent.delete(socket))
+    owed.set(socket, new Set())
+    socket.once('close', () => owed.delete(socket))
   })
-  api.server.on('request', (request) => silent.delete(request.socket))
+  api.server.prependListener('request', (request: IncomingMessage, response: ServerResponse) => {
+    owed.get(request.socket)?.add(request)
+    response.once('finish', () => {
+      owed.get(request.socket)?.delete(request)
+      settle(request.socket)
+    })
+  })
   api.addHook('preClose', async () => {
     closing = true
-    // Node drops its header and request timers when a server closes: a connection that never sends a request would
+    // Node drops its header and request timers when a server closes: a request that never arrives in full would
     // otherwise hold the close until its peer leaves.
     setTimeout(() => {
-      for (const socket of silent) socket.destroy()
-    }, silenceMs).unref()
+      late = true
+      for (const [socket, pending] of owed) if (!retiring.has(socket) && !awaited(pending)) socket.destroy()
+    }, intakeMs).unref()
   })
-  // A kept-alive connection would hold the close until it timed out. An answer not yet started says it is the last;
-  // one already under way has its connection closed once it ends.
-  api.addHook('onSend', async (_request, reply, payload) => {
-    if (closing) reply.header('connection', 'close')
+  // The last answer a connection is owed says that it is the last. An earlier one must not: that would drop the rest.
+  api.addHook('onSend', async (request, reply, payload) => {
+    if (closing && (owed.get(request.raw.socket)?.size ?? 0) <= 1) reply.header('connection', 'close')
     return payload
-  })
-  api.addHook('onResponse', async () => {
-    if (closing) setImmediate(() => api.server.closeIdleConnections())
   })
 }
