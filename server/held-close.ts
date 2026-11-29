@@ -13,14 +13,17 @@ export function heldClose(api: FastifyInstance, intakeMs = 5000) {
   let late = false
   // A request that has arrived whole is answered however long that takes. Anything else has until the deadline.
   const awaited = (pending: Set<IncomingMessage>) => [...pending].some((request) => request.complete)
+  // Ends our side first, so that what is queued is delivered rather than discarded by a reset.
+  function retire(socket: Socket) {
+    retiring.add(socket)
+    socket.end(() => socket.destroy())
+  }
   // Only ever acts on the one connection: another's answer may still be on its way out.
   function settle(socket: Socket) {
     const pending = owed.get(socket)
     if (!closing || !pending) return
-    if (!pending.size) {
-      retiring.add(socket)
-      socket.end(() => socket.destroy())
-    } else if (late && !awaited(pending)) socket.destroy()
+    if (!pending.size) retire(socket)
+    else if (late && !awaited(pending)) socket.destroy()
   }
   api.server.on('connection', (socket: Socket) => {
     owed.set(socket, new Set())
@@ -39,7 +42,7 @@ export function heldClose(api: FastifyInstance, intakeMs = 5000) {
   // one closes only a connection that is owed nothing and has sent nothing since.
   api.server.closeIdleConnections = () => {
     for (const [socket, pending] of owed)
-      if (!pending.size && idleAt.get(socket) === socket.bytesRead) socket.destroy()
+      if (!pending.size && idleAt.get(socket) === socket.bytesRead) retire(socket)
   }
   api.addHook('preClose', async () => {
     closing = true
