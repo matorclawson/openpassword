@@ -22,6 +22,15 @@ For a model call, run `node examples/http/agent.ts chat` and approve a model gra
 | POST /v1/device/token/refresh | Send the refresh token in the JSON body. Serialize refreshes and atomically replace both tokens. |
 | POST /v1/device/revoke | Revoke this agent grant. Success returns HTTP 204. |
 
+## While the broker updates
+
+| Answer | Meaning | What to do |
+| --- | --- | --- |
+| 503, `code` `broker_updating`, with `Retry-After` | Nothing was sent to the provider and nothing is billed. | Send the same request again after the stated seconds, with a fresh host proof and the same idempotency key. Give up after about 30 seconds. |
+| 502, `code` `broker_update_interrupted`, or a last stream event whose data holds that code | The model call was sent and may be billed. Its charge is held. | Do not repeat it automatically. Check it under **Consumption** first. |
+
+The JavaScript client (`@openpassword/client`), the CLI and MCP tools built on it, and `examples/http/agent.ts` repeat `broker_updating` by themselves. Other clients follow the table.
+
 ## Authenticate an HTTP request
 
 Send `OpenPassword-Protocol-Version: 1` and, after exchange, `Authorization: Bearer <agent access token>`. Set `Content-Type: application/json` on JSON bodies. The model endpoints also accept requests without the protocol header. A host-bound grant requires a fresh `OpenPassword-Host` proof on each request, including pairing, redemption and refresh. The HTTP client can live on any approved machine that can reach the broker. Only the host signing service needs its private key.
