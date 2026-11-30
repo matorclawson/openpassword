@@ -20,7 +20,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key` | `status`, `code`, `replayed`, `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
@@ -55,6 +55,15 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 | `write_in_progress` | 409 | The first attempt is still running. |
 | `write_outcome_unknown` | 409 | The first attempt was interrupted or failed with a server error. It is not run again. |
 | `write_answer_expired` | 409 | The first attempt was answered, with success or refusal, and the answer is no longer kept. |
+
+## Protocol version
+
+Requests under `/v1/` carry exactly one `OpenPassword-Protocol-Version: 1`, checked before the body is read.
+`/v1/openapi.json`, `/v1/chat/completions`, `/v1/models` and `/v1/delegation/check` are answered without it.
+
+| code | status | meaning |
+| --- | --- | --- |
+| `protocol_incompatible` | 426 | `reason`: `header_missing`, `header_duplicated` (sent twice, or a list) or `version_unsupported`. |
 
 ## Store format
 

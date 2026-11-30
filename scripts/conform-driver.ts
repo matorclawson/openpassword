@@ -159,7 +159,11 @@ async function handle(q: any) {
     const r = await api.inject({
       method: q.method,
       url: q.path,
-      headers: { cookie: q.cookie, ...(q.key === undefined ? {} : { 'idempotency-key': q.key }) },
+      headers: {
+        ...(q.cookie === undefined ? {} : { cookie: q.cookie }),
+        ...(q.key === undefined ? {} : { 'idempotency-key': q.key }),
+        ...q.headers,
+      },
       ...(q.body === undefined ? {} : { payload: q.body }),
     })
     const body = r.json()
