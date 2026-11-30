@@ -16,6 +16,17 @@ if (
 if (!process.env.OPENPASSWORD_HOST_SOCKET?.startsWith('/'))
   throw Error('Set the enrolled host signing socket')
 async function request(path: string, payload?: object, token?: string) {
+  // `broker_updating` means nothing was sent or billed: send the same request again, signed afresh. Nothing else is
+  // repeated, and `broker_update_interrupted` in particular may already be billed.
+  for (let attempt = 1; ; attempt++) {
+    const response = await once(path, payload, token)
+    if (response.status !== 503 || attempt >= 30) return response
+    const refused = await response.clone().json().catch(() => null)
+    if (refused?.code !== 'broker_updating') return response
+    await delay(1000)
+  }
+}
+async function once(path: string, payload?: object, token?: string) {
   const body = payload === undefined ? undefined : JSON.stringify(payload)
   const method = body === undefined ? 'GET' : 'POST'
   const authorization = token ? 'Bearer ' + token : ''
