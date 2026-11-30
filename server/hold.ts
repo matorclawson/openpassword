@@ -4,6 +4,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { FastifyInstance } from 'fastify'
 import releasePackage from '../package.json' with { type: 'json' }
+import type { Release, Stranded } from './release.ts'
 
 // `wait`: leave the vault alone. `prove`: open it and report health for that attempt, but accept nobody. `open`: serve.
 export type Stage = { stage: 'wait' } | { stage: 'open' } | { stage: 'prove'; attempt: string }
@@ -21,6 +22,15 @@ export function readStage(file: string): Stage {
   }
 }
 const pause = (stop: AbortSignal) => sleep(20, undefined, { signal: stop }).catch(() => {})
+// A serving broker is asked to release through the same file. A broker that starts and reads this waits.
+export const releaseOf = (text: string) => /^release ([A-Za-z0-9-]{1,64})$/.exec(text.trim())?.[1]
+// The updater reads this. It names the attempt and the process, so that no other report can stand for them.
+function writeReport(file: string, attempt: string, result: object) {
+  const temporary = file + '.writing'
+  const proof = { ...result, attempt, version: releasePackage.version, pid: process.pid }
+  writeFileSync(temporary, JSON.stringify(proof))
+  renameSync(temporary, file)
+}
 // True once healthy. False if the attempt is no longer wanted, or the process was told to stop.
 async function healthy(api: FastifyInstance, within: number, wanted: () => boolean) {
   let expired = false
@@ -61,13 +71,8 @@ export async function startHeld<T extends FastifyInstance>(options: {
   const withdraw = () => {
     if (proofFile) rmSync(proofFile, { force: true })
   }
-  // The updater reads this. It names the attempt and the process, so that no other report can stand for them.
   const report = (attempt: string, result: { status: 'ok' | 'failed'; detail?: string }) => {
-    if (!proofFile) return
-    const temporary = proofFile + '.writing'
-    const proof = { ...result, attempt, version: releasePackage.version, pid: process.pid }
-    writeFileSync(temporary, JSON.stringify(proof))
-    renameSync(temporary, proofFile)
+    if (proofFile) writeReport(proofFile, attempt, result)
   }
   withdraw()
   let api: T | undefined
@@ -119,4 +124,47 @@ export async function startHeld<T extends FastifyInstance>(options: {
     } catch {}
     throw error
   }
+}
+// Watches a serving broker's hold file. Resolves true once the broker has nothing left to do and must be closed: it
+// released and its last call is over, or it failed after it stopped accepting. Resolves false if it is told to stop
+// first. An attempt refused before anything changed is reported, and a later one is still heard.
+export async function releaseWhenAsked(options: {
+  holdFile: string
+  proofFile?: string
+  release: Release
+  stop: AbortSignal
+}): Promise<boolean> {
+  const report = (attempt: string, result: object) => {
+    // A report that cannot be written changes nothing: the updater stops a broker that does not report.
+    try {
+      if (options.proofFile) writeReport(options.proofFile, attempt, result)
+    } catch (error) {
+      console.warn('The release report was not written: ' + (error as Error).message)
+    }
+  }
+  let refused: string | undefined
+  while (!options.stop.aborted) {
+    let text = ''
+    try {
+      text = readFileSync(options.holdFile, 'utf8')
+    } catch {}
+    const attempt = releaseOf(text)
+    if (attempt && attempt !== refused)
+      try {
+        const released = await options.release()
+        report(attempt, { status: 'released', running: released.running })
+        await released.finished
+        return true
+      } catch (error) {
+        refused = attempt
+        const { code, message, stranded } = error as Stranded & { code?: string }
+        report(attempt, { status: 'refused', code, detail: message })
+        if (stranded) {
+          await stranded
+          return true
+        }
+      }
+    await pause(options.stop)
+  }
+  return false
 }

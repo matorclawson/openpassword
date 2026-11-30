@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "op": "release", "expect": { "refused": "handover_unconfigured" } },
+    { "op": "sign_in", "save": { "cookie": "cookie" } },
+    { "op": "call", "cookie": "$cookie", "method": "GET", "path": "/admin/workspace", "expect": { "status": 200 } }
+  ]
+}

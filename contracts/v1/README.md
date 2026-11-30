@@ -22,6 +22,8 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
 | `call` | `cookie`, `method`, `path`, `body`, `key` | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
+| `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
+| `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
 | `hold_stage` | `text` (absent when there is no hold file) | `stage`: `wait`, `prove` or `open`. `attempt`: the one to prove, or null |
 | `listen_plan` | `listen_pid` (`self`, `other` or absent), `listen_fds` (optional) | `held`: a socket was handed to the broker. `refused`: a socket code, or null |
 | `age_writes` | `seconds` | every saved console write is now that much older |
@@ -31,7 +33,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `damage_format` | `how` | the record is replaced by a damaged one: `extra_row`, `missing_column` or `unsafe_level` |
 | `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
-| `reopen` | | closes and opens the store again. `refused`: a store code, or null |
+| `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -96,6 +98,45 @@ checked afresh, and the report is removed when the stage moves on.
 | --- | --- |
 | `listen_socket_invalid` | The count is not exactly one, or the descriptor cannot be listened on. |
 | `listen_socket_foreign` | The socket is not on 127.0.0.1 at the configured port. |
+
+## Handover
+
+Two brokers share the held socket, and one of them writes the vault. A broker with a held socket and a directory named
+in `OPENPASSWORD_HANDOVER_DIR` (private, outside the vault directory) releases when its hold file reads
+`release ATTEMPT`; a broker that starts and reads that waits. To release, it stops accepting, refuses new model calls
+(`broker_updating`), finishes the requests that write the vault and every model call not yet sent to its provider, ends
+its engines, empties the database log, lists the model calls still running, makes its database read-only and lets go of
+the vault. It then writes `status` `released`, `attempt`, `version`, `pid` and `running` to the proof file, or `status`
+`refused` with a `code`. A refusal before it stopped accepting changes nothing, and a later attempt is heard. A broker
+that fails after that (`handover_timeout`, `handover_store_busy`) cannot serve again: it finishes what it had admitted
+and exits. An updater stops a broker that does not report, and still waits for the process to be gone.
+
+From the moment it starts to release, a broker answers every new request but health with `broker_updating`; requests it
+had already admitted are served. A released broker finishes its listed calls for at most
+60 seconds, then ends the rest: a stream with a last event whose data is
+`{"error":{"code":"broker_update_interrupted", ...}}` (the event before it may be incomplete), a call not yet answered
+with that code. It exits when they are over.
+
+It records nothing in the vault. For each listed call it leaves `EXECUTION.settle.json` in the directory: `execution`,
+`outcome` (`confirmed` or `ambiguous`), `status` (the provider's, or null) and `usage` (the provider's report with every
+value that is not a number or an object replaced by null). Files appear whole. The list is `release-ID.json`: `pid`,
+`deadline` in milliseconds, `executions`. A broker that serves, never one still proving itself, records each result
+once, in one transaction, only while the call is unrecorded, and then removes the file. A listed call without a result
+is recorded `ambiguous`, its charge held, once its broker is gone or ten seconds past the deadline. A starting broker
+leaves the charges of listed and delivered calls reserved and holds the others. A file that cannot be read is renamed
+to end in `.refused`.
+
+| code | status | meaning |
+| --- | --- | --- |
+| `broker_updating` | 503 | Nothing was sent to the provider and nothing is billed. With `Retry-After`; a client may send it again. |
+| `broker_update_interrupted` | 502 | The call was sent and may be billed. It is not retried without asking. |
+| `handover_unconfigured` | | No held socket, or no handover directory. Nothing changes. |
+| `handover_repeated` | | This broker was already asked to release. |
+| `handover_in_progress` | | An earlier handover still has unrecorded calls. Nothing changes. |
+| `handover_timeout` | | Requests in progress did not finish within ten seconds. |
+| `handover_store_busy` | | The database log could not be emptied. |
+
+`handover_directory_unsafe` stops a broker from starting.
 
 ## Console writes
 

@@ -28,7 +28,14 @@ export function privateMigration(
   const discardExpired = () =>
     db.prepare('DELETE FROM private_migrations WHERE expires<=?').run(Date.now())
   discardExpired()
-  const timer = setInterval(discardExpired, 600000)
+  // A broker that has given the vault up can no longer write, and says so rather than stopping.
+  const timer = setInterval(() => {
+    try {
+      discardExpired()
+    } catch (error) {
+      console.warn('Expired upgrades were not cleared: ' + (error as Error).message)
+    }
+  }, 600000)
   timer.unref()
   api.addHook('onClose', async () => {
     clearInterval(timer)
