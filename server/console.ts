@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import next from 'next'
-import { consoleServer } from './console-server.ts'
+import { consoleServer, stopOnSignals } from './console-server.ts'
 import { heldSocket, listenServer } from './listen.ts'
 
 const port = Number(process.env.OPENPASSWORD_WEB_PORT || 3000)
@@ -18,9 +18,6 @@ const app = next({
   hostname: '127.0.0.1',
   port,
 })
-// Every signal waits for the same shutdown.
-let ending: Promise<void> | undefined
-const stop = () => (ending ??= end())
 async function end() {
   stopping = true
   // Before it serves there is nothing to finish.
@@ -30,7 +27,7 @@ async function end() {
   await Promise.race([app.close(), sleep(2000)])
   process.exit(0)
 }
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop())
+stopOnSignals(end)
 // Prepared before listening: until then a held socket keeps callers waiting, and none of them is refused.
 await app.prepare()
 if (!stopping) {

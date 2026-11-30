@@ -4,12 +4,19 @@ import { heldServer } from './held-close.ts'
 
 // Longer than the broker allows its own open calls, so that the broker's last word reaches the caller.
 export const drainMs = 65000
-// A header list or object, as `writeHead` takes them, without its Connection header. Other arguments pass unchanged.
+// Every delivery of a stop signal waits for one shutdown. The handlers stay: without one, a second delivery of the same
+// signal would end the process while calls are still open.
+export function stopOnSignals(end: () => Promise<void>) {
+  let ending: Promise<void> | undefined
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void (ending ??= end()))
+}
+// A header list or object, as `writeHead` takes them, without its Connection header. A list of pairs comes back flat,
+// the only list `writeHead` takes once a header has been set. Other arguments pass unchanged.
 function withoutConnection(value: unknown) {
   const other = (name: unknown) => String(name).toLowerCase() !== 'connection'
   if (Array.isArray(value))
     return Array.isArray(value[0])
-      ? value.filter(([name]) => other(name))
+      ? value.filter(([name]) => other(name)).flatMap(([name, content]) => [name, content])
       : value.filter((_, i) => other(value[i - (i % 2)]))
   if (!value || typeof value !== 'object') return value
   return Object.fromEntries(Object.entries(value).filter(([name]) => other(name)))

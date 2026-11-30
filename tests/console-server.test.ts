@@ -15,7 +15,11 @@ async function open(t: TestContext, limits: { drainMs?: number; intakeMs?: numbe
   const streams: ServerResponse[] = []
   const web = consoleServer(async (incoming, response) => {
     if (incoming.url === '/broken') throw Error('broken on purpose')
-    if (incoming.url === '/explicit') return response.writeHead(200, { Connection: 'keep-alive' }).end('short')
+    // The three ways to hand headers to `writeHead`.
+    const connection = ['Connection', 'keep-alive']
+    if (incoming.url === '/object') return response.writeHead(200, { Connection: 'keep-alive', 'X-Kept': 'yes' }).end()
+    if (incoming.url === '/flat') return response.writeHead(200, [...connection, 'X-Kept', 'yes']).end()
+    if (incoming.url === '/pairs') return response.writeHead(200, [connection, ['X-Kept', 'yes']]).end()
     if (incoming.url !== '/stream') return response.end('short')
     // As a proxied answer does, this one brings its own Connection header.
     response.setHeader('connection', 'keep-alive')
@@ -81,7 +85,7 @@ test('an idle kept-alive connection does not hold a closing console', async (t) 
   await within(web.close(), 5000)
 })
 
-for (const path of ['/short', '/explicit'])
+for (const path of ['/short', '/object', '/flat', '/pairs'])
   test('the last answer on a connection says that it is the last: ' + path, async (t) => {
     const web = await open(t)
     // Accepted, with its request still to come.
@@ -98,6 +102,8 @@ for (const path of ['/short', '/explicit'])
     await within(ended, 5000)
     assert.match(answer, /^HTTP\/1\.1 200 /)
     assert.match(answer, /\r\nconnection: close\r\n/i)
+    assert.doesNotMatch(answer, /keep-alive/i)
+    if (path !== '/short') assert.match(answer, /\r\nx-kept: yes\r\n/i)
     await within(closing, 5000)
   })
 
@@ -109,6 +115,38 @@ test('a failed request is answered and the console keeps serving', async (t) => 
 })
 
 const fixture = (name: string) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
+
+test('a stop signal delivered again does not end a console that is still finishing a call', async (t) => {
+  const child = spawn(process.execPath, ['--import', 'tsx', fixture('stopping-console.ts')], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const exited = once(child, 'exit')
+  t.after(() => void child.kill('SIGKILL'))
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const port = Number((await within(lines.next(), 40000)).value)
+  const stream = await get(port, '/stream')
+  child.kill('SIGTERM')
+  // Refused connections show that the first signal has been handled.
+  const refused = async () => {
+    for (;;) {
+      try {
+        await (await get(port, '/short')).ended
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ECONNREFUSED') return
+      }
+      await sleep(20)
+    }
+  }
+  await within(refused(), 5000)
+  child.kill('SIGTERM')
+  child.kill('SIGINT')
+  await sleep(300)
+  assert.deepEqual([child.exitCode, child.signalCode], [null, null])
+  child.stdin.end('finish\n')
+  assert.equal(await within(stream.ended, 5000), true)
+  assert.equal(stream.text(), 'first;second')
+  assert.deepEqual(await within(exited, 5000), [0, null])
+})
 async function holder(t: TestContext, address: string) {
   const child = spawn(
     'python3',
