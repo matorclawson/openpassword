@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A broker with a held socket can hand the vault to the next one (`OPENPASSWORD_HANDOVER_DIR`): it stops writing, finishes the model replies in progress for up to 60 seconds, and leaves their cost for the serving broker to record once. A model call refused with `broker_updating` was not sent and can be sent again; one ended with `broker_update_interrupted` may be billed, its charge is held, and it must not be retried without asking. Clients do not retry by themselves yet, and the shipped units do not use this yet.
 - An updater can hold the broker before it opens the vault, and have it prove itself before it accepts callers (`OPENPASSWORD_HOLD_FILE`, `OPENPASSWORD_PROOF_FILE`). Nothing sets these yet.
 - The broker can take its listening socket from the service manager (`LISTEN_FDS`), so that connections made while it restarts wait for it. The shipped units do not use this yet. Closing the broker now answers waiting activity reads at once.
 - **An unusable operator token is refused before the vault database is touched** (`operator_token_unusable`).

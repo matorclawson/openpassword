@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "op": "release_request", "text": "release a-1\n", "expect": { "attempt": "a-1" } },
+    { "op": "release_request", "text": "release", "expect": { "attempt": null } },
+    { "op": "release_request", "text": "release a b", "expect": { "attempt": null } },
+    { "op": "release_request", "text": "prove a-1", "expect": { "attempt": null } },
+    { "op": "hold_stage", "text": "release a-1", "expect": { "stage": "wait", "attempt": null } }
+  ]
+}

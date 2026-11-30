@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 import { heldSocket, ListenError } from '../server/listen.ts'
-import { stageOf } from '../server/hold.ts'
+import { releaseOf, stageOf } from '../server/hold.ts'
+import { HandoverError } from '../server/handover.ts'
+import type { Release } from '../server/release.ts'
 import { OperatorTokenError, StoreFormatError } from '../server/store.ts'
 
 let api: ReturnType<typeof service> | undefined
@@ -15,10 +17,18 @@ let savedToken = ''
 // Replies are the only thing on standard output.
 console.log = console.warn = (...parts: unknown[]) => void process.stderr.write(parts.join(' ') + '\n')
 
+// `handover` opens a broker that can hand over, with its directory beside the store.
+function start(how?: string) {
+  if (how !== 'handover') return service(home)
+  return service(home, undefined, undefined, undefined, undefined, {
+    held: true,
+    handover: { dir: home + '-handover' },
+  })
+}
 async function handle(q: any) {
   if (q.op === 'open') {
     home = q.dir
-    api = service(home)
+    api = start()
     await api.ready()
     return {}
   }
@@ -26,7 +36,7 @@ async function handle(q: any) {
     await api?.close()
     api = undefined
     try {
-      const next = service(home)
+      const next = start(q.how)
       await next.ready()
       api = next
     } catch (e) {
@@ -48,6 +58,7 @@ async function handle(q: any) {
     }
   }
   if (q.op === 'hold_stage') return { attempt: null, ...stageOf(q.text ?? null) }
+  if (q.op === 'release_request') return { attempt: releaseOf(q.text) ?? null }
   if (q.op === 'writer') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {
@@ -110,6 +121,16 @@ async function handle(q: any) {
     })
     if (r.statusCode !== 200) throw Error('Sign-in refused')
     return { cookie: String(r.headers['set-cookie']).split(';')[0] }
+  }
+  if (q.op === 'release') {
+    try {
+      const released = await api.getDecorator<Release>('release')()
+      await released.finished
+      return { running: released.running, refused: null }
+    } catch (e) {
+      if (!(e instanceof HandoverError)) throw e
+      return { running: null, refused: e.code }
+    }
   }
   if (q.op === 'drain') {
     api.getDecorator<() => void>('beginDrain')()

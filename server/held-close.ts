@@ -44,7 +44,9 @@ export function heldClose(api: FastifyInstance, intakeMs = 5000) {
     for (const [socket, pending] of owed)
       if (!pending.size && idleAt.get(socket) === socket.bytesRead) retire(socket)
   }
-  api.addHook('preClose', async () => {
+  // From the first call on, a connection is owed what it has asked for and no more.
+  function begin() {
+    if (closing) return
     closing = true
     // Node drops its header and request timers when a server closes: a request that never arrives in full would
     // otherwise hold the close until its peer leaves.
@@ -52,10 +54,12 @@ export function heldClose(api: FastifyInstance, intakeMs = 5000) {
       late = true
       for (const [socket, pending] of owed) if (!retiring.has(socket) && !awaited(pending)) socket.destroy()
     }, intakeMs).unref()
-  })
+  }
+  api.addHook('preClose', async () => begin())
   // The last answer a connection is owed says that it is the last. An earlier one must not: that would drop the rest.
   api.addHook('onSend', async (request, reply, payload) => {
     if (closing && (owed.get(request.raw.socket)?.size ?? 0) <= 1) reply.header('connection', 'close')
     return payload
   })
+  return { begin }
 }
