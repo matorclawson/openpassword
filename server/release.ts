@@ -7,6 +7,11 @@ import { HandoverError } from './handover.ts'
 export type Call = { cut: () => void }
 export type Released = { running: number; finished: Promise<void> }
 export type Release = () => Promise<Released>
+// A release that failed after the broker stopped accepting cannot be undone. The failure carries `stranded`, which
+// resolves when what the broker had admitted is over, so that the broker can then stop.
+export type Stranded = Error & { stranded?: Promise<void> }
+// Longer than any provider call is allowed to take.
+const strandedMs = 130000
 export type HandoverOptions = { dir: string; streamMs?: number; settleMs?: number }
 
 // Closed set. Only the first may be retried without asking anyone: nothing was sent to the provider.
@@ -92,15 +97,24 @@ export function releasing(api: FastifyInstance) {
       options.stopAccepting()
       let closed = !api.server.listening
       if (!closed) api.server.close(() => (closed = true))
-      const settle = Date.now() + options.settleMs
-      while (busy()) {
-        if (Date.now() >= settle) throw new HandoverError('handover_timeout')
-        await sleep(10)
+      let deadline = 0
+      try {
+        const settle = Date.now() + options.settleMs
+        while (busy()) {
+          if (Date.now() >= settle) throw new HandoverError('handover_timeout')
+          await sleep(10)
+        }
+        await options.endWriters()
+        // No await from here until the broker is released: a call finishes either into the vault or into a file.
+        deadline = Date.now() + options.streamMs
+        options.lock({ pid: process.pid, deadline, executions: [...calls.keys()] })
+      } catch (error) {
+        const until = Date.now() + strandedMs
+        const stranded = (async () => {
+          while ((busy() || calls.size) && Date.now() < until) await sleep(20)
+        })()
+        throw Object.assign(error as Error, { stranded })
       }
-      await options.endWriters()
-      // No await from here until the broker is released: a call finishes either into the vault or into a file.
-      const deadline = Date.now() + options.streamMs
-      options.lock({ pid: process.pid, deadline, executions: [...calls.keys()] })
       phase = 'released'
       const running = calls.size
       const finished = (async () => {

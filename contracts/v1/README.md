@@ -107,10 +107,12 @@ in `OPENPASSWORD_HANDOVER_DIR` (private, outside the vault directory) releases w
 (`broker_updating`), finishes the requests that write the vault and every model call not yet sent to its provider, ends
 its engines, empties the database log, lists the model calls still running, makes its database read-only and lets go of
 the vault. It then writes `status` `released`, `attempt`, `version`, `pid` and `running` to the proof file, or `status`
-`refused` with a `code`. A broker that does not report, or reports a refusal after it stopped accepting
-(`handover_timeout`, `handover_store_busy`), is stopped by the updater.
+`refused` with a `code`. A refusal before it stopped accepting changes nothing, and a later attempt is heard. A broker
+that fails after that (`handover_timeout`, `handover_store_busy`) cannot serve again: it finishes what it had admitted
+and exits. An updater stops a broker that does not report, and still waits for the process to be gone.
 
-A released broker answers every new request but health with `broker_updating`. It finishes its listed calls for at most
+From the moment it starts to release, a broker answers every new request but health with `broker_updating`; requests it
+had already admitted are served. A released broker finishes its listed calls for at most
 60 seconds, then ends the rest: a stream with a last event whose data is
 `{"error":{"code":"broker_update_interrupted", ...}}` (the event before it may be incomplete), a call not yet answered
 with that code. It exits when they are over.

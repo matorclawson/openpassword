@@ -52,6 +52,6 @@ if (serving) {
   const release = serving.getDecorator<Release>('release')
   if (holdFile && (await releaseWhenAsked({ holdFile, proofFile, release, stop: stop.signal }))) {
     await serving.close()
-    console.log('OpenPassword broker handed over and stopped.')
+    console.log('OpenPassword broker stopped after a release request.')
   }
 }

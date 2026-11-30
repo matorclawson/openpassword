@@ -5,11 +5,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { connect } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { service } from '../server/service.ts'
 import { handover, HandoverError, usageNumbers } from '../server/handover.ts'
 import { releaseWhenAsked } from '../server/hold.ts'
-import type { Release } from '../server/release.ts'
+import type { Release, Stranded } from '../server/release.ts'
 
 const first = 'data: {"choices":[]}\n\n'
 const last = 'data: {"usage":{"prompt_tokens":2,"completion_tokens":3}}\n\ndata: [DONE]\n\n'
@@ -42,7 +43,7 @@ function provider() {
   return { replies, transport }
 }
 
-async function setup(t: TestContext, streamMs = 20000) {
+async function setup(t: TestContext, streamMs = 20000, settleMs = 10000) {
   const root = mkdtempSync(join(tmpdir(), 'op-handover-'))
   const vault = join(root, 'vault'),
     files = join(root, 'handover')
@@ -55,7 +56,7 @@ async function setup(t: TestContext, streamMs = 20000) {
   const start = () => {
     const api = service(vault, undefined, upstream.transport, undefined, undefined, {
       held: true,
-      handover: { dir: files, streamMs },
+      handover: { dir: files, streamMs, settleMs },
     })
     brokers.push(api)
     return api
@@ -139,7 +140,7 @@ async function setup(t: TestContext, streamMs = 20000) {
     )
   const release = (api: ReturnType<typeof service>) => api.getDecorator<Release>('release')()
   const serve = (api: ReturnType<typeof service>) => api.getDecorator<() => void>('serveHandover')()
-  return { root, vault, files, old, start, upstream, chat, running, calls, outcomes, release, serve, look }
+  return { root, origin, vault, files, old, start, upstream, chat, running, calls, outcomes, release, serve, look }
 }
 const until = async (done: () => boolean) => {
   for (let tries = 0; !done(); tries++) {
@@ -222,6 +223,56 @@ test('the released database connection itself refuses a write', async (t) => {
   assert.equal(locked.length, 1)
   assert.throws(() => locked[0].prepare(write).run(), /readonly/)
   await released.finished
+})
+
+// A connection the broker has accepted, collecting whatever it answers.
+async function raw(origin: string) {
+  const socket = connect(Number(new URL(origin).port), '127.0.0.1')
+  const answer = { text: '' }
+  socket.setEncoding('utf8')
+  socket.on('data', (part: string) => (answer.text += part))
+  socket.on('error', () => {})
+  await new Promise((resolve) => socket.once('connect', resolve))
+  return { socket, answer }
+}
+const unfinished = 'POST /admin/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n'
+
+test('a request that arrives while the broker is releasing is refused before it can write', async (t) => {
+  const b = await setup(t)
+  const held = await raw(b.origin),
+    late = await raw(b.origin)
+  t.after(() => {
+    held.socket.destroy()
+    late.socket.destroy()
+  })
+  // Admitted, with its body still to come: the release waits for it.
+  held.socket.write(unfinished)
+  await sleep(200)
+  const releasing = b.release(b.old)
+  late.socket.write('GET /admin/workspace HTTP/1.1\r\nHost: localhost\r\n\r\n')
+  await until(() => late.answer.text.includes('broker_updating'))
+  assert.match(late.answer.text, /^HTTP\/1\.1 503 /)
+  assert.equal(held.answer.text, '')
+  held.socket.write('{}')
+  await (await releasing).finished
+  assert.match(held.answer.text, /^HTTP\/1\.1 422 /)
+})
+
+test('a release that times out says that the broker cannot serve again', async (t) => {
+  const b = await setup(t, 20000, 100)
+  const held = await raw(b.origin)
+  t.after(() => held.socket.destroy())
+  held.socket.write(unfinished)
+  await sleep(200)
+  const error = (await b.release(b.old).then(
+    () => assert.fail('it released'),
+    (reason: unknown) => reason,
+  )) as Stranded & { code?: string }
+  assert.equal(error.code, 'handover_timeout')
+  assert.ok(error.stranded)
+  held.socket.write('{}')
+  await error.stranded
+  assert.match(held.answer.text, /^HTTP\/1\.1 422 /)
 })
 
 test('a reply still running at the deadline is cut, says so, and is recorded with its charge held', async (t) => {
@@ -333,4 +384,19 @@ test('a serving broker releases when its hold file asks, and reports it', async 
   writeFileSync(hold, 'release b')
   assert.equal(await done, true)
   assert.deepEqual([report().status, report().attempt, report().running], ['released', 'b', 2])
+})
+
+test('a broker that cannot serve again is to be closed once what it admitted is over', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'op-release-stranded-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const hold = join(root, 'hold')
+  let over = false
+  const release: Release = async () => {
+    throw Object.assign(new HandoverError('handover_timeout'), {
+      stranded: sleep(50).then(() => void (over = true)),
+    })
+  }
+  writeFileSync(hold, 'release a')
+  assert.equal(await releaseWhenAsked({ holdFile: hold, release, stop: new AbortController().signal }), true)
+  assert.ok(over)
 })

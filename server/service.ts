@@ -255,7 +255,8 @@ function createService(
   })
   api.addHook('onRequest', async (r, reply) => {
     if (r.url.split('?')[0] === '/health') return
-    if (update.phase() === 'released') return refuseUpdating(reply, 'broker_updating')
+    // Nothing new is admitted once a release is asked for: it could still be running when the database turns read-only.
+    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
     update.track(r, reply)
     if (draining)
       return reply
@@ -731,8 +732,8 @@ function createService(
   api.addHook('preClose', async () => {
     feed.close()
     clearInterval(recording)
-    // A released broker that is told to stop leaves its results now.
-    if (update.phase() === 'released') update.cutAll()
+    // A broker that has released, or failed to, and is told to stop records its calls now.
+    if (update.phase() !== 'serving') update.cutAll()
   })
   api.addHook('onClose', async () => {
     await infrastructure?.close()

@@ -4,7 +4,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { FastifyInstance } from 'fastify'
 import releasePackage from '../package.json' with { type: 'json' }
-import type { Release } from './release.ts'
+import type { Release, Stranded } from './release.ts'
 
 // `wait`: leave the vault alone. `prove`: open it and report health for that attempt, but accept nobody. `open`: serve.
 export type Stage = { stage: 'wait' } | { stage: 'open' } | { stage: 'prove'; attempt: string }
@@ -125,8 +125,9 @@ export async function startHeld<T extends FastifyInstance>(options: {
     throw error
   }
 }
-// Watches a serving broker's hold file. Resolves true once it has released and its last call is over, and false if
-// the broker is told to stop first. A refused attempt is reported and a later one is still heard.
+// Watches a serving broker's hold file. Resolves true once the broker has nothing left to do and must be closed: it
+// released and its last call is over, or it failed after it stopped accepting. Resolves false if it is told to stop
+// first. An attempt refused before anything changed is reported, and a later one is still heard.
 export async function releaseWhenAsked(options: {
   holdFile: string
   proofFile?: string
@@ -156,8 +157,12 @@ export async function releaseWhenAsked(options: {
         return true
       } catch (error) {
         refused = attempt
-        const { code, message } = error as Error & { code?: string }
+        const { code, message, stranded } = error as Stranded & { code?: string }
         report(attempt, { status: 'refused', code, detail: message })
+        if (stranded) {
+          await stranded
+          return true
+        }
       }
     await pause(options.stop)
   }
