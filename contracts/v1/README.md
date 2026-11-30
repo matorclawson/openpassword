@@ -34,7 +34,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
-| `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`, `answered`: that request was answered. `exit`: the exit status |
+| `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 

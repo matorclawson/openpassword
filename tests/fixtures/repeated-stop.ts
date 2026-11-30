@@ -19,12 +19,24 @@ async function freePort() {
   await once(server, 'close')
   return port
 }
+// True only for a connection that is refused. One that neither opens nor fails within a second counts as not refused.
 const refused = (port: number) =>
   new Promise<boolean>((answer) => {
     const probe = connect(port, '127.0.0.1')
-    probe.on('connect', () => (probe.destroy(), answer(false)))
-    probe.on('error', () => answer(true))
+    const over = (result: boolean) => (probe.destroy(), answer(result))
+    probe.setTimeout(1000, () => over(false))
+    probe.on('connect', () => over(false))
+    probe.on('error', (error: NodeJS.ErrnoException) => over(error.code === 'ECONNREFUSED'))
   })
+// Asks until the answer is yes. The asking itself ends at the deadline, or once it can no longer come true.
+async function until(done: () => boolean | Promise<boolean>, lost: () => boolean, what: string) {
+  const end = Date.now() + 5000
+  while (!(await done())) {
+    if (lost()) throw Error('Ended while waiting for: ' + what)
+    if (Date.now() > end) throw Error('Too slow: ' + what)
+    await sleep(10)
+  }
+}
 
 export async function repeatedStop() {
   const home = mkdtempSync(join(tmpdir(), 'op-stop-')),
@@ -37,6 +49,7 @@ export async function repeatedStop() {
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   const exited = once(child, 'exit')
+  const gone = () => child.exitCode !== null || child.signalCode !== null
   let caller: ReturnType<typeof connect> | undefined
   try {
     const listening = async () => {
@@ -51,27 +64,26 @@ export async function repeatedStop() {
     let answer = ''
     caller.setEncoding('utf8').on('data', (chunk) => (answer += chunk))
     caller.on('error', () => {})
-    const ended = once(caller, 'close')
-    await once(caller, 'connect')
+    // Never rejects: a failed connection also closes.
+    const ended = new Promise<void>((done) => caller!.once('close', () => done()))
+    await within(once(caller, 'connect'), 5000, 'connection')
     caller.write(
       'POST /v1/device/token/refresh HTTP/1.1\r\nHost: 127.0.0.1:' + port + '\r\nContent-Type: application/json\r\n' +
         'Content-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n{',
     )
     // `100 Continue` shows that the broker has the request.
-    const arrived = async () => {
-      while (!answer.includes(' 100 ')) await sleep(10)
-    }
-    await within(arrived(), 5000, 'request')
+    await until(
+      () => answer.includes(' 100 '),
+      () => gone() || caller!.closed,
+      'request',
+    )
     child.kill('SIGTERM')
     // Refused connections show that the first signal has been handled.
-    const closing = async () => {
-      while (!(await refused(port))) await sleep(20)
-    }
-    await within(closing(), 5000, 'closing')
+    await until(() => refused(port), gone, 'closing')
     child.kill('SIGTERM')
     child.kill('SIGINT')
     await sleep(300)
-    const running = child.exitCode === null && child.signalCode === null
+    const running = !gone()
     caller.write('}')
     await within(ended, 5000, 'answer')
     const [code, signal] = await within(exited, 10000, 'exit')
