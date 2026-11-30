@@ -15,7 +15,8 @@ type Attribution = {
   execution?: string
   model?: string
 }
-export function consumption(db: DatabaseSync, transport: typeof fetch) {
+// `writable`: false once this broker has given the vault up. What it learns then travels with the call's result.
+export function consumption(db: DatabaseSync, transport: typeof fetch, writable = () => true) {
   db.exec(`CREATE TABLE IF NOT EXISTS consumption_events(
     id INTEGER PRIMARY KEY,started INTEGER NOT NULL,tenant TEXT NOT NULL,conn TEXT NOT NULL,label TEXT NOT NULL,
     provider TEXT NOT NULL,revision INTEGER NOT NULL,profile TEXT NOT NULL,seat TEXT NOT NULL,seat_label TEXT NOT NULL,
@@ -31,6 +32,7 @@ export function consumption(db: DatabaseSync, transport: typeof fetch) {
   const settle = db.prepare(
     'UPDATE consumption_events SET outcome=?,input_tokens=?,output_tokens=? WHERE execution=?',
   )
+  const statusOnce = db.prepare('UPDATE consumption_events SET status=COALESCE(status,?) WHERE execution=?')
   const send: typeof fetch = async (input, init) => {
     const a = context.getStore()?.attribution
     if (!a) return transport(input, init)
@@ -50,18 +52,19 @@ export function consumption(db: DatabaseSync, transport: typeof fetch) {
     ).lastInsertRowid
     try {
       const result = await transport(input, init)
-      response.run(
-        result.status,
-        result.ok
-          ? a.execution
-            ? 'stream_or_body_pending'
-            : 'response_received'
-          : 'provider_error',
-        id,
-      )
+      if (writable())
+        response.run(
+          result.status,
+          result.ok
+            ? a.execution
+              ? 'stream_or_body_pending'
+              : 'response_received'
+            : 'provider_error',
+          id,
+        )
       return result
     } catch (error) {
-      response.run(null, 'transport_uncertain', id)
+      if (writable()) response.run(null, 'transport_uncertain', id)
       throw error
     }
   }
@@ -122,13 +125,14 @@ export function consumption(db: DatabaseSync, transport: typeof fetch) {
       const ctx = context.getStore()
       if (ctx) ctx.attribution = a
     },
-    finish(ex: string, state: string, raw: unknown) {
+    finish(ex: string, state: string, raw: unknown, status: number | null = null) {
       const usage = z
         .object({
           prompt_tokens: z.number().int().nonnegative(),
           completion_tokens: z.number().int().nonnegative(),
         })
         .safeParse(raw)
+      if (status !== null) statusOnce.run(status, ex)
       settle.run(
         state,
         usage.success ? usage.data.prompt_tokens : null,

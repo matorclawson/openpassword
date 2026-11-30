@@ -1,0 +1,18 @@
+{
+  "steps": [
+    { "op": "reopen", "how": "handover", "expect": { "refused": null } },
+    { "op": "sign_in", "save": { "cookie": "cookie" } },
+    { "op": "release", "expect": { "refused": null, "running": 0 } },
+    { "op": "release", "expect": { "refused": "handover_repeated" } },
+    {
+      "op": "call",
+      "cookie": "$cookie",
+      "method": "POST",
+      "path": "/admin/connections",
+      "body": { "provider": "openai", "label": "late", "external_identity": "example", "secret": "synthetic" },
+      "expect": { "status": 503, "code": "broker_updating" }
+    },
+    { "do": "switch" },
+    { "op": "call", "cookie": "$cookie", "method": "GET", "path": "/admin/workspace", "expect": { "status": 200 }, "counts": { "body.connections": 0 } }
+  ]
+}

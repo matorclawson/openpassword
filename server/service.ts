@@ -1,5 +1,7 @@
 import { engines, claimEngineOwner } from './engines.ts'
 import { heldClose } from './held-close.ts'
+import { handover, HandoverError, type Settlement } from './handover.ts'
+import { releasing, refuseUpdating, interrupted, type HandoverOptions, type Release } from './release.ts'
 import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
@@ -104,7 +106,13 @@ export function grantRate(value: string | undefined) {
   return rate
 }
 // `held`: the listening socket outlives this process (see listen.ts).
-export type Limits = { engineBin?: string; trustProxy?: string; grantPerMinute?: number; held?: boolean }
+export type Limits = {
+  engineBin?: string
+  trustProxy?: string
+  grantPerMinute?: number
+  held?: boolean
+  handover?: HandoverOptions
+}
 export function service(
   dir: string,
   origin = 'http://localhost:3000',
@@ -161,8 +169,10 @@ function createService(
     ...(limits.held ? { return503OnClosing: false } : {}),
     ...(proxies ? { trustProxy: proxies } : {}),
   })
-  if (limits.held) heldClose(api)
+  const update = releasing(api)
+  const closer = limits.held ? heldClose(api) : undefined
   const { db, admin, seal, open } = store(dir)
+  const files = limits.handover ? handover(limits.handover.dir, dir) : undefined
   db.exec(
     'CREATE TABLE IF NOT EXISTS model_custodians(connection TEXT PRIMARY KEY, origin TEXT NOT NULL)',
   )
@@ -189,7 +199,7 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS threads_publications(creation TEXT PRIMARY KEY,execution TEXT NOT NULL)',
   )
-  const usageLedger = consumption(db, transport)
+  const usageLedger = consumption(db, transport, () => update.phase() !== 'released')
   const send = usageLedger.send
   api.addHook('onRequest', (_r, _reply, next) => usageLedger.scope(next))
   function attribute(g: Row, c: Row, operation: string, execution?: string, model?: string) {
@@ -213,9 +223,11 @@ function createService(
   })
   const issues = issueFiles(db, seal, open)
   const meter = billing(db)
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS model_adjustments(execution TEXT PRIMARY KEY,evidence TEXT,at INTEGER); UPDATE model_charges SET state='held' WHERE state='reserved'",
-  )
+  db.exec('CREATE TABLE IF NOT EXISTS model_adjustments(execution TEXT PRIMARY KEY,evidence TEXT,at INTEGER)')
+  // A charge left reserved by a broker that stopped is held. One that a released broker is still finishing is not.
+  db.prepare(
+    "UPDATE model_charges SET state='held' WHERE state='reserved' AND execution NOT IN (SELECT value FROM json_each(?))",
+  ).run(JSON.stringify([...(files?.expected() ?? [])]))
   const pacedLoops = loopsPacer(send)
   const batch = batches(db, origin, pacedLoops, seal)
   const get = (sql: string, ...p: (string | number)[]) =>
@@ -243,6 +255,9 @@ function createService(
   })
   api.addHook('onRequest', async (r, reply) => {
     if (r.url.split('?')[0] === '/health') return
+    // Nothing new is admitted once a release is asked for: it could still be running when the database turns read-only.
+    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
+    update.track(r, reply)
     if (draining)
       return reply
         .code(503)
@@ -650,8 +665,76 @@ function createService(
       ...(err instanceof Refusal && status < 500 ? { public: true } : {}),
     })
   })
+  // What a finished model call leaves in the vault, whichever broker made it.
+  function settle(tenant: string, op: string, value: Settlement) {
+    tx(() => {
+      usageLedger.finish(value.execution, value.outcome, value.usage, value.status)
+      meter.finish(value.execution, value.usage, value.outcome === 'confirmed')
+      run('UPDATE runs SET state=? WHERE id=?', value.outcome, value.execution)
+      event(tenant, op + ' · ' + value.outcome, value.execution)
+    })
+  }
+  const unrecorded = (execution: string) =>
+    get("SELECT tenant,actor,op FROM runs WHERE id=? AND state='running'", execution)
+  // Records what a released broker left. Only a broker that serves does this: one still proving itself may yet be
+  // replaced by a copy of the vault, which would lose what it had recorded.
+  let recording: NodeJS.Timeout | undefined
+  function recordHandedOver() {
+    try {
+      files?.apply(
+        (execution) => !!unrecorded(execution),
+        (value) => {
+          const call = unrecorded(value.execution)
+          if (call)
+            auditContext.run({ actor: call.actor }, () => settle(call.tenant, call.op, value))
+        },
+      )
+    } catch (error) {
+      console.warn('Results from the previous broker are not yet recorded: ' + (error as Error).message)
+    }
+  }
+  api.decorate('serveHandover', () => {
+    if (!files || recording) return
+    recordHandedOver()
+    recording = setInterval(recordHandedOver, 250)
+    recording.unref()
+  })
+  const release: Release = async () => {
+    if (!files || !closer) throw new HandoverError('handover_unconfigured')
+    // Whatever an earlier handover has already delivered is recorded first.
+    if (update.phase() === 'serving') recordHandedOver()
+    return update.release({
+      earlier: files.unfinished,
+      streamMs: limits.handover?.streamMs ?? 60000,
+      settleMs: limits.handover?.settleMs ?? 10000,
+      stopAccepting: () => {
+        clearInterval(recording)
+        feed.close()
+        closer.begin()
+      },
+      endWriters: async () => {
+        await infrastructure?.close()
+        infrastructure = undefined
+      },
+      lock: (list) => {
+        // With the log emptied, closing this connection later changes nothing in a copy being taken.
+        if (db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy)
+          throw new HandoverError('handover_store_busy')
+        files.announce(list)
+        db.exec('PRAGMA query_only=ON')
+        owner?.close()
+        owner = undefined
+      },
+    })
+  }
+  api.decorate('release', release)
   // Waiting readers are answered at once, so that closing does not sit out their wait.
-  api.addHook('preClose', async () => feed.close())
+  api.addHook('preClose', async () => {
+    feed.close()
+    clearInterval(recording)
+    // A broker that has released, or failed to, and is told to stop records its calls now.
+    if (update.phase() !== 'serving') update.cutAll()
+  })
   api.addHook('onClose', async () => {
     await infrastructure?.close()
     db.close()
@@ -664,7 +747,14 @@ function createService(
   )
   delegation(api, db, origin, session, seal, open, event)
   api.get('/health', async () => ({
-    status: draining ? 'draining' : infrastructure && !infrastructure.healthy() ? 'starting' : 'ok',
+    status:
+      update.phase() !== 'serving'
+        ? update.phase()
+        : draining
+          ? 'draining'
+          : infrastructure && !infrastructure.healthy()
+            ? 'starting'
+            : 'ok',
     drain_supported: true,
     in_flight: inFlight,
   }))
@@ -1966,6 +2056,8 @@ function createService(
     )
       fail(403, 'Model custodian binding changed')
     checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+    // A broker that is releasing starts no model call: nothing is claimed, so the caller can simply send it again.
+    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
     const key =
       r.headers['idempotency-key'] === undefined
         ? randomUUID()
@@ -2010,22 +2102,38 @@ function createService(
     const abort = new AbortController()
     const onClose = () => abort.abort()
     reply.raw.once('close', onClose)
-    function finish(state: string, usage?: unknown) {
+    let status: number | null = null,
+      received: StreamUsage | undefined,
+      recorded = false,
+      cut = false
+    // Once, into the vault or, after this broker has given it up, into a file for the next one.
+    function finish(state: Settlement['outcome'], usage?: unknown) {
       reply.raw.removeListener('close', onClose)
-      tx(() => {
-        usageLedger.finish(ex, state, usage)
-        meter.finish(ex, usage, state === 'confirmed')
-        run('UPDATE runs SET state=? WHERE id=?', state, ex)
-        event(g.tenant, op + ' · ' + state, ex)
-      })
+      if (recorded) return
+      const value = { execution: ex, outcome: state, status, usage }
+      if (files && update.phase() === 'released') files.settle(value)
+      else settle(g.tenant, op, value)
+      recorded = true
+      update.calls.delete(ex)
     }
+    update.calls.set(ex, {
+      cut() {
+        cut = true
+        // Recorded here and now: a caller who has stopped reading must not delay it.
+        try {
+          finish('ambiguous', received?.usage)
+        } finally {
+          abort.abort()
+        }
+      },
+    })
     try {
       const secret = await credential(c)
       grant(r)
       checkDispatch(g.tenant, c.provider, c.provider + '.chat')
       if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
       attribute(g, c, op, ex, b.model)
-      const response = await send(providers[c.provider].origin + '/chat/completions', {
+      const pending = send(providers[c.provider].origin + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
@@ -2034,6 +2142,10 @@ function createService(
         ),
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
       })
+      // Everything written before the provider answers has been written by now.
+      update.sent.add(r)
+      const response = await pending
+      status = response.status
       if (!response.ok || !response.body) {
         await response.body?.cancel()
         throw Error('Upstream refused')
@@ -2045,7 +2157,7 @@ function createService(
       }
       if (b.stream) {
         async function* stream() {
-          const usage = new StreamUsage()
+          const usage = (received = new StreamUsage())
           let size = 0,
             done = false,
             tail = ''
@@ -2065,6 +2177,9 @@ function createService(
               usage.feed(v.value)
               yield Buffer.from(v.value)
             }
+          } catch (error) {
+            if (!cut) throw error
+            yield Buffer.from(interrupted)
           } finally {
             abort.abort()
             await reader.cancel().catch(() => {})
@@ -2095,6 +2210,7 @@ function createService(
     } catch {
       abort.abort()
       finish('ambiguous')
+      if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
       return fail(502, 'Model call outcome uncertain')
     }
   })
