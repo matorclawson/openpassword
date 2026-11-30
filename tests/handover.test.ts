@@ -1,8 +1,9 @@
 import test from 'node:test'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import Fastify from 'fastify'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { connect } from 'node:net'
@@ -10,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { service } from '../server/service.ts'
 import { handover, HandoverError, usageNumbers } from '../server/handover.ts'
 import { releaseWhenAsked } from '../server/hold.ts'
-import type { Release, Stranded } from '../server/release.ts'
+import { releasing, type Release, type Stranded } from '../server/release.ts'
 
 const first = 'data: {"choices":[]}\n\n'
 const last = 'data: {"usage":{"prompt_tokens":2,"completion_tokens":3}}\n\ndata: [DONE]\n\n'
@@ -348,7 +349,9 @@ test('a handover directory inside the vault, or open to others, is refused', (t)
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const vault = join(root, 'vault')
   mkdirSync(vault, { mode: 0o700 })
-  mkdirSync(join(root, 'open'), { mode: 0o755 })
+  mkdirSync(join(root, 'open'))
+  // Set after creation: the process's umask narrows the mode a directory is created with.
+  chmodSync(join(root, 'open'), 0o755)
   for (const directory of [vault, join(vault, 'handover'), join(root, 'open')])
     assert.throws(
       () => handover(directory, vault),
@@ -399,4 +402,27 @@ test('a broker that cannot serve again is to be closed once what it admitted is 
   writeFileSync(hold, 'release a')
   assert.equal(await releaseWhenAsked({ holdFile: hold, release, stop: new AbortController().signal }), true)
   assert.ok(over)
+})
+
+test('a release that fails while it stops accepting still strands the broker', async () => {
+  const update = releasing(Fastify())
+  const error: Stranded = await update
+    .release({
+      earlier: () => false,
+      streamMs: 10,
+      settleMs: 10,
+      stopAccepting: () => {
+        throw Error('could not stop accepting')
+      },
+      endWriters: async () => {},
+      lock: () => assert.fail('the vault was let go of'),
+    })
+    .then(
+      () => assert.fail('released'),
+      (reason: Stranded) => reason,
+    )
+  assert.equal(error.message, 'could not stop accepting')
+  assert.ok(error.stranded)
+  await error.stranded
+  assert.equal(update.phase(), 'releasing')
 })
