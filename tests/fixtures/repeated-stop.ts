@@ -41,8 +41,14 @@ async function until(done: () => boolean | Promise<boolean>, lost: () => boolean
 export async function repeatedStop() {
   const home = mkdtempSync(join(tmpdir(), 'op-stop-')),
     port = await freePort()
-  // Only what this broker is given here: no held socket, hold file or handover.
-  const env = { PATH: process.env.PATH, HOME: home, OPENPASSWORD_HOME: home, OPENPASSWORD_PORT: String(port) }
+  // Only what this broker is given here: no held socket, hold file or handover. NODE_ENV is the shipped unit's.
+  const env = {
+    NODE_ENV: 'production' as const,
+    PATH: process.env.PATH,
+    HOME: home,
+    OPENPASSWORD_HOME: home,
+    OPENPASSWORD_PORT: String(port),
+  }
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/main.ts'], {
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
     env,
