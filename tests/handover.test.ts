@@ -3,7 +3,7 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import Fastify from 'fastify'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { connect } from 'node:net'
@@ -349,7 +349,9 @@ test('a handover directory inside the vault, or open to others, is refused', (t)
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const vault = join(root, 'vault')
   mkdirSync(vault, { mode: 0o700 })
-  mkdirSync(join(root, 'open'), { mode: 0o755 })
+  mkdirSync(join(root, 'open'))
+  // Set after creation: the process's umask narrows the mode a directory is created with.
+  chmodSync(join(root, 'open'), 0o755)
   for (const directory of [vault, join(vault, 'handover'), join(root, 'open')])
     assert.throws(
       () => handover(directory, vault),
