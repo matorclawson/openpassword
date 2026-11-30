@@ -59,8 +59,8 @@ async function refusal(r: Response) {
   return Object.assign(Error(message), { status: r.status, ...(code ? { code } : {}) })
 }
 // A broker that is being updated answers `broker_updating` before it does anything: nothing was sent to a provider and
-// nothing is billed, so the same request is sent again, with a fresh host proof, for up to half a minute. No other
-// refusal is repeated. In particular `broker_update_interrupted` may be billed and is left to the caller.
+// nothing is billed, so the same request is sent again, with a fresh host proof. New attempts start for up to half a
+// minute; each keeps its own time limit. No other refusal is repeated. In particular `broker_update_interrupted` may be billed and is left to the caller.
 async function throughUpdate<T>(send: () => Promise<T>): Promise<T> {
   const until = Date.now() + 30000
   for (;;)

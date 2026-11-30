@@ -26,10 +26,10 @@ For a model call, run `node examples/http/agent.ts chat` and approve a model gra
 
 | Answer | Meaning | What to do |
 | --- | --- | --- |
-| 503, `code` `broker_updating`, with `Retry-After` | Nothing was sent to the provider and nothing is billed. | Send the same request again after the stated seconds, with a fresh host proof and the same idempotency key. Give up after about 30 seconds. |
+| 503, `code` `broker_updating`, with `Retry-After` | Nothing was sent to the provider and nothing is billed. | Send the same request again after the stated seconds, with a fresh host proof and the same idempotency key. Start no new attempt more than about 30 seconds after the first. |
 | 502, `code` `broker_update_interrupted`, or a last stream event whose data holds that code | The model call was sent and may be billed. Its charge is held. | Do not repeat it automatically. Check it under **Consumption** first. |
 
-The JavaScript client (`@openpassword/client`), the CLI and MCP tools built on it, and `examples/http/agent.ts` repeat `broker_updating` by themselves. Other clients follow the table.
+The JavaScript client (`@openpassword/client`), the CLI and MCP tools built on it, and `examples/http/agent.ts` repeat `broker_updating` by themselves, starting attempts for up to 30 seconds. Each attempt keeps its usual time limit, so a request can take longer than that to end. Other clients follow the table.
 
 ## Authenticate an HTTP request
 

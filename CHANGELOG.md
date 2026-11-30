@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The JavaScript client, and with it the CLI and MCP tools, sends a request again by itself, for up to 30 seconds, when the broker answers `broker_updating`: nothing was sent to a provider or billed. No other refusal is repeated; a call that may be billed is left to the caller, so that it is never charged twice without asking.
+- The JavaScript client, and with it the CLI and MCP tools, sends a request again by itself, starting new attempts for up to 30 seconds, when the broker answers `broker_updating`: nothing was sent to a provider or billed. No other refusal is repeated; a call that may be billed is left to the caller, so that it is never charged twice without asking.
 - An updater can hold the broker before it opens the vault, and have it prove itself before it accepts callers (`OPENPASSWORD_HOLD_FILE`, `OPENPASSWORD_PROOF_FILE`). Nothing sets these yet.
 - The broker can take its listening socket from the service manager (`LISTEN_FDS`), so that connections made while it restarts wait for it. The shipped units do not use this yet. Closing the broker now answers waiting activity reads at once.
 - **An unusable operator token is refused before the vault database is touched** (`operator_token_unusable`).
