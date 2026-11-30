@@ -94,11 +94,12 @@ export function releasing(api: FastifyInstance) {
       if (phase !== 'serving') throw new HandoverError('handover_repeated')
       if (options.earlier()) throw new HandoverError('handover_in_progress')
       phase = 'releasing'
-      options.stopAccepting()
-      let closed = !api.server.listening
-      if (!closed) api.server.close(() => (closed = true))
+      let closed = false
       let deadline = 0
       try {
+        options.stopAccepting()
+        closed = !api.server.listening
+        if (!closed) api.server.close(() => (closed = true))
         const settle = Date.now() + options.settleMs
         while (busy()) {
           if (Date.now() >= settle) throw new HandoverError('handover_timeout')
