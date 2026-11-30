@@ -1,7 +1,17 @@
 import test from 'node:test'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -16,6 +26,9 @@ function scratch(t: TestContext) {
   return dir
 }
 const expected = { attempt: 'one', pid: process.pid, version: releasePackage.version }
+// Here the test's own user stands beside root.
+const owners = [0, process.getuid!()]
+const read = (file: string, wanted = expected) => readReport(file, wanted, owners)
 
 test('an instance is numbered after every instance already named, and nothing else is a name', () => {
   assert.equal(nextInstance('1.2.3', []), '1.2.3-1')
@@ -68,10 +81,10 @@ test('the proof a held broker writes is accepted for that attempt, process and r
     await held
   })
   const until = Date.now() + 5000
-  while (!readReport(proof, expected) && Date.now() < until) await sleep(10)
-  assert.equal(readReport(proof, expected)?.status, 'ok')
+  while (!read(proof) && Date.now() < until) await sleep(10)
+  assert.equal(read(proof)?.status, 'ok')
   for (const other of [{ attempt: 'two' }, { pid: process.pid + 1 }, { version: '0.0.0' }])
-    assert.equal(readReport(proof, { ...expected, ...other }), null, JSON.stringify(other))
+    assert.equal(read(proof, { ...expected, ...other }), null, JSON.stringify(other))
 })
 
 test('the report of a release is accepted', async (t) => {
@@ -86,9 +99,7 @@ test('the report of a release is accepted', async (t) => {
     stop: AbortSignal.timeout(5000),
   })
   assert.equal(released, true)
-  const report = readReport(proof, expected)
-  assert.equal(report?.status, 'released')
-  assert.equal(report?.running, 2)
+  assert.deepEqual(read(proof), { ...expected, status: 'released', running: 2 })
 })
 
 test('a report that is a link, too large or not a report is not read', (t) => {
@@ -98,17 +109,65 @@ test('a report that is a link, too large or not a report is not read', (t) => {
     other = join(dir, 'other')
   const report = { status: 'ok', ...expected }
   writeFileSync(real, JSON.stringify(report))
-  assert.deepEqual(readReport(real, expected), report)
+  assert.deepEqual(read(real), report)
   symlinkSync(real, link)
-  assert.equal(readReport(link, expected), null)
+  assert.equal(read(link), null)
   for (const text of ['', 'null', '[]', '{', JSON.stringify({ ...report, status: 'serving' })]) {
     writeFileSync(other, text)
-    assert.equal(readReport(other, expected), null, text)
+    assert.equal(read(other), null, text)
   }
-  writeFileSync(other, JSON.stringify({ ...report, detail: 'x'.repeat(70000) }))
-  assert.equal(readReport(other, expected), null)
-  assert.equal(readReport(dir, expected), null)
-  assert.equal(readReport(join(dir, 'absent'), expected), null)
+  // The limit is on what is read: exactly 65536 bytes are accepted, one more is not.
+  const padded = JSON.stringify(report).padEnd(65536, ' ')
+  writeFileSync(other, padded)
+  assert.deepEqual(read(other), report)
+  writeFileSync(other, padded + ' ')
+  assert.equal(read(other), null)
+  assert.equal(read(dir), null)
+  assert.equal(read(join(dir, 'absent')), null)
+})
+
+test('a report carries only the fields of its status, each of its type', (t) => {
+  const file = join(scratch(t), 'proof')
+  const written = (fields: object) => {
+    writeFileSync(file, JSON.stringify({ ...expected, ...fields }))
+    return read(file)
+  }
+  assert.deepEqual(written({ status: 'ok', running: 'x', more: 1 }), { ...expected, status: 'ok' })
+  for (const whole of [
+    { status: 'failed' },
+    { status: 'failed', detail: 'why' },
+    { status: 'released', running: 0 },
+    { status: 'refused', code: 'handover_repeated', detail: 'why' },
+  ])
+    assert.deepEqual(written(whole), { ...expected, ...whole })
+  for (const wrong of [
+    { status: 'failed', detail: 1 },
+    { status: 'released' },
+    { status: 'released', running: '0' },
+    { status: 'released', running: -1 },
+    { status: 'released', running: 1.5 },
+    { status: 'refused', code: 1 },
+    { status: 'refused', detail: null },
+  ])
+    assert.equal(written(wrong), null, JSON.stringify(wrong))
+})
+
+test('a report below a directory that others can change is refused', (t) => {
+  const dir = scratch(t),
+    open = join(dir, 'open'),
+    own = join(open, 'instance')
+  mkdirSync(own, { recursive: true })
+  writeFileSync(join(own, 'proof'), JSON.stringify({ ...expected, status: 'ok' }))
+  assert.equal(read(join(own, 'proof'))?.status, 'ok')
+  chmodSync(open, 0o777)
+  assert.throws(() => read(join(own, 'proof')), { code: 'report_path_untrusted' })
+  // A name that leads there through a trusted directory is refused too.
+  symlinkSync(own, join(dir, 'link'))
+  assert.throws(() => read(join(dir, 'link', 'proof')), { code: 'report_path_untrusted' })
+  chmodSync(open, 0o755)
+  // Root alone is trusted unless the caller says otherwise.
+  if (process.getuid!() !== 0)
+    assert.throws(() => readReport(join(own, 'proof'), expected), { code: 'report_path_untrusted' })
 })
 
 test('a socket is pointed at one instance, and again at the next', (t) => {
