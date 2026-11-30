@@ -31,8 +31,11 @@ test('the console rewrites and the broker use the same loopback address', () => 
   assert.doesNotMatch(read('server/main.ts'), /api\.listen\(/)
   const listen = read('server/listen.ts')
   const bound = [...listen.matchAll(/host:\s*'([^']+)'/g)].map((m) => m[1])
-  assert.deepEqual(bound, ['127.0.0.1', '127.0.0.1'])
+  assert.deepEqual(bound, ['127.0.0.1', '127.0.0.1', '127.0.0.1'])
   assert.match(listen, /at\.address !== '127\.0\.0\.1'/)
+  // The console's own entry listens the same way.
+  assert.match(read('server/console.ts'), /await listenServer\(opened\.server, held, port\)/)
+  for (const file of ['server/console.ts', 'server/console-server.ts']) assert.doesNotMatch(read(file), /\.listen\(/)
 })
 
 test('the activation controller probes the console on the address the unit binds', () => {
