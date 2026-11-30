@@ -34,6 +34,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
+| `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -98,6 +99,11 @@ checked afresh, and the report is removed when the stage moves on.
 | --- | --- |
 | `listen_socket_invalid` | The count is not exactly one, or the descriptor cannot be listened on. |
 | `listen_socket_foreign` | The socket is not on 127.0.0.1 at the configured port. |
+
+## Stopping
+
+SIGTERM or SIGINT stops the broker: it accepts no new connection, finishes the requests it has and exits with status 0.
+A further delivery of either signal changes nothing; the service manager decides when to end a broker that takes too long.
 
 ## Handover
 

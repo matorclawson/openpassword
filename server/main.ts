@@ -18,7 +18,9 @@ let api: ReturnType<typeof service> | undefined
 const stop = new AbortController()
 // Registered before any waiting: an unhandled signal would end the process.
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
-  process.once(signal, () => {
+  process.on(signal, () => {
+    // The handlers stay: without one, a second delivery of the same signal would end the process while it is closing.
+    if (stop.signal.aborted) return
     stop.abort()
     void api?.close()
   })

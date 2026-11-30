@@ -10,6 +10,7 @@ import { releaseOf, stageOf } from '../server/hold.ts'
 import { HandoverError } from '../server/handover.ts'
 import type { Release } from '../server/release.ts'
 import { OperatorTokenError, StoreFormatError } from '../server/store.ts'
+import { repeatedStop } from '../tests/fixtures/repeated-stop.ts'
 
 let api: ReturnType<typeof service> | undefined
 let home = ''
@@ -59,6 +60,8 @@ async function handle(q: any) {
   }
   if (q.op === 'hold_stage') return { attempt: null, ...stageOf(q.text ?? null) }
   if (q.op === 'release_request') return { attempt: releaseOf(q.text) ?? null }
+  // Runs a broker process of its own.
+  if (q.op === 'repeated_stop') return await repeatedStop()
   if (q.op === 'writer') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {
