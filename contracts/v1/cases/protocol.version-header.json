@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "op": "call", "method": "POST", "path": "/v1/device/token/refresh", "body": {}, "expect": { "status": 426, "code": "protocol_incompatible", "body.reason": "header_missing" } },
+    { "op": "call", "method": "POST", "path": "/v1/device/token/refresh", "body": {}, "headers": { "openpassword-protocol-version": "2" }, "expect": { "status": 426, "code": "protocol_incompatible", "body.reason": "version_unsupported" } },
+    { "op": "call", "method": "POST", "path": "/v1/device/token/refresh", "body": {}, "headers": { "openpassword-protocol-version": "1, 1" }, "expect": { "status": 426, "code": "protocol_incompatible", "body.reason": "header_duplicated" } },
+    { "op": "call", "method": "POST", "path": "/v1/device/token/refresh", "body": {}, "headers": { "openpassword-protocol-version": "1" }, "expect": { "status": 422, "code": null } },
+    { "op": "call", "method": "GET", "path": "/v1/openapi.json", "expect": { "status": 200 } }
+  ]
+}
