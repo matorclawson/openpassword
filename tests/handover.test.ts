@@ -255,7 +255,7 @@ test('a request that arrives while the broker is releasing is refused before it 
   assert.equal(held.answer.text, '')
   held.socket.write('{}')
   await (await releasing).finished
-  assert.match(held.answer.text, /^HTTP\/1\.1 422 /)
+  await until(() => held.answer.text.startsWith('HTTP/1.1 422 '))
 })
 
 test('a release that times out says that the broker cannot serve again', async (t) => {
@@ -272,7 +272,7 @@ test('a release that times out says that the broker cannot serve again', async (
   assert.ok(error.stranded)
   held.socket.write('{}')
   await error.stranded
-  assert.match(held.answer.text, /^HTTP\/1\.1 422 /)
+  await until(() => held.answer.text.startsWith('HTTP/1.1 422 '))
 })
 
 test('a reply still running at the deadline is cut, says so, and is recorded with its charge held', async (t) => {
