@@ -15,6 +15,7 @@ async function open(t: TestContext, limits: { drainMs?: number; intakeMs?: numbe
   const streams: ServerResponse[] = []
   const web = consoleServer(async (incoming, response) => {
     if (incoming.url === '/broken') throw Error('broken on purpose')
+    if (incoming.url === '/explicit') return response.writeHead(200, { Connection: 'keep-alive' }).end('short')
     if (incoming.url !== '/stream') return response.end('short')
     // As a proxied answer does, this one brings its own Connection header.
     response.setHeader('connection', 'keep-alive')
@@ -80,24 +81,25 @@ test('an idle kept-alive connection does not hold a closing console', async (t) 
   await within(web.close(), 5000)
 })
 
-test('the last answer on a connection says that it is the last', async (t) => {
-  const web = await open(t)
-  // Accepted, with its request still to come.
-  const early = connect(web.port, '127.0.0.1')
-  t.after(() => void early.destroy())
-  let answer = ''
-  early.setEncoding('utf8').on('data', (chunk) => (answer += chunk))
-  const ended = once(early, 'close')
-  await once(early, 'connect')
-  // A later connection that is answered shows that the earlier one was accepted.
-  assert.equal((await get(web.port, '/short')).response.statusCode, 200)
-  const closing = web.close()
-  early.write('GET /short HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
-  await within(ended, 5000)
-  assert.match(answer, /^HTTP\/1\.1 200 /)
-  assert.match(answer, /\r\nconnection: close\r\n/i)
-  await within(closing, 5000)
-})
+for (const path of ['/short', '/explicit'])
+  test('the last answer on a connection says that it is the last: ' + path, async (t) => {
+    const web = await open(t)
+    // Accepted, with its request still to come.
+    const early = connect(web.port, '127.0.0.1')
+    t.after(() => void early.destroy())
+    let answer = ''
+    early.setEncoding('utf8').on('data', (chunk) => (answer += chunk))
+    const ended = once(early, 'close')
+    await once(early, 'connect')
+    // A later connection that is answered shows that the earlier one was accepted.
+    assert.equal((await get(web.port, '/short')).response.statusCode, 200)
+    const closing = web.close()
+    early.write('GET ' + path + ' HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+    await within(ended, 5000)
+    assert.match(answer, /^HTTP\/1\.1 200 /)
+    assert.match(answer, /\r\nconnection: close\r\n/i)
+    await within(closing, 5000)
+  })
 
 test('a failed request is answered and the console keeps serving', async (t) => {
   t.mock.method(console, 'error', () => {})

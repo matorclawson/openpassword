@@ -4,6 +4,16 @@ import { heldServer } from './held-close.ts'
 
 // Longer than the broker allows its own open calls, so that the broker's last word reaches the caller.
 export const drainMs = 65000
+// A header list or object, as `writeHead` takes them, without its Connection header. Other arguments pass unchanged.
+function withoutConnection(value: unknown) {
+  const other = (name: unknown) => String(name).toLowerCase() !== 'connection'
+  if (Array.isArray(value))
+    return Array.isArray(value[0])
+      ? value.filter(([name]) => other(name))
+      : value.filter((_, i) => other(value[i - (i % 2)]))
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).filter(([name]) => other(name)))
+}
 export function consoleServer(
   handle: (request: IncomingMessage, response: ServerResponse) => Promise<unknown>,
   limits: { drainMs?: number; intakeMs?: number } = {},
@@ -14,8 +24,10 @@ export function consoleServer(
     const writeHead = response.writeHead
     // Set as the headers leave: a proxied answer brings its own Connection header, and closing may begin after it.
     response.writeHead = function (this: ServerResponse, ...args: unknown[]) {
-      if (held.last(request)) this.setHeader('connection', 'close')
-      return Reflect.apply(writeHead, this, args)
+      if (!held.last(request)) return Reflect.apply(writeHead, this, args)
+      this.setHeader('connection', 'close')
+      // Headers handed to this call would replace the one just set.
+      return Reflect.apply(writeHead, this, args.map(withoutConnection))
     } as ServerResponse['writeHead']
     handle(request, response).catch((error: unknown) => {
       console.error('The console failed to answer a request:', error)

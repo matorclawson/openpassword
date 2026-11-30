@@ -18,7 +18,10 @@ const app = next({
   hostname: '127.0.0.1',
   port,
 })
-async function stop() {
+// Every signal waits for the same shutdown.
+let ending: Promise<void> | undefined
+const stop = () => (ending ??= end())
+async function end() {
   stopping = true
   // Before it serves there is nothing to finish.
   if (!serving) process.exit(0)
