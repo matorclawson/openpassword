@@ -13,11 +13,12 @@ export type DevicePair = {
   interval_seconds: number
   expires_at: string
 }
-// The broker says why it refused in `detail`. Only a detail it marks public is passed on, as one short
-// line of printable text. The read is bounded; anything else leaves the status alone.
-async function explanation(r: Response) {
+// The broker says why it refused in `detail`, and names some refusals with a `code`. Only a detail it marks
+// public is passed on, as one short line of printable text. The read is bounded; anything else leaves the status alone.
+async function explanation(r: Response): Promise<{ detail: string; code?: string }> {
+  const nothing = { detail: '' }
   const reader = r.body?.getReader()
-  if (!reader) return ''
+  if (!reader) return nothing
   const stop = () => void reader.cancel().catch(() => {})
   const timer = setTimeout(stop, 2000)
   try {
@@ -28,29 +29,49 @@ async function explanation(r: Response) {
       const part = await reader.read()
       if (part.done) break
       size += part.value.length
-      if (size > 4096) return ''
+      if (size > 4096) return nothing
       text += decoder.decode(part.value, { stream: true })
     }
     const body = JSON.parse(text + decoder.decode()) as {
       detail?: unknown
       public?: unknown
+      code?: unknown
     } | null
-    if (body?.public !== true || typeof body.detail !== 'string') return ''
-    return body.detail
-      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
-      .trim()
-      .slice(0, 200)
+    const code = typeof body?.code === 'string' && /^[a-z_]{1,64}$/.test(body.code) ? body.code : undefined
+    if (body?.public !== true || typeof body.detail !== 'string') return { detail: '', code }
+    return {
+      detail: body.detail
+        .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+        .trim()
+        .slice(0, 200),
+      code,
+    }
   } catch {
-    return ''
+    return nothing
   } finally {
     clearTimeout(timer)
     stop()
   }
 }
 async function refusal(r: Response) {
-  const detail = await explanation(r)
+  const { detail, code } = await explanation(r)
   const message = 'Broker returned ' + r.status + (detail ? ': ' + detail : '')
-  return Object.assign(Error(message), { status: r.status })
+  return Object.assign(Error(message), { status: r.status, ...(code ? { code } : {}) })
+}
+// A broker that is being updated answers `broker_updating` before it does anything: nothing was sent to a provider and
+// nothing is billed, so the same request is sent again, with a fresh host proof. New attempts start for up to half a
+// minute; each keeps its own time limit. No other refusal is repeated. In particular `broker_update_interrupted`
+// may be billed and is left to the caller.
+async function throughUpdate<T>(send: () => Promise<T>): Promise<T> {
+  const until = Date.now() + 30000
+  for (;;)
+    try {
+      return await send()
+    } catch (error) {
+      const { status, code } = error as { status?: number; code?: string }
+      if (status !== 503 || code !== 'broker_updating' || Date.now() + 1000 > until) throw error
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
 }
 export class OpenPassword {
   readonly origin: string
@@ -81,6 +102,9 @@ export class OpenPassword {
   async request<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
     if (!path.startsWith('/v1/') || path.includes('..') || path.includes('\\'))
       throw Error('Invalid broker path')
+    return throughUpdate(() => this.once<T>(path, body, idempotencyKey))
+  }
+  private async once<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
     const r = await fetch(this.origin + path, {
       method: body ? 'POST' : 'GET',
       redirect: 'error',
@@ -116,6 +140,9 @@ export class OpenPassword {
   async artifact(id: string): Promise<Uint8Array> {
     if (!/^art_[0-9a-f-]{36}$/.test(id)) throw Error('Invalid artifact id')
     const path = '/v1/artifacts/' + id
+    return throughUpdate(() => this.bytes(path))
+  }
+  private async bytes(path: string): Promise<Uint8Array> {
     const r = await fetch(this.origin + path, {
       method: 'GET',
       redirect: 'error',
