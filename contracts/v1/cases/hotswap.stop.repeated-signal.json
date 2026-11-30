@@ -1,0 +1,5 @@
+{
+  "steps": [
+    { "op": "repeated_stop", "expect": { "running_after_repeat": true, "answered": true, "exit": 0 } }
+  ]
+}
