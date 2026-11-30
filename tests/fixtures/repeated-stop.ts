@@ -75,7 +75,8 @@ export async function repeatedStop() {
     await within(once(caller, 'connect'), 5000, 'connection')
     caller.write(
       'POST /v1/device/token/refresh HTTP/1.1\r\nHost: 127.0.0.1:' + port + '\r\nContent-Type: application/json\r\n' +
-        'Content-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n{',
+        // Without the protocol header the broker refuses at once, and nothing would be left to finish.
+        'OpenPassword-Protocol-Version: 1\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n{',
     )
     // `100 Continue` shows that the broker has the request.
     await until(
@@ -90,12 +91,15 @@ export async function repeatedStop() {
     child.kill('SIGINT')
     await sleep(300)
     const running = !gone()
+    const final = /\r\n\r\nHTTP\/1\.1 (\d{3}) /
+    if (running && final.test(answer)) throw Error('The broker answered before the request had arrived')
     caller.write('}')
     await within(ended, 5000, 'answer')
     const [code, signal] = await within(exited, 10000, 'exit')
     return {
       running_after_repeat: running,
-      answered: /\r\n\r\nHTTP\/1\.1 [2-5]\d\d /.test(answer),
+      // 422: the whole body was read and found to lack its field.
+      answered: final.exec(answer)?.[1] === '422',
       exit: (code ?? signal) as number | string,
     }
   } finally {
