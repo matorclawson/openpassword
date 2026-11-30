@@ -1,6 +1,7 @@
 // Socket activation: the service manager keeps the listening socket open across restarts and hands it to the broker as
 // descriptor 3, so a connection made while the broker restarts waits for it instead of being refused.
 import type { FastifyInstance } from 'fastify'
+import type { Server } from 'node:http'
 
 export class ListenError extends Error {
   readonly code: 'listen_socket_invalid' | 'listen_socket_foreign'
@@ -25,8 +26,27 @@ export async function listen(api: FastifyInstance, held: boolean, port: number) 
   } catch (error) {
     throw new ListenError('listen_socket_invalid', (error as Error).message)
   }
-  // The console and clients dial this address. A socket anywhere else would expose the broker or strand them.
-  const at = api.server.address()
+  loopback(api.server, port)
+}
+// The same for a plain server, which the console is.
+export async function listenServer(server: Server, held: boolean, port: number) {
+  try {
+    await new Promise<void>((done, failed) => {
+      server.once('error', failed)
+      server.listen(held ? { fd: 3 } : { host: '127.0.0.1', port }, () => {
+        server.off('error', failed)
+        done()
+      })
+    })
+  } catch (error) {
+    if (!held) throw error
+    throw new ListenError('listen_socket_invalid', (error as Error).message)
+  }
+  if (held) loopback(server, port)
+}
+// Proxies, the console and clients dial this address. A socket anywhere else would expose a service or strand them.
+function loopback(server: Server, port: number) {
+  const at = server.address()
   if (!at || typeof at === 'string' || at.address !== '127.0.0.1' || at.port !== port)
     throw new ListenError('listen_socket_foreign', 'The handed socket must listen on 127.0.0.1:' + port)
 }

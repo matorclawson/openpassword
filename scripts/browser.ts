@@ -25,8 +25,8 @@ try {
   await broker.listen({ host: '127.0.0.1', port: Number(process.env.OPENPASSWORD_PORT || 4141) })
   const web = spawn(
     process.execPath,
-    ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)],
-    { stdio: 'ignore' },
+    ['--import', 'tsx', 'server/console.ts'],
+    { stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', OPENPASSWORD_WEB_PORT: String(port) } },
   )
   try {
     let ready = false
