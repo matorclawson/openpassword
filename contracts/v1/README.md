@@ -20,7 +20,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers`, `as` (`requester` or `keeper`: speak with that enrolled host's proof, and the requester's bearer) (all but `method` and `path` optional) | `status`, `code`, `replayed`, `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
@@ -34,13 +34,15 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
+| `ssh_setup` | | Enrolls a keeper host and a requester host and binds a grant to the second. `cookie`, `grant`, `requester`, `keeper` |
+| `ssh_approve` | `id` | The request is approved, as the console does it for the owner after a passkey |
 | `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
 ## Case files
 
-`cases/NAME.json` holds `steps`. A step is a driver request with, optionally, `expect` (fields of the result, compared
+`cases/NAME.json` holds `steps`. A saved value may also stand inside a longer text as `${name}`, for example in a path. A step is a driver request with, optionally, `expect` (fields of the result, compared
 with their JSON type), `counts` (lengths of lists in the result) and `save` (name a field, used later as `"$name"`).
 `{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
 
@@ -164,3 +166,31 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Leased SSH access
+
+A requester asks for a short-lived user on a target host with a public key it just made. The owner approves that exact
+request with a passkey, bound to the request's digest. The host's keeper reads a signed, complete list of the leases it
+should hold and reports each one ready or removed. One certificate is issued for one lease, once. Every refusal below has
+a status and a code, and a case in `ssh.lease.lifecycle` or a test where the case driver cannot reach it (a refusal that
+needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_request_denied`, `ssh_request_expired`,
+`ssh_target_changed`, `ssh_grant_unbound`).
+
+| code | status | meaning |
+| --- | --- | --- |
+| `ssh_grant_unbound` | 403 | The grant is not bound to an enrolled host. |
+| `ssh_host_unavailable` | 503 | The keeper has not polled for 60 seconds, or the target holds as many leases as it may. |
+| `ssh_host_not_ready` | 409 | The lease is approved but the keeper has not reported it ready. |
+| `ssh_lease_invalid` | 409 | The call does not fit the lease's state: a second issue, or a keeper report out of order. |
+| `ssh_lease_ended` | 410 | The lease has ended, or is ending. |
+| `ssh_request_changed_under_key` | 409 | The idempotency key was used for a different request. |
+| `ssh_requests_open_limit` | 429 | The grant already has three open requests. |
+| `ssh_passkey_required` | 403 | The owner has no passkey enrolled, so nothing can be approved. |
+| `ssh_request_changed` | 409 | The digest shown to the owner is not the digest of the stored request. |
+| `ssh_request_denied` | 403 | The owner denied the request. |
+| `ssh_request_expired` | 410 | Nobody decided within 600 seconds. |
+| `ssh_request_not_approved` | 409 | The request is still waiting for the owner. |
+| `ssh_target_changed` | 409 | The target was edited or retired after the request was made. |
+| `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable. |
+| `ssh_public_key_invalid` | 422 | Expected exactly one `ssh-ed25519` public key. |
+| `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. |
