@@ -56,7 +56,8 @@ export function authorityLine(key: KeyObject) {
 function authorityBlob(key: KeyObject) {
   if (key.asymmetricKeyType !== 'ed25519')
     throw new SshError('ssh_target_invalid', 'An Ed25519 signing key is required')
-  const jwk = createPublicKey(key).export({ format: 'jwk' })
+  // Either half of the pair names the same public key.
+  const jwk = (key.type === 'private' ? createPublicKey(key) : key).export({ format: 'jwk' })
   return Buffer.concat([string(KEY), string(Buffer.from(String(jwk.x), 'base64url'))])
 }
 

@@ -84,6 +84,14 @@ test('a certificate says exactly what was asked and is signed by the authority',
   assert.ok(r.done())
 })
 
+test('the authority line is the same from either half of the key', () => {
+  assert.equal(authorityLine(createPublicKey(authority)), authorityLine(authority))
+  assert.throws(
+    () => authorityLine(generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey),
+    code('ssh_target_invalid'),
+  )
+})
+
 test('a certificate never outlives its limit', () => {
   const issuedAt = now()
   const made = userCertificate(authority, intent({ issuedAt, notAfter: issuedAt + 100 }))
