@@ -214,6 +214,12 @@ test(
     writeFileSync(join(dir, 'principals'), 'deploy\n')
     writeFileSync(join(dir, 'revoked'), '')
     writeFileSync(join(dir, 'known'), '[127.0.0.1]:' + port + ' ' + hostLine + '\n')
+    // From 9.8, sshd shuts out an address after a few failed logins. Left on, the later refusals here would be that
+    // and not its judgement of each certificate.
+    const [, major, minor] = /OpenSSH_(\d+)\.(\d+)/.exec(
+      String(spawnSync(sshd!, ['-V']).stderr),
+    ) ?? ['', '0', '0']
+    const penalties = Number(major) > 9 || (Number(major) === 9 && Number(minor) >= 8)
     writeFileSync(
       join(dir, 'sshd_config'),
       [
@@ -238,6 +244,7 @@ test(
         'PermitTTY no',
         'PermitUserRC no',
         'ForceCommand echo host-command',
+        ...(penalties ? ['PerSourcePenalties no'] : []),
         '',
       ].join('\n'),
     )
@@ -283,11 +290,11 @@ test(
     assert.equal(accepted.status, 0, accepted.stderr + log)
     assert.equal(accepted.stdout, 'host-command\n')
 
-    const refused = (name: string, line: string, said = /Permission denied/) => {
+    const refused = (name: string, line: string) => {
       const result = login(line)
       assert.notEqual(result.status, 0, name + ' was admitted')
       assert.equal(result.stdout, '', name)
-      assert.match(result.stderr, said, name + ': ' + result.stderr)
+      assert.match(result.stderr, /Permission denied/, name + ': ' + result.stderr + log)
     }
     refused('an expired certificate', made({ issuedAt: now() - 7200 }))
     refused('another principal', made({ principal: 'someone-else' }))
@@ -296,12 +303,7 @@ test(
     const [type, text] = made().split(' ')
     const altered = Buffer.from(text, 'base64')
     altered[altered.length - 1] ^= 1
-    // sshd ends the connection on a certificate whose signature does not verify.
-    refused(
-      'altered bytes',
-      type + ' ' + altered.toString('base64'),
-      /Permission denied|Connection closed/,
-    )
+    refused('altered bytes', type + ' ' + altered.toString('base64'))
     // The server is still serving, so the refusals around this one are its judgement and not its absence.
     assert.equal(login(made()).stdout, 'host-command\n')
     writeFileSync(join(dir, 'revoked'), authorityLine(authority) + '\n')
