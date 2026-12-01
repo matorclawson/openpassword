@@ -283,11 +283,11 @@ test(
     assert.equal(accepted.status, 0, accepted.stderr + log)
     assert.equal(accepted.stdout, 'host-command\n')
 
-    const refused = (name: string, line: string) => {
+    const refused = (name: string, line: string, said = /Permission denied/) => {
       const result = login(line)
       assert.notEqual(result.status, 0, name + ' was admitted')
       assert.equal(result.stdout, '', name)
-      assert.match(result.stderr, /Permission denied/, name + ': ' + result.stderr)
+      assert.match(result.stderr, said, name + ': ' + result.stderr)
     }
     refused('an expired certificate', made({ issuedAt: now() - 7200 }))
     refused('another principal', made({ principal: 'someone-else' }))
@@ -296,7 +296,14 @@ test(
     const [type, text] = made().split(' ')
     const altered = Buffer.from(text, 'base64')
     altered[altered.length - 1] ^= 1
-    refused('altered bytes', type + ' ' + altered.toString('base64'))
+    // sshd ends the connection on a certificate whose signature does not verify.
+    refused(
+      'altered bytes',
+      type + ' ' + altered.toString('base64'),
+      /Permission denied|Connection closed/,
+    )
+    // The server is still serving, so the refusals around this one are its judgement and not its absence.
+    assert.equal(login(made()).stdout, 'host-command\n')
     writeFileSync(join(dir, 'revoked'), authorityLine(authority) + '\n')
     refused('a revoked authority', made())
   },
