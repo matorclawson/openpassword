@@ -440,6 +440,10 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       ...LIVE,
     )!
     if (Number(live.n) >= t!.capacity) refuse('ssh_host_unavailable')
+    // At most four leases being made at once, and a host with three unclean leases takes no more until they are cleared.
+    const pending = get("SELECT count(*) AS n FROM ssh_requests WHERE target=? AND state IN ('approved','creating')", t!.id)!
+    const unclean = get("SELECT count(*) AS n FROM ssh_requests WHERE target=? AND state='unclean'", t!.id)!
+    if (Number(pending.n) >= 4 || Number(unclean.n) >= 3) refuse('ssh_host_unavailable')
     const id = randomUUID(),
       t0 = now(),
       principalName = leaseUser()

@@ -276,3 +276,20 @@ test('a request is read only by the grant and host that made it, and certificate
   const rows = f.db.prepare('SELECT serial FROM ssh_requests WHERE state=\'issued\' ORDER BY serial').all().map((x) => Number(x.serial))
   assert.deepEqual(rows, [1, 2])
 })
+
+test('a host with three unclean leases takes no new request', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const ids: string[] = []
+  for (let i = 0; i < 3; i++) {
+    const made = await f.approved(target.id)
+    ids.push(made.id)
+    await f.poll()
+    // A lease that is not ready in time is failed; the keeper then reports what it could not clean.
+    assert.equal((await f.report(made.id, 'unclean', { processes: 1 })).status, 200)
+  }
+  assert.equal(code(await f.ask(target.id, {}, 'u'.repeat(16))), 'ssh_host_unavailable')
+  assert.equal(ids.length, 3)
+})
