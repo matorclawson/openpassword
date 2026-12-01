@@ -109,6 +109,10 @@ checked afresh, and the report is removed when the stage moves on.
 | `listen_socket_invalid` | The count is not exactly one, or the descriptor cannot be listened on. |
 | `listen_socket_foreign` | The socket is not on 127.0.0.1 at the configured port. |
 
+A wrong count is refused before the broker touches its store. The socket itself is checked when the broker starts to
+listen, so a descriptor that cannot be listened on, or a foreign socket, is refused after the store has been opened: a
+first start refused for either reason leaves a new store behind, which a corrected start then uses.
+
 ## Stopping
 
 SIGTERM or SIGINT stops the broker: it accepts no new connection, finishes the requests it has and exits with status 0.
