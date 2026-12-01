@@ -35,6 +35,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
 | `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
+| `foreign_socket` | | hands a broker a socket away from the loopback address while a caller waits on it. `refused`: the broker's error code. `answered`: the caller received anything. `exit`: the exit status |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -111,7 +112,8 @@ checked afresh, and the report is removed when the stage moves on.
 
 A wrong count is refused before the broker touches its store. The socket itself is checked when the broker starts to
 listen, so a descriptor that cannot be listened on, or a foreign socket, is refused after the store has been opened: a
-first start refused for either reason leaves a new store behind, which a corrected start then uses.
+first start refused for either reason leaves a new store behind, which a corrected start then uses. Nothing is accepted
+from a foreign socket: a caller waiting on it gets no answer.
 
 ## Stopping
 
