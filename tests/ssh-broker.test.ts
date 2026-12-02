@@ -81,11 +81,11 @@ async function fixture(t: TestContext) {
     (await call('POST', '/admin/ssh/targets', { name: 'test-1', keeper_host: keeperHost, sources, grants: [grantId], ...extra }, owner)).body
   const poll = (headers = asKeeper) => call('POST', '/v1/ssh/keeper/poll', {}, headers)
   const key = sshKey()
-  const ask = (targetId: string, extra: object = {}, key = 'a'.repeat(16), headers: Record<string, string> = asGrant()) =>
+  const ask = (targetId: string, extra: object = {}, idem = 'a'.repeat(16), headers: Record<string, string> = asGrant()) =>
     call(
       'POST',
       '/v1/ssh/requests',
-      { target_id: targetId, public_key: key, purpose: 'run the checks', idempotency_key: key, ...extra },
+      { target_id: targetId, public_key: key, purpose: 'run the checks', idempotency_key: idem, ...extra },
       headers,
     )
   const decide = (id: string, digest: string, which = 'approve') =>
