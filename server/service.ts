@@ -1519,6 +1519,13 @@ function createService(
         now(),
       )!.n,
     )
+  // Every producer of artifacts stores through here: expired ones go first, and what a workspace keeps is bounded.
+  function storeArtifact(tenant: string, conn: string, actor: string, id: string, value: unknown) {
+    const sealed = seal(value, id)
+    pruneArtifacts()
+    if (artifactBytes(tenant) + sealed.length > artifactMax) throw new ArtifactFull()
+    run('INSERT INTO artifacts VALUES(?,?,?,?,?)', id, conn, actor, now() + 900000, sealed)
+  }
   const artifactSweep = setInterval(() => {
     try {
       pruneArtifacts()
@@ -2444,6 +2451,8 @@ function createService(
     if (old && old.hash !== hash) fail(400, 'request_changed_under_key')
     if (old?.outcome) {
       const result = open(old.outcome, old.id + '/outcome')
+      // A call refused because its connection moved is refused the same way when it is repeated.
+      if (result.normalized_error?.code === 'CONNECTION_CHANGED') fail(409, 'Connection changed')
       return {
         ...result,
         ...(a.id.endsWith('.upload_session.create')
@@ -2854,11 +2863,21 @@ function createService(
         }
         const parts: { inlineData?: { mimeType?: unknown; data?: unknown } }[] =
           JSON.parse(Buffer.concat(chunks).toString('utf8'))?.candidates?.[0]?.content?.parts ?? []
-        // The final supported image is the one handed back. Its type is one of three, its text is plain base64, and what
-        // it decodes to starts as that type does.
-        const kinds: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
+        // The final supported image is the one handed back. Its type is one of three, each with its own check of what the
+        // bytes begin with, its text is plain base64, and the lookup is by the type's own entry only.
+        const imageTypes = new Map<string, { ext: string; starts: (b: Buffer) => boolean }>([
+          ['image/png', { ext: 'png', starts: (b) => b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) }],
+          ['image/jpeg', { ext: 'jpg', starts: (b) => b.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) }],
+          [
+            'image/webp',
+            {
+              ext: 'webp',
+              starts: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
+            },
+          ],
+        ])
         const inline = parts
-          .filter((p) => typeof p.inlineData?.mimeType === 'string' && kinds[p.inlineData.mimeType])
+          .filter((p) => typeof p.inlineData?.mimeType === 'string' && imageTypes.has(p.inlineData.mimeType))
           .at(-1)?.inlineData
         const encoded = inline?.data
         if (
@@ -2869,29 +2888,25 @@ function createService(
         )
           throw Error('Image unavailable')
         const mime = String(inline.mimeType),
+          kind = imageTypes.get(mime)!,
           bytes = Buffer.from(encoded, 'base64')
-        const magic =
-          mime === 'image/png'
-            ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
-            : mime === 'image/jpeg'
-              ? bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
-              : bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
-                bytes.subarray(8, 12).toString('latin1') === 'WEBP'
-        if (!bytes.length || !magic) throw Error('Image unavailable')
+        if (!bytes.length || !kind.starts(bytes)) throw Error('Image unavailable')
         if (bytes.length > 10 * 1048576) throw Error('Image too large')
         const artifact = 'art_' + randomUUID(),
           sha = 'sha256:' + digest(bytes),
-          filename = 'image.' + kinds[mime]
+          filename = 'image.' + kind.ext
         grant(r)
         checkDispatch(g.tenant, c.provider, a.id)
         // After the provider has answered, the connection must still be this one: not retired, and not changed or
         // given another key (either raises its revision). Nothing is stored otherwise.
         const current = get('SELECT active,revision FROM connections WHERE tenant=? AND id=?', g.tenant, c.id)
         if (!current || !current.active || current.revision !== c.revision) throw new ConnectionChanged()
-        const sealed = seal({ binary: true, base64: bytes.toString('base64'), media_type: mime, filename }, artifact)
-        pruneArtifacts()
-        if (artifactBytes(g.tenant) + sealed.length > artifactMax) throw new ArtifactFull()
-        run('INSERT INTO artifacts VALUES(?,?,?,?,?)', artifact, c.id, g.id, now() + 900000, sealed)
+        storeArtifact(g.tenant, c.id, g.id, artifact, {
+          binary: true,
+          base64: bytes.toString('base64'),
+          media_type: mime,
+          filename,
+        })
         outcome = {
           status: 'confirmed',
           execution_id: ex,
@@ -2932,14 +2947,7 @@ function createService(
             'application/octet-stream'
         grant(r)
         checkDispatch(g.tenant, c.provider, a.id)
-        run(
-          'INSERT INTO artifacts VALUES(?,?,?,?,?)',
-          artifact,
-          c.id,
-          g.id,
-          now() + 900000,
-          seal({ binary: true, base64: bytes.toString('base64') }, artifact),
-        )
+        storeArtifact(g.tenant, c.id, g.id, artifact, { binary: true, base64: bytes.toString('base64') })
         outcome = {
           status: 'confirmed',
           execution_id: ex,
@@ -3006,15 +3014,7 @@ function createService(
         const body = canonical(await gmailPage(b.arguments, labels, secret, send)),
           artifact = 'art_' + randomUUID(),
           sha = 'sha256:' + digest(body)
-        run('DELETE FROM artifacts WHERE expires<=?', now())
-        run(
-          'INSERT INTO artifacts VALUES(?,?,?,?,?)',
-          artifact,
-          c.id,
-          g.id,
-          now() + 900000,
-          seal(body, artifact),
-        )
+        storeArtifact(g.tenant, c.id, g.id, artifact, body)
         outcome = {
           status: 'confirmed',
           execution_id: ex,
