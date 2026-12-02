@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildRequest, geminiAspectRatios, geminiModels, providers } from '../packages/connectors/index.ts'
-import { service } from '../server/service.ts'
+import { service, type Limits } from '../server/service.ts'
+import { store } from '../server/store.ts'
 
 // Synthetic key and image only.
 const key = 'example-gemini-key-0000000000000000'
@@ -69,20 +71,35 @@ test('the model, the prompt, the ratio and the count are checked, and nothing el
     assert.throws(() => build({ model, prompt: 'x' }, secret))
 })
 
-async function broker(t: { after: (fn: () => Promise<void>) => void }, answer: () => Response) {
+const jpeg = Buffer.concat([Buffer.from('ffd8ffe0', 'hex'), Buffer.alloc(40, 1)])
+const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(40, 2)])
+const tokenFile = (dir: string) => join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!)
+
+async function broker(
+  t: { after: (fn: () => Promise<void>) => void },
+  answer: () => Response | Promise<Response>,
+  limits: Limits = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'op-gemini-'))
   const calls: { url: string; headers: Headers; body: string }[] = []
-  const api = service(dir, undefined, async (u, init) => {
-    calls.push({ url: String(u), headers: new Headers(init?.headers), body: String(init?.body ?? '') })
-    return answer()
-  })
+  const api = service(
+    dir,
+    undefined,
+    async (u, init) => {
+      calls.push({ url: String(u), headers: new Headers(init?.headers), body: String(init?.body ?? '') })
+      return answer()
+    },
+    undefined,
+    undefined,
+    limits,
+  )
   t.after(async () => {
     await api.close()
     rmSync(dir, { recursive: true, force: true })
   })
   const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
     api.inject({ method: 'POST', url, payload, headers })
-  const login = await post('/admin/login', { token: readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!), 'utf8') })
+  const login = await post('/admin/login', { token: readFileSync(tokenFile(dir), 'utf8') })
   const h = { cookie: String(login.headers['set-cookie']).split(';')[0] }
   const c = (
     await post(
@@ -95,26 +112,40 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }, answer: (
     await post('/admin/grants', { label: 'Artist', connection_id: c.connection_id, operations: [op], hours: 1 }, h)
   ).json()
   const headers = { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + g.access_token }
-  const invoke = (args: object, idempotency_key: string) =>
+  const call = (args: object, idempotency_key: string) =>
     post(
       '/v1/operations/' + op + ':invoke',
       { connection_id: c.connection_id, operation_id: op, arguments: args, idempotency_key },
       headers,
     )
+  // Making an image costs money, so the owner approves each call, and the same call is then made again.
+  async function invoke(args: object, idempotency_key: string) {
+    const first = await call(args, idempotency_key)
+    if (first.json().status !== 'approval_required') return first
+    assert.equal(
+      (await post('/admin/approvals/' + first.json().execution_id, { approve: true }, h)).statusCode,
+      200,
+    )
+    return call(args, idempotency_key)
+  }
   const artifact = (id: string) => api.inject({ method: 'GET', url: '/v1/artifacts/' + id, headers })
-  return { calls, invoke, artifact, dir }
+  const db = () => new DatabaseSync(join(dir, 'vault.sqlite'))
+  return { calls, call, invoke, artifact, dir, db, connection: String(c.connection_id) }
 }
 
-const image = () =>
-  Response.json({
-    candidates: [
-      { content: { parts: [{ text: 'Here it is' }, { inlineData: { mimeType: 'image/png', data: png.toString('base64') } }] } },
-    ],
-  })
+const answerWith = (...parts: object[]) => () => Response.json({ candidates: [{ content: { parts } }] })
+const inline = (mimeType: string, bytes: Buffer | string) => ({
+  inlineData: { mimeType, data: typeof bytes === 'string' ? bytes : bytes.toString('base64') },
+})
+const image = answerWith({ text: 'Here it is' }, inline('image/png', png))
 
-test('an image is made through the broker and handed back as an artifact; the key is never echoed', async (t) => {
+test('an image costs money, so each call waits for the owner; then it is made and handed back as an artifact', async (t) => {
   const b = await broker(t, image)
-  const res = await b.invoke({ model, prompt: 'A lighthouse at dusk', aspect_ratio: '1:1' }, 'image-1')
+  const args = { model, prompt: 'A lighthouse at dusk', aspect_ratio: '1:1' }
+  const asked = (await b.call(args, 'image-1')).json()
+  assert.equal(asked.status, 'approval_required')
+  assert.equal(b.calls.length, 0)
+  const res = await b.invoke(args, 'image-1')
   const done = res.json()
   assert.equal(done.status, 'confirmed', res.body)
   assert.equal(done.result, null)
@@ -136,11 +167,11 @@ test('an image is made through the broker and handed back as an artifact; the ke
   assert.match(String(file.headers['content-disposition']), /filename="image\.png"/)
   assert.deepEqual(file.rawPayload, png)
   // The same call again is answered from the record, not made again.
-  assert.equal((await b.invoke({ model, prompt: 'A lighthouse at dusk', aspect_ratio: '1:1' }, 'image-1')).json().status, 'confirmed')
+  assert.equal((await b.invoke(args, 'image-1')).json().status, 'confirmed')
   assert.equal(b.calls.length, 1)
 })
 
-test('another model, extra fields and a bad count are refused before the provider is called', async (t) => {
+test('another model, extra fields and a bad count are refused before approval and before the provider is called', async (t) => {
   const b = await broker(t, image)
   for (const [args, status] of [
     [{ model: 'gemini-3.1-pro', prompt: 'x' }, 422],
@@ -148,20 +179,147 @@ test('another model, extra fields and a bad count are refused before the provide
     [{ model, prompt: 'x', safetySettings: [] }, 422],
     [{ model, prompt: 'x', aspect_ratio: '7:5' }, 422],
   ] as const)
-    assert.equal((await b.invoke(args, 'refused-' + JSON.stringify(args).length)).statusCode, status, JSON.stringify(args))
+    assert.equal((await b.call(args, 'refused-' + JSON.stringify(args).length)).statusCode, status, JSON.stringify(args))
   assert.deepEqual(b.calls, [])
 })
 
-test('an answer without an image, or with a type other than an image, makes no artifact', async (t) => {
-  for (const answer of [
-    () => Response.json({ candidates: [{ content: { parts: [{ text: 'no image' }] } }] }),
-    () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'text/html', data: 'PGI+' } }] } }] }),
-    () => new Response('refused', { status: 400 }),
-  ]) {
+test('an answer without a usable image makes no artifact', async (t) => {
+  const bad: [string, () => Response | Promise<Response>][] = [
+    ['no image', answerWith({ text: 'no image' })],
+    ['other type', answerWith(inline('text/html', 'PGI+'))],
+    ['gif is not on the list', answerWith(inline('image/gif', png))],
+    ['png declared, jpeg sent', answerWith(inline('image/png', jpeg))],
+    ['jpeg declared, png sent', answerWith(inline('image/jpeg', png))],
+    ['webp declared, png sent', answerWith(inline('image/webp', png))],
+    ['not base64', answerWith(inline('image/png', 'not base64!!'))],
+    ['wrong length', answerWith(inline('image/png', png.toString('base64').slice(1)))],
+    ['empty', answerWith(inline('image/png', ''))],
+    ['refused', () => new Response('refused', { status: 400 })],
+  ]
+  for (const [why, answer] of bad) {
     const b = await broker(t, answer)
     const res = await b.invoke({ model, prompt: 'x' }, 'none-1')
-    assert.notEqual(res.json().status, 'confirmed')
-    assert.equal(res.json().artifact, undefined)
-    assert.equal(res.body.includes(key), false)
+    assert.notEqual(res.json().status, 'confirmed', why)
+    assert.equal(res.json().artifact, undefined, why)
+    assert.equal(res.body.includes(key), false, why)
+    const db = b.db()
+    assert.equal(db.prepare('SELECT count(*) AS n FROM artifacts').get()!.n, 0, why)
+    db.close()
   }
+})
+
+test('the final supported image is the one returned, whatever came before it', async (t) => {
+  const b = await broker(t, answerWith(inline('image/png', png), { text: 'then' }, inline('image/webp', webp), inline('image/gif', png)))
+  const done = (await b.invoke({ model, prompt: 'x' }, 'last-1')).json()
+  assert.equal(done.status, 'confirmed')
+  assert.equal(done.artifact.media_type, 'image/webp')
+  assert.equal(done.artifact.filename, 'image.webp')
+  assert.deepEqual((await b.artifact(done.artifact.artifact_id)).rawPayload, webp)
+  const j = await broker(t, answerWith(inline('image/jpeg', jpeg)))
+  const second = (await j.invoke({ model, prompt: 'x' }, 'last-2')).json()
+  assert.equal(second.artifact.filename, 'image.jpg')
+})
+
+test('expired artifacts are removed from the store by any request, not only a mail one', async (t) => {
+  const b = await broker(t, image)
+  const db = b.db()
+  t.after(() => db.close())
+  const add = (id: string, expires: number) =>
+    db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?)').run(id, b.connection, 'nobody', expires, 'x')
+  add('art_old_1', 1)
+  add('art_old_2', 1)
+  add('art_live', Date.now() + 3600000)
+  const count = () => Number(db.prepare('SELECT count(*) AS n FROM artifacts').get()!.n)
+  assert.equal(count(), 3)
+  // A download request of anything removes what has expired.
+  assert.equal((await b.artifact('art_missing')).statusCode, 404)
+  assert.deepEqual(db.prepare('SELECT id FROM artifacts').all().map((r) => r.id), ['art_live'])
+  // So does the making of an image.
+  add('art_old_3', 1)
+  assert.equal((await b.invoke({ model, prompt: 'x' }, 'prune-1')).json().status, 'confirmed')
+  assert.equal(db.prepare("SELECT count(*) AS n FROM artifacts WHERE id='art_old_3'").get()!.n, 0)
+})
+
+test('what a workspace keeps in artifacts is bounded, and a refusal is clear', async (t) => {
+  const b = await broker(t, image, { artifactBytes: 2000 })
+  const db = b.db()
+  t.after(() => db.close())
+  const size = () => Number(db.prepare('SELECT COALESCE(SUM(length(value)),0) AS n FROM artifacts').get()!.n)
+  // Images are stored while they fit.
+  const first = (await b.invoke({ model, prompt: 'one' }, 'cap-1')).json()
+  assert.equal(first.status, 'confirmed')
+  const one = size()
+  assert.ok(one > 0 && one < 2000)
+  // One that would not fit is not stored, and says why.
+  db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?)').run('art_filler', b.connection, 'nobody', Date.now() + 3600000, 'x'.repeat(2000 - one - 10))
+  const full = (await b.invoke({ model, prompt: 'two' }, 'cap-2')).json()
+  assert.notEqual(full.status, 'confirmed')
+  assert.equal(full.normalized_error.code, 'ARTIFACT_STORAGE_FULL')
+  assert.equal(db.prepare('SELECT count(*) AS n FROM artifacts').get()!.n, 2)
+  // With the limit reached, a new call is refused at once, before the provider is asked.
+  db.prepare("UPDATE artifacts SET value=? WHERE id='art_filler'").run('x'.repeat(2000))
+  const calls = b.calls.length
+  assert.equal((await b.call({ model, prompt: 'three' }, 'cap-3')).statusCode, 409)
+  assert.equal(b.calls.length, calls)
+  // Expired artifacts do not count.
+  db.prepare("UPDATE artifacts SET expires=1 WHERE id='art_filler'").run()
+  assert.equal((await b.invoke({ model, prompt: 'four' }, 'cap-4')).json().status, 'confirmed')
+})
+
+test('the connection is checked again after the provider answers, and nothing is stored if it moved', async (t) => {
+  let move = (): void => {}
+  const b = await broker(t, () => {
+    move()
+    return image()
+  })
+  const db = b.db()
+  t.after(() => db.close())
+  const stored = () => Number(db.prepare('SELECT count(*) AS n FROM artifacts').get()!.n)
+  // Its key is replaced while the provider works (a new revision).
+  move = () => void db.prepare('UPDATE connections SET revision=revision+1 WHERE id=?').run(b.connection)
+  const rotated = await b.invoke({ model, prompt: 'x' }, 'moved-1')
+  assert.equal(rotated.statusCode, 409)
+  assert.equal(stored(), 0)
+  // The same call is answered from the record: nothing was made of it.
+  assert.equal((await b.invoke({ model, prompt: 'x' }, 'moved-1')).json().status, 'ambiguous')
+  assert.equal(stored(), 0)
+  // The connection is retired while the provider works.
+  move = () => void db.prepare('UPDATE connections SET active=0 WHERE id=?').run(b.connection)
+  const retired = await b.invoke({ model, prompt: 'y' }, 'moved-2')
+  assert.ok(retired.statusCode === 409 || retired.json().status !== 'confirmed', String(retired.statusCode))
+  assert.equal(stored(), 0)
+})
+
+test('an artifact stored before types were kept still downloads, as before', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-gemini-legacy-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let api = service(dir, undefined, async () => image())
+  const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
+    api.inject({ method: 'POST', url, payload, headers })
+  const login = await post('/admin/login', { token: readFileSync(tokenFile(dir), 'utf8') })
+  const h = { cookie: String(login.headers['set-cookie']).split(';')[0] }
+  const c = (await post('/admin/connections', { provider: 'google_gemini', label: 'Images', external_identity: 'example', secret: key }, h)).json()
+  const g = (await post('/admin/grants', { label: 'Artist', connection_id: c.connection_id, operations: [op], hours: 1 }, h)).json()
+  await api.close()
+  // A row of the earlier shape, sealed as the store seals: bytes only, no media type and no filename.
+  const s = store(dir)
+  s.db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?)').run(
+    'art_legacy',
+    c.connection_id,
+    g.device_id,
+    Date.now() + 3600000,
+    s.seal({ binary: true, base64: Buffer.from('legacy bytes').toString('base64') }, 'art_legacy'),
+  )
+  s.db.close()
+  api = service(dir, undefined, async () => image())
+  t.after(() => api.close())
+  const file = await api.inject({
+    method: 'GET',
+    url: '/v1/artifacts/art_legacy',
+    headers: { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + g.access_token },
+  })
+  assert.equal(file.statusCode, 200, file.body)
+  assert.equal(file.headers['content-type'], 'application/octet-stream')
+  assert.match(String(file.headers['content-disposition']), /filename="receipt"/)
+  assert.equal(file.body, 'legacy bytes')
 })

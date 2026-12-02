@@ -43,6 +43,10 @@ import { store, digest, opaque } from './store.ts'
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
 }
+// What one workspace may keep in artifacts that have not yet expired, in sealed bytes.
+const ARTIFACT_BYTES_MAX = 256 * 1048576
+class ArtifactFull extends Error {}
+class ConnectionChanged extends Error {}
 const now = () => Date.now(),
   iso = (n: number) => new Date(n).toISOString()
 const canonical = (v: unknown): string =>
@@ -110,6 +114,8 @@ export type Limits = {
   engineBin?: string
   trustProxy?: string
   grantPerMinute?: number
+  // What a workspace may keep in unexpired artifacts, in bytes (a test sets it small).
+  artifactBytes?: number
   held?: boolean
   handover?: HandoverOptions
 }
@@ -1502,8 +1508,30 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS resources(conn TEXT PRIMARY KEY,labels TEXT); CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,conn TEXT,actor TEXT,expires INTEGER,value TEXT)',
   )
+  // Expired artifacts are removed from the store, whichever operation made them, and what is kept is bounded.
+  const artifactMax = limits.artifactBytes ?? ARTIFACT_BYTES_MAX
+  const pruneArtifacts = () => run('DELETE FROM artifacts WHERE expires<=?', now())
+  const artifactBytes = (tenant: string) =>
+    Number(
+      get(
+        'SELECT COALESCE(SUM(length(a.value)),0) AS n FROM artifacts a JOIN connections c ON c.id=a.conn WHERE c.tenant=? AND a.expires>?',
+        tenant,
+        now(),
+      )!.n,
+    )
+  const artifactSweep = setInterval(() => {
+    try {
+      pruneArtifacts()
+    } catch (e) {
+      console.warn('Expired artifacts were not removed: ' + (e as Error).message)
+    }
+  }, 60000)
+  artifactSweep.unref()
+  api.addHook('preClose', async () => clearInterval(artifactSweep))
   api.get('/v1/artifacts/:id', async (r, reply) => {
-    const g = grant(r),
+    const g = grant(r)
+    pruneArtifacts()
+    const
       a =
         get(
           'SELECT * FROM artifacts WHERE id=? AND actor=? AND conn=? AND expires>?',
@@ -2439,11 +2467,7 @@ function createService(
       a.id.startsWith('google.gmail.') &&
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
     const ex = old?.id ?? 'exec_' + randomUUID(),
-      // Generating an image changes nothing on the provider's side, as the TikTok lookups do not: the owner's grant
-      // for the operation is the approval, and the agent's call is made at once.
-      effect =
-        a.method !== 'GET' &&
-        !['tiktok.status', 'tiktok.creator_info', 'gemini.image.generate'].includes(a.id)
+      effect = a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
@@ -2458,6 +2482,9 @@ function createService(
     } catch {
       return fail(422, 'Invalid operation arguments')
     }
+    pruneArtifacts()
+    if (a.id === 'gemini.image.generate' && artifactBytes(g.tenant) >= artifactMax)
+      fail(409, 'Artifact storage is full')
     if (
       ['google_sheets', 'supabase_data'].includes(c.provider) ||
       ['revolut.business.transactions.read_page', 'revolut.transactions.list'].includes(a.id)
@@ -2629,6 +2656,7 @@ function createService(
     if (old && !run("UPDATE runs SET state='running' WHERE id=? AND state='approved'", ex).changes)
       fail(409, 'Execution already claimed')
     let outcome: Row
+    let changed = false
     try {
       if (
         typeof stored !== 'string' ||
@@ -2826,25 +2854,44 @@ function createService(
         }
         const parts: { inlineData?: { mimeType?: unknown; data?: unknown } }[] =
           JSON.parse(Buffer.concat(chunks).toString('utf8'))?.candidates?.[0]?.content?.parts ?? []
-        const inline = parts.find((p) => typeof p.inlineData?.data === 'string')?.inlineData
+        // The final supported image is the one handed back. Its type is one of three, its text is plain base64, and what
+        // it decodes to starts as that type does.
         const kinds: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
-        if (!inline || typeof inline.mimeType !== 'string' || !kinds[inline.mimeType])
+        const inline = parts
+          .filter((p) => typeof p.inlineData?.mimeType === 'string' && kinds[p.inlineData.mimeType])
+          .at(-1)?.inlineData
+        const encoded = inline?.data
+        if (
+          !inline ||
+          typeof encoded !== 'string' ||
+          encoded.length % 4 !== 0 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+        )
           throw Error('Image unavailable')
-        const bytes = Buffer.from(String(inline.data), 'base64')
-        if (!bytes.length || bytes.length > 10 * 1048576) throw Error('Image too large')
+        const mime = String(inline.mimeType),
+          bytes = Buffer.from(encoded, 'base64')
+        const magic =
+          mime === 'image/png'
+            ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+            : mime === 'image/jpeg'
+              ? bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
+              : bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+                bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+        if (!bytes.length || !magic) throw Error('Image unavailable')
+        if (bytes.length > 10 * 1048576) throw Error('Image too large')
         const artifact = 'art_' + randomUUID(),
           sha = 'sha256:' + digest(bytes),
-          filename = 'image.' + kinds[inline.mimeType]
+          filename = 'image.' + kinds[mime]
         grant(r)
         checkDispatch(g.tenant, c.provider, a.id)
-        run(
-          'INSERT INTO artifacts VALUES(?,?,?,?,?)',
-          artifact,
-          c.id,
-          g.id,
-          now() + 900000,
-          seal({ binary: true, base64: bytes.toString('base64'), media_type: inline.mimeType, filename }, artifact),
-        )
+        // After the provider has answered, the connection must still be this one: not retired, and not changed or
+        // given another key (either raises its revision). Nothing is stored otherwise.
+        const current = get('SELECT active,revision FROM connections WHERE tenant=? AND id=?', g.tenant, c.id)
+        if (!current || !current.active || current.revision !== c.revision) throw new ConnectionChanged()
+        const sealed = seal({ binary: true, base64: bytes.toString('base64'), media_type: mime, filename }, artifact)
+        pruneArtifacts()
+        if (artifactBytes(g.tenant) + sealed.length > artifactMax) throw new ArtifactFull()
+        run('INSERT INTO artifacts VALUES(?,?,?,?,?)', artifact, c.id, g.id, now() + 900000, sealed)
         outcome = {
           status: 'confirmed',
           execution_id: ex,
@@ -2853,7 +2900,7 @@ function createService(
             artifact_id: artifact,
             content_sha256: sha,
             size_bytes: bytes.length,
-            media_type: inline.mimeType,
+            media_type: mime,
             filename,
           },
           receipt: { connector_revision: revision, result_digest: sha },
@@ -3250,12 +3297,17 @@ function createService(
         }
       }
     } catch (e) {
+      changed = e instanceof ConnectionChanged
       outcome = {
         status: effect ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
-          e instanceof GmailError || e instanceof ReadFailure
-            ? { code: e.code, message: e.message }
+          e instanceof ArtifactFull
+            ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
+            : e instanceof ConnectionChanged
+              ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
+              : e instanceof GmailError || e instanceof ReadFailure
+                ? { code: e.code, message: e.message }
             : gmail
               ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
               : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
@@ -3309,6 +3361,8 @@ function createService(
       )
       event(g.tenant, a.id + ' · ' + outcome.status, ex)
     })
+    // The record is kept, so a repeat of the call is answered alike; the caller is told the connection moved.
+    if (changed) fail(409, 'Connection changed')
     return outcome
   })
   inbound(

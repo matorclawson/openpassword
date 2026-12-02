@@ -179,7 +179,18 @@ the key travels only in the `x-goog-api-key` header, never in the address.
 - The answer is returned as a sealed artifact, not inline: `artifact.artifact_id`, `content_sha256`, `size_bytes`,
   `media_type` (`image/png`, `image/jpeg` or `image/webp`) and `filename` (`image.png`, `image.jpg` or `image.webp`).
   The agent fetches the bytes from `GET /v1/artifacts/{id}` within 15 minutes, with the grant that made the call. The
-  provider's answer is read under a 24 MiB cap and the image must be at most 10 MiB; an answer without an image of one of
-  those types makes no artifact.
-- Making an image changes nothing on the provider's account, so the call needs no per-call approval: the owner's grant
-  for the operation is the permission, and each call is attributed to it.
+  provider's answer is read under a 24 MiB cap and the image must be at most 10 MiB. The image returned is the final
+  inline part of one of those three types; its data must be plain base64 that decodes to bytes beginning as that type does
+  (PNG signature, JPEG start of image, or RIFF with WEBP). An answer without such an image makes no artifact.
+- Making an image costs money, so each call needs the owner's approval, bound to the request, like any other operation
+  that acts on the owner's account: the first call answers `approval_required` and the provider is not asked until it is
+  approved. A call refused for its arguments (422) or because artifact storage is full (409) never reaches approval.
+- Artifacts that have expired are removed from the store by any broker request that handles artifacts, and by a timer, not
+  only by a mail operation. A workspace may keep at most 256 MiB (sealed size) in artifacts that have not expired: a new
+  image call is refused with 409 when that is already reached, and an image that would not fit is not stored (the outcome
+  carries the code `ARTIFACT_STORAGE_FULL`).
+- After the provider answers, and before the image is stored, the connection is checked again. If it has been retired, or
+  changed in any way that raises its revision (a new key included), nothing is stored and the call is refused with 409
+  `Connection changed`; the record of the call is kept, so a repeat is answered the same way.
+- An artifact stored without a media type or filename (an earlier shape) is still downloaded as
+  `application/octet-stream` with the attachment filename `receipt`.
