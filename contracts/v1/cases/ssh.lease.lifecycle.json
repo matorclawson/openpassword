@@ -552,6 +552,45 @@
     },
     {
       "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets/${target}",
+      "body": {
+        "name": "one-renamed",
+        "keeper_host": "$keeper",
+        "sources": [
+          "192.0.2.0/29"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id3}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "removed"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id4}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "creating"
+      }
+    },
+    {
+      "op": "call",
       "method": "DELETE",
       "path": "/admin/ssh/targets/${target}",
       "body": {},

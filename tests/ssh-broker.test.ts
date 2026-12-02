@@ -525,3 +525,45 @@ test('approval checks the requester again, and a pause schedules nothing', async
   assert.equal((await wanted()).length, 1)
   assert.equal(f.db.prepare('SELECT announced FROM ssh_requests WHERE id=?').get(q.id)!.announced, 1)
 })
+
+test('an approved lease that no poll has announced does not survive an edit of its target', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target({ capacity: 4 })
+  await f.poll()
+  const edit = (extra: object) =>
+    f.call('POST', '/admin/ssh/targets/' + target.id, { name: 'test-1', keeper_host: keeperHost, sources, grants: [grantId], ...extra }, f.owner)
+  const state = async (id: string) => (await f.call('GET', '/admin/ssh/requests/' + id, undefined, f.owner)).body.state
+  // Approved, and the keeper has not polled since: the target is then changed, even only in its sources.
+  const a = await f.approved(target.id)
+  assert.equal((await edit({ sources: ['198.51.100.0/29'] })).status, 200)
+  assert.equal(await state(a.id), 'removed')
+  assert.ok(f.events.includes('SSH lease closed before it was made: the target changed'))
+  // The next list does not name it, and it is not promoted.
+  assert.deepEqual(JSON.parse((await f.poll()).body.snapshot).wanted, [])
+  assert.equal(await state(a.id), 'removed')
+  assert.equal(code(await f.call('POST', '/v1/ssh/requests/' + a.id + ':issue', {}, f.asGrant())), 'ssh_lease_ended')
+  // A change that is only a name or a limit does the same: the terms the owner approved are no longer the target's.
+  const b = await f.approved(target.id)
+  assert.equal((await edit({ name: 'renamed', sources: ['198.51.100.0/29'] })).status, 200)
+  assert.equal(await state(b.id), 'removed')
+  // An approval made after the edit is promoted as usual.
+  const c = await f.approved(target.id)
+  assert.deepEqual(JSON.parse((await f.poll()).body.snapshot).wanted.map((x: any) => x.lease), [c.id])
+  // A lease that was already announced is not closed by an edit; it keeps its terms.
+  assert.equal((await edit({ name: 'again', sources: ['198.51.100.0/29'] })).status, 200)
+  assert.equal(await state(c.id), 'creating')
+})
+
+test('a stale approved row is closed at the poll, not promoted', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const a = await f.approved(target.id)
+  // A change the edit route did not see: the revision moves under the approved lease.
+  f.db.prepare('UPDATE ssh_targets SET revision=revision+1 WHERE id=?').run(target.id)
+  assert.deepEqual(JSON.parse((await f.poll()).body.snapshot).wanted, [])
+  const row = f.db.prepare('SELECT state,announced FROM ssh_requests WHERE id=?').get(a.id)!
+  assert.deepEqual([row.state, row.announced], ['removed', 0])
+})

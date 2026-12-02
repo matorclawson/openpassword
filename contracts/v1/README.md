@@ -211,6 +211,10 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
   four being made at once, and fewer than three `unclean` until the owner clears them. The three limits are counted
   apart. A refusal is `ssh_target_changed` or `ssh_host_unavailable`. A paused broker makes no approved lease: it stays
   approved and fails if the pause outlasts the two minutes to make it.
+- **Approved, not yet announced.** A lease approved against one revision of a target is made only under that revision:
+  an edit of the target closes every approved lease the keeper has not been told of (state `removed`, audit event
+  `SSH lease closed before it was made: the target changed`), and a poll closes any that an edit missed instead of
+  promoting it.
 - **Editing a target.** While announced leases are not yet verified removed, the keeper host, the source prefixes and the
   grants of the target do not change, and a retired target is not brought back: the edit is refused with
   `ssh_target_changed`. End the leases and wait for their removal first. A name or a limit may change.
@@ -223,3 +227,10 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 - **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
   request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against
   `SSH request expired undecided`.
+
+### An earlier build's database
+
+The lease tables are unreleased. A database made by an earlier build should be empty or drained before this one opens
+it. If it is not, the migration treats every lease that was ever approved as announced, so that none is closed without
+the keeper's report; leases that were already `ending`, `failed`, `expired` or `unclean` then keep their places until a
+verified removal is reported.

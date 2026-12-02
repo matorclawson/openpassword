@@ -154,8 +154,13 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     CREATE INDEX IF NOT EXISTS ssh_requests_target ON ssh_requests(target,state);`)
   if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'cleanup_verified'))
     db.exec('ALTER TABLE ssh_requests ADD COLUMN cleanup_verified INTEGER NOT NULL DEFAULT 0')
-  if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'announced'))
+  // This broker is unreleased, so the columns above are added only to a database made by an earlier build of it. Such a
+  // database should be empty or drained; if it is not, every lease that was ever approved is taken to be possibly on its
+  // host (announced), so that nothing is closed without the keeper's word.
+  if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'announced')) {
     db.exec('ALTER TABLE ssh_requests ADD COLUMN announced INTEGER NOT NULL DEFAULT 0')
+    db.exec('UPDATE ssh_requests SET announced=1 WHERE approved_at IS NOT NULL')
+  }
   const get = (sql: string, ...p: (string | number)[]) => db.prepare(sql).get(...p) as Row | undefined
   const all = (sql: string, ...p: (string | number)[]) => db.prepare(sql).all(...p) as Row[]
   const run = (sql: string, ...p: (string | number | null)[]) => db.prepare(sql).run(...p)
@@ -233,11 +238,25 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     if (count(OCCUPYING) >= t.capacity || count("state IN ('approved','creating')") >= 4 || count("state='unclean'") >= 3)
       refuse('ssh_host_unavailable')
   }
+  // A lease the keeper has not been told of, made against a target that has since changed, cannot be on the host and
+  // must not be made under the new terms: it is closed, and the audit trail says why.
+  function closeStale(target: string, current?: number) {
+    const t = now()
+    const stale = all(
+      `SELECT id,tenant FROM ssh_requests WHERE target=? AND announced=0 AND state IN ('approved','creating')${current === undefined ? '' : ' AND revision<>?'}`,
+      target,
+      ...(current === undefined ? [] : [current]),
+    )
+    for (const q of stale) {
+      run("UPDATE ssh_requests SET state='removed',ended_at=?,removed_at=? WHERE id=?", t, t, q.id)
+      event(String(q.tenant), 'SSH lease closed before it was made: the target changed', String(q.id))
+    }
+  }
   function endAll(where: string, ...p: (string | number)[]) {
     // Leaving the wanted set is what makes the keeper remove a lease. A lease the keeper was never told of cannot be on
     // the host: the broker closes it, and nothing waits for a report.
     const t = now()
-    run(`UPDATE ssh_requests SET state='removed',ended_at=?,removed_at=? WHERE state='approved' AND announced=0 AND ${where}`, t, t, ...p)
+    run(`UPDATE ssh_requests SET state='removed',ended_at=?,removed_at=? WHERE state IN ('approved','creating') AND announced=0 AND ${where}`, t, t, ...p)
     run(
       `UPDATE ssh_requests SET state='ending',ended_at=? WHERE state IN ('approved','creating','ready','issued') AND ${where}`,
       t,
@@ -334,6 +353,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         id,
       )
       run("UPDATE ssh_requests SET state='denied',ended_at=? WHERE target=? AND state='requested'", now(), id)
+      // Whatever was approved against the old terms and not yet announced is closed at once, not carried into the new.
+      closeStale(id)
     })
     event(s.tenant, 'SSH target changed', id)
     return publicView(get('SELECT * FROM ssh_targets WHERE id=?', t.id)!)
@@ -640,10 +661,12 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     z.object({}).strict().parse(r.body ?? {})
     return tx(() => {
       sweep()
+      // An approved lease made against an earlier revision of the target is closed, never promoted.
+      closeStale(String(t.id), Number(t.revision))
       // Nothing new is scheduled while the broker is paused or the target is retired; an approved lease then waits, and
       // fails if the pause outlasts the time to make it.
       if (!t.draining && !paused(String(t.tenant)))
-        run("UPDATE ssh_requests SET state='creating' WHERE target=? AND state='approved'", t.id)
+        run("UPDATE ssh_requests SET state='creating' WHERE target=? AND state='approved' AND revision=?", t.id, t.revision)
       const seq = Number(get('UPDATE ssh_targets SET seq=seq+1,polled=? WHERE id=? RETURNING seq', now(), t.id)!.seq)
       // A draining target wants nothing: the complete, signed, empty list tells its keeper to remove every lease.
       const wanted = (t.draining ? [] : all(
