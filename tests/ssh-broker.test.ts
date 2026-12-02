@@ -29,6 +29,7 @@ const sources = ['192.0.2.0/29']
 
 async function fixture(t: TestContext) {
   let clock = Date.UTC(2026, 11, 2, 12, 0, 0)
+  const events: string[] = []
   const db = new DatabaseSync(':memory:')
   db.exec(`CREATE TABLE cli_hosts(id TEXT PRIMARY KEY,tenant TEXT,label TEXT,ticket TEXT,expires INTEGER,pub TEXT,revoked INTEGER DEFAULT 0);
     CREATE TABLE host_grants(grant_id TEXT PRIMARY KEY,host TEXT);
@@ -51,7 +52,7 @@ async function fixture(t: TestContext) {
       assert.equal(saved.context, context)
       return saved.value
     },
-    event: () => {},
+    event: (_tenant, action) => void events.push(action),
     session: (r) => ({ tenant: 't1', role: String(r.headers['x-role'] ?? 'owner') }),
     grant: (r) => {
       const id = String(r.headers.authorization ?? '').replace('Bearer ', '')
@@ -98,7 +99,7 @@ async function fixture(t: TestContext) {
   const report = (lease: string, state: string, counts: object = {}) =>
     call('POST', '/v1/ssh/keeper/report', { lease_id: lease, state, counts }, asKeeper)
   const enroll = () => db.prepare("INSERT INTO passkeys VALUES('c','owner','h',x'00',0,'fixture')").run()
-  return { db, call, asGrant, asKeeper, owner, target, poll, ask, decide, approved, report, enroll, tick: (ms: number) => (clock += ms) }
+  return { events, db, call, asGrant, asKeeper, owner, target, poll, ask, decide, approved, report, enroll, tick: (ms: number) => (clock += ms) }
 }
 const code = (r: { body: { code?: string } }) => r.body.code
 
@@ -165,6 +166,9 @@ test('refusals carry their codes', async (t) => {
   assert.equal(code(await f.ask(target.id, { public_key: 'ssh-rsa AAAA' })), 'ssh_public_key_invalid')
   assert.equal(code(await f.ask(target.id, { login_seconds: 7200 })), 'ssh_lifetime_invalid')
   assert.equal(code(await f.ask(target.id, { lease_seconds: 30 })), 'ssh_lifetime_invalid')
+  // A lease must leave room to issue after the host has made the user: five minutes at least.
+  assert.equal(code(await f.ask(target.id, { lease_seconds: 299, login_seconds: 60 })), 'ssh_lifetime_invalid')
+  assert.equal((await f.ask(target.id, { lease_seconds: 300, login_seconds: 60 }, 'l'.repeat(16))).status, 200)
   assert.equal(code(await f.ask(target.id, { lease_seconds: 600, login_seconds: 900 })), 'ssh_lifetime_invalid')
   // A grant the target does not list, or that does not exist, learns nothing about the target.
   assert.equal((await f.ask(target.id, {}, 'b'.repeat(16), f.asGrant(strangerGrant))).status, 404)
@@ -176,7 +180,6 @@ test('refusals carry their codes', async (t) => {
   assert.equal(same.body.id, one.body.id)
   assert.equal(code(await f.ask(target.id, { purpose: 'something else' }, 'c'.repeat(16))), 'ssh_request_changed_under_key')
   await f.ask(target.id, {}, 'd'.repeat(16))
-  await f.ask(target.id, {}, 'e'.repeat(16))
   assert.equal(code(await f.ask(target.id, {}, 'f'.repeat(16))), 'ssh_requests_open_limit')
 
   // Deciding.
@@ -206,8 +209,112 @@ test('a target change after the request refuses the issue; a retired target ends
   assert.equal(edit.body.revision, 2)
   assert.equal(code(await f.call('POST', '/v1/ssh/requests/' + made.id + ':issue', {}, f.asGrant())), 'ssh_target_changed')
   assert.equal((await f.call('DELETE', '/admin/ssh/targets/' + target.id, undefined, f.owner)).status, 200)
-  assert.equal((await f.call('POST', '/v1/ssh/keeper/poll', {}, f.asKeeper)).status, 403)
   assert.equal(((await f.call('GET', '/admin/ssh/requests/' + made.id, undefined, f.owner)).body.state), 'ending')
+  // The old keeper keeps a restricted channel until its leases are removed: it is told, in a signed empty list, to
+  // remove them, and may report only removal or what it could not clean. It makes nothing new.
+  const told = await f.poll()
+  assert.equal(told.status, 200)
+  assert.deepEqual(JSON.parse(told.body.snapshot).wanted, [])
+  assert.equal(code(await f.report(made.id, 'ready')), 'ssh_lease_invalid')
+  assert.equal((await f.report(made.id, 'removed', { users: 0 })).status, 200)
+  // Nothing left to remove: the channel closes.
+  assert.equal((await f.poll()).status, 403)
+  assert.equal((await f.report(made.id, 'removed', { users: 0 })).status, 403)
+})
+
+test('a target with leases on it keeps its host, source prefixes and grants', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const made = await f.approved(target.id)
+  await f.poll()
+  await f.report(made.id, 'ready')
+  const edit = (extra: object) =>
+    f.call('POST', '/admin/ssh/targets/' + target.id, { name: 'test-1', keeper_host: keeperHost, sources, grants: [grantId], ...extra }, f.owner)
+  assert.equal(code(await edit({ keeper_host: otherHost })), 'ssh_target_changed')
+  assert.equal(code(await edit({ sources: ['198.51.100.0/29'] })), 'ssh_target_changed')
+  assert.equal(code(await edit({ grants: [] })), 'ssh_target_changed')
+  assert.equal(code(await edit({ grants: [grantId, strangerGrant] })), 'ssh_target_changed')
+  // A name or a limit may change; the lease then waits on a new revision before it can issue.
+  assert.equal((await edit({ name: 'renamed', capacity: 3 })).status, 200)
+  // A retired target is not brought back while it still has leases.
+  await f.call('DELETE', '/admin/ssh/targets/' + target.id, undefined, f.owner)
+  assert.equal(code(await edit({})), 'ssh_target_changed')
+  // Once the host has reported the lease removed, the target can be changed freely.
+  await f.poll()
+  await f.report(made.id, 'removed', { users: 0 })
+  assert.equal((await edit({ keeper_host: otherHost, grants: [] })).status, 200)
+})
+
+test('approval checks the host and its limits again, and a lease that is ending still holds its place', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target({ capacity: 1 })
+  await f.poll()
+  const a = (await f.ask(target.id, {}, 'a'.repeat(16))).body,
+    b = (await f.ask(target.id, {}, 'b'.repeat(16))).body
+  // The keeper has gone quiet while the owner thought about it.
+  f.tick(61000)
+  assert.equal(code(await f.decide(a.id, a.intent_sha256)), 'ssh_host_unavailable')
+  await f.poll()
+  assert.equal((await f.decide(a.id, a.intent_sha256)).status, 200)
+  // One place, taken. The second request waited for it.
+  assert.equal(code(await f.decide(b.id, b.intent_sha256)), 'ssh_host_unavailable')
+  await f.poll()
+  await f.report(a.id, 'ready')
+  assert.equal((await f.call('POST', '/v1/ssh/requests/' + a.id + ':end', {}, f.asGrant())).body.state, 'ending')
+  // Ending is not gone: the user is on the host until the keeper says so.
+  assert.equal(code(await f.decide(b.id, b.intent_sha256)), 'ssh_host_unavailable')
+  await f.poll()
+  assert.equal((await f.report(a.id, 'removed', { users: 0 })).status, 200)
+  assert.equal((await f.decide(b.id, b.intent_sha256)).status, 200)
+})
+
+test('three unclean leases stop an approval until the owner clears them after a verified cleanup', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target({ grants: [grantId, strangerGrant] })
+  await f.poll()
+  const waiting = (await f.ask(target.id, {}, 'w'.repeat(16))).body
+  const unclean: string[] = []
+  for (let i = 0; i < 3; i++) {
+    const made = (await f.ask(target.id, {}, 'x'.repeat(15) + i, f.asGrant(strangerGrant))).body
+    assert.equal((await f.decide(made.id, made.intent_sha256)).status, 200)
+    await f.poll()
+    assert.equal((await f.report(made.id, 'unclean', { processes: 1 })).status, 200)
+    unclean.push(made.id)
+  }
+  assert.equal(code(await f.decide(waiting.id, waiting.intent_sha256)), 'ssh_host_unavailable')
+  const clear = (id: string) => f.call('POST', '/admin/ssh/leases/' + id + '/clear', {}, f.owner)
+  // Not before the keeper has said, with zero counts, that nothing is left.
+  assert.equal(code(await clear(unclean[0])), 'ssh_cleanup_unverified')
+  assert.equal((await f.report(unclean[0], 'removed', {})).status, 200)
+  assert.equal(code(await clear(unclean[0])), 'ssh_cleanup_unverified')
+  assert.equal((await f.report(unclean[0], 'removed', { users: 0, files: 2 })).status, 200)
+  assert.equal(code(await clear(unclean[0])), 'ssh_cleanup_unverified')
+  assert.equal((await f.report(unclean[0], 'removed', { users: 0, files: 0 })).status, 200)
+  assert.equal((await clear(unclean[0])).body.state, 'cleared')
+  assert.equal(code(await clear(unclean[0])), 'ssh_lease_invalid')
+  assert.equal(code(await f.call('POST', '/admin/ssh/leases/' + waiting.id + '/clear', {}, f.owner)), 'ssh_lease_invalid')
+  assert.equal((await f.call('POST', '/admin/ssh/leases/' + unclean[1] + '/clear', {}, { 'x-role': 'viewer' })).status, 403)
+  assert.ok(f.events.includes('SSH unclean lease cleared by owner'))
+  // Two are left: below the budget, so the waiting request can be approved.
+  assert.equal((await f.decide(waiting.id, waiting.intent_sha256)).status, 200)
+})
+
+test('a withdrawn request and one nobody decided on end the same way and are recorded apart', async (t) => {
+  const f = await fixture(t)
+  const target = await f.target()
+  await f.poll()
+  const a = (await f.ask(target.id, {}, 'a'.repeat(16))).body,
+    b = (await f.ask(target.id, {}, 'b'.repeat(16))).body
+  assert.equal((await f.call('POST', '/v1/ssh/requests/' + a.id + ':end', {}, f.asGrant())).body.state, 'expired')
+  assert.ok(f.events.includes('SSH request withdrawn'))
+  assert.equal(f.events.includes('SSH request expired undecided'), false)
+  f.tick(601000)
+  assert.equal((await f.call('GET', '/admin/ssh/requests/' + b.id, undefined, f.owner)).body.state, 'expired')
+  assert.ok(f.events.includes('SSH request expired undecided'))
 })
 
 test('the target is validated and its keeper is one enrolled host', async (t) => {
@@ -292,4 +399,7 @@ test('a host with three unclean leases takes no new request', async (t) => {
   }
   assert.equal(code(await f.ask(target.id, {}, 'u'.repeat(16))), 'ssh_host_unavailable')
   assert.equal(ids.length, 3)
+  await f.report(ids[0], 'removed', { users: 0 })
+  assert.equal((await f.call('POST', '/admin/ssh/leases/' + ids[0] + '/clear', {}, f.owner)).body.state, 'cleared')
+  assert.equal((await f.ask(target.id, {}, 'u'.repeat(16))).status, 200)
 })
