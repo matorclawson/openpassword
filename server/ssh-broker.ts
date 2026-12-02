@@ -612,7 +612,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     // until nothing is left to remove. It makes nothing new on it.
     const draining = !!t && !t.active && !!get(`SELECT 1 FROM ssh_requests WHERE target=? AND ${UNDRAINED}`, t.id)
     if (!t || (!t.active && !draining)) throw new Refusal(403, 'Approved host required')
-    return { ...t, draining }
+    return { ...t, draining } as Record<string, any>
   }
   // A signed, complete list of the leases this host should hold. The keeper accepts only a newer sequence, so a
   // replayed or stale list cannot be read as the current one; a lease absent from it is a lease to remove.
