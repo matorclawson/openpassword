@@ -1516,8 +1516,11 @@ function createService(
     const value = open(a.value, a.id)
     if (value?.binary === true)
       return reply
-        .type('application/octet-stream')
-        .header('Content-Disposition', 'attachment; filename="receipt"')
+        .type(typeof value.media_type === 'string' ? value.media_type : 'application/octet-stream')
+        .header(
+          'Content-Disposition',
+          'attachment; filename="' + (typeof value.filename === 'string' ? value.filename : 'receipt') + '"',
+        )
         .send(Buffer.from(value.base64, 'base64'))
     return reply
       .type('application/json')
@@ -2436,7 +2439,11 @@ function createService(
       a.id.startsWith('google.gmail.') &&
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
     const ex = old?.id ?? 'exec_' + randomUUID(),
-      effect = a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
+      // Generating an image changes nothing on the provider's side, as the TikTok lookups do not: the owner's grant
+      // for the operation is the approval, and the agent's call is made at once.
+      effect =
+        a.method !== 'GET' &&
+        !['tiktok.status', 'tiktok.creator_info', 'gemini.image.generate'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
@@ -2796,6 +2803,60 @@ function createService(
           execution_id: ex,
           result,
           receipt: { connector_revision: revision, result_digest: 'sha256:' + result.body_sha256 },
+        }
+      } else if (a.id === 'gemini.image.generate') {
+        const res = await send(request.url, request.init)
+        if (!res.ok || !res.body) {
+          await res.body?.cancel()
+          throw Error('Image unavailable')
+        }
+        // The answer carries the image as base64 inside JSON; it is read under a cap and never kept whole.
+        const reader = res.body.getReader(),
+          chunks: Buffer[] = []
+        let read = 0
+        for (;;) {
+          const v = await reader.read()
+          if (v.done) break
+          read += v.value.length
+          if (read > 24 * 1048576) {
+            await reader.cancel()
+            throw Error('Image too large')
+          }
+          chunks.push(Buffer.from(v.value))
+        }
+        const parts: { inlineData?: { mimeType?: unknown; data?: unknown } }[] =
+          JSON.parse(Buffer.concat(chunks).toString('utf8'))?.candidates?.[0]?.content?.parts ?? []
+        const inline = parts.find((p) => typeof p.inlineData?.data === 'string')?.inlineData
+        const kinds: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
+        if (!inline || typeof inline.mimeType !== 'string' || !kinds[inline.mimeType])
+          throw Error('Image unavailable')
+        const bytes = Buffer.from(String(inline.data), 'base64')
+        if (!bytes.length || bytes.length > 10 * 1048576) throw Error('Image too large')
+        const artifact = 'art_' + randomUUID(),
+          sha = 'sha256:' + digest(bytes),
+          filename = 'image.' + kinds[inline.mimeType]
+        grant(r)
+        checkDispatch(g.tenant, c.provider, a.id)
+        run(
+          'INSERT INTO artifacts VALUES(?,?,?,?,?)',
+          artifact,
+          c.id,
+          g.id,
+          now() + 900000,
+          seal({ binary: true, base64: bytes.toString('base64'), media_type: inline.mimeType, filename }, artifact),
+        )
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result: null,
+          artifact: {
+            artifact_id: artifact,
+            content_sha256: sha,
+            size_bytes: bytes.length,
+            media_type: inline.mimeType,
+            filename,
+          },
+          receipt: { connector_revision: revision, result_digest: sha },
         }
       } else if (a.id === 'revolut.receipts.get') {
         const res = await send(request.url, request.init)

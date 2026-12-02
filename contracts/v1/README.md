@@ -164,3 +164,22 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Gemini image generation
+
+A Google Gemini connection (`google_gemini`) holds one API key, pasted by the owner. The operation
+`gemini.image.generate` calls `POST /v1beta/models/{model}:generateContent` on `generativelanguage.googleapis.com`, and
+the key travels only in the `x-goog-api-key` header, never in the address.
+
+- `model` is required and must be `gemini-3.1-flash-image`, the only model for now.
+- `prompt` is required text of at most 4000 characters. `aspect_ratio` is optional: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`,
+  `4:5`, `5:4`, `9:16`, `16:9` or `21:9`. `count` is optional and may only be `1`: one request makes one image.
+- The connector builds the whole request from these fields (the prompt, an image-only response and the ratio). An agent
+  supplies no other field of it; any other argument is refused as invalid arguments (422) before the provider is called.
+- The answer is returned as a sealed artifact, not inline: `artifact.artifact_id`, `content_sha256`, `size_bytes`,
+  `media_type` (`image/png`, `image/jpeg` or `image/webp`) and `filename` (`image.png`, `image.jpg` or `image.webp`).
+  The agent fetches the bytes from `GET /v1/artifacts/{id}` within 15 minutes, with the grant that made the call. The
+  provider's answer is read under a 24 MiB cap and the image must be at most 10 MiB; an answer without an image of one of
+  those types makes no artifact.
+- Making an image changes nothing on the provider's account, so the call needs no per-call approval: the owner's grant
+  for the operation is the permission, and each call is attributed to it.
