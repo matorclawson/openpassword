@@ -57,11 +57,13 @@ const OPEN_LIMIT = 3
 // A lease must outlast its creation window (READY) with room to issue (the certificate's own minimum is 60 s).
 const LEASE_MIN = 300
 const LIVE = ['approved', 'creating', 'ready', 'issued']
-// A lease that is ending still has its user on the host until the keeper reports it removed.
-const OCCUPIED = [...LIVE, 'ending']
-// Leases that were made, or may have been, and whose removal the keeper has not yet reported. Unclean ones are
-// reported already, and are dealt with by the owner (clear).
-const UNDRAINED = `approved_at IS NOT NULL AND removed_at IS NULL AND state IN ('approved','creating','ready','issued','ending','expired','failed')`
+// A lease may be on the host only if the keeper was told of it, in a signed list it fetched (`announced`). One that was
+// approved and ended before that left nothing to remove, and the broker closes it itself. One that was announced stays
+// possibly present until the keeper reports it removed with every count zero (`cleanup_verified`): ending, failed,
+// expired and unclean leases included. A later report of uncleanness or of an incomplete removal takes the evidence back.
+const UNDRAINED = `announced=1 AND cleanup_verified=0 AND state NOT IN ('requested','denied','cleared')`
+// What a host's capacity counts: leases being made or in use, and announced leases whose removal is not yet verified.
+const OCCUPYING = `(state IN ('approved','creating','ready','issued') OR (announced=1 AND cleanup_verified=0 AND state IN ('ending','failed','expired','unclean')))`
 const OPEN = ['requested', 'approved', 'creating', 'ready']
 const ENDABLE = ['approved', 'creating', 'ready', 'issued']
 const SNAPSHOT = 'OpenPassword.ssh.snapshot.1\n'
@@ -131,6 +133,8 @@ export type SshBrokerDeps = {
   event: (tenant: string, action: string, id: string) => void
   seal: (value: unknown, context: string) => string
   open: (value: string, context: string) => any
+  // Whether the grant's issuer may still use it (a member can be removed after asking).
+  issuer?: (g: Row) => boolean
   now?: () => number
 }
 
@@ -145,11 +149,13 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       host TEXT NOT NULL,target TEXT NOT NULL,revision INTEGER NOT NULL,idem TEXT NOT NULL,idem_hash TEXT NOT NULL,
       intent TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,user_name TEXT NOT NULL UNIQUE,
       created INTEGER NOT NULL,decide_by INTEGER NOT NULL,approved_at INTEGER,ready_by INTEGER,lease_end INTEGER,
-      serial INTEGER,certificate TEXT,issued_at INTEGER,ended_at INTEGER,removed_at INTEGER,counts TEXT,cleanup_verified INTEGER NOT NULL DEFAULT 0,
+      serial INTEGER,certificate TEXT,issued_at INTEGER,ended_at INTEGER,removed_at INTEGER,counts TEXT,cleanup_verified INTEGER NOT NULL DEFAULT 0,announced INTEGER NOT NULL DEFAULT 0,
       UNIQUE(grant_id,idem));
     CREATE INDEX IF NOT EXISTS ssh_requests_target ON ssh_requests(target,state);`)
   if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'cleanup_verified'))
     db.exec('ALTER TABLE ssh_requests ADD COLUMN cleanup_verified INTEGER NOT NULL DEFAULT 0')
+  if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'announced'))
+    db.exec('ALTER TABLE ssh_requests ADD COLUMN announced INTEGER NOT NULL DEFAULT 0')
   const get = (sql: string, ...p: (string | number)[]) => db.prepare(sql).get(...p) as Row | undefined
   const all = (sql: string, ...p: (string | number)[]) => db.prepare(sql).all(...p) as Row[]
   const run = (sql: string, ...p: (string | number | null)[]) => db.prepare(sql).run(...p)
@@ -210,21 +216,31 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     run("UPDATE ssh_requests SET state='failed',ended_at=? WHERE state IN ('approved','creating') AND ready_by<=?", t, t)
     run("UPDATE ssh_requests SET state='expired',ended_at=? WHERE state IN ('ready','issued') AND lease_end<=?", t, t)
   }
+  function authorized(q: Row) {
+    const g = get('SELECT * FROM grants WHERE id=? AND tenant=? AND active=1 AND expires>?', q.grant_id, q.tenant, now())
+    const link = get('SELECT host FROM host_grants WHERE grant_id=?', q.grant_id)
+    const host = get('SELECT 1 FROM cli_hosts WHERE id=? AND tenant=? AND revoked=0 AND pub IS NOT NULL', q.host, q.tenant)
+    // Still the grant that asked, still bound to the host that asked, which is still enrolled.
+    if (!g || !link || link.host !== q.host || !host || (deps.issuer && !deps.issuer(g))) refuse('ssh_grant_unbound')
+    if (paused(q.tenant)) throw new Refusal(403, 'Access is paused')
+  }
   function admit(t: Row) {
     if (!t.polled || t.polled < now() - POLL) refuse('ssh_host_unavailable')
-    const count = (states: string[]) =>
-      Number(
-        get(`SELECT count(*) AS n FROM ssh_requests WHERE target=? AND state IN (${states.map(() => '?').join(',')})`, t.id, ...states)!.n,
-      )
-    // At most four leases being made at once, and a host with three unclean leases takes no more until they are cleared.
-    if (count(OCCUPIED) >= t.capacity || count(['approved', 'creating']) >= 4 || count(['unclean']) >= 3)
+    const count = (where: string) =>
+      Number(get(`SELECT count(*) AS n FROM ssh_requests WHERE target=? AND ${where}`, t.id)!.n)
+    // Three separate limits: places on the host (accounts that may still be there count), leases being made at once
+    // (at most four), and unclean leases the owner has not cleared (at most two, so the third stops new leases).
+    if (count(OCCUPYING) >= t.capacity || count("state IN ('approved','creating')") >= 4 || count("state='unclean'") >= 3)
       refuse('ssh_host_unavailable')
   }
   function endAll(where: string, ...p: (string | number)[]) {
-    // Leaving the wanted set is what makes the keeper remove a lease.
+    // Leaving the wanted set is what makes the keeper remove a lease. A lease the keeper was never told of cannot be on
+    // the host: the broker closes it, and nothing waits for a report.
+    const t = now()
+    run(`UPDATE ssh_requests SET state='removed',ended_at=?,removed_at=? WHERE state='approved' AND announced=0 AND ${where}`, t, t, ...p)
     run(
       `UPDATE ssh_requests SET state='ending',ended_at=? WHERE state IN ('approved','creating','ready','issued') AND ${where}`,
-      now(),
+      t,
       ...p,
     )
   }
@@ -385,6 +401,9 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       }
       if (!t || !t.active || t.revision !== q.revision || !JSON.parse(t.grants).includes(q.grant_id))
         refuse('ssh_target_changed')
+      // Who asked is checked again as well, and the pause: the grant may have been revoked or moved to another host while
+      // the owner decided, and nothing is scheduled for a requester who no longer holds access.
+      authorized(q)
       // The same limits as when the request was made, checked again now that the lease would begin: the host may have
       // stopped polling, filled up or become unclean while the owner decided.
       admit(t)
@@ -410,7 +429,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       if (!ENDABLE.includes(q.state)) refuse('ssh_lease_ended')
       endAll('id=?', id)
       event(s.tenant, 'SSH lease ended by owner', id)
-      return { id, state: 'ending' }
+      return { id, state: String(get('SELECT state FROM ssh_requests WHERE id=?', id)!.state) }
     })
   })
 
@@ -554,7 +573,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         if (!ENDABLE.includes(q.state)) refuse('ssh_lease_ended')
         endAll('id=?', id)
         event(g.tenant, 'SSH lease ended by requester', id)
-        return { id, state: 'ending' }
+        return { id, state: String(get('SELECT state FROM ssh_requests WHERE id=?', id)!.state) }
       }
       if (q.state === 'requested') refuse('ssh_request_not_approved')
       if (q.state === 'denied') refuse('ssh_request_denied')
@@ -621,7 +640,10 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     z.object({}).strict().parse(r.body ?? {})
     return tx(() => {
       sweep()
-      if (!t.draining) run("UPDATE ssh_requests SET state='creating' WHERE target=? AND state='approved'", t.id)
+      // Nothing new is scheduled while the broker is paused or the target is retired; an approved lease then waits, and
+      // fails if the pause outlasts the time to make it.
+      if (!t.draining && !paused(String(t.tenant)))
+        run("UPDATE ssh_requests SET state='creating' WHERE target=? AND state='approved'", t.id)
       const seq = Number(get('UPDATE ssh_targets SET seq=seq+1,polled=? WHERE id=? RETURNING seq', now(), t.id)!.seq)
       // A draining target wants nothing: the complete, signed, empty list tells its keeper to remove every lease.
       const wanted = (t.draining ? [] : all(
@@ -629,6 +651,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         t.id,
         now(),
       )).map((q) => ({ end: Math.floor(q.lease_end / 1000), lease: q.id, user: q.user_name }))
+      // Once a lease is in a list the keeper has fetched, the host may have its user.
+      for (const w of wanted) run('UPDATE ssh_requests SET announced=1 WHERE id=?', w.lease)
       const snapshot = canon({ host: t.keeper, issued: Math.floor(now() / 1000), sequence: seq, v: 1, wanted })
       const signature = sign(null, Buffer.from(SNAPSHOT + snapshot), keyOf(t, 'snapshot')).toString('base64url')
       return { sequence: seq, snapshot, signature }
@@ -650,20 +674,27 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
           refuse('ssh_lease_invalid')
         // Zero counts, and at least one of them, is the keeper's word that nothing of the lease is left. An unclean lease
         // keeps its state until the owner clears it; this only records that the cleanup was verified.
-        const verified = Object.keys(b.counts).length > 0 && Object.values(b.counts).every((n) => n === 0) ? 1 : 0
-        run(
-          `UPDATE ssh_requests SET state=CASE WHEN state IN ('ending','approved','creating','ready','issued') THEN 'removed' ELSE state END,removed_at=?,counts=?,cleanup_verified=? WHERE id=?`,
-          now(),
-          counts,
-          verified,
-          q.id,
-        )
+        const verified = Object.keys(b.counts).length > 0 && Object.values(b.counts).every((n) => n === 0)
+        if (verified)
+          run(
+            `UPDATE ssh_requests SET state=CASE WHEN state IN ('ending','approved','creating','ready','issued') THEN 'removed' ELSE state END,removed_at=?,counts=?,cleanup_verified=1 WHERE id=?`,
+            now(),
+            counts,
+            q.id,
+          )
+        // An incomplete removal closes nothing, and takes back any earlier verified one.
+        else
+          run(
+            `UPDATE ssh_requests SET state=CASE WHEN state='removed' THEN 'unclean' ELSE state END,removed_at=NULL,counts=?,cleanup_verified=0 WHERE id=?`,
+            counts,
+            q.id,
+          )
       } else if (b.state === 'failed') {
         if (!['approved', 'creating'].includes(q.state)) refuse('ssh_lease_invalid')
-        run("UPDATE ssh_requests SET state='failed',ended_at=?,counts=? WHERE id=?", now(), counts, q.id)
+        run("UPDATE ssh_requests SET state='failed',ended_at=?,counts=?,removed_at=NULL,cleanup_verified=0 WHERE id=?", now(), counts, q.id)
       } else {
         if (['requested', 'denied'].includes(q.state)) refuse('ssh_lease_invalid')
-        run("UPDATE ssh_requests SET state='unclean',ended_at=?,counts=? WHERE id=?", now(), counts, q.id)
+        run("UPDATE ssh_requests SET state='unclean',ended_at=?,counts=?,removed_at=NULL,cleanup_verified=0 WHERE id=?", now(), counts, q.id)
       }
       event(t.tenant, 'SSH lease ' + b.state, q.id)
       return { ok: true }

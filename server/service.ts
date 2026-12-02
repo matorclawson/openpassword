@@ -524,7 +524,22 @@ function createService(
     actor(g.id)
     return g
   }
-  sshBroker(api, db, { session, grant, identity: hostAccess.identity, event, seal, open })
+  sshBroker(api, db, {
+    session,
+    grant,
+    identity: hostAccess.identity,
+    event,
+    seal,
+    open,
+    issuer: (g) => {
+      try {
+        checkIssuer(g)
+        return true
+      } catch {
+        return false
+      }
+    },
+  })
   for (const path of ['/admin/activity', '/v1/activity']) {
     api.get(path, async (r, reply) => {
       const q = z
