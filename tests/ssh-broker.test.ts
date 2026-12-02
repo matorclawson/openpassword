@@ -34,9 +34,12 @@ async function fixture(t: TestContext) {
   db.exec(`CREATE TABLE cli_hosts(id TEXT PRIMARY KEY,tenant TEXT,label TEXT,ticket TEXT,expires INTEGER,pub TEXT,revoked INTEGER DEFAULT 0);
     CREATE TABLE host_grants(grant_id TEXT PRIMARY KEY,host TEXT);
     CREATE TABLE stops(tenant TEXT PRIMARY KEY,paused INTEGER);
+    CREATE TABLE grants(id TEXT PRIMARY KEY,tenant TEXT,active INTEGER,expires INTEGER);
     CREATE TABLE passkeys(id TEXT,profile TEXT,handle TEXT,pub BLOB,counter INTEGER,label TEXT);`)
   for (const id of [keeperHost, requesterHost, otherHost])
     db.prepare("INSERT INTO cli_hosts VALUES(?,'t1','fixture','',0,'pub',0)").run(id)
+  for (const id of [grantId, strangerGrant, unboundGrant])
+    db.prepare("INSERT INTO grants VALUES(?,'t1',1,4102444800000)").run(id)
   db.prepare('INSERT INTO host_grants VALUES(?,?)').run(grantId, requesterHost)
   db.prepare('INSERT INTO host_grants VALUES(?,?)').run(strangerGrant, otherHost)
   const api = Fastify()
@@ -353,11 +356,14 @@ test('the keeper sees only live leases, in a signed list that moves forward', as
   f.tick(3600000)
   assert.deepEqual(await list(), [])
   assert.equal((await f.call('GET', '/admin/ssh/requests/' + a.id, undefined, f.owner)).body.state, 'expired')
+  // Accounts that may still be on the host keep their places until the keeper has verified their removal.
+  assert.equal(code(await f.ask(target.id, {}, 'h'.repeat(16))), 'ssh_host_unavailable')
+  assert.equal((await f.report(b.id, 'removed', { users: 0 })).status, 200)
+  assert.equal((await f.report(a.id, 'removed', { users: 0 })).status, 200)
   // The keeper cannot call a live lease removed, or invent a lease.
   const c = await f.approved(target.id)
   assert.equal(code(await f.report(c.id, 'removed')), 'ssh_lease_invalid')
   assert.equal((await f.report('77777777-7777-4777-8777-777777777777', 'ready')).status, 404)
-  assert.equal((await f.report(a.id, 'removed', { users: 0 })).status, 200)
   // Only the keeper host of a target may poll or report; another enrolled host may not.
   assert.equal((await f.call('POST', '/v1/ssh/keeper/poll', {}, { 'x-host': otherHost })).status, 403)
   assert.equal((await f.call('POST', '/v1/ssh/keeper/poll', {})).status, 403)
@@ -402,4 +408,120 @@ test('a host with three unclean leases takes no new request', async (t) => {
   await f.report(ids[0], 'removed', { users: 0 })
   assert.equal((await f.call('POST', '/admin/ssh/leases/' + ids[0] + '/clear', {}, f.owner)).body.state, 'cleared')
   assert.equal((await f.ask(target.id, {}, 'u'.repeat(16))).status, 200)
+})
+
+test('a lease the keeper never saw is closed by the broker and holds nothing open', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target({ capacity: 1 })
+  await f.poll()
+  const a = await f.approved(target.id)
+  // Approved, but no list naming it has been fetched: nothing can be on the host, whatever ends it.
+  assert.equal((await f.call('POST', '/v1/ssh/requests/' + a.id + ':end', {}, f.asGrant())).body.state, 'removed')
+  const b = await f.approved(target.id)
+  assert.equal((await f.call('POST', '/admin/ssh/requests/' + b.id + '/end', {}, f.owner)).body.state, 'removed')
+  // Both left a place free, and a retired target with only such leases has nothing to drain.
+  const c = await f.approved(target.id)
+  assert.equal((await f.call('DELETE', '/admin/ssh/targets/' + target.id, undefined, f.owner)).status, 200)
+  assert.equal((await f.call('GET', '/admin/ssh/requests/' + c.id, undefined, f.owner)).body.state, 'removed')
+  assert.equal((await f.poll()).status, 403)
+})
+
+test('an announced lease keeps the retired target open until a verified removal, and an unclean report does not close it', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const a = await f.approved(target.id)
+  await f.poll()
+  const never = await f.approved(target.id)
+  await f.call('DELETE', '/admin/ssh/targets/' + target.id, undefined, f.owner)
+  assert.equal((await f.call('GET', '/admin/ssh/requests/' + never.id, undefined, f.owner)).body.state, 'removed')
+  assert.equal((await f.call('GET', '/admin/ssh/requests/' + a.id, undefined, f.owner)).body.state, 'ending')
+  assert.equal((await f.report(a.id, 'unclean', { processes: 2 })).status, 200)
+  assert.equal((await f.poll()).status, 200)
+  assert.equal((await f.report(a.id, 'removed', { processes: 1 })).status, 200)
+  assert.equal((await f.report(a.id, 'removed', {})).status, 200)
+  assert.equal((await f.poll()).status, 200)
+  assert.equal((await f.report(a.id, 'removed', { processes: 0, users: 0 })).status, 200)
+  assert.equal((await f.poll()).status, 403)
+})
+
+test('a later failed cleanup takes back an earlier verified one', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const a = await f.approved(target.id)
+  await f.poll()
+  await f.report(a.id, 'unclean', { processes: 1 })
+  await f.report(a.id, 'removed', { processes: 0 })
+  const verified = () => f.db.prepare('SELECT cleanup_verified AS v FROM ssh_requests WHERE id=?').get(a.id)!.v
+  assert.equal(verified(), 1)
+  await f.report(a.id, 'unclean', { processes: 3 })
+  assert.equal(verified(), 0)
+  assert.equal(code(await f.call('POST', '/admin/ssh/leases/' + a.id + '/clear', {}, f.owner)), 'ssh_cleanup_unverified')
+  // An incomplete removal after a verified one does the same.
+  await f.report(a.id, 'removed', { processes: 0 })
+  assert.equal(verified(), 1)
+  await f.report(a.id, 'removed', { processes: 1 })
+  assert.equal(verified(), 0)
+})
+
+test('failed, expired and unclean leases hold their places until their removal is verified, apart from the budgets', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target({ capacity: 1 })
+  await f.poll()
+  const a = await f.approved(target.id)
+  await f.poll()
+  await f.report(a.id, 'unclean', { processes: 1 })
+  assert.equal(code(await f.ask(target.id, {}, 'k'.repeat(16))), 'ssh_host_unavailable')
+  // An incomplete removal does not free the place; a verified one does, though the lease still counts as unclean.
+  await f.report(a.id, 'removed', { processes: 1 })
+  assert.equal(code(await f.ask(target.id, {}, 'k'.repeat(16))), 'ssh_host_unavailable')
+  await f.report(a.id, 'removed', { processes: 0 })
+  assert.equal((await f.ask(target.id, {}, 'k'.repeat(16))).status, 200)
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM ssh_requests WHERE state='unclean'").get()!.n, 1)
+})
+
+test('approval checks the requester again, and a pause schedules nothing', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target({ grants: [grantId, strangerGrant] })
+  await f.poll()
+  const ask = async (key: string) => (await f.ask(target.id, {}, key.repeat(16))).body
+  // The grant is revoked, or has expired, while the owner decides.
+  let q = await ask('a')
+  f.db.prepare('UPDATE grants SET active=0 WHERE id=?').run(grantId)
+  assert.equal(code(await f.decide(q.id, q.intent_sha256)), 'ssh_grant_unbound')
+  f.db.prepare('UPDATE grants SET active=1,expires=1 WHERE id=?').run(grantId)
+  assert.equal(code(await f.decide(q.id, q.intent_sha256)), 'ssh_grant_unbound')
+  f.db.prepare('UPDATE grants SET expires=4102444800000 WHERE id=?').run(grantId)
+  // The grant is bound to another host now, or the host that asked is revoked.
+  f.db.prepare('UPDATE host_grants SET host=? WHERE grant_id=?').run(otherHost, grantId)
+  assert.equal(code(await f.decide(q.id, q.intent_sha256)), 'ssh_grant_unbound')
+  f.db.prepare('UPDATE host_grants SET host=? WHERE grant_id=?').run(requesterHost, grantId)
+  f.db.prepare('UPDATE cli_hosts SET revoked=1 WHERE id=?').run(requesterHost)
+  assert.equal(code(await f.decide(q.id, q.intent_sha256)), 'ssh_grant_unbound')
+  f.db.prepare('UPDATE cli_hosts SET revoked=0 WHERE id=?').run(requesterHost)
+  // The broker is paused: no approval, and an approved lease is not made while the pause lasts.
+  f.db.prepare('INSERT INTO stops VALUES(?,1)').run('t1')
+  assert.equal((await f.decide(q.id, q.intent_sha256)).status, 403)
+  f.db.prepare('DELETE FROM stops').run()
+  assert.equal((await f.decide(q.id, q.intent_sha256)).status, 200)
+  f.db.prepare('INSERT INTO stops VALUES(?,1)').run('t1')
+  const wanted = async () => JSON.parse((await f.poll()).body.snapshot).wanted
+  assert.deepEqual(await wanted(), [])
+  assert.equal((await f.call('GET', '/admin/ssh/requests/' + q.id, undefined, f.owner)).body.state, 'approved')
+  // Waiting out the time to make it, the lease fails having never been announced, and holds no place.
+  f.tick(121000)
+  assert.equal((await f.call('GET', '/admin/ssh/requests/' + q.id, undefined, f.owner)).body.state, 'failed')
+  f.db.prepare('DELETE FROM stops').run()
+  await f.poll()
+  q = await ask('b')
+  assert.equal((await f.decide(q.id, q.intent_sha256)).status, 200)
+  assert.equal(f.db.prepare('SELECT announced FROM ssh_requests WHERE id=?').get(q.id)!.announced, 0)
+  assert.equal((await wanted()).length, 1)
+  assert.equal(f.db.prepare('SELECT announced FROM ssh_requests WHERE id=?').get(q.id)!.announced, 1)
 })

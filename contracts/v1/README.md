@@ -198,16 +198,25 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 
 ### Lifecycle rules the cases rely on
 
-- **Approval checks again.** At approval, in the same transaction, the broker checks the grant is still allowed on the
-  target, the keeper has polled within 60 seconds, and the host's limits hold: leases occupying it (a lease that is
-  `ending` occupies its place until the keeper reports it removed), at most four being made at once, fewer than three
-  `unclean`. A refusal is `ssh_target_changed` or `ssh_host_unavailable`.
-- **Editing a target.** While leases are still on the host (made, and not yet reported removed), the keeper host, the
-  source prefixes and the grants of the target do not change, and a retired target is not brought back: the edit is
-  refused with `ssh_target_changed`. End the leases and wait for their removal first. A name or a limit may change.
-- **Retiring a target.** Its leases end. The old keeper keeps a restricted channel until each lease is reported removed or
-  unclean: `poll` answers with a signed, empty list (remove everything) and nothing new is made; `report` takes only
-  `removed` and `unclean`. After that the channel is closed.
+- **Announced leases.** A lease is announced when a signed list the keeper fetched names it. One that ends before that
+  (the requester or owner ends it, or the target is retired) cannot be on the host: the broker closes it as `removed`
+  itself, and nothing waits for a report. An announced lease may be on the host, and stays so until the keeper reports it
+  `removed` with at least one count and every count zero (a verified removal). An `unclean` report, or a removal with a
+  non-zero or missing count, does not close it, and takes back any earlier verified removal.
+- **Approval checks again.** At approval, in the same transaction, the broker checks the requester's live authority: the
+  grant is still active and unexpired, still bound to the host that asked, that host is still enrolled and its issuer
+  still allowed (`ssh_grant_unbound` otherwise), and the broker is not paused. It checks the grant is still allowed on
+  the target, the keeper has polled within 60 seconds, and the host's limits hold: places (a lease that is made, in use,
+  or announced and not yet verified removed, whether `ending`, `failed`, `expired` or `unclean`, keeps its place), at most
+  four being made at once, and fewer than three `unclean` until the owner clears them. The three limits are counted
+  apart. A refusal is `ssh_target_changed` or `ssh_host_unavailable`. A paused broker makes no approved lease: it stays
+  approved and fails if the pause outlasts the two minutes to make it.
+- **Editing a target.** While announced leases are not yet verified removed, the keeper host, the source prefixes and the
+  grants of the target do not change, and a retired target is not brought back: the edit is refused with
+  `ssh_target_changed`. End the leases and wait for their removal first. A name or a limit may change.
+- **Retiring a target.** Its leases end. The old keeper keeps a restricted channel until every announced lease is
+  verified removed: `poll` answers with a signed, empty list (remove everything) and nothing new is made; `report` takes
+  only `removed` and `unclean`. After that the channel is closed.
 - **Unclean leases.** An `unclean` lease counts against its host's budget of three. When the keeper reports it `removed`
   with at least one count and every count zero, the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
   `cleared`, no longer counts, and the audit trail records `SSH unclean lease cleared by owner`.
