@@ -190,7 +190,27 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 | `ssh_request_denied` | 403 | The owner denied the request. |
 | `ssh_request_expired` | 410 | Nobody decided within 600 seconds. |
 | `ssh_request_not_approved` | 409 | The request is still waiting for the owner. |
-| `ssh_target_changed` | 409 | The target was edited or retired after the request was made. |
+| `ssh_target_changed` | 409 | The target was edited or retired after the request was made, or an edit would move leases that are still on the host. |
 | `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable. |
 | `ssh_public_key_invalid` | 422 | Expected exactly one `ssh-ed25519` public key. |
-| `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. |
+| `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. A lease is at least 300 seconds, so that it outlasts the host's two minutes to make the user and leaves room to issue; a login window is at least 60 seconds and no longer than the lease. |
+| `ssh_cleanup_unverified` | 409 | The owner tried to clear an unclean lease before the keeper reported it removed with every count zero. |
+
+### Lifecycle rules the cases rely on
+
+- **Approval checks again.** At approval, in the same transaction, the broker checks the grant is still allowed on the
+  target, the keeper has polled within 60 seconds, and the host's limits hold: leases occupying it (a lease that is
+  `ending` occupies its place until the keeper reports it removed), at most four being made at once, fewer than three
+  `unclean`. A refusal is `ssh_target_changed` or `ssh_host_unavailable`.
+- **Editing a target.** While leases are still on the host (made, and not yet reported removed), the keeper host, the
+  source prefixes and the grants of the target do not change, and a retired target is not brought back: the edit is
+  refused with `ssh_target_changed`. End the leases and wait for their removal first. A name or a limit may change.
+- **Retiring a target.** Its leases end. The old keeper keeps a restricted channel until each lease is reported removed or
+  unclean: `poll` answers with a signed, empty list (remove everything) and nothing new is made; `report` takes only
+  `removed` and `unclean`. After that the channel is closed.
+- **Unclean leases.** An `unclean` lease counts against its host's budget of three. When the keeper reports it `removed`
+  with at least one count and every count zero, the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
+  `cleared`, no longer counts, and the audit trail records `SSH unclean lease cleared by owner`.
+- **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
+  request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against
+  `SSH request expired undecided`.
