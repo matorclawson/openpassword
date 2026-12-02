@@ -665,7 +665,8 @@ function createService(
             : err.message,
       // Clients show agents only a detail marked public.
       ...(err instanceof Refusal && status < 500 ? { public: true } : {}),
-      ...(err instanceof Refusal && err.code && status < 500 ? { code: err.code } : {}),
+      // A closed-set code carries no detail, so it is safe to show with a 5xx refusal too.
+      ...(err instanceof Refusal && err.code ? { code: err.code } : {}),
     })
   })
   // What a finished model call leaves in the vault, whichever broker made it.
