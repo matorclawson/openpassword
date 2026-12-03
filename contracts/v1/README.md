@@ -164,3 +164,16 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Chat settings: `reasoning_effort` and `max_completion_tokens`
+
+`POST /v1/chat/completions` takes two more fields beside the ones it had, both passed to the provider unchanged and only
+on a connection to a provider that takes them (`openai`); on any other provider they are refused with 422.
+
+- `reasoning_effort` is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. Any other value is refused with 422.
+- `max_completion_tokens` is a positive whole number. It is the bound on what the model may write, as `max_tokens` is, and
+  one of the two is required. Giving both is refused with 422, even when they are equal. The bound, whichever field
+  carries it, may not exceed the lease's `max_tokens` (403, as before), and it is what the budget reserves against: the
+  reservation prices the bound plus the tariff's reasoning allowance, so reasoning tokens cannot spend more than reserved.
+- The model name is passed exactly as given and must be exactly the lease's model: there is no aliasing.
+- A request without the new fields is as it was.

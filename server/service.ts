@@ -31,7 +31,7 @@ import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
 import { Readable } from 'node:stream'
-import { modelLease, chat } from './models.ts'
+import { modelLease, chat, reasoningProviders } from './models.ts'
 import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from './oauth.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -2064,17 +2064,28 @@ function createService(
         : name.parse(r.headers['idempotency-key'])
     const ex = 'exec_' + randomUUID(),
       op = c.provider + '.chat'
+    // The bound on what the model may write: one of two fields, never both. It is held to the lease and reserved
+    // against the budget the same way whichever field carries it.
+    if (b.max_tokens !== undefined && b.max_completion_tokens !== undefined)
+      fail(422, 'Give max_tokens or max_completion_tokens, not both')
+    const bound = b.max_completion_tokens ?? b.max_tokens
+    if (bound === undefined) fail(422, 'max_tokens or max_completion_tokens is required')
+    if (
+      (b.reasoning_effort !== undefined || b.max_completion_tokens !== undefined) &&
+      !reasoningProviders.includes(c.provider)
+    )
+      fail(422, 'reasoning_effort and max_completion_tokens are not available for this provider')
 
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
         fail(409, 'Model request already claimed')
-      meter.claim(g.id, ex, b, Buffer.byteLength(canonical(b)))
+      meter.claim(g.id, ex, { messages: b.messages, max_tokens: bound! }, Buffer.byteLength(canonical(b)))
       if (
         !run(
           'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND max_tokens>=? AND remaining>0',
           g.id,
           b.model,
-          b.max_tokens,
+          bound!,
         ).changes
       )
         fail(403, 'Model lease exhausted or out of scope')
