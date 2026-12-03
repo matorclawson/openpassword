@@ -181,8 +181,11 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   the model's length; otherwise nothing is returned (502). What the provider says it used is charged; without a usable
   count the spend is unknown and the reservation stays held.
 - The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text).
-  Only a refusal of the request itself (a 4xx answer), or a request that was never sent, returns the whole reservation;
-  any other failure after the request went out (a 5xx answer, an unreadable one, a timeout) holds it. An exhausted budget
+  Only an answer that turns the request away unprocessed (400, 401, 403, 404, 422 or 429), or a request that was never
+  sent, returns the whole reservation; any other outcome after the request went out holds it: any other status (other
+  4xx answers included, as 408, 409, 410 or 413, and every 5xx), an unreadable answer, a timeout. A broker that has
+  released its vault to the next one holds a reservation in every such case, a refusal of the first kind included: the
+  hand-over file records a call as confirmed or ambiguous, and an ambiguous one is held. An exhausted budget
   is refused with 402.
 - A tariff for embeddings has `"kind": "embedding"` and states `input` only: no `output`, cache or reasoning rate, no
   reasoning allowance and no usage `mapping` (a tariff that carries one is refused), and the charge is the input tokens the

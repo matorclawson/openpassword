@@ -2142,7 +2142,9 @@ function createService(
       cut() {
         cut = true
         try {
-          finish('ambiguous')
+          // A request that never went out costs nothing; one that did stays held.
+          if (dispatched) finish('ambiguous')
+          else refund()
         } finally {
           abort.abort()
         }
@@ -2169,8 +2171,9 @@ function createService(
       if (!response.ok || !response.body) {
         await response.body?.cancel()
         refused = true
-        // A refusal of the request itself (a 4xx) was not processed and costs nothing. Any other failure may have been.
-        if (response.status >= 400 && response.status < 500) refund()
+        // Only these answers say the request was turned away unprocessed: invalid, not authorized, not permitted, unknown
+        // model, not valid for the schema, over a rate or quota. Any other status, a 4xx included, may have been billed.
+        if ([400, 401, 403, 404, 422, 429].includes(response.status)) refund()
         else finish('ambiguous')
         throw Error('Provider refused')
       }

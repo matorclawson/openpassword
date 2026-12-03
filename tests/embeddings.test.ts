@@ -172,8 +172,13 @@ test('a provider that refuses gives the reservation back', async (t) => {
   assert.equal(b.available(), b.budget)
 })
 
-test('only a refusal that was not processed gives the reservation back; any other failure holds it', async (t) => {
-  for (const [status, state] of [[400, 'refunded'], [401, 'refunded'], [429, 'refunded'], [500, 'held'], [502, 'held'], [503, 'held']] as const) {
+test('only a refusal known to be unbilled gives the reservation back; any other failure, an unclassified 4xx too, holds it', async (t) => {
+  for (const [status, state] of [
+    [400, 'refunded'], [401, 'refunded'], [403, 'refunded'], [404, 'refunded'], [422, 'refunded'], [429, 'refunded'],
+    // Other statuses are not known to be unbilled, a 4xx among them.
+    [402, 'held'], [405, 'held'], [408, 'held'], [409, 'held'], [410, 'held'], [413, 'held'], [418, 'held'], [451, 'held'],
+    [499, 'held'], [500, 'held'], [502, 'held'], [503, 'held'], [504, 'held'],
+  ] as const) {
     const b = await broker(t, () => new Response('no', { status }))
     assert.equal((await b.embed({ model, input: ['hello', 'world'] })).statusCode, 502, String(status))
     assert.equal(b.charge().state, state, String(status))
