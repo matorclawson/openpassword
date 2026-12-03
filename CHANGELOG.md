@@ -1,7 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 · 2026-12-03
 
+### Before you upgrade from 0.5.0
+
+- **Take an encrypted backup and prove that it restores first** (see the 0.5.0 notes below for the two steps).
+- **The updater still stops both services to switch releases.** It asks the broker to drain for up to 90 seconds, stops it, copies the vault, proves the new release and then starts it. The held socket, hand-over and side-by-side pieces listed below are not used by the shipped units or the updater yet.
+
+### Changes
+
+- **Chat completions accept `reasoning_effort` and `max_completion_tokens`** on `openai` connections. Exactly one of `max_tokens` and `max_completion_tokens` is required. See [the contract](contracts/v1/README.md).
+- **A budgeted embeddings route, `POST /v1/embeddings`,** for `text-embedding-3-large`, under the same grant, model lease and budget as chat, with an input-only embeddings tariff. See [the contract](contracts/v1/README.md).
+- **Returning to the release before an upgrade** has a procedure and a command (`deploy/return.ts`) for when the updater refuses `--rollback`; it loses what was written since (see [engine operations](docs/engine-operations.md)).
 - A broker that is told to stop twice still finishes the requests it has: a second delivery of the same signal used to end it at once.
 - The JavaScript client, and with it the CLI and MCP tools, sends a request again by itself, starting new attempts for up to 30 seconds, when the broker answers `broker_updating`: nothing was sent to a provider or billed. No other refusal is repeated; a call that may be billed is left to the caller, so that it is never charged twice without asking.
 - The console has its own server entry (`server/console.ts`). It can take its listening socket from the service manager, stops accepting when told to stop, and gives open calls such as model streams up to 65 seconds. The shipped units still run `next start`.
