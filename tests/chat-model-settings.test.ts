@@ -125,30 +125,33 @@ test('the bound is held to the lease whichever field carries it, and the model i
   assert.equal(b.sent.every((x) => x.body.model === model), true)
 })
 
-test('the budget is reserved against the bound and the reasoning allowance, whichever field carries it', async (t) => {
-  const b = await broker(t, { tariff: tariff({ reasoning_allowance_tokens: 1000 }) })
-  // 100 tokens written and 1000 allowed for reasoning, at two micro-dollars a token, and the allowance of 5.
+test('max_completion_tokens is reserved as it is, at the highest completion rate; max_tokens keeps its allowance', async (t) => {
+  // Output at two micro-dollars a token, reasoning at six, and an allowance for reasoning of 1000 tokens.
+  const b = await broker(t, { maxTokens: 200, tariff: tariff({ reasoning: 6000000, reasoning_allowance_tokens: 1000 }) })
+  // The bound already counts reasoning: 100 tokens at six, the input and the margin of 5, and no allowance on top.
   assert.equal((await b.chat({ model, messages, max_completion_tokens: 100 })).statusCode, 200)
-  const withNew = b.reserved()
-  assert.ok(withNew >= 2200 + 5, String(withNew))
+  const inclusive = b.reserved()
+  assert.ok(inclusive >= 600 + 5 && inclusive < 600 + 5 + 200, String(inclusive))
+  // The older field is reserved as it always was: with the allowance for reasoning added to the bound.
   assert.equal((await b.chat({ model, messages, max_tokens: 100 })).statusCode, 200)
-  const withOld = b.reserved()
-  // The same bound reserves the same, apart from the few bytes of the field's name.
-  assert.ok(Math.abs(withNew - withOld) <= 30, withNew + ' ' + withOld)
-  // A smaller bound reserves less, by what it leaves out.
+  const legacy = b.reserved()
+  assert.ok(legacy >= 6600 + 5, String(legacy))
+  // A smaller bound reserves less, by what it leaves out, at the highest rate.
   assert.equal((await b.chat({ model, messages, max_completion_tokens: 10 })).statusCode, 200)
-  assert.ok(withNew - b.reserved() >= 170, String(b.reserved()))
+  assert.ok(inclusive - b.reserved() >= 530, String(b.reserved()))
+  // Without a rate for reasoning, the output rate is the highest.
+  const plain = await broker(t, { maxTokens: 200, tariff: tariff() })
+  assert.equal((await plain.chat({ model, messages, max_completion_tokens: 100 })).statusCode, 200)
+  assert.ok(plain.reserved() >= 200 + 5 && plain.reserved() < 200 + 5 + 200, String(plain.reserved()))
 })
 
-test('reasoning cannot spend what the budget does not hold', async (t) => {
-  // A bound of 100 and an allowance of 500 reserve a little over 1300 micro-dollars; a bound of 10 reserves about 1150.
-  const b = await broker(t, { tariff: tariff({ reasoning_allowance_tokens: 500, budget_micro_usd: 1250 }) })
-  const spent = await b.chat({ model, messages, max_completion_tokens: 100 })
-  assert.equal(spent.statusCode, 402)
+test('what the model may write and reason is held to the budget, whichever field carries it', async (t) => {
+  // 150 tokens at the reasoning rate and the input come to a little over 1000 micro-dollars; 100 come to about 725.
+  const b = await broker(t, { maxTokens: 200, tariff: tariff({ reasoning: 6000000, reasoning_allowance_tokens: 1000, budget_micro_usd: 1000 }) })
+  assert.equal((await b.chat({ model, messages, max_completion_tokens: 150 })).statusCode, 402)
   assert.equal((await b.chat({ model, messages, max_tokens: 100 })).statusCode, 402)
   assert.deepEqual(b.sent, [])
-  // A smaller bound fits.
-  assert.equal((await b.chat({ model, messages, max_completion_tokens: 10 })).statusCode, 200)
+  assert.equal((await b.chat({ model, messages, max_completion_tokens: 100 })).statusCode, 200)
 })
 
 test('a provider that does not take the fields is refused them, and still takes the bound it has', async (t) => {

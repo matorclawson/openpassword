@@ -2079,7 +2079,13 @@ function createService(
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
         fail(409, 'Model request already claimed')
-      meter.claim(g.id, ex, { messages: b.messages, max_tokens: bound! }, Buffer.byteLength(canonical(b)))
+      meter.claim(
+        g.id,
+        ex,
+        { messages: b.messages, max_tokens: bound! },
+        Buffer.byteLength(canonical(b)),
+        b.max_completion_tokens !== undefined,
+      )
       if (
         !run(
           'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND max_tokens>=? AND remaining>0',

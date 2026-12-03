@@ -173,7 +173,13 @@ on a connection to a provider that takes them (`openai`); on any other provider 
 - `reasoning_effort` is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. Any other value is refused with 422.
 - `max_completion_tokens` is a positive whole number. It is the bound on what the model may write, as `max_tokens` is, and
   one of the two is required. Giving both is refused with 422, even when they are equal. The bound, whichever field
-  carries it, may not exceed the lease's `max_tokens` (403, as before), and it is what the budget reserves against: the
-  reservation prices the bound plus the tariff's reasoning allowance, so reasoning tokens cannot spend more than reserved.
+  carries it, may not exceed the lease's `max_tokens` (403, as before), and it is what the budget reserves against.
+  `max_completion_tokens` already counts the tokens the model reasons with, so the reservation is that cap itself at the
+  highest completion rate of the tariff (the larger of its output and reasoning rates), with nothing added for reasoning.
+  `max_tokens` is reserved as it always was, with the tariff's reasoning allowance added to it.
+- `reasoning_effort` is checked against the list above and no further: which models take it, and which of its values, is
+  narrower than that list and is the provider's to say. A model that does not support the value is refused by the
+  provider, and the call ends as any refused provider call does on this route: 502, with the reservation held as for any
+  such call.
 - The model name is passed exactly as given and must be exactly the lease's model: there is no aliasing.
 - A request without the new fields is as it was.
