@@ -308,3 +308,33 @@ test('a grant cannot carry an embeddings tariff with a chat usage mapping, and t
   )
   assert.equal(made.statusCode, 422)
 })
+
+test('a budget no route could spend is refused when the grant is made', async (t) => {
+  const b = await broker(t, good(1))
+  const price = { source: 'https://example.com/pricing', as_of: '2026-12-01', budget_micro_usd: 100, input: 1 }
+  const connection = (b.db.prepare('SELECT connection_id FROM grants').get() as any).connection_id
+  const make = (model_lease: object, connection_id = connection, operation = 'openai.chat') =>
+    b.post(
+      '/admin/grants',
+      { label: 'Budget', connection_id, operations: [operation], hours: 1, model_lease },
+      b.h,
+    )
+  const lease = (name: string, tariff: object) => ({ model: name, max_tokens: 1, calls: 1, tariff })
+  const grants = () => Number(b.db.prepare('SELECT count(*) AS n FROM grants').get()!.n)
+  const before = grants()
+  assert.equal((await make(lease('gpt-4o', { ...price, kind: 'embedding' }))).statusCode, 422)
+  assert.equal((await make(lease(model, { ...price, output: 1 }))).statusCode, 422)
+  const other = (
+    await b.post(
+      '/admin/connections',
+      { provider: 'openrouter', label: 'Other', external_identity: 'example', secret: key },
+      b.h,
+    )
+  ).json()
+  assert.equal((await make(lease(model, { ...price, kind: 'embedding' }), other.connection_id, 'openrouter.chat')).statusCode, 422)
+  // Nothing of a refused grant is kept.
+  assert.equal(grants(), before)
+  assert.equal(Number(b.db.prepare('SELECT count(*) AS n FROM model_budgets').get()!.n), 1)
+  assert.equal((await make(lease(model, { ...price, kind: 'embedding' }))).statusCode, 200)
+  assert.equal((await make(lease('gpt-4o', { ...price, output: 1 }))).statusCode, 200)
+})

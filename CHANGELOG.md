@@ -10,6 +10,7 @@
 
 ### Changes
 
+- **The console can set a money budget on an embeddings grant:** mark the model as input price only and leave the output rate empty.
 - **A deployment can name the owner's Google account.** With `OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE` and `OPENPASSWORD_OWNER_GOOGLE_EMAIL` both set, the sign-in page offers **Continue with Google**, also on a new installation: the verified address creates the owner, or is linked to an existing owner who has no Google account linked, without a password. Only the Google account first admitted for that address is accepted afterwards. Claims, links and refusals appear in Activity. With neither setting, sign-in is unchanged; with only one, or an unsound client file, the broker refuses to start. See [the deployment reference](docs/operations.md#owner-sign-in-with-a-google-client-from-the-deployment).
 
 ## 0.5.1 · 2026-12-03
