@@ -21,6 +21,8 @@ export const limits = {
   lockWaitMs: 60000,
   quiesceMs: 60000,
   scanGapMs: 1000,
+  // A list that arrives longer than this after it was asked for is not acted on.
+  transitMs: 120000,
 }
 
 export type ReportBody = {
@@ -29,7 +31,12 @@ export type ReportBody = {
   counts: Record<string, number>
   end?: number
   reason?: 'host_restarted'
+  // With a reason: the boot that removed the lease, for the broker's record.
+  boot?: string
 }
+// Taken just before a list is asked for. `seen` goes to the broker with the request, so that a broker restored from an
+// older copy moves its numbering past it; `sentAt` bounds when the list can have been issued.
+export type Poll = { seen: number; sentAt: number }
 export type Answer = { status: number; code?: string | null }
 export type Applied =
   // `held`: known leases the list changed in a way not allowed, kept as recorded. `failed`: work to be tried again.
@@ -41,10 +48,18 @@ const HOLDING: Lease['step'][] = ['creating', 'ready', 'removing', 'unclean']
 const zero: Remaining = { accounts: 0, processes: 0, files: 0, groups: 0, ids: 0 }
 const verified = (r: Record<string, number>) => Object.keys(r).length > 0 && Object.values(r).every((n) => n === 0)
 
-// What is left of a lease. Without an identity (a lease this host never made) only an account of its name could be.
-async function leftOf(host: HostDriver, record: Lease): Promise<Record<string, number>> {
-  if (record.uid !== null) return { ...(await host.remaining(record.user, record.uid)) }
-  return { ...zero, accounts: (await host.accountExists(record.user)) ? 1 : 0 }
+// What is left of a lease. For one this keeper has no identity for, the host is searched: everything in the range of
+// lease identities that no recorded lease holds, and an account of its name. Nothing is inferred from a missing record.
+async function unrecordedLeft(host: HostDriver, store: Records, user: string): Promise<Record<string, number>> {
+  const held = (await store.leases()).flatMap((l) => (HOLDING.includes(l.step) && l.uid !== null ? [l.uid] : []))
+  const left = { ...(await host.unrecorded(held)) }
+  if (await host.accountExists(user)) left.accounts = Math.max(left.accounts, 1)
+  return left
+}
+async function leftOf(host: HostDriver, store: Records, record: Lease): Promise<Record<string, number>> {
+  return record.uid === null
+    ? unrecordedLeft(host, store, record.user)
+    : { ...(await host.remaining(record.user, record.uid)) }
 }
 
 // ---- Removal -------------------------------------------------------------------------------------------------------
@@ -61,7 +76,7 @@ export async function removeLocked(host: HostDriver, store: Records, held: Held,
   }
   if (record.uid === null) {
     // Nothing was made by this keeper: an account of that name is not its to remove.
-    const left = await leftOf(host, record)
+    const left = await leftOf(host, store, record)
     await save({ step: verified(left) ? 'removed' : 'unclean', counts: left })
     return record
   }
@@ -151,7 +166,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     if (await host.accountExists(user)) return 'name collision'
     return null
   }
+  // A refused lease is recorded without making anything. That nothing of it is on the host is measured, not assumed: if
+  // anything is found, it is unclean and the owner reconciles it.
   async function refuse(w: Work, why: string) {
+    const left = await unrecordedLeft(host, store, w.user)
     await store.saveLease({
       lease: w.lease,
       user: w.user,
@@ -163,10 +181,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       restarted: false,
       firstSeen: seconds(),
       boot: await host.bootId(),
-      step: 'refused',
+      step: verified(left) ? 'refused' : 'unclean',
       why,
       failed: true,
-      counts: { ...zero },
+      counts: left,
       told: [],
     })
   }
@@ -229,6 +247,22 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   }
 
   // ---- Shortening ----------------------------------------------------------------------------------------------------
+  // Enforces an earlier end already recorded as requested. One that has passed ends the lease at once, whether or not a
+  // timer can be armed.
+  async function enforce(held: Held, record: Lease) {
+    const end = record.requestedEnd
+    if (end === null) return
+    if (end <= seconds()) {
+      await removeLocked(host, store, held, record.lease)
+      return
+    }
+    // The earlier timer is armed first, beside the old one: from here the earlier end holds without the keeper.
+    await host.armTimer(record.lease, end)
+    record.enforcedEnd = end
+    record.requestedEnd = null
+    await store.saveLease(record)
+    await oneTimer(record.lease, end)
+  }
   async function shorten(w: Work) {
     await locked(w.lease, async (held) => {
       const record = await store.lease(w.lease)
@@ -238,27 +272,20 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         record.requestedEnd = Math.min(w.local, record.requestedEnd ?? record.enforcedEnd)
         await store.saveLease(record)
       }
-      if (record.requestedEnd === null) return
-      const end = record.requestedEnd
-      // The earlier timer is armed first, beside the old one: from here the earlier end holds without the keeper.
-      await host.armTimer(w.lease, end)
-      record.enforcedEnd = end
-      record.requestedEnd = null
-      await store.saveLease(record)
-      await oneTimer(w.lease, end)
-      if (end <= seconds()) await removeLocked(host, store, held, w.lease)
+      await enforce(held, record)
     })
   }
 
   // ---- Cleanup the broker asks for ---------------------------------------------------------------------------------
-  // A lease the broker still counts that this keeper has no record of: its list was lost, or the keeper stopped before
-  // recording it. Nothing is made without a record first, so nothing of it can be here unless an account of its name is,
-  // which is then not the keeper's to touch: it is reported unclean for the owner.
+  // A lease the broker still counts that this keeper has no record of: its list was lost, the keeper stopped before
+  // recording it, or records were lost. A missing record proves nothing, so the host is searched; only if nothing at all
+  // is unaccounted for is it reported removed, and otherwise it is unclean for the owner. Nothing is deleted.
   async function cleanup(w: Work) {
     await locked(w.lease, async () => {
       if (await store.lease(w.lease)) return
-      const there = await host.accountExists(w.user)
-      if (!there) await host.removePrincipal(w.user)
+      const left = await unrecordedLeft(host, store, w.user),
+        gone = verified(left)
+      if (!(await host.accountExists(w.user))) await host.removePrincipal(w.user)
       await store.saveLease({
         lease: w.lease,
         user: w.user,
@@ -270,10 +297,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         restarted: false,
         firstSeen: seconds(),
         boot: await host.bootId(),
-        step: there ? 'unclean' : 'removed',
-        why: there ? 'name collision' : 'never made',
+        step: gone ? 'removed' : 'unclean',
+        why: gone ? 'never made' : 'something is unaccounted for',
         failed: false,
-        counts: { ...zero, accounts: there ? 1 : 0 },
+        counts: left,
         told: [],
       })
     })
@@ -355,9 +382,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   }
 
   // ---- Adoption ------------------------------------------------------------------------------------------------------
-  // An end on this host's clock: never later than the broker states, nor further from now than the broker allows from
-  // when it issued the list. So a host clock that is behind or ahead can only end a lease early, never late.
-  const localEnd = (end: number, issued: number) => Math.min(end, seconds() + (end - issued))
+  // An end on this host's clock. The list was issued no earlier than it was asked for, so the time the broker allowed
+  // from its issue, counted from the asking, never runs past the broker's end: a clock behind or ahead, and any delay on
+  // the way, can only end a lease early (to the second). It is never later than the broker's own figure either.
+  const localEnd = (end: number, issued: number, askedAt: number) => Math.min(end, askedAt + (end - issued))
 
   // The whole list is checked before any of it is acted on; a wrong new lease refuses all of it. A change to a lease
   // already recorded that is not allowed (a later end, another name) is refused for that lease alone: it is held as
@@ -382,7 +410,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     return { bad, held }
   }
   // What is to be done follows from the new list and the records, so that anything left unfinished is planned again.
-  function plan(snapshot: Snapshot, all: Lease[]): Work[] {
+  function plan(snapshot: Snapshot, all: Lease[], askedAt: number): Work[] {
     const byId = new Map(all.map((l) => [l.lease, l])),
       listed = new Set(snapshot.wanted.map((w) => w.lease)),
       out: Work[] = []
@@ -394,7 +422,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         item('remove', l.lease, l.user, l.brokerEnd, l.enforcedEnd)
     for (const w of snapshot.wanted) {
       const known = byId.get(w.lease),
-        local = localEnd(w.end, snapshot.issued)
+        local = localEnd(w.end, snapshot.issued, askedAt)
       // A lease already removed or refused is never made again, whatever the list says.
       if (!known) item('create', w.lease, w.user, w.end, local)
       else if (ACTIVE.includes(known.step) && known.user === w.user) {
@@ -412,7 +440,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     }
     return out
   }
-  async function apply(envelope: unknown): Promise<Applied> {
+  async function apply(envelope: unknown, sent: Poll): Promise<Applied> {
     if (!reconciled) throw Error('Reconcile before reading a list')
     const current = await store.adoption()
     const read = readSnapshot(envelope, { ...settings, host: settings.hostId, lastSequence: current.sequence, now: host.now() })
@@ -421,6 +449,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       return { accepted: false, reason, leases }
     }
     if (!read.ok) return rejected(read.reason, [])
+    // How long ago it was asked for, by the clock that cannot be set: unknown or long ago, and nothing is acted on.
+    const elapsed = host.monotonic() - sent.sentAt
+    if (!(elapsed >= 0 && elapsed <= limits.transitMs)) return rejected('time', [])
+    const askedAt = Math.floor((host.now() - elapsed) / 1000)
     const { bad, held } = await check(read.snapshot)
     if (bad.length) {
       // Nothing of the list is acted on. A new lease that is wrong is recorded as refused, so that the broker is told
@@ -429,7 +461,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         const entry = read.snapshot.wanted.find((w) => w.lease === b.lease)!
         if (!(await store.lease(b.lease)))
           await refuse(
-            { action: 'create', ...entry, local: entry.end, done: true },
+            { action: 'create', ...entry, local: localEnd(entry.end, read.snapshot.issued, askedAt), done: true },
             b.reason === 'collision' ? 'name collision' : 'refused',
           )
       }
@@ -441,7 +473,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     const state: Adoption = {
       sequence: read.snapshot.sequence,
       wanted: read.snapshot.wanted,
-      work: plan(read.snapshot, await store.leases()),
+      work: plan(read.snapshot, await store.leases(), askedAt),
     }
     await store.saveAdoption(state)
     const failed = await carryOut(state)
@@ -458,13 +490,21 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   async function tick() {
     for (const record of await store.leases()) {
       try {
-        if (record.step === 'removing' || (ACTIVE.includes(record.step) && record.enforcedEnd <= seconds()))
+        // An end that was asked for counts as soon as it has passed, whether or not its timer could be armed.
+        const due = ACTIVE.includes(record.step) && Math.min(record.enforcedEnd, record.requestedEnd ?? record.enforcedEnd) <= seconds()
+        if (record.step === 'removing' || due)
           await locked(record.lease, (held) => removeLocked(host, store, held, record.lease))
+        else if (ACTIVE.includes(record.step) && record.requestedEnd !== null)
+          // An earlier end whose timer could not be armed is tried again at every turn.
+          await locked(record.lease, async (held) => {
+            const found = await store.lease(record.lease)
+            if (found && ACTIVE.includes(found.step)) await enforce(held, found)
+          })
         else if (record.step === 'unclean')
           await locked(record.lease, async () => {
             const found = await store.lease(record.lease)
             if (found?.step !== 'unclean') return
-            const remaining = await leftOf(host, found)
+            const remaining = await leftOf(host, store, found)
             if (!verified(remaining)) return
             Object.assign(found, { step: 'removed', counts: remaining })
             await store.saveLease(found)
@@ -501,7 +541,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
           state,
           counts: state === 'enforced' ? {} : countsFor(record, state),
           ...(state === 'enforced' ? { end: record.brokerEnd } : {}),
-          ...(state === 'removed' && record.restarted ? { reason: 'host_restarted' as const } : {}),
+          ...(state === 'removed' && record.restarted
+            ? { reason: 'host_restarted' as const, boot: await host.bootId() }
+            : {}),
         })
         // Taken; or refused in a way that will not change: the broker no longer expects this report. A refused removal
         // is asked again later: the broker holds a removal until the lease's end has passed.
@@ -529,7 +571,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       queue = next.catch(() => {})
       return next
     }
+  const begin = async (): Promise<Poll> => ({ seen: (await store.adoption()).sequence, sentAt: host.monotonic() })
   return {
+    begin,
     start: serial(start),
     apply: serial(apply),
     tick: serial(tick),

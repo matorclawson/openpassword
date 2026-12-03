@@ -27,21 +27,27 @@ command and no console. A driver must provide every method of `driver.ts` with t
 
 ## Rules the code keeps
 
-- A list is accepted whole or not at all for new leases: a wrong new lease refuses the list once, is recorded as refused
-  (nothing is made of it) and reported, so the next list is read. A change to a known lease that is not allowed (a later
-  end, another name) is refused for that lease alone; it is held as recorded and the rest is read.
+- A list that is malformed, unsigned, for another host, old or badly timed is refused whole. A wrong new lease also
+  refuses the list once; it is recorded as refused (nothing is made of it) and reported, so the next list is read.
+- **Accepted departure from the whole-list rule:** a well-formed, authentic list that changes a known lease in a way
+  not allowed (a later end, another name) does not refuse the rest. That lease alone is held as recorded, with its user
+  and its end unchanged, and the other entries, removals included, are carried out.
 - The accepted sequence, the wanted list and the work list are one durable write, made before any work; a lease record is
   written before the host is changed for it, and changed only under that lease's lock. One list is dealt with at a time.
   Work that fails stays recorded, does not stop other work, and is planned again by the next list or the next turn.
 - A timer is armed before an account is made. An earlier end arms its timer beside the old one before anything else, and
   is confirmed to the broker once enforced.
-- Ends on this host's clock are never later than the broker's, nor further from now than the broker allowed from the
-  time it issued the list, so a clock behind or ahead can only end a lease early. The longest lease is measured from the
-  broker's issue time.
+- Ends on this host's clock are never later than the broker's, and never further than the broker allowed from its issue
+  of the list, counted from the moment the list was asked for (`begin`), by a clock that cannot be set. A clock behind or
+  ahead, or a delay on the way, can only end a lease early (to the second). A list that took longer than 120 s, or whose
+  asking time is unknown, is not acted on. The longest lease is measured from the broker's issue time. This assumes the
+  driver's timers fire after the time left when armed, whatever the clock is set to.
+- The number of the list last taken goes to the broker with each request, so a restored broker numbers past it.
 - Restart: the earliest deadline armed or recorded holds; a lease that has ended is removed completely. A boot ends all
   leases, which are reported removed because of the restart; an ended lease is never made again.
-- A lease the broker asks to be cleaned up and this keeper never recorded is reported removed after checking no account
-  of its name exists; an account of that name is not touched and is reported unclean.
+- A lease this keeper has no record of (asked to be cleaned up, or refused) is reported removed only after the host
+  shows no account of its name and nothing at all in the lease identity range that no record holds. Otherwise it is
+  unclean for the owner, and nothing is deleted. A missing record is never taken as proof.
 - Removal is verified: only every count zero is reported `removed`. Otherwise the lease is `unclean`; the keeper looks
   again and reports `removed` once nothing remains.
 - Limits: 8 leases at once, 4 being made, no new one with 3 unclean; identities 45000 to 49999, never reused; a 1 GiB hard
@@ -49,6 +55,6 @@ command and no console. A driver must provide every method of `driver.ts` with t
 
 ## Still open
 
-- A lease announced in a list is cleaned up through that list; a keeper that lost all its records sees a lease it made as
-  an account it did not make, reports it unclean, and the owner clears it by hand.
+- With records lost, what a lost lease left cannot be told from what any other lost lease left, so every such lease stays
+  unclean until the owner has cleared the range by hand.
 - Nothing here has run against a real host.

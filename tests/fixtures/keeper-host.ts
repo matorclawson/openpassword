@@ -2,7 +2,7 @@
 // across keeper "restarts", and can stop the keeper before any one change, as a kill would.
 import { generateKeyPairSync, sign } from 'node:crypto'
 import type { Held, HostDriver, Remaining } from '../../keeper/driver.ts'
-import { Interrupted, keeper, remove, limits } from '../../keeper/keeper.ts'
+import { Interrupted, keeper, remove, limits, type Poll } from '../../keeper/keeper.ts'
 import { SNAPSHOT_CONTEXT, canonical, pinnedKey, type Cleanup, type Wanted } from '../../keeper/snapshot.ts'
 
 export const hostId = '11111111-1111-4111-8111-111111111111'
@@ -25,6 +25,8 @@ export function world() {
   let timers: { lease: string; end: number }[] = []
   const state = {
     clock: Date.UTC(2026, 11, 2, 12, 0, 0),
+    // Rises with time passing, whatever the clock is set to.
+    mono: 0,
     boot: 1,
     // Changes made so far, and the one before which the keeper is stopped.
     changes: 0,
@@ -55,8 +57,12 @@ export function world() {
         [...files.keys()].filter((k) => k.startsWith(directory + '/')).map((k) => k.slice(directory.length + 1)),
     },
     now: () => state.clock,
+    monotonic: () => state.mono,
     bootId: async () => 'boot-' + state.boot,
-    sleep: async (ms) => void (state.clock += ms),
+    sleep: async (ms) => {
+      state.clock += ms
+      state.mono += ms
+    },
     async lock(lease): Promise<Held | null> {
       if (held.has(lease)) return null
       held.add(lease)
@@ -132,6 +138,17 @@ export function world() {
       groups: 0,
       ids: 0,
     }),
+    unrecorded: async (held): Promise<Remaining> => {
+      const outside = (id: number) => id >= limits.firstId && id <= limits.lastId && !held.includes(id)
+      const sum = (m: Map<number, number>) => [...m].reduce((n, [id, c]) => (outside(id) ? n + c : n), 0)
+      return {
+        accounts: [...accounts.values()].filter(outside).length,
+        processes: sum(processes),
+        files: sum(owned),
+        groups: 0,
+        ids: [...used].filter(outside).length,
+      }
+    },
     storageBoundaryReady: async () => state.boundary,
     leaseVolumeBytes: async () => state.volume,
     rootFreeBytes: async () => state.rootFree,
@@ -165,7 +182,11 @@ export function world() {
     }
   }
   const want = (n: number, end = seconds() + 3600): Wanted => ({ lease: leaseId(n), user: userName(n), end })
-  const make = () => keeper(host, { hostId, key })
+  // A keeper whose lists, unless a test says when they were asked for, arrive at once.
+  const make = () => {
+    const k = keeper(host, { hostId, key })
+    return { ...k, apply: (envelope: unknown, sent?: Poll) => k.apply(envelope, sent ?? { seen: 0, sentAt: state.mono }) }
+  }
   // The timers that are due run the local remover, as they would without any keeper.
   async function fireTimers() {
     const saved = state.stopAt

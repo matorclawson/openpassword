@@ -169,7 +169,8 @@ test('a name already on the host that is not the keeper\'s is a collision: nothi
   assert.equal(w.accounts.get(userName(2)), 1000)
   const b = collect()
   await k.report(b.send)
-  assert.deepEqual(b.sent.filter((x) => x.lease_id === leaseId(2)).map((x) => x.state), ['failed', 'removed'])
+  // An account of that name is there: it cannot be called gone, so it is left for the owner.
+  assert.deepEqual(b.sent.filter((x) => x.lease_id === leaseId(2)).map((x) => x.state), ['failed', 'unclean'])
   // The refused lease is now known, so the same list is accepted without making it.
   assert.equal((await k.apply(w.list([wanted[0], two]))).accepted, true)
   assert.equal(w.accounts.get(userName(2)), 1000)
@@ -357,7 +358,6 @@ test('the host refuses what its limits do not allow, and says so', async () => {
     ['no storage boundary', (w) => void (w.state.boundary = false)],
     ['lease volume full', (w) => void (w.state.volume = 2 * 1024 ** 3)],
     ['root volume low', (w) => void (w.state.rootFree = 1024 ** 3)],
-    ['identity in use', (w) => void w.used.add(limits.firstId)],
     ['identities exhausted', (w) => void w.files.set('identity.json', JSON.stringify({ next: limits.lastId + 1 }))],
   ]
   for (const [why, arrange] of cases) {
@@ -376,6 +376,19 @@ test('the host refuses what its limits do not allow, and says so', async () => {
   const { w, k, wanted } = await running(limits.concurrent)
   await k.apply(w.list([...wanted, w.want(20)]))
   assert.equal(w.record(20).why, 'too many leases')
+})
+
+test('an identity something else holds makes the refusal unclean: nothing is called gone that was not shown gone', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  w.used.add(limits.firstId)
+  await k.apply(w.list([w.want(1)]))
+  assert.deepEqual([w.record(1).step, w.record(1).why], ['unclean', 'identity in use'])
+  assert.equal(w.accounts.size, 0)
+  const b = collect()
+  await k.report(b.send)
+  assert.deepEqual(b.sent.map((x) => x.state), ['failed', 'unclean'])
 })
 
 test('three unclean leases stop new ones', async () => {
@@ -433,9 +446,9 @@ test('a removal after a restart says so, for a lease that was never issued as fo
   await next.start()
   const b = collect()
   await next.report(b.send)
-  assert.deepEqual(b.sent.map((x) => [x.state, x.reason]), [
-    ['removed', 'host_restarted'],
-    ['removed', 'host_restarted'],
+  assert.deepEqual(b.sent.map((x) => [x.state, x.reason, x.boot]), [
+    ['removed', 'host_restarted', 'boot-2'],
+    ['removed', 'host_restarted', 'boot-2'],
   ])
 })
 
@@ -527,4 +540,87 @@ test('a colliding new entry defers the list once; the removal in it is carried o
   assert.equal(second.accepted, true)
   gone(w, 1)
   assert.equal(w.accounts.get(userName(9)), 1000)
+})
+
+test('a list delayed on the way to a host whose clock is behind or ahead still ends the lease by the broker\'s end', async () => {
+  for (const skew of [-150, 0, 150]) {
+    for (const delay of [0, 60, 120]) {
+      const w = world(),
+        k = w.make()
+      await k.start()
+      // `skew` is how far the broker is ahead of this host.
+      const sent = await k.begin()
+      const issued = w.seconds() + skew,
+        end = issued + limits.longest
+      w.state.clock += delay * 1000
+      w.state.mono += delay * 1000
+      const applied = await k.apply(w.list([{ ...w.want(1), end }], { issued }), sent)
+      if (Math.abs(delay - skew) > 300) {
+        assert.equal(applied.accepted, false)
+        continue
+      }
+      assert.equal(applied.accepted, true, skew + ' ' + delay)
+      // In the broker's time the host ends it no later than the broker does, however long the list was on the way.
+      assert.ok(w.record(1).enforcedEnd + skew <= end, skew + ' ' + delay + ' ' + (w.record(1).enforcedEnd + skew - end))
+    }
+  }
+})
+
+test('a list asked for too long ago, or at an unknown time, is not acted on; setting the clock changes neither', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  const late = await k.begin()
+  w.state.mono += limits.transitMs + 1000
+  assert.deepEqual(await k.apply(w.list([w.want(1)]), late), { accepted: false, reason: 'time', leases: [] })
+  assert.equal((await k.apply(w.list([w.want(1)]), { seen: 0, sentAt: w.state.mono + 1 })).accepted, false)
+  assert.equal(w.accounts.size, 0)
+  const sent = await k.begin()
+  w.state.mono += 10000
+  w.state.clock -= 100000
+  assert.equal((await k.apply(w.list([w.want(1)]), sent)).accepted, true)
+  assert.equal((await k.begin()).seen > 0, true)
+})
+
+test('an earlier end whose timer could not be armed is retried and enforced without another list', async () => {
+  for (const passed of [false, true]) {
+    const { w, k, wanted } = await running()
+    w.state.fail.add('armTimer')
+    const earlier = { ...wanted[0], end: wanted[0].end - 1800 }
+    const failed = await k.apply(w.list([earlier]))
+    assert.deepEqual(failed.accepted ? failed.failed : [], [leaseId(1)])
+    assert.equal(w.record(1).requestedEnd, earlier.end)
+    if (passed) {
+      // The earlier end passes with no list and a timer that still cannot be armed: the keeper ends it itself.
+      w.state.clock = (earlier.end + 1) * 1000
+      w.state.fail.add('armTimer')
+      await k.tick()
+      gone(w, 1)
+    } else {
+      await k.tick()
+      made(w, 1, earlier.end)
+    }
+  }
+})
+
+test('with records lost, whatever is left of a lease keeps it unclean; a missing record proves nothing', async () => {
+  const { w, wanted } = await running()
+  const uid = w.record(1).uid
+  w.files.clear()
+  // The account is gone, but something of the lease remains: processes, then files, then nothing.
+  w.accounts.delete(userName(1))
+  const k = w.make()
+  await k.start()
+  const asked = () => w.list([], { cleanup: [{ lease: wanted[0].lease, user: wanted[0].user }] })
+  await k.apply(asked())
+  assert.equal(w.record(1).step, 'unclean')
+  w.processes.set(uid, 0)
+  await k.tick()
+  assert.equal(w.record(1).step, 'unclean')
+  w.owned.set(uid, 0)
+  await k.tick()
+  assert.equal(w.record(1).step, 'removed')
+  const b = collect()
+  await k.report(b.send)
+  assert.deepEqual(Object.keys(b.sent.at(-1)!.counts).sort(), ['accounts', 'files', 'groups', 'ids', 'processes'])
 })

@@ -18,8 +18,10 @@ export interface HostFiles {
 
 export interface HostDriver {
   files: HostFiles
-  // Milliseconds since 1970, and the identity of the running boot (it changes at every boot).
+  // Milliseconds since 1970; milliseconds that only ever rise within a boot, whatever the clock is set to; and the
+  // identity of the running boot (it changes at every boot, and holds only letters, digits, `.`, `_` and `-`).
   now(): number
+  monotonic(): number
   bootId(): Promise<string>
   sleep(ms: number): Promise<void>
 
@@ -42,7 +44,8 @@ export interface HostDriver {
   removePrincipal(user: string): Promise<void>
 
   // Timers that run the local remover without the keeper. One timer is named by lease and end, so two can be armed for
-  // one lease while an earlier end replaces a later one.
+  // one lease while an earlier end replaces a later one. A timer fires once the time left until `end` when it was armed
+  // has passed, even if the clock is set back afterwards.
   armTimer(lease: string, end: number): Promise<void>
   stopTimer(lease: string, end: number): Promise<void>
   armedTimers(): Promise<{ lease: string; end: number }[]>
@@ -55,6 +58,10 @@ export interface HostDriver {
   deleteOwnedFiles(user: string, uid: number): Promise<void>
   removeAccount(user: string, uid: number): Promise<void>
   remaining(user: string, uid: number): Promise<Remaining>
+  // Everything in the whole identity range of leases (accounts, processes, files on every local file system, groups,
+  // subordinate ranges and other uses) that belongs to none of the identities given. Measured on the host, never from
+  // records: it is the evidence that a lease this keeper has no record of left nothing behind.
+  unrecorded(held: number[]): Promise<Remaining>
 
   // Host facts for admission.
   storageBoundaryReady(): Promise<boolean>
