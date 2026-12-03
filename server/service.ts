@@ -31,7 +31,15 @@ import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
 import { Readable } from 'node:stream'
-import { modelLease, chat, reasoningProviders } from './models.ts'
+import {
+  modelLease,
+  chat,
+  reasoningProviders,
+  embeddings,
+  embeddingModels,
+  embeddingProviders,
+  embeddingLimits,
+} from './models.ts'
 import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from './oauth.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -578,7 +586,13 @@ function createService(
     reply.header('OpenPassword-Protocol-Version', '1')
     if (
       r.url.startsWith('/v1/') &&
-      !['/v1/openapi.json', '/v1/chat/completions', '/v1/models', '/v1/delegation/check'].includes(
+      ![
+        '/v1/openapi.json',
+        '/v1/chat/completions',
+        '/v1/embeddings',
+        '/v1/models',
+        '/v1/delegation/check',
+      ].includes(
         r.url.split('?')[0],
       )
     ) {
@@ -2042,6 +2056,184 @@ function createService(
         : [],
     }
   })
+  const embeddingOffer = embeddingModels()
+  api.post('/v1/embeddings', async (r, reply) => {
+    const g = grant(r),
+      c = conn(g.tenant, g.connection_id),
+      b = embeddings.parse(r.body)
+    if (
+      !c.active ||
+      !embeddingProviders.includes(c.provider) ||
+      !JSON.parse(g.ops).includes(c.provider + '.chat')
+    )
+      fail(403, 'Model grant required')
+    const length = embeddingOffer.get(b.model)
+    if (length === undefined) fail(403, 'Model is not offered for embeddings')
+    const inputs = typeof b.input === 'string' ? [b.input] : b.input
+    if (
+      inputs.length > embeddingLimits.items ||
+      inputs.some((x) => x.length > embeddingLimits.item) ||
+      inputs.reduce((n, x) => n + x.length, 0) > embeddingLimits.chars
+    )
+      fail(413, 'Embedding input is too large')
+    checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
+    const key =
+      r.headers['idempotency-key'] === undefined
+        ? randomUUID()
+        : name.parse(r.headers['idempotency-key'])
+    const ex = 'exec_' + randomUUID(),
+      op = c.provider + '.embeddings'
+    tx(() => {
+      if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
+        fail(409, 'Model request already claimed')
+      // Reserved before the provider is asked, from the size of the input; settled on the tokens it reports.
+      meter.claimEmbedding(g.id, ex, Buffer.byteLength(inputs.join('')), inputs.length)
+      if (
+        !run(
+          'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND remaining>0',
+          g.id,
+          b.model,
+        ).changes
+      )
+        fail(403, 'Model lease exhausted or out of scope')
+      run(
+        "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?, 'running',?,NULL,?)",
+        ex,
+        g.tenant,
+        g.id,
+        c.id,
+        op,
+        key,
+        digest(canonical(b)),
+        c.revision,
+        seal({}, ex + '/preview'),
+        now(),
+      )
+      event(g.tenant, 'Model request claimed', ex)
+    })
+    const abort = new AbortController()
+    const onClose = () => abort.abort()
+    reply.raw.once('close', onClose)
+    let status: number | null = null,
+      recorded = false,
+      cut = false,
+      refused = false,
+      // Once the request may have reached the provider, what was reserved is spent until the provider says otherwise.
+      dispatched = false
+    // Once, into the vault or, after this broker has given it up, into a file for the next one.
+    function finish(state: Settlement['outcome'], usage?: unknown) {
+      reply.raw.removeListener('close', onClose)
+      if (recorded) return
+      const value = { execution: ex, outcome: state, status, usage }
+      if (files && update.phase() === 'released') files.settle(value)
+      else settle(g.tenant, op, value)
+      recorded = true
+      update.calls.delete(ex)
+    }
+    // The provider did not serve the request: nothing is owed, and the reservation comes back whole.
+    function refund() {
+      reply.raw.removeListener('close', onClose)
+      if (recorded) return
+      if (files && update.phase() === 'released') files.settle({ execution: ex, outcome: 'ambiguous', status, usage: undefined })
+      else
+        tx(() => {
+          usageLedger.finish(ex, 'failed_safe', undefined, status)
+          meter.refund(ex)
+          run("UPDATE runs SET state='failed_safe' WHERE id=?", ex)
+          event(g.tenant, op + ' · refunded', ex)
+        })
+      recorded = true
+      update.calls.delete(ex)
+    }
+    update.calls.set(ex, {
+      cut() {
+        cut = true
+        try {
+          // A request that never went out costs nothing; one that did stays held.
+          if (dispatched) finish('ambiguous')
+          else refund()
+        } finally {
+          abort.abort()
+        }
+      },
+    })
+    try {
+      const secret = await credential(c)
+      grant(r)
+      checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+      if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
+      attribute(g, c, op, ex, b.model)
+      // The key goes in this header only; the body is the model and the texts, and nothing else the caller sent.
+      dispatched = true
+      const pending = send(providers[c.provider].origin + '/embeddings', {
+        method: 'POST',
+        redirect: 'error',
+        headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: b.model, input: inputs, encoding_format: 'float' }),
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
+      })
+      update.sent.add(r)
+      const response = await pending
+      status = response.status
+      if (!response.ok || !response.body) {
+        await response.body?.cancel()
+        refused = true
+        // Only these answers say the request was turned away unprocessed: invalid, not authorized, not permitted, unknown
+        // model, not valid for the schema, over a rate or quota. Any other status, a 4xx included, may have been billed.
+        if ([400, 401, 403, 404, 422, 429].includes(response.status)) refund()
+        else finish('ambiguous')
+        throw Error('Provider refused')
+      }
+      const reader = response.body.getReader(),
+        chunks: Buffer[] = []
+      let size = 0
+      for (;;) {
+        const v = await reader.read()
+        if (v.done) break
+        size += v.value.length
+        if (size > 8388608) {
+          await reader.cancel()
+          throw Error('Embedding response too large')
+        }
+        chunks.push(Buffer.from(v.value))
+      }
+      grant(r)
+      checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+      const live = conn(g.tenant, c.id)
+      if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+      const raw = JSON.parse(Buffer.concat(chunks).toString())
+      const count = z.object({ prompt_tokens: z.number().int().nonnegative(), total_tokens: z.number().int().nonnegative() })
+      const used = count.safeParse(raw?.usage)
+      const vectors = z
+        .array(z.object({ index: z.number().int().nonnegative(), embedding: z.array(z.number()).length(length!) }))
+        .length(inputs.length)
+        .safeParse(raw?.data)
+      const ordered = vectors.success ? [...vectors.data].sort((x, y) => x.index - y.index) : []
+      if (!vectors.success || !used.success || ordered.some((v, i) => v.index !== i)) {
+        // What came back is not what was asked for. Nothing is returned or kept. What the provider says it used is
+        // charged; without a count the spend is unknown, and what was reserved stays held.
+        refused = true
+        if (used.success) finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
+        else finish('ambiguous')
+        throw Error('Unexpected embedding response')
+      }
+      finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
+      return {
+        object: 'list',
+        data: ordered.map((v) => ({ object: 'embedding', index: v.index, embedding: v.embedding })),
+        model: b.model,
+        usage: { prompt_tokens: used.data.prompt_tokens, total_tokens: used.data.total_tokens },
+      }
+    } catch {
+      abort.abort()
+      // Nothing was sent: nothing is owed, and the reservation comes back. After that it is held.
+      if (dispatched) finish('ambiguous')
+      else refund()
+      if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
+      return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
+    }
+  })
   api.post('/v1/chat/completions', async (r, reply) => {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
@@ -2079,6 +2271,7 @@ function createService(
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
         fail(409, 'Model request already claimed')
+      if (embeddingOffer.has(b.model)) fail(403, 'Use the embeddings route for this model')
       meter.claim(
         g.id,
         ex,
