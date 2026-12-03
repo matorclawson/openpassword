@@ -37,14 +37,17 @@ command and no console. A driver must provide every method of `driver.ts` with t
   Work that fails stays recorded, does not stop other work, and is planned again by the next list or the next turn.
 - A timer is armed before an account is made. An earlier end arms its timer beside the old one before anything else, and
   is confirmed to the broker once enforced.
-- Ends on this host's clock are never later than the broker's, and never further than the broker allowed from its issue
-  of the list, counted from the moment the list was asked for (`begin`), by a clock that cannot be set. A clock behind or
-  ahead, or a delay on the way, can only end a lease early (to the second). A list that took longer than 120 s, or whose
-  asking time is unknown, is not acted on. The longest lease is measured from the broker's issue time. This assumes the
-  driver's timers fire after the time left when armed, whatever the clock is set to.
-- The number of the list last taken goes to the broker with each request, so a restored broker numbers past it.
+- Every deadline the host enforces is a value of the monotonic clock of the running boot: the moment the list was asked
+  for (`begin`) plus the time the broker allowed from its issue, less a second. It stays that through planning, records,
+  work and arming; the wall clock enters none of it, so setting it, at any moment, and delay on the way lengthen nothing.
+  A list that took longer than 120 s, or whose asking time is unknown, is not acted on. The wall clock is used only to
+  refuse a list whose issue time is more than 300 s from it. This assumes the driver's monotonic clock keeps counting
+  through suspension and its timers follow it.
+- A boot ends every lease, so no deadline is ever compared across boots.
+- The number of the list last taken goes to the broker with each request, so a restored broker numbers past it. Numbers
+  are at most 2^52. A count belongs to the pinned key: after the owner replaces it, the count starts again.
 - Restart: the earliest deadline armed or recorded holds; a lease that has ended is removed completely. A boot ends all
-  leases, which are reported removed because of the restart; an ended lease is never made again.
+  leases, which are reported removed because of the restart, naming the boot that removed them however often it is sent; an ended lease is never made again.
 - A lease this keeper has no record of (asked to be cleaned up, or refused) is reported removed only after the host
   shows no account of its name and nothing at all in the lease identity range that no record holds. Otherwise it is
   unclean for the owner, and nothing is deleted. A missing record is never taken as proof.

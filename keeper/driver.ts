@@ -18,8 +18,9 @@ export interface HostFiles {
 
 export interface HostDriver {
   files: HostFiles
-  // Milliseconds since 1970; milliseconds that only ever rise within a boot, whatever the clock is set to; and the
-  // identity of the running boot (it changes at every boot, and holds only letters, digits, `.`, `_` and `-`).
+  // Milliseconds since 1970; milliseconds that only ever rise within a boot, whatever the clock is set to, and keep
+  // counting while the host is suspended; and the identity of the running boot (it changes at every boot, and is 1 to 64
+  // letters, digits, `.`, `_` and `-`).
   now(): number
   monotonic(): number
   bootId(): Promise<string>
@@ -43,12 +44,13 @@ export interface HostDriver {
   writePrincipal(user: string): Promise<void>
   removePrincipal(user: string): Promise<void>
 
-  // Timers that run the local remover without the keeper. One timer is named by lease and end, so two can be armed for
-  // one lease while an earlier end replaces a later one. A timer fires once the time left until `end` when it was armed
-  // has passed, even if the clock is set back afterwards.
-  armTimer(lease: string, end: number): Promise<void>
-  stopTimer(lease: string, end: number): Promise<void>
-  armedTimers(): Promise<{ lease: string; end: number }[]>
+  // Timers that run the local remover without the keeper. A deadline is a value of `monotonic()` of the running boot: the
+  // timer fires when that clock reaches it (at once if it already has), however the wall clock is set, and the driver
+  // works out the time left at the moment of arming, never from a figure computed before. One timer is named by lease and
+  // deadline, so two can be armed for one lease while an earlier one replaces a later one.
+  armTimer(lease: string, until: number): Promise<void>
+  stopTimer(lease: string, until: number): Promise<void>
+  armedTimers(): Promise<{ lease: string; until: number }[]>
 
   // Removal, in the order the keeper calls them.
   lockAccount(user: string): Promise<void>

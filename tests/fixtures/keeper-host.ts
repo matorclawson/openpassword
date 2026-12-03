@@ -11,8 +11,14 @@ const alphabet = 'abcdefghijklmnopqrstuvwxyz234567'
 export const userName = (n: number) => 'op-' + 'aaaaaaaaaa' + alphabet[Math.floor(n / 32)] + alphabet[n % 32]
 
 export function world() {
-  const pair = generateKeyPairSync('ed25519')
-  const key = pinnedKey(String(pair.publicKey.export({ format: 'jwk' }).x))
+  let pair = generateKeyPairSync('ed25519')
+  const pinned = () => pinnedKey(String(pair.publicKey.export({ format: 'jwk' }).x))
+  let key = pinned()
+  // The owner replaces the target's list key and pins the new one on the host.
+  const rekey = () => {
+    pair = generateKeyPairSync('ed25519')
+    key = pinned()
+  }
   const files = new Map<string, string>()
   const accounts = new Map<string, number>()
   const principals = new Set<string>()
@@ -22,7 +28,7 @@ export function world() {
   const owned = new Map<number, number>()
   const used = new Set<number>()
   const held = new Set<string>()
-  let timers: { lease: string; end: number }[] = []
+  let timers: { lease: string; until: number }[] = []
   const state = {
     clock: Date.UTC(2026, 11, 2, 12, 0, 0),
     // Rises with time passing, whatever the clock is set to.
@@ -39,6 +45,8 @@ export function world() {
     quota: true,
     readyCalls: 0,
     sequence: 0,
+    // Run just before a timer is armed, to change the wall clock between a bound being worked out and used.
+    beforeArm: undefined as undefined | (() => void),
     // Changes that fail once, by the name of the driver method, as a passing fault would.
     fail: new Set<string>(),
   }
@@ -106,13 +114,14 @@ export function world() {
       change('removePrincipal')
       principals.delete(user)
     },
-    armTimer: async (lease, end) => {
+    armTimer: async (lease, until) => {
+      state.beforeArm?.()
       change('armTimer')
-      if (!timers.some((t) => t.lease === lease && t.end === end)) timers.push({ lease, end })
+      if (!timers.some((t) => t.lease === lease && t.until === until)) timers.push({ lease, until })
     },
-    stopTimer: async (lease, end) => {
+    stopTimer: async (lease, until) => {
       change('stopTimer')
-      timers = timers.filter((t) => !(t.lease === lease && t.end === end))
+      timers = timers.filter((t) => !(t.lease === lease && t.until === until))
     },
     armedTimers: async () => timers.map((t) => ({ ...t })),
     lockAccount: async () => change(),
@@ -191,11 +200,12 @@ export function world() {
   async function fireTimers() {
     const saved = state.stopAt
     state.stopAt = 0
-    for (const t of timers.filter((x) => x.end <= seconds())) await remove(host, t.lease)
+    for (const t of timers.filter((x) => x.until <= state.mono)) await remove(host, t.lease)
     state.stopAt = saved
   }
   function reboot() {
     state.boot++
+    state.mono = 0
     timers = []
     principals.clear()
     masked.clear()
@@ -204,7 +214,16 @@ export function world() {
   }
   return {
     host,
-    key,
+    get key() {
+      return key
+    },
+    rekey,
+    // Time passes, on both clocks, to a moment given in seconds.
+    advanceTo: (at: number) => {
+      const ms = at * 1000 - state.clock
+      state.clock += ms
+      state.mono += ms
+    },
     canonical,
     sign: (text: string) => sign(null, Buffer.from(SNAPSHOT_CONTEXT + text), pair.privateKey).toString('base64url'),
     state,

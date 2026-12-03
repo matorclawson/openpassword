@@ -23,6 +23,8 @@ export const limits = {
   scanGapMs: 1000,
   // A list that arrives longer than this after it was asked for is not acted on.
   transitMs: 120000,
+  // The largest count a report carries (the broker's limit); a larger one is reported as this.
+  count: 1000000000,
 }
 
 export type ReportBody = {
@@ -45,6 +47,7 @@ export type Applied =
 
 const ACTIVE: Lease['step'][] = ['creating', 'ready']
 const HOLDING: Lease['step'][] = ['creating', 'ready', 'removing', 'unclean']
+const deadline = (l: Lease) => Math.min(l.until, l.requestedUntil ?? l.until)
 const zero: Remaining = { accounts: 0, processes: 0, files: 0, groups: 0, ids: 0 }
 const verified = (r: Record<string, number>) => Object.keys(r).length > 0 && Object.values(r).every((n) => n === 0)
 
@@ -71,6 +74,8 @@ export async function removeLocked(host: HostDriver, store: Records, held: Held,
   if (!record || record.step === 'removed' || record.step === 'refused') return record
   const save = async (patch: Partial<Lease>) => {
     Object.assign(record, patch)
+    // The boot in which a removal after a restart was verified is recorded with it, once.
+    if (record.step === 'removed' && record.restarted && record.endedBoot === null) record.endedBoot = await host.bootId()
     await store.saveLease(record)
     await host.progress()
   }
@@ -88,10 +93,10 @@ export async function removeLocked(host: HostDriver, store: Records, held: Held,
   // 2. and 3. End the sessions, and wait for two scans a second apart that find nothing.
   await host.killSessions(uid)
   let quiet = 0
-  for (const start = host.now(); quiet < 2; ) {
+  for (const start = host.monotonic(); quiet < 2; ) {
     quiet = (await host.processCount(uid)) === 0 ? quiet + 1 : 0
     if (quiet >= 2) break
-    if (host.now() - start >= limits.quiesceMs) break
+    if (host.monotonic() - start >= limits.quiesceMs) break
     if (quiet === 0) await host.killSessions(uid)
     await host.sleep(limits.scanGapMs)
   }
@@ -107,7 +112,7 @@ export async function removeLocked(host: HostDriver, store: Records, held: Held,
   const gone = quiet >= 2 && verified(remaining)
   // The timers go before the removal is recorded as done: if either fails, the lease still reads as being removed and is
   // tried again.
-  for (const timer of await host.armedTimers()) if (timer.lease === id) await host.stopTimer(id, timer.end)
+  for (const timer of await host.armedTimers()) if (timer.lease === id) await host.stopTimer(id, timer.until)
   await save({ step: gone ? 'removed' : 'unclean', counts: remaining })
   return record
 }
@@ -122,9 +127,11 @@ export async function remove(host: HostDriver, id: string): Promise<'busy' | Lea
 }
 // For the listener's start check: leases whose end has passed and whose user is not verified gone.
 export async function elapsedUnremoved(host: HostDriver) {
-  const now = Math.floor(host.now() / 1000)
-  return (await records(host.files).leases())
-    .filter((l) => HOLDING.includes(l.step) && Math.min(l.enforcedEnd, l.requestedEnd ?? l.enforcedEnd) <= now)
+  const boot = await host.bootId(),
+    found = await records(host.files).leases()
+  // A lease of an earlier boot has ended, whatever its deadline said.
+  return found
+    .filter((l) => HOLDING.includes(l.step) && (l.boot !== boot || deadline(l) <= host.monotonic()))
     .map((l) => l.lease)
 }
 
@@ -134,6 +141,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   let reconciled = false,
     announced = false
   const seconds = () => Math.floor(host.now() / 1000)
+  // Whether a deadline has passed is asked of the monotonic clock at the moment of use.
+  const passed = (until: number) => until <= host.monotonic()
+  const pin = String(settings.key.export({ format: 'jwk' }).x)
 
   async function locked<T>(id: string, run: (held: Held) => Promise<T>) {
     const held = await host.lock(id, limits.lockWaitMs)
@@ -145,11 +155,11 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     }
   }
 
-  // Timers for one lease, brought to exactly one at `end`: the new one first, so there is never a gap.
-  async function oneTimer(id: string, end: number) {
+  // Timers for one lease, brought to exactly one at `until`: the new one first, so there is never a gap.
+  async function oneTimer(id: string, until: number) {
     const armed = (await host.armedTimers()).filter((t) => t.lease === id)
-    if (!armed.some((t) => t.end === end)) await host.armTimer(id, end)
-    for (const t of armed) if (t.end !== end) await host.stopTimer(id, t.end)
+    if (!armed.some((t) => t.until === until)) await host.armTimer(id, until)
+    for (const t of armed) if (t.until !== until) await host.stopTimer(id, t.until)
   }
 
   // ---- Creation ----------------------------------------------------------------------------------------------------
@@ -174,11 +184,12 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       lease: w.lease,
       user: w.user,
       uid: null,
-      enforcedEnd: w.local,
-      requestedEnd: null,
+      until: w.until,
+      requestedUntil: null,
       brokerEnd: w.end,
       toldEnd: w.end,
       restarted: false,
+      endedBoot: null,
       firstSeen: seconds(),
       boot: await host.bootId(),
       step: verified(left) ? 'refused' : 'unclean',
@@ -193,11 +204,11 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     const uid = record.uid!
     try {
       // The timer first: from here the end is enforced even if nothing else follows.
-      await oneTimer(record.lease, record.enforcedEnd)
+      await oneTimer(record.lease, record.until)
       if (!(await host.maskUserManager(uid))) throw Error('user manager not blocked')
       await host.createAccount(record.user, uid)
       if (!(await host.setQuota(uid, limits.quotaBytes, limits.quotaInodes))) throw Error('quota not active')
-      if (record.enforcedEnd <= seconds()) throw Error('ended while being made')
+      if (passed(record.until)) throw Error('ended while being made')
       record.step = 'ready'
       await store.saveLease(record)
       await host.writePrincipal(record.user)
@@ -216,7 +227,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         if (existing.step === 'creating') await finish(held, existing)
         return
       }
-      if (w.local <= seconds()) return refuse(w, 'ended before it was made')
+      if (passed(w.until)) return refuse(w, 'ended before it was made')
       const why = await admission(w.user)
       if (why) return refuse(w, why)
       const uid = await store.nextId(limits.firstId)
@@ -228,11 +239,12 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         lease: w.lease,
         user: w.user,
         uid,
-        enforcedEnd: w.local,
-        requestedEnd: null,
+        until: w.until,
+        requestedUntil: null,
         brokerEnd: w.end,
         toldEnd: w.end,
         restarted: false,
+        endedBoot: null,
         firstSeen: seconds(),
         boot: await host.bootId(),
         step: 'creating',
@@ -250,18 +262,18 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   // Enforces an earlier end already recorded as requested. One that has passed ends the lease at once, whether or not a
   // timer can be armed.
   async function enforce(held: Held, record: Lease) {
-    const end = record.requestedEnd
-    if (end === null) return
-    if (end <= seconds()) {
+    const until = record.requestedUntil
+    if (until === null) return
+    if (passed(until)) {
       await removeLocked(host, store, held, record.lease)
       return
     }
     // The earlier timer is armed first, beside the old one: from here the earlier end holds without the keeper.
-    await host.armTimer(record.lease, end)
-    record.enforcedEnd = end
-    record.requestedEnd = null
+    await host.armTimer(record.lease, until)
+    record.until = until
+    record.requestedUntil = null
     await store.saveLease(record)
-    await oneTimer(record.lease, end)
+    await oneTimer(record.lease, until)
   }
   async function shorten(w: Work) {
     await locked(w.lease, async (held) => {
@@ -269,7 +281,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       if (!record || !ACTIVE.includes(record.step)) return
       if (w.end < record.brokerEnd) {
         record.brokerEnd = w.end
-        record.requestedEnd = Math.min(w.local, record.requestedEnd ?? record.enforcedEnd)
+        record.requestedUntil = Math.min(w.until, deadline(record))
         await store.saveLease(record)
       }
       await enforce(held, record)
@@ -290,11 +302,12 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         lease: w.lease,
         user: w.user,
         uid: null,
-        enforcedEnd: seconds(),
-        requestedEnd: null,
+        until: Math.floor(host.monotonic()),
+        requestedUntil: null,
         brokerEnd: 0,
         toldEnd: 0,
         restarted: false,
+        endedBoot: null,
         firstSeen: seconds(),
         boot: await host.bootId(),
         step: gone ? 'removed' : 'unclean',
@@ -354,14 +367,14 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       }
       if (record.step === 'unclean') return
       // The earliest deadline ever armed or adopted holds, and is recorded before any timer is touched.
-      const armed = (await host.armedTimers()).filter((t) => t.lease === id).map((t) => t.end)
-      const effective = Math.min(record.enforcedEnd, record.requestedEnd ?? record.enforcedEnd, ...armed)
-      if (effective < record.enforcedEnd || record.requestedEnd !== null) {
-        record.enforcedEnd = effective
-        record.requestedEnd = null
+      const armed = (await host.armedTimers()).filter((t) => t.lease === id).map((t) => t.until)
+      const effective = Math.min(deadline(record), ...armed)
+      if (effective < record.until || record.requestedUntil !== null) {
+        record.until = effective
+        record.requestedUntil = null
         await store.saveLease(record)
       }
-      if (record.step === 'removing' || effective <= seconds()) {
+      if (record.step === 'removing' || passed(effective)) {
         await removeLocked(host, store, held, id)
         return
       }
@@ -375,17 +388,18 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     // One lease at a time, and one lock at a time.
     for (const record of all) await reconcile(record.lease)
     const known = new Set((await store.leases()).filter((l) => HOLDING.includes(l.step)).map((l) => l.lease))
-    for (const timer of await host.armedTimers()) if (!known.has(timer.lease)) await host.stopTimer(timer.lease, timer.end)
+    for (const timer of await host.armedTimers()) if (!known.has(timer.lease)) await host.stopTimer(timer.lease, timer.until)
     // Work of the adopted list that was not finished is finished before another list is read.
     await carryOut(await store.adoption())
     reconciled = true
   }
 
   // ---- Adoption ------------------------------------------------------------------------------------------------------
-  // An end on this host's clock. The list was issued no earlier than it was asked for, so the time the broker allowed
-  // from its issue, counted from the asking, never runs past the broker's end: a clock behind or ahead, and any delay on
-  // the way, can only end a lease early (to the second). It is never later than the broker's own figure either.
-  const localEnd = (end: number, issued: number, askedAt: number) => Math.min(end, askedAt + (end - issued))
+  // A deadline on this host's monotonic clock. The list was issued no earlier than it was asked for, so the time the
+  // broker allowed from its issue, counted from the asking, never runs past the broker's end: a wall clock behind, ahead
+  // or set at any moment, and any delay on the way, cannot lengthen it. A second is taken off for the whole seconds the
+  // broker states its times in. The wall clock does not enter it.
+  const deadlineFor = (end: number, issued: number, askedAt: number) => Math.max(0, askedAt + (end - issued - 1) * 1000)
 
   // The whole list is checked before any of it is acted on; a wrong new lease refuses all of it. A change to a lease
   // already recorded that is not allowed (a later end, another name) is refused for that lease alone: it is held as
@@ -414,36 +428,37 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     const byId = new Map(all.map((l) => [l.lease, l])),
       listed = new Set(snapshot.wanted.map((w) => w.lease)),
       out: Work[] = []
-    const item = (action: Work['action'], lease: string, user: string, end: number, local: number) =>
-      out.push({ action, lease, user, end, local, done: false })
+    const item = (action: Work['action'], lease: string, user: string, end: number, until: number) =>
+      out.push({ action, lease, user, end, until, done: false })
     // Removals first: they free places for what is to be made.
     for (const l of all)
       if (l.step === 'removing' || (ACTIVE.includes(l.step) && !listed.has(l.lease)))
-        item('remove', l.lease, l.user, l.brokerEnd, l.enforcedEnd)
+        item('remove', l.lease, l.user, l.brokerEnd, l.until)
     for (const w of snapshot.wanted) {
       const known = byId.get(w.lease),
-        local = localEnd(w.end, snapshot.issued, askedAt)
+        until = deadlineFor(w.end, snapshot.issued, askedAt)
       // A lease already removed or refused is never made again, whatever the list says.
-      if (!known) item('create', w.lease, w.user, w.end, local)
+      if (!known) item('create', w.lease, w.user, w.end, until)
       else if (ACTIVE.includes(known.step) && known.user === w.user) {
-        if (known.step === 'creating') item('create', w.lease, w.user, known.brokerEnd, known.enforcedEnd)
-        if (w.end < known.brokerEnd) item('shorten', w.lease, w.user, w.end, local)
-        else if (known.requestedEnd !== null) item('shorten', w.lease, w.user, known.brokerEnd, known.requestedEnd)
+        if (known.step === 'creating') item('create', w.lease, w.user, known.brokerEnd, known.until)
+        if (w.end < known.brokerEnd) item('shorten', w.lease, w.user, w.end, until)
+        else if (known.requestedUntil !== null) item('shorten', w.lease, w.user, known.brokerEnd, known.requestedUntil)
       }
     }
     for (const c of snapshot.cleanup) {
       const known = byId.get(c.lease)
       if (!known) item('cleanup', c.lease, c.user, 0, 0)
-      else if (ACTIVE.includes(known.step)) item('remove', c.lease, c.user, known.brokerEnd, known.enforcedEnd)
+      else if (ACTIVE.includes(known.step)) item('remove', c.lease, c.user, known.brokerEnd, known.until)
       else if ((known.step === 'removed' || known.step === 'refused') && known.told.includes('removed'))
-        item('retell', c.lease, c.user, known.brokerEnd, known.enforcedEnd)
+        item('retell', c.lease, c.user, known.brokerEnd, known.until)
     }
     return out
   }
   async function apply(envelope: unknown, sent: Poll): Promise<Applied> {
     if (!reconciled) throw Error('Reconcile before reading a list')
     const current = await store.adoption()
-    const read = readSnapshot(envelope, { ...settings, host: settings.hostId, lastSequence: current.sequence, now: host.now() })
+    const lastSequence = current.key === pin ? current.sequence : 0
+    const read = readSnapshot(envelope, { ...settings, host: settings.hostId, lastSequence, now: host.now() })
     const rejected = (reason: Rejection | 'rules' | 'collision', leases: string[]): Applied => {
       ignored[reason] = (ignored[reason] ?? 0) + 1
       return { accepted: false, reason, leases }
@@ -452,7 +467,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     // How long ago it was asked for, by the clock that cannot be set: unknown or long ago, and nothing is acted on.
     const elapsed = host.monotonic() - sent.sentAt
     if (!(elapsed >= 0 && elapsed <= limits.transitMs)) return rejected('time', [])
-    const askedAt = Math.floor((host.now() - elapsed) / 1000)
+    const askedAt = Math.floor(sent.sentAt)
     const { bad, held } = await check(read.snapshot)
     if (bad.length) {
       // Nothing of the list is acted on. A new lease that is wrong is recorded as refused, so that the broker is told
@@ -461,7 +476,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         const entry = read.snapshot.wanted.find((w) => w.lease === b.lease)!
         if (!(await store.lease(b.lease)))
           await refuse(
-            { action: 'create', ...entry, local: localEnd(entry.end, read.snapshot.issued, askedAt), done: true },
+            { action: 'create', ...entry, until: deadlineFor(entry.end, read.snapshot.issued, askedAt), done: true },
             b.reason === 'collision' ? 'name collision' : 'refused',
           )
       }
@@ -472,6 +487,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     // from the records, so what an earlier list left unfinished is part of it and is not lost by replacing that list.
     const state: Adoption = {
       sequence: read.snapshot.sequence,
+      key: pin,
       wanted: read.snapshot.wanted,
       work: plan(read.snapshot, await store.leases(), askedAt),
     }
@@ -491,10 +507,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     for (const record of await store.leases()) {
       try {
         // An end that was asked for counts as soon as it has passed, whether or not its timer could be armed.
-        const due = ACTIVE.includes(record.step) && Math.min(record.enforcedEnd, record.requestedEnd ?? record.enforcedEnd) <= seconds()
+        const due = ACTIVE.includes(record.step) && passed(deadline(record))
         if (record.step === 'removing' || due)
           await locked(record.lease, (held) => removeLocked(host, store, held, record.lease))
-        else if (ACTIVE.includes(record.step) && record.requestedEnd !== null)
+        else if (ACTIVE.includes(record.step) && record.requestedUntil !== null)
           // An earlier end whose timer could not be armed is tried again at every turn.
           await locked(record.lease, async (held) => {
             const found = await store.lease(record.lease)
@@ -507,6 +523,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
             const remaining = await leftOf(host, store, found)
             if (!verified(remaining)) return
             Object.assign(found, { step: 'removed', counts: remaining })
+            if (found.restarted && found.endedBoot === null) found.endedBoot = await host.bootId()
             await store.saveLease(found)
           })
       } catch (error) {
@@ -522,7 +539,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     const told = (s: Lease['told'][number]) => l.told.includes(s)
     if (l.step === 'ready') {
       if (!told('ready')) return 'ready'
-      return l.requestedEnd === null && l.brokerEnd !== l.toldEnd ? 'enforced' : null
+      return l.requestedUntil === null && l.brokerEnd !== l.toldEnd ? 'enforced' : null
     }
     if (l.failed && !told('failed') && (l.step === 'removed' || l.step === 'refused' || l.step === 'unclean'))
       return 'failed'
@@ -532,7 +549,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   }
   // Counts accompany every report. A removal carries every count zero, and only when that was verified.
   const countsFor = (l: Lease, state: ReportBody['state']): Record<string, number> =>
-    state === 'ready' ? { accounts: 1 } : (l.counts ?? { ...zero })
+    state === 'ready'
+      ? { accounts: 1 }
+      : Object.fromEntries(Object.entries(l.counts ?? zero).map(([kind, n]) => [kind, Math.min(n, limits.count)]))
   async function report(send: (body: ReportBody) => Promise<Answer>) {
     for (const record of await store.leases()) {
       for (let state = owed(record); state; state = owed(record)) {
@@ -541,8 +560,8 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
           state,
           counts: state === 'enforced' ? {} : countsFor(record, state),
           ...(state === 'enforced' ? { end: record.brokerEnd } : {}),
-          ...(state === 'removed' && record.restarted
-            ? { reason: 'host_restarted' as const, boot: await host.bootId() }
+          ...(state === 'removed' && record.restarted && record.endedBoot !== null
+            ? { reason: 'host_restarted' as const, boot: record.endedBoot }
             : {}),
         })
         // Taken; or refused in a way that will not change: the broker no longer expects this report. A refused removal
@@ -571,7 +590,11 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       queue = next.catch(() => {})
       return next
     }
-  const begin = async (): Promise<Poll> => ({ seen: (await store.adoption()).sequence, sentAt: host.monotonic() })
+  const begin = async (): Promise<Poll> => {
+    const found = await store.adoption()
+    // A count made under another key is not this key's.
+    return { seen: found.key === pin ? found.sequence : 0, sentAt: host.monotonic() }
+  }
   return {
     begin,
     start: serial(start),

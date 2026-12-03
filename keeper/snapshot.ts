@@ -6,6 +6,8 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 export const SNAPSHOT_CONTEXT = 'OpenPassword.ssh.snapshot.1\n'
 // An issue time further than this from the keeper's clock, either way, is not accepted.
 export const SKEW_SECONDS = 300
+// The highest list number either side uses. The broker takes it back as `seen` and gives no higher one.
+export const SEQUENCE_MAX = 4503599627370496
 const MAX_TEXT = 65536
 const MAX_ENTRIES = 64
 
@@ -70,7 +72,8 @@ export function readSnapshot(
   if (!exactly(body, ['cleanup', 'host', 'issued', 'sequence', 'v', 'wanted']) || body.v !== 2 || canonical(body) !== text)
     return no('encoding')
   if (body.host !== expect.host) return no('host')
-  if (!positive(body.sequence) || body.sequence !== sequence || body.sequence <= expect.lastSequence) return no('sequence')
+  if (!positive(body.sequence) || body.sequence > SEQUENCE_MAX || body.sequence !== sequence || body.sequence <= expect.lastSequence)
+    return no('sequence')
   if (!positive(body.issued) || Math.abs(Math.floor(expect.now / 1000) - body.issued) > SKEW_SECONDS) return no('time')
   if (!Array.isArray(body.wanted) || body.wanted.length > MAX_ENTRIES) return no('entry')
   if (!Array.isArray(body.cleanup) || body.cleanup.length > MAX_ENTRIES) return no('entry')

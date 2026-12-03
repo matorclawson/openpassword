@@ -14,14 +14,17 @@ export const lease = z
     user: z.string(),
     // No identity when the lease was refused before an account could be made.
     uid: count.nullable(),
-    // The end an armed timer enforces, and an earlier end adopted but not yet enforced (seconds).
-    enforcedEnd: count,
-    requestedEnd: count.nullable(),
+    // The deadline an armed timer enforces, and an earlier one adopted but not yet enforced: values of the monotonic
+    // clock of the boot the lease was made in (milliseconds). Nothing here depends on how the wall clock is set.
+    until: count,
+    requestedUntil: count.nullable(),
     // The broker's end as adopted (its clock), and the one it has been told is enforced.
     brokerEnd: count,
     toldEnd: count.nullable(),
-    // Removed because the host restarted: the broker is told so, as a live lease is removed early.
+    // Removed because the host restarted: the broker is told so, as a live lease is removed early. `endedBoot` is the
+    // boot in which the removal was verified, kept so that a report made again later names the same one.
     restarted: z.boolean(),
+    endedBoot: z.string().nullable(),
     firstSeen: count,
     boot: z.string(),
     step: z.enum(['creating', 'ready', 'removing', 'removed', 'unclean', 'refused']),
@@ -41,9 +44,9 @@ const work = z
     action: z.enum(['create', 'remove', 'shorten', 'cleanup', 'retell']),
     lease: uuid,
     user: z.string(),
-    // The end the broker states, and the end to enforce on this host's clock.
+    // The end the broker states (seconds), and the deadline to enforce on this host's monotonic clock (milliseconds).
     end: count,
-    local: count,
+    until: count,
     done: z.boolean(),
   })
   .strict()
@@ -52,6 +55,8 @@ export type Work = z.infer<typeof work>
 export const adoption = z
   .object({
     sequence: count,
+    // The pinned snapshot key the sequence was counted under: another key starts another count.
+    key: z.string(),
     wanted: z.array(z.object({ lease: uuid, user: z.string(), end: count }).strict()),
     work: z.array(work),
   })
@@ -66,7 +71,7 @@ export function records(files: HostFiles) {
   }
   const path = (id: string) => 'leases/' + id + '.json'
   return {
-    adoption: async () => (await load('adoption.json', adoption)) ?? { sequence: 0, wanted: [], work: [] },
+    adoption: async () => (await load('adoption.json', adoption)) ?? { sequence: 0, key: '', wanted: [], work: [] },
     saveAdoption: (value: Adoption) => files.write('adoption.json', JSON.stringify(adoption.parse(value))),
     lease: (id: string) => load(path(id), lease),
     saveLease: (value: Lease) => files.write(path(value.lease), JSON.stringify(lease.parse(value))),

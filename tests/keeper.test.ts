@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { elapsedUnremoved, Interrupted, limits, remove, removeLocked, type ReportBody } from '../keeper/keeper.ts'
 import { records } from '../keeper/records.ts'
-import { readSnapshot, pinnedKey } from '../keeper/snapshot.ts'
+import { readSnapshot, pinnedKey, SEQUENCE_MAX } from '../keeper/snapshot.ts'
 import { hostId, leaseId, userName, world } from './fixtures/keeper-host.ts'
 
 const taken = async () => ({ status: 200 })
@@ -22,12 +22,18 @@ async function running(count = 1) {
 function made(w: ReturnType<typeof world>, n: number, end: number) {
   const record = w.record(n)
   assert.equal(record.step, 'ready')
-  assert.equal(record.enforcedEnd, end)
+  assert.equal(record.brokerEnd, end)
+  bounded(w, record.until, end)
   assert.equal(w.accounts.get(userName(n)), record.uid)
   assert.equal(w.principals.has(userName(n)), true)
   assert.equal(w.masked.has(record.uid), true)
   assert.equal(w.quotas.has(record.uid), true)
-  assert.deepEqual(w.timers().filter((t) => t.lease === leaseId(n)), [{ lease: leaseId(n), end }])
+  assert.deepEqual(w.timers().filter((t) => t.lease === leaseId(n)), [{ lease: leaseId(n), until: record.until }])
+}
+// A deadline on the monotonic clock comes no later than the broker's end, and no more than two seconds before it.
+function bounded(w: ReturnType<typeof world>, until: number, end: number) {
+  const latest = w.state.mono + end * 1000 - w.state.clock
+  assert.ok(until <= latest && until > latest - 2000, until + ' ' + latest)
 }
 function gone(w: ReturnType<typeof world>, n: number) {
   const record = w.record(n)
@@ -110,7 +116,7 @@ test('the listener is not told it may start while a connection could not be isol
   await k.apply(w.list([w.want(1)]))
   assert.equal(w.state.readyCalls, 0)
   w.state.isolated = true
-  await k.apply(w.list([w.want(1, w.record(1).enforcedEnd)]))
+  await k.apply(w.list([w.want(1, w.record(1).brokerEnd)]))
   assert.equal(w.state.readyCalls, 1)
 })
 
@@ -243,15 +249,16 @@ test('a keeper stopped at any point of shortening holds the earlier end once its
       before = w.make()
     await before.start()
     await before.apply(w.list([one]))
-    const earlier = { ...one, end: one.end - 1800 }
+    const earlier = { ...one, end: one.end - 1800 },
+      original: number = w.record(1).until
     return {
       w,
       act: (k) => k.apply(w.list([earlier])),
       check: async (w) => {
-        const armedEarlier = w.timers().some((t) => t.end === earlier.end)
+        const armedEarlier = w.timers().some((t) => t.until < original)
         if (armedEarlier) {
           // The keeper never comes back: the timer alone ends the lease at the earlier time.
-          w.state.clock = (earlier.end + 1) * 1000
+          w.advanceTo(earlier.end + 1)
           await w.fireTimers()
           gone(w, 1)
           return
@@ -272,14 +279,15 @@ test('a keeper stopped while shortening and restarted after the earlier end remo
       before = w.make()
     await before.start()
     await before.apply(w.list([one]))
-    const earlier = { ...one, end: w.seconds() + 600 }
+    const earlier = { ...one, end: w.seconds() + 600 },
+      original: number = w.record(1).until
     return {
       w,
       act: (k) => k.apply(w.list([earlier])),
       check: async (w) => {
-        const armed = w.timers().some((t) => t.end === earlier.end) || w.record(1).requestedEnd === earlier.end || w.record(1).enforcedEnd === earlier.end
+        const armed = w.timers().some((t) => t.until < original) || w.record(1).brokerEnd === earlier.end
         const adopted = JSON.parse(w.files.get('adoption.json')!).wanted[0].end === earlier.end
-        w.state.clock = (earlier.end + 1) * 1000
+        w.advanceTo(earlier.end + 1)
         const next = w.make()
         await next.start()
         if (armed || adopted) gone(w, 1)
@@ -291,7 +299,7 @@ test('a keeper stopped while shortening and restarted after the earlier end remo
 
 test('a lease that ended while the keeper was away is removed at restart, without the keeper blocking itself', async () => {
   const { w, wanted } = await running()
-  w.state.clock = (wanted[0].end + 5) * 1000
+  w.advanceTo(wanted[0].end + 5)
   assert.deepEqual(await elapsedUnremoved(w.host), [leaseId(1)])
   await w.make().start()
   gone(w, 1)
@@ -463,8 +471,9 @@ test('a host clock behind or ahead of the broker by the allowed amount keeps a l
     assert.equal(applied.accepted, true, String(skew))
     const record = w.record(1)
     assert.equal(record.step, 'ready', String(skew))
-    // Enforced no later than the broker's end, and no further ahead than the broker allowed from its issue.
-    assert.equal(record.enforcedEnd, Math.min(end, w.seconds() + limits.longest), String(skew))
+    // Enforced no further ahead than the broker allowed from its issue, whatever the wall clocks say.
+    const latest = w.state.mono + (end - brokerNow) * 1000
+    assert.ok(record.until <= latest && record.until > latest - 2000, skew + ' ' + record.until)
     assert.equal(record.brokerEnd, end)
   }
 })
@@ -490,7 +499,7 @@ test('after a broker is restored, newer lists are read again and live and overdu
   await k.apply(w.list([overdue, live]))
   // The restored broker's own counter is old, but its sequence follows the clock and so is past what was seen.
   w.state.sequence = 1
-  w.state.clock = (overdue.end + 100) * 1000
+  w.advanceTo(overdue.end + 100)
   const applied = await k.apply(w.list([live], { cleanup: [{ lease: overdue.lease, user: overdue.user }] }))
   assert.equal(applied.accepted, true)
   gone(w, 1)
@@ -560,8 +569,9 @@ test('a list delayed on the way to a host whose clock is behind or ahead still e
         continue
       }
       assert.equal(applied.accepted, true, skew + ' ' + delay)
-      // In the broker's time the host ends it no later than the broker does, however long the list was on the way.
-      assert.ok(w.record(1).enforcedEnd + skew <= end, skew + ' ' + delay + ' ' + (w.record(1).enforcedEnd + skew - end))
+      // The list was issued no earlier than it was asked for, so this is no later than the broker's end, however long it
+      // was on the way.
+      assert.ok(w.record(1).until <= sent.sentAt + (end - issued) * 1000, skew + ' ' + delay)
     }
   }
 })
@@ -589,10 +599,11 @@ test('an earlier end whose timer could not be armed is retried and enforced with
     const earlier = { ...wanted[0], end: wanted[0].end - 1800 }
     const failed = await k.apply(w.list([earlier]))
     assert.deepEqual(failed.accepted ? failed.failed : [], [leaseId(1)])
-    assert.equal(w.record(1).requestedEnd, earlier.end)
+    assert.equal(w.record(1).brokerEnd, earlier.end)
+    assert.ok(w.record(1).requestedUntil < w.record(1).until)
     if (passed) {
       // The earlier end passes with no list and a timer that still cannot be armed: the keeper ends it itself.
-      w.state.clock = (earlier.end + 1) * 1000
+      w.advanceTo(earlier.end + 1)
       w.state.fail.add('armTimer')
       await k.tick()
       gone(w, 1)
@@ -623,4 +634,74 @@ test('with records lost, whatever is left of a lease keeps it unclean; a missing
   const b = collect()
   await k.report(b.send)
   assert.deepEqual(Object.keys(b.sent.at(-1)!.counts).sort(), ['accounts', 'files', 'groups', 'ids', 'processes'])
+})
+
+test('setting the wall clock back between working out a deadline and arming it lengthens nothing', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  const asked = w.state.mono,
+    real = w.state.clock,
+    one = w.want(1),
+    allowed = (one.end - w.seconds()) * 1000
+  w.state.beforeArm = () => void (w.state.clock -= 3600000)
+  await k.apply(w.list([one]))
+  w.state.beforeArm = undefined
+  assert.ok(w.record(1).until <= asked + allowed)
+  // The clock is put right, so that the next list is on time; it is set back again while that one is carried out.
+  w.state.clock = real
+  // The same while an earlier end is being armed.
+  const list = w.list([{ ...one, end: one.end - 1800 }], { issued: w.seconds() })
+  const again = w.state.mono,
+    left = (one.end - 1800 - w.seconds()) * 1000
+  w.state.beforeArm = () => void (w.state.clock -= 3600000)
+  await k.apply(list)
+  w.state.beforeArm = undefined
+  assert.ok(w.record(1).until <= again + left)
+  // Time passes on the clock that cannot be set, and the timer ends the lease although the wall clock is hours behind.
+  w.state.mono = w.record(1).until
+  await w.fireTimers()
+  gone(w, 1)
+})
+
+test('list numbers stay within what can be given back, and a new list key starts them again', async () => {
+  const { w, k } = await running()
+  const end = w.record(1).brokerEnd,
+    one = () => w.want(1, end)
+  assert.deepEqual(await k.apply(w.list([one()], { sequence: SEQUENCE_MAX + 1 })), { accepted: false, reason: 'sequence', leases: [] })
+  assert.equal((await k.apply(w.list([one()], { sequence: SEQUENCE_MAX }))).accepted, true)
+  assert.equal((await k.begin()).seen, SEQUENCE_MAX)
+  w.rekey()
+  const renewed = w.make()
+  await renewed.start()
+  // Nothing signed with the old key is read, and the count under the new one starts again.
+  assert.equal((await renewed.begin()).seen, 0)
+  assert.equal((await renewed.apply(w.list([one()], { sequence: 5 }))).accepted, true)
+  assert.equal((await renewed.begin()).seen, 5)
+  made(w, 1, end)
+})
+
+test('a report made again after another restart still names the boot that removed the lease', async () => {
+  const { w } = await running()
+  w.reboot()
+  const second = w.make()
+  await second.start()
+  await second.report(async () => ({ status: 500 }))
+  w.reboot()
+  const third = w.make()
+  await third.start()
+  const b = collect()
+  await third.report(b.send)
+  assert.deepEqual(b.sent.map((x) => [x.state, x.reason, x.boot]), [['removed', 'host_restarted', 'boot-2']])
+})
+
+test('a count too large for a report is sent as the largest it carries', async () => {
+  const { w, k } = await running()
+  const uid = w.record(1).uid
+  w.state.stubborn.add(uid)
+  w.processes.set(uid, limits.count * 5)
+  await k.apply(w.list([]))
+  const b = collect()
+  await k.report(b.send)
+  assert.equal(b.sent.at(-1)!.counts.processes, limits.count)
 })
