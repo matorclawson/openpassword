@@ -479,7 +479,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
 
   // ---- Reports -------------------------------------------------------------------------------------------------------
   function owed(l: Lease): ReportBody['state'] | null {
-    const told = (s: ReportBody['state']) => l.told.includes(s)
+    const told = (s: Lease['told'][number]) => l.told.includes(s)
     if (l.step === 'ready') {
       if (!told('ready')) return 'ready'
       return l.requestedEnd === null && l.brokerEnd !== l.toldEnd ? 'enforced' : null
