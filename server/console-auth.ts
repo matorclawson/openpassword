@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { passkeys } from './passkeys.ts'
 import { z } from 'zod'
 import { digest, opaque } from './store.ts'
+import { foldAddress, googleRunsMailbox, type GoogleOwner } from './google-owner.ts'
 
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose'
 import { isIP } from 'node:net'
@@ -35,6 +36,9 @@ const services = {
   ],
 }
 const idSchema = z.enum(['google', 'github', 'apple'])
+const deploymentOnly = 'Google sign-in is provided by this deployment and cannot be changed here'
+// Bound to the attempt without putting its PKCE verifier into the authorization address.
+const googleNonce = (verifier: string) => digest('OpenPassword/google-nonce/v1/' + verifier)
 function refuse(statusCode: number, message: string): never {
   throw new Refusal(statusCode, message)
 }
@@ -48,7 +52,12 @@ export function consoleAuth(
   seal: (v: unknown, c: string) => string,
   open: (v: string, c: string) => any,
   send: typeof fetch,
+  event: (tenant: string, action: string, subject: string) => void,
+  google?: GoogleOwner,
 ) {
+  const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'), {
+    [customFetch]: send,
+  })
   const appleKeys = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'), {
     [customFetch]: send,
   })
@@ -61,6 +70,10 @@ export function consoleAuth(
     INSERT OR IGNORE INTO profile_identity SELECT 'owner',provider,subject FROM signin_apps WHERE subject IS NOT NULL;
     UPDATE console_owner SET username=NULL,salt=NULL,hash=NULL;
     UPDATE signin_apps SET subject=NULL;`)
+  // The Google subject first admitted for the configured address. It outlives unlinking, so that whoever is later given
+  // the same address under another Google account is not admitted.
+  if (google)
+    db.exec('CREATE TABLE IF NOT EXISTS owner_google_pin(email TEXT PRIMARY KEY,subject TEXT NOT NULL)')
   const profile = (r: FastifyRequest) => session(r).member || 'owner'
   function signIn(reply: FastifyReply, id: string) {
     if (id === 'owner') {
@@ -150,7 +163,9 @@ export function consoleAuth(
       username: db.prepare('SELECT username FROM profile_password WHERE id=?').get(id)?.username,
       providers: db
         .prepare(
-          'SELECT a.provider,i.subject IS NOT NULL AS linked FROM signin_apps a LEFT JOIN profile_identity i ON i.provider=a.provider AND i.id=?',
+          'SELECT a.provider,i.subject IS NOT NULL AS linked FROM ' +
+            (google ? "(SELECT provider FROM signin_apps UNION SELECT 'google')" : 'signin_apps') +
+            ' a LEFT JOIN profile_identity i ON i.provider=a.provider AND i.id=?',
         )
         .all(id),
     }
@@ -201,7 +216,14 @@ export function consoleAuth(
     return { ok: true }
   })
   const owner = () => db.prepare('SELECT * FROM console_owner WHERE id=1').get()
-  const app = (p: string) => db.prepare('SELECT * FROM signin_apps WHERE provider=?').get(p)
+  const deployed = (p: string) => (p === 'google' ? google : undefined)
+  // A deployment's client stands in for any saved row, which is left untouched and unused while the settings remain.
+  const app = (p: string) => {
+    const d = deployed(p)
+    return d
+      ? { client: d.client, secret: '' }
+      : db.prepare('SELECT * FROM signin_apps WHERE provider=?').get(p)
+  }
   const callback = (p: string) => origin + '/api/auth/' + p + '/callback'
   const provider = (r: FastifyRequest) =>
     idSchema.parse((r.params as { provider: string }).provider)
@@ -210,14 +232,14 @@ export function consoleAuth(
     if (s.role !== 'owner' || !owner()) refuse(403, 'Administrator account required')
     return s
   }
-  api.get('/auth/status', async () => ({
-    setup: !owner(),
-    origin,
-    providers: db
+  api.get('/auth/status', async () => {
+    const providers = db
       .prepare('SELECT DISTINCT provider FROM profile_identity')
       .all()
-      .map((x) => x.provider),
-  }))
+      .map((x) => x.provider)
+    if (google && !providers.includes('google')) providers.push('google')
+    return { setup: !owner(), origin, providers, ...(google ? { google_owner: true } : {}) }
+  })
   api.post('/auth/setup', async (r, reply) => {
     const b = credentials
       .extend({ password: z.string().min(12).max(256), token: z.string().max(256) })
@@ -260,11 +282,13 @@ export function consoleAuth(
         linked: !!db
           .prepare("SELECT 1 FROM profile_identity WHERE id='owner' AND provider=?")
           .get(provider),
+        ...(deployed(provider) ? { managed: true } : {}),
       }
     })
   })
   api.post('/admin/authentication/:provider', async (r) => {
     requireOwner(r)
+    if (deployed(provider(r))) refuse(409, deploymentOnly)
     const p = provider(r),
       b = z
         .object({ client: z.string().trim().min(1).max(512), secret: z.string().min(1).max(2048) })
@@ -286,6 +310,7 @@ export function consoleAuth(
   api.delete('/admin/authentication/:provider', async (r) => {
     requireOwner(r)
     const p = provider(r)
+    if (deployed(p)) refuse(409, deploymentOnly)
     for (const x of db.prepare('SELECT id FROM profile_identity WHERE provider=?').all(p))
       if (methodCount(String(x.id)) <= 1)
         refuse(409, 'A profile needs another sign-in method first')
@@ -318,6 +343,7 @@ export function consoleAuth(
     )
       refuse(422, 'Apple requires a registered HTTPS domain')
     if (bootstrap) {
+      if (deployed(p)) refuse(409, deploymentOnly)
       setupCode(bootstrap.token, true)
       db.prepare('INSERT OR REPLACE INTO signin_apps VALUES(?,?,?,NULL)').run(
         p,
@@ -358,9 +384,145 @@ export function consoleAuth(
       url.searchParams.set('nonce', verifier)
       url.searchParams.set('response_mode', 'query')
     }
+    if (deployed(p)) {
+      url.searchParams.set('scope', 'openid email')
+      url.searchParams.set('nonce', googleNonce(verifier))
+    }
     reply.header('Set-Cookie', stateCookie(browser, 600))
     return { url: url.href }
   })
+  // Refusals name a reason only: no address, subject or token, since anyone with a Google account can cause one.
+  const refused = (reason: string, subject = 'google') =>
+    event('default', 'Google sign-in refused · ' + reason, subject)
+  async function verifiedGoogle(d: GoogleOwner, idToken: unknown, verifier: string) {
+    const { payload } = await jwtVerify(z.string().min(1).parse(idToken), googleKeys, {
+      issuer: ['https://accounts.google.com', 'accounts.google.com'],
+      audience: d.client,
+      algorithms: ['RS256'],
+      requiredClaims: ['exp', 'sub', 'nonce', 'email', 'email_verified'],
+    })
+    if (payload.nonce !== googleNonce(verifier)) throw Error('Invalid nonce')
+    // Issued to this client alone.
+    if (payload.aud !== d.client || (payload.azp !== undefined && payload.azp !== d.client))
+      throw Error('Invalid audience')
+    return z
+      .object({
+        sub: z.string().min(1).max(255),
+        email: z.string().min(1).max(320),
+        email_verified: z.unknown(),
+        hd: z.unknown().optional(),
+      })
+      .parse(payload)
+  }
+  // The deployment's Google client: the ID token decides. Returns where the browser goes next.
+  async function finishGoogle(
+    d: GoogleOwner,
+    r: FastifyRequest,
+    reply: FastifyReply,
+    attempt: Record<string, unknown>,
+    idToken: unknown,
+  ) {
+    const failed = '/?signin=failed'
+    let claims: Awaited<ReturnType<typeof verifiedGoogle>>
+    try {
+      claims = await verifiedGoogle(d, idToken, String(attempt.verifier))
+    } catch {
+      refused('token not verified')
+      return failed
+    }
+    if (claims.email_verified !== true) {
+      refused('unverified address')
+      return failed
+    }
+    const sub = claims.sub,
+      ownerAddress = foldAddress(claims.email) === d.email
+    const holder = () =>
+      db.prepare("SELECT id FROM profile_identity WHERE provider='google' AND subject=?").get(sub)
+    const linkedTo = (id: string) =>
+      db.prepare("SELECT subject FROM profile_identity WHERE id=? AND provider='google'").get(id)
+    // Only ever adds: a linked account is replaced by unlinking it first, never by a callback.
+    const link = (id: string) => db.prepare("INSERT INTO profile_identity VALUES(?,'google',?)").run(id, sub)
+    const pin = () =>
+      db
+        .prepare(
+          'INSERT INTO owner_google_pin VALUES(?,?) ON CONFLICT(email) DO UPDATE SET subject=excluded.subject',
+        )
+        .run(d.email, sub)
+    // Everything is read and written in one synchronous transaction: an owner created while Google was being asked, by
+    // a setup code or by another browser, is seen here.
+    if (attempt.session) {
+      let denied = false
+      transaction(() => {
+        if (session(r).token !== attempt.session) throw Error('Session changed')
+        const id = profile(r)
+        // The owner address is never attached to a member, and neither is the owner's account moved from one.
+        if (ownerAddress && (id !== 'owner' || (holder() && holder()?.id !== 'owner'))) {
+          refused('owner address on a member profile', 'owner')
+          denied = true
+          return
+        }
+        const mine = linkedTo(id)
+        if (mine && mine.subject !== sub) {
+          refused('unlink the linked account first', id === 'owner' ? 'owner' : 'google')
+          denied = true
+          return
+        }
+        if (!mine) link(id)
+        if (id === 'owner') {
+          if (ownerAddress) pin()
+          if (!mine) event('default', 'Owner Google account linked', 'owner')
+        }
+      })
+      return denied ? failed : '/?signin=linked'
+    }
+    if (!ownerAddress) {
+      const identity = holder()
+      if (!identity) {
+        refused('unlinked account')
+        return failed
+      }
+      signIn(reply, String(identity.id))
+      return '/'
+    }
+    let admitted = false,
+      claimed = false
+    transaction(() => {
+      const held = holder()
+      if (held && held.id !== 'owner') {
+        refused('owner address on a member profile', 'owner')
+        return
+      }
+      const mine = linkedTo('owner')
+      const pinned = (
+        mine ?? db.prepare('SELECT subject FROM owner_google_pin WHERE email=?').get(d.email)
+      )?.subject
+      if (pinned !== undefined && pinned !== sub) {
+        refused('another account for the owner address', 'owner')
+        return
+      }
+      // Linking changes how the owner signs in. Where a passkey is enrolled that takes its approval, which only a
+      // signed-in link can ask for.
+      if (!mine && db.prepare("SELECT 1 FROM passkeys WHERE profile='owner'").get()) {
+        refused('linking needs a passkey approval', 'owner')
+        return
+      }
+      // With no account linked or remembered, the address is all there is to go on.
+      if (pinned === undefined && !googleRunsMailbox(d.email, claims.hd)) {
+        refused('address not run by Google', 'owner')
+        return
+      }
+      claimed = !owner()
+      if (claimed) createOwner()
+      if (!mine) link('owner')
+      pin()
+      if (claimed) event('default', 'Owner claimed with Google', 'owner')
+      else if (!mine) event('default', 'Owner Google account linked', 'owner')
+      admitted = true
+    })
+    if (!admitted) return failed
+    login(reply)
+    return claimed ? '/team' : '/'
+  }
   api.get('/auth/:provider/callback', async (r, reply) => {
     const p = provider(r),
       { state, code } = r.query as Record<string, string>
@@ -384,7 +546,10 @@ export function consoleAuth(
         !a ||
         !t ||
         !code ||
-        (t.session === 'setup' ? !!owner() : t.session && session(r).token !== t.session)
+        // A setup-code attempt left from before the deployment provided Google belongs to the other client.
+        (t.session === 'setup'
+          ? !!owner() || !!deployed(p)
+          : t.session && session(r).token !== t.session)
       )
         return reply.redirect('/?signin=failed')
       const token = await send(services[p][1], {
@@ -394,7 +559,7 @@ export function consoleAuth(
         headers: { Accept: 'application/json' },
         body: new URLSearchParams({
           client_id: String(a.client),
-          client_secret: open(String(a.secret), 'signin/' + p),
+          client_secret: deployed(p)?.secret ?? open(String(a.secret), 'signin/' + p),
           code,
           code_verifier: String(t.verifier),
           grant_type: 'authorization_code',
@@ -403,6 +568,8 @@ export function consoleAuth(
       })
       if (!token.ok) return reply.redirect('/?signin=failed')
       const body = await token.json()
+      const d = deployed(p)
+      if (d) return reply.redirect(await finishGoogle(d, r, reply, t, body.id_token))
       let sub: string
       if (p === 'apple') {
         const { payload } = await jwtVerify(body.id_token, appleKeys, {
