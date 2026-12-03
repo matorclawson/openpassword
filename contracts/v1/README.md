@@ -35,6 +35,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
 | `ssh_setup` | | Enrolls a keeper host and a requester host and binds a grant to the second. `cookie`, `grant`, `requester`, `keeper` |
+| `later` | `seconds` | A time that many seconds from now, on a whole second: `at` (text) and `end` (seconds) |
 | `ssh_approve` | `id` | The request is approved, as the console does it for the owner after a passkey |
 | `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
 
@@ -198,17 +199,20 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 
 ### Lifecycle rules the cases rely on
 
-- **The list.** `poll` answers with a signed list, version 2: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
+- **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 2: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
   holds the leases the host should hold, each `{lease, user, end}`. `cleanup` names, as `{lease, user}`, every lease the
   host may still hold and no longer should (announced, not verified gone: ending, failed, expired or unclean), so that a
   keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
-  `cleanup`. The sequence follows the broker's clock and only rises, so that a broker restored from an older copy is soon
-  past what its keeper has seen, while an older list is never read again.
+  `cleanup`. The sequence only rises: it is more than the last the broker gave, more than `seen`, and at least the
+  broker's clock in milliseconds. So a broker restored from an older copy, even onto a clock that is behind, numbers its
+  next list past what its keeper took, while the keeper never reads an older list again.
 - **Reports.** `{lease_id, state, counts}`, with `state` `ready`, `failed`, `removed`, `unclean` or `enforced`.
   `enforced` carries `end` (seconds): the keeper enforces that end or an earlier one; it may not be later than the end at
   approval (`ssh_lifetime_invalid`), and only moves earlier. A `removed` for a lease still live and not past its end is
-  refused, except with `reason: "host_restarted"` and every count zero: a restart ends every lease. Repeating a report
-  changes nothing.
+  refused, except with `reason: "host_restarted"`, the `boot` that removed it, and a verified removal: a restart ends
+  every lease. A removal is verified only with counts for `accounts`, `processes`, `files`, `groups` and `ids`, every
+  count given being zero; anything less closes nothing. The boot is recorded for correlation (`restart_boot`); it is
+  the keeper's own word and proves nothing by itself. Repeating a report changes nothing.
 - **An earlier end.** The owner may `POST /admin/ssh/requests/{id}/shorten` `{end}` for a live lease, with a time in the
   future earlier than the present end (a later one is refused, `ssh_lifetime_invalid`). The broker issues no certificate
   past it from that moment; the keeper reads it in the list, enforces it and confirms with `enforced`. Until then the
@@ -237,7 +241,7 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
   verified removed: `poll` answers with a signed, empty list (remove everything) and nothing new is made; `report` takes
   only `removed` and `unclean`. After that the channel is closed.
 - **Unclean leases.** An `unclean` lease counts against its host's budget of three. When the keeper reports it `removed`
-  with at least one count and every count zero, the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
+  verified (as above), the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
   `cleared`, no longer counts, and the audit trail records `SSH unclean lease cleared by owner`.
 - **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
   request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against

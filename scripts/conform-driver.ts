@@ -199,6 +199,11 @@ async function handle(q: any) {
     return { cookie, grant, requester: hosts.requester.id, keeper: hosts.keeper.id }
   }
   // What the console does for the owner after a passkey: the request is approved, as its lease would begin.
+  // A time that many seconds from now, on a whole second, as text and as a number of seconds.
+  if (q.op === 'later') {
+    const end = Math.floor(Date.now() / 1000) + Number(q.seconds)
+    return { at: new Date(end * 1000).toISOString(), end }
+  }
   if (q.op === 'ssh_approve') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {

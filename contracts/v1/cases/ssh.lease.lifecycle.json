@@ -325,7 +325,11 @@
         "lease_id": "$id",
         "state": "removed",
         "counts": {
-          "users": 0
+          "accounts": 0,
+          "processes": 0,
+          "files": 0,
+          "groups": 0,
+          "ids": 0
         }
       },
       "as": "keeper",
@@ -423,8 +427,11 @@
         "lease_id": "$id2",
         "state": "removed",
         "counts": {
+          "accounts": 0,
           "processes": 0,
-          "files": 0
+          "files": 0,
+          "groups": 0,
+          "ids": 0
         }
       },
       "as": "keeper",
@@ -704,7 +711,11 @@
         "lease_id": "$id4",
         "state": "removed",
         "counts": {
-          "processes": 0
+          "accounts": 0,
+          "processes": 0,
+          "files": 0,
+          "groups": 0,
+          "ids": 0
         }
       },
       "as": "keeper",

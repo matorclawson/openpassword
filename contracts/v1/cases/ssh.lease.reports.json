@@ -131,7 +131,8 @@
         "reason": "host_restarted",
         "counts": {
           "processes": 1
-        }
+        },
+        "boot": "boot-contract-1"
       },
       "as": "keeper",
       "expect": {
@@ -149,7 +150,31 @@
         "reason": "host_restarted",
         "counts": {
           "processes": 0
-        }
+        },
+        "boot": "boot-contract-1"
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_lease_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "reason": "host_restarted",
+        "counts": {
+          "accounts": 0,
+          "processes": 0,
+          "files": 0,
+          "groups": 0,
+          "ids": 0
+        },
+        "boot": "boot-contract-1"
       },
       "as": "keeper",
       "expect": {
@@ -165,8 +190,13 @@
         "state": "removed",
         "reason": "host_restarted",
         "counts": {
-          "processes": 0
-        }
+          "accounts": 0,
+          "processes": 0,
+          "files": 0,
+          "groups": 0,
+          "ids": 0
+        },
+        "boot": "boot-contract-1"
       },
       "as": "keeper",
       "expect": {

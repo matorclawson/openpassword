@@ -190,7 +190,7 @@ export const httpContract = {
     '/v1/ssh/keeper/poll': {
       post: endpoint('sshKeeperPoll', 'A keeper reads the signed, complete list of leases for its host', {
         security: [{ hostProof: [] }],
-        body: schema(z.object({}).strict()),
+        body: schema(z.object({ seen: z.number().int().optional() }).strict()),
         result: schema(z.object({ sequence: z.number(), snapshot: text, signature: text })),
       }),
     },
@@ -204,6 +204,7 @@ export const httpContract = {
             counts: z.record(z.string(), z.number()).optional(),
             end: z.number().int().optional(),
             reason: z.literal('host_restarted').optional(),
+            boot: z.string().optional(),
           }).strict(),
         ),
         result: schema(z.object({ ok: z.literal(true) })),
