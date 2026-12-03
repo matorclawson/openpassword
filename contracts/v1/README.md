@@ -194,6 +194,7 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 | `ssh_target_changed` | 409 | The target was edited or retired after the request was made, or an edit would move leases that are still on the host. |
 | `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable. |
 | `ssh_public_key_invalid` | 422 | Expected exactly one `ssh-ed25519` public key. |
+| `ssh_sequence_exhausted` | 409 | The target's list numbers are used up until the owner replaces its list key. |
 | `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. A lease is at least 300 seconds, so that it outlasts the host's two minutes to make the user and leaves room to issue; a login window is at least 60 seconds and no longer than the lease. |
 | `ssh_cleanup_unverified` | 409 | The owner tried to clear an unclean lease before the keeper reported it removed with every count zero. |
 
@@ -205,7 +206,11 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
   keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
   `cleanup`. The sequence only rises: it is more than the last the broker gave, more than `seen`, and at least the
   broker's clock in milliseconds. So a broker restored from an older copy, even onto a clock that is behind, numbers its
-  next list past what its keeper took, while the keeper never reads an older list again.
+  next list past what its keeper took, while the keeper never reads an older list again. No list number is above
+  4503599627370496 (2^52): a `seen` above it is refused as invalid, and when the next number would pass it the poll is
+  refused (`ssh_sequence_exhausted`). Numbers run that high only if one was claimed; the owner then replaces the target's
+  list key (`POST /admin/ssh/targets/{id}/list-key`), which starts the count again under a key no earlier list was signed
+  with, and pins the new key on the host.
 - **Reports.** `{lease_id, state, counts}`, with `state` `ready`, `failed`, `removed`, `unclean` or `enforced`.
   `enforced` carries `end` (seconds): the keeper enforces that end or an earlier one; it may not be later than the end at
   approval (`ssh_lifetime_invalid`), and only moves earlier. A `removed` for a lease still live and not past its end is

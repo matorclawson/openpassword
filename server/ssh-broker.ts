@@ -32,6 +32,7 @@ const refusals = {
   ssh_requests_open_limit: [429, 'Too many open requests for this grant'],
   ssh_passkey_required: [403, 'Enroll a passkey before approving SSH access'],
   ssh_cleanup_unverified: [409, 'The keeper has not reported a verified cleanup of this lease'],
+  ssh_sequence_exhausted: [409, 'The list numbers of this target are used up; the owner must replace its list key'],
   ssh_request_changed: [409, 'The request changed since it was shown'],
   ssh_request_denied: [403, 'The request was denied'],
   ssh_request_expired: [410, 'The request expired'],
@@ -137,7 +138,9 @@ const report = z
   .refine((b) => (b.reason === undefined) === (b.boot === undefined), { path: ['boot'] })
 // What a keeper must have searched for and found none of before a lease counts as gone.
 const evidence = ['accounts', 'processes', 'files', 'groups', 'ids']
-const polled = z.object({ seen: z.number().int().min(0).max(4503599627370495).optional() }).strict()
+// The highest list number either side uses: the broker gives none above it, and takes any it gave back as `seen`.
+const SEQUENCE_MAX = 4503599627370496
+const polled = z.object({ seen: z.number().int().min(0).max(SEQUENCE_MAX).optional() }).strict()
 const uuid = z.string().uuid()
 
 export type SshBrokerDeps = {
@@ -377,6 +380,20 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     })
     event(s.tenant, 'SSH target changed', id)
     return publicView(get('SELECT * FROM ssh_targets WHERE id=?', t.id)!)
+  })
+  // A new key for the target's lists, and the count started again. Lists signed with the old key are refused by a host
+  // that pins the new one, so nothing old is read again. The owner pins the new key on the host.
+  api.post('/admin/ssh/targets/:id/list-key', async (r) => {
+    const s = ownerOnly(r),
+      id = uuid.parse((r.params as { id: string }).id)
+    return tx(() => {
+      const t = get('SELECT * FROM ssh_targets WHERE id=? AND tenant=?', id, s.tenant) ?? missing()
+      const keys = open(String(t.keys), 'ssh-target/' + id)
+      keys.snapshot = pkcs8(generateKeyPairSync('ed25519').privateKey)
+      run('UPDATE ssh_targets SET keys=?,seq=0 WHERE id=?', seal(keys, 'ssh-target/' + id), id)
+      event(s.tenant, 'SSH list key replaced', id)
+      return publicView(get('SELECT * FROM ssh_targets WHERE id=?', id)!)
+    })
   })
   api.delete('/admin/ssh/targets/:id', async (r) => {
     const s = ownerOnly(r),
@@ -715,9 +732,12 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         run("UPDATE ssh_requests SET state='creating' WHERE target=? AND state='approved' AND revision=?", t.id, t.revision)
       // The sequence only rises: it follows the clock, so that a broker restored from an older copy is soon past what its
       // keeper has seen and is read again, while no older list ever is.
-      const seq = Number(
-        get('UPDATE ssh_targets SET seq=MAX(seq+1,?,?),polled=? WHERE id=? RETURNING seq', now(), (b.seen ?? 0) + 1, now(), t.id)!.seq,
-      )
+      const last = Number(get('SELECT seq FROM ssh_targets WHERE id=?', t.id)!.seq),
+        seq = Math.max(last + 1, now(), (b.seen ?? 0) + 1)
+      // Never a number the keeper could not give back. Numbers run out only if one was claimed that high; the owner then
+      // replaces the list key, which starts the count again under a key no earlier list was signed with.
+      if (seq > SEQUENCE_MAX) refuse('ssh_sequence_exhausted')
+      run('UPDATE ssh_targets SET seq=?,polled=? WHERE id=?', seq, now(), t.id)
       // A draining target wants nothing: the complete, signed, empty list tells its keeper to remove every lease.
       const wanted = (t.draining ? [] : all(
         `SELECT id,user_name,${ENDS} AS ends FROM ssh_requests WHERE target=? AND state IN ('creating','ready','issued') AND ${ENDS}>? ORDER BY id`,

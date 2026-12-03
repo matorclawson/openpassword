@@ -697,6 +697,35 @@ test('a partial count of zeros neither frees a place nor closes a retired target
   assert.equal((await f.poll()).status, 403)
 })
 
+test('list numbers stay within what the keeper can give back, and a new list key starts them again', async (t) => {
+  const f = await fixture(t)
+  const target = await f.target()
+  const max = 4503599627370496
+  const poll = (seen?: number) => f.call('POST', '/v1/ssh/keeper/poll', seen === undefined ? {} : { seen }, f.asKeeper)
+  assert.equal((await poll(max + 1)).status, 422)
+  const last = await poll(max - 1)
+  assert.equal(last.body.sequence, max)
+  // The highest number given is one the keeper can send back; there is none after it.
+  assert.equal(code(await poll(max)), 'ssh_sequence_exhausted')
+  assert.equal(code(await poll()), 'ssh_sequence_exhausted')
+  assert.equal((await f.call('POST', '/admin/ssh/targets/' + target.id + '/list-key', {}, { 'x-role': 'viewer' })).status, 403)
+  const renewed = await f.call('POST', '/admin/ssh/targets/' + target.id + '/list-key', {}, f.owner)
+  assert.equal(renewed.status, 200)
+  assert.notEqual(renewed.body.snapshot_key, target.snapshot_key)
+  assert.equal(renewed.body.authority, target.authority)
+  const next = await poll()
+  assert.equal(next.status, 200)
+  assert.equal(
+    verify(
+      null,
+      Buffer.from(SNAPSHOT + next.body.snapshot),
+      createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: renewed.body.snapshot_key } }),
+      Buffer.from(next.body.signature, 'base64url'),
+    ),
+    true,
+  )
+})
+
 test('a keeper says which list it last took, and a restored broker numbers past it even with its clock behind', async (t) => {
   const f = await fixture(t)
   const target = await f.target()
