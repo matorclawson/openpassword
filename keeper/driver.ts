@@ -1,0 +1,69 @@
+// Everything the keeper does to the host goes through this interface. The rules (what to make, what to remove, in which
+// order, and what may be reported) are in keeper.ts and are the same on every platform; a driver only carries out one
+// action, and every action that changes the host can be run again with the same result.
+
+// A lock held on one lease. The remover that is given it must not take it again.
+export type Held = { readonly lease: string; held: boolean; release(): Promise<void> }
+
+// What is left of a lease after removal, by kind. Every count zero is the only verified removal.
+export type Remaining = { accounts: number; processes: number; files: number; groups: number; ids: number }
+
+export interface HostFiles {
+  // The durable record directory. `write` replaces a file by write-to-temporary, fsync, rename and fsync of the
+  // directory: a reader sees the old text or the new, never part of one.
+  read(name: string): Promise<string | null>
+  write(name: string, text: string): Promise<void>
+  list(directory: string): Promise<string[]>
+}
+
+export interface HostDriver {
+  files: HostFiles
+  // Milliseconds since 1970, and the identity of the running boot (it changes at every boot).
+  now(): number
+  bootId(): Promise<string>
+  sleep(ms: number): Promise<void>
+
+  // The removal lock of one lease (an flock on a host). Waits at most `waitMs`; null when it could not be had.
+  lock(lease: string, waitMs: number): Promise<Held | null>
+
+  // Is there an account of this name, whoever made it?
+  accountExists(user: string): Promise<boolean>
+  // Is this identity used by any user, group, subordinate range or file owner?
+  idInUse(id: number): Promise<boolean>
+  // A per-instance block of the user's service manager, made before its first session; true when confirmed.
+  maskUserManager(uid: number): Promise<boolean>
+  unmaskUserManager(uid: number): Promise<void>
+  createAccount(user: string, uid: number): Promise<void>
+  // The hard quota of the lease's project on the lease volume; true only when read back as active.
+  setQuota(uid: number, bytes: number, inodes: number): Promise<boolean>
+
+  // The file that admits logins for a user. Volatile: it does not survive a boot.
+  writePrincipal(user: string): Promise<void>
+  removePrincipal(user: string): Promise<void>
+
+  // Timers that run the local remover without the keeper. One timer is named by lease and end, so two can be armed for
+  // one lease while an earlier end replaces a later one.
+  armTimer(lease: string, end: number): Promise<void>
+  stopTimer(lease: string, end: number): Promise<void>
+  armedTimers(): Promise<{ lease: string; end: number }[]>
+
+  // Removal, in the order the keeper calls them.
+  lockAccount(user: string): Promise<void>
+  killSessions(uid: number): Promise<void>
+  processCount(uid: number): Promise<number>
+  removeScheduledAndIpc(user: string, uid: number): Promise<void>
+  deleteOwnedFiles(user: string, uid: number): Promise<void>
+  removeAccount(user: string, uid: number): Promise<void>
+  remaining(user: string, uid: number): Promise<Remaining>
+
+  // Host facts for admission.
+  storageBoundaryReady(): Promise<boolean>
+  leaseVolumeBytes(): Promise<number>
+  rootFreeBytes(): Promise<number>
+  // A disposable listener instance under the connection's own isolation settings; true only if isolated.
+  isolationProbe(): Promise<boolean>
+
+  // Told once: the listener may start. And called as work progresses, for a watchdog.
+  ready(): Promise<void>
+  progress(): Promise<void>
+}
