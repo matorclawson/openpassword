@@ -59,7 +59,7 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 ## Protocol version
 
 Requests under `/v1/` carry exactly one `OpenPassword-Protocol-Version: 1`, checked before the body is read.
-`/v1/openapi.json`, `/v1/chat/completions`, `/v1/models` and `/v1/delegation/check` are answered without it.
+`/v1/openapi.json`, `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/delegation/check` are answered without it.
 
 | code | status | meaning |
 | --- | --- | --- |
@@ -164,3 +164,25 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Embeddings
+
+`POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and
+model lease (the model must be the lease's, each call uses one of its calls), the same idempotency header, and a budget
+reserved before the provider is asked and settled on what the provider reports. Only the model `text-embedding-3-large`
+is offered (3072 numbers a vector); `OPENPASSWORD_EMBEDDING_MODELS` (`id:length,id:length`) names the models offered
+instead. The provider key never leaves the broker, and a redirect from the provider is refused.
+
+- The request is `{"model": ..., "input": text or a list of texts}` and nothing else: any other field, `dimensions` and
+  `encoding_format` included, is refused as invalid (422). The broker asks the provider for floats of the model's own length.
+- At most 64 texts, 32,000 characters in each and 200,000 in all; more is refused with 413.
+- The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":
+  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each text, each exactly
+  the model's length; otherwise nothing is returned (502), what the provider says it used is charged, and without a
+  count the reservation is refunded.
+- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text).
+  A provider refusal returns the whole reservation. An exhausted budget is refused with 402.
+- A tariff for embeddings has `"kind": "embedding"` and states `input` only: `output` is not given, and an embeddings
+  tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
+  are as before.
+- Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
