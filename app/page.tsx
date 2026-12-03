@@ -440,13 +440,21 @@ export default function Page() {
         await request('admin/switch', a)
       }
       if (modal === 'grant') {
+        // An embeddings model is priced on input tokens only: its tariff has no output rate.
+        const inputOnly = !!f.input_only
         if (
           f.budget &&
-          (!f.model || !f.input_rate || !f.output_rate || !f.price_date || !f.price_source)
+          (!f.model ||
+            !f.input_rate ||
+            (!inputOnly && !f.output_rate) ||
+            !f.price_date ||
+            !f.price_source)
         )
           throw Error(
-            'Enter the model, both rates, pricing date and pricing source for this budget.',
+            'Enter the model, the rates, pricing date and pricing source for this budget.',
           )
+        if (f.budget && inputOnly && f.output_rate)
+          throw Error('An input-only price has no output rate. Leave that field empty.')
         const a = await request('admin/grants', {
           host_request: f.host_request || undefined,
           connection_id: grantId,
@@ -467,7 +475,9 @@ export default function Page() {
                         tariff: {
                           budget_micro_usd: Number(f.budget),
                           input: Number(f.input_rate),
-                          output: Number(f.output_rate),
+                          ...(inputOnly
+                            ? { kind: 'embedding' }
+                            : { output: Number(f.output_rate) }),
                           source: f.price_source,
                           as_of: f.price_date,
                         },
@@ -1656,6 +1666,10 @@ export default function Page() {
                         <label>
                           Output micro-USD per million tokens
                           <input name="output_rate" type="number" min="0" />
+                        </label>
+                        <label>
+                          <input type="checkbox" name="input_only" />
+                          Embeddings model: input price only, no output rate
                         </label>
                         <label>
                           Pricing source
