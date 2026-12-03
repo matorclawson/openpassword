@@ -11,6 +11,14 @@ export type GoogleOwner = { email: string; client: string; secret: string }
 // character is folded into a letter.
 export const foldAddress = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
 
+// Whether Google itself runs the mailbox, so that its verification speaks for whoever holds the address today. That is so
+// for gmail.com, and for a Workspace account whose hosted domain (the `hd` claim) is the address's own domain. For any
+// other address Google may have verified it once, for someone who no longer receives its mail.
+export function googleRunsMailbox(email: string, hostedDomain: unknown) {
+  const domain = email.slice(email.lastIndexOf('@') + 1)
+  return domain === 'gmail.com' || (typeof hostedDomain === 'string' && foldAddress(hostedDomain) === domain)
+}
+
 const address =
   /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 

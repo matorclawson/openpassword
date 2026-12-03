@@ -19,6 +19,8 @@ export function ConsoleLogin({
   const [member, setMember] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  const [googleFailed, setGoogleFailed] = useState(false),
+    [byCode, setByCode] = useState(false)
   const [code, setCode] = useState(''),
     [account, setAccount] = useState(false),
     [remote, setRemote] = useState(false),
@@ -30,8 +32,12 @@ export function ConsoleLogin({
       .then((s) => {
         setStatus(s)
         // A new installation owned through Google has no linked account or password to fall back on yet.
-        if (failed && s.setup && s.google_owner)
-          setError('Sign-in was unsuccessful. Use the Google account this installation is set up for.')
+        if (failed && s.setup && s.google_owner) {
+          setGoogleFailed(true)
+          setError(
+            'Sign-in was unsuccessful. Use the Google account this installation is set up for. If Google does not run its mailbox, create the administrator with a setup code and link Google from My profile.',
+          )
+        }
       })
       .catch((e) => setError(e.message))
     if (failed) setError('Sign-in was unsuccessful. Try the linked account or use your password.')
@@ -57,7 +63,8 @@ export function ConsoleLogin({
   }
   const setup = status?.setup && !member
   // The deployment names the owner's Google account, so a new installation needs no setup code and no form.
-  const googleSetup = setup && !!status?.google_owner
+  // A setup code is offered once Google sign-in has not succeeded: some addresses cannot create the owner that way.
+  const googleSetup = setup && !!status?.google_owner && !byCode
   async function continueWith(p: string) {
     try {
       setBusy(true)
@@ -93,6 +100,17 @@ export function ConsoleLogin({
                 <button className="primary" disabled={busy} onClick={() => continueWith('google')}>
                   Continue with Google
                 </button>
+                {googleFailed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setByCode(true)
+                      setError('')
+                    }}
+                  >
+                    Use a setup code instead
+                  </button>
+                )}
               </>
             ) : setup && !account ? (
               <form
@@ -232,6 +250,7 @@ export function ConsoleLogin({
                 <summary>Create administrator with social sign-in</summary>
                 <BootstrapSocial
                   code={code}
+                  deployed={status.google_owner ? 'google' : undefined}
                   request={request}
                   origin={status.origin}
                   error={setError}
@@ -347,7 +366,10 @@ export function Authentication({ request }: { request: Request }) {
               <button disabled={busy}>Save credentials</button>
             </form>
           )}
-          {p.client && (
+          {p.managed && p.linked && (
+            <p>To link another account, first unlink this one under My profile.</p>
+          )}
+          {p.client && !(p.managed && p.linked) && (
             <>
               <button
                 disabled={busy}
@@ -385,16 +407,20 @@ export function Authentication({ request }: { request: Request }) {
 
 function BootstrapSocial({
   code,
+  deployed,
   request,
   origin,
   error,
 }: {
+  // A provider the deployment supplies takes no client typed in here.
+  deployed?: string
   request: Request
   origin: string
   code: string
   error: (m: string) => void
 }) {
-  const [provider, P] = useState('google')
+  const offered = Object.entries(labels).filter(([id]) => id !== deployed)
+  const [provider, P] = useState(offered[0][0])
   return (
     <form
       onSubmit={async (e) => {
@@ -417,7 +443,7 @@ function BootstrapSocial({
       <label>
         Sign-in provider
         <select value={provider} onChange={(e) => P(e.target.value)}>
-          {Object.entries(labels).map(([id, name]) => (
+          {offered.map(([id, name]) => (
             <option key={id} value={id}>
               {name}
             </option>

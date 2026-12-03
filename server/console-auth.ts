@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { passkeys } from './passkeys.ts'
 import { z } from 'zod'
 import { digest, opaque } from './store.ts'
-import { foldAddress, type GoogleOwner } from './google-owner.ts'
+import { foldAddress, googleRunsMailbox, type GoogleOwner } from './google-owner.ts'
 
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose'
 import { isIP } from 'node:net'
@@ -410,6 +410,7 @@ export function consoleAuth(
         sub: z.string().min(1).max(255),
         email: z.string().min(1).max(320),
         email_verified: z.unknown(),
+        hd: z.unknown().optional(),
       })
       .parse(payload)
   }
@@ -437,12 +438,10 @@ export function consoleAuth(
       ownerAddress = foldAddress(claims.email) === d.email
     const holder = () =>
       db.prepare("SELECT id FROM profile_identity WHERE provider='google' AND subject=?").get(sub)
-    const link = (id: string) =>
-      db
-        .prepare(
-          "INSERT INTO profile_identity VALUES(?,'google',?) ON CONFLICT(id,provider) DO UPDATE SET subject=excluded.subject",
-        )
-        .run(id, sub)
+    const linkedTo = (id: string) =>
+      db.prepare("SELECT subject FROM profile_identity WHERE id=? AND provider='google'").get(id)
+    // Only ever adds: a linked account is replaced by unlinking it first, never by a callback.
+    const link = (id: string) => db.prepare("INSERT INTO profile_identity VALUES(?,'google',?)").run(id, sub)
     const pin = () =>
       db
         .prepare(
@@ -462,10 +461,16 @@ export function consoleAuth(
           denied = true
           return
         }
-        link(id)
+        const mine = linkedTo(id)
+        if (mine && mine.subject !== sub) {
+          refused('unlink the linked account first', id === 'owner' ? 'owner' : 'google')
+          denied = true
+          return
+        }
+        if (!mine) link(id)
         if (id === 'owner') {
           if (ownerAddress) pin()
-          event('default', 'Owner Google account linked', 'owner')
+          if (!mine) event('default', 'Owner Google account linked', 'owner')
         }
       })
       return denied ? failed : '/?signin=linked'
@@ -487,14 +492,23 @@ export function consoleAuth(
         refused('owner address on a member profile', 'owner')
         return
       }
-      const mine = db
-        .prepare("SELECT subject FROM profile_identity WHERE id='owner' AND provider='google'")
-        .get()
+      const mine = linkedTo('owner')
       const pinned = (
         mine ?? db.prepare('SELECT subject FROM owner_google_pin WHERE email=?').get(d.email)
       )?.subject
       if (pinned !== undefined && pinned !== sub) {
         refused('another account for the owner address', 'owner')
+        return
+      }
+      // Linking changes how the owner signs in. Where a passkey is enrolled that takes its approval, which only a
+      // signed-in link can ask for.
+      if (!mine && db.prepare("SELECT 1 FROM passkeys WHERE profile='owner'").get()) {
+        refused('linking needs a passkey approval', 'owner')
+        return
+      }
+      // With no account linked or remembered, the address is all there is to go on.
+      if (pinned === undefined && !googleRunsMailbox(d.email, claims.hd)) {
+        refused('address not run by Google', 'owner')
         return
       }
       claimed = !owner()

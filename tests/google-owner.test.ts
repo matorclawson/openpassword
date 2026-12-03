@@ -16,7 +16,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { service } from '../server/service.ts'
-import { acceptableClientFile, foldAddress, googleOwner } from '../server/google-owner.ts'
+import { authenticator } from './authenticator.ts'
+import { acceptableClientFile, foldAddress, googleOwner, googleRunsMailbox } from '../server/google-owner.ts'
 
 const origin = 'https://vault.example.com'
 const address = 'owner@example.com'
@@ -35,6 +36,8 @@ type Person = {
   nonce?: string
   expires?: number
   azp?: string
+  // The hosted domain; the stand-in sends the example domain unless a person says otherwise.
+  hd?: unknown
   key?: typeof keys.privateKey
 }
 
@@ -52,7 +55,11 @@ function clientFile(dir: string, content?: string, mode = 0o600) {
 
 // A broker with a stand-in for Google. The code returned by the stand-in names the person who signed in.
 // `keep` leaves the directory for a later broker on the same vault to remove.
-function broker(t: TestContext, options: { configured?: boolean; dir?: string; keep?: boolean } = {}) {
+function broker(
+  t: TestContext,
+  options: { configured?: boolean; dir?: string; keep?: boolean; email?: string; origin?: string } = {},
+) {
+  const base = options.origin ?? origin
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'op-google-'))
   const vault = join(dir, 'vault')
   const people = new Map<string, Person & { sent: string }>()
@@ -72,6 +79,7 @@ function broker(t: TestContext, options: { configured?: boolean; dir?: string; k
       email: person.email ?? address,
       email_verified: 'verified' in person ? person.verified : true,
       ...(person.azp ? { azp: person.azp } : {}),
+      hd: 'hd' in person ? person.hd : 'example.com',
     })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setSubject(person.sub ?? 'google-owner')
@@ -83,9 +91,9 @@ function broker(t: TestContext, options: { configured?: boolean; dir?: string; k
     return Response.json({ access_token: 'fixture', id_token: jwt })
   }
   const configured = options.configured ?? true
-  const api = service(vault, origin, transport, false, false, {
+  const api = service(vault, base, transport, false, false, {
     googleOwner: configured
-      ? { clientFile: clientFile(dir), email: address }
+      ? { clientFile: clientFile(dir), email: options.email ?? address }
       : { clientFile: undefined, email: undefined },
   })
   let closed = false
@@ -98,14 +106,14 @@ function broker(t: TestContext, options: { configured?: boolean; dir?: string; k
     await close()
     if (!options.keep) rmSync(dir, { recursive: true, force: true })
   })
-  const post = (url: string, payload: object, cookie = '') =>
-    api.inject({ method: 'POST', url, payload, headers: { cookie, origin } })
+  const post = (url: string, payload: object, cookie = '', headers: Record<string, string> = {}) =>
+    api.inject({ method: 'POST', url, payload, headers: { cookie, origin: base, ...headers } })
   const get = (url: string, cookie = '') => api.inject({ url, headers: { cookie } })
-  const remove = (url: string, cookie: string) =>
-    api.inject({ method: 'DELETE', url, headers: { cookie, origin } })
+  const remove = (url: string, cookie: string, headers: Record<string, string> = {}) =>
+    api.inject({ method: 'DELETE', url, headers: { cookie, origin: base, ...headers } })
   // Starts a sign-in and returns what is needed to come back from Google as the given person.
-  async function begin(person: Person, session = '') {
-    const start = await post('/auth/google/start', { link: !!session }, session)
+  async function begin(person: Person, session = '', headers: Record<string, string> = {}) {
+    const start = await post('/auth/google/start', { link: !!session }, session, headers)
     assert.equal(start.statusCode, 200, start.body)
     const url = new URL(start.json().url)
     const code = 'code-' + ++serial
@@ -114,7 +122,8 @@ function broker(t: TestContext, options: { configured?: boolean; dir?: string; k
     const path = '/auth/google/callback?code=' + code + '&state=' + url.searchParams.get('state')
     return { url, cookie, path, finish: () => get(path, cookie) }
   }
-  const signIn = async (person: Person, session = '') => (await begin(person, session)).finish()
+  const signIn = async (person: Person, session = '', headers: Record<string, string> = {}) =>
+    (await begin(person, session, headers)).finish()
   function rows(sql: string) {
     const db = new DatabaseSync(join(vault, 'vault.sqlite'))
     try {
@@ -502,4 +511,127 @@ test('the web client file is accepted as the Google console downloads it', () =>
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+const refusal = (reason: string) => ({ action: 'Google sign-in refused · ' + reason, subject: 'owner' })
+
+test('the address alone claims a new installation only where Google runs the mailbox', async (t) => {
+  const b = broker(t)
+  for (const hd of [undefined, '', 'other.example.com', 'mail.example.com', 'com', ['example.com'], true]) {
+    turnedAway(await b.signIn({ hd }))
+    assert.deepEqual(b.events().at(-1), refusal('address not run by Google'), String(hd))
+  }
+  untouched(b)
+  admitted(await b.signIn({ hd: 'Example.COM' }), '/team')
+  // Once an account is linked, its subject decides.
+  admitted(await b.signIn({ hd: undefined }), '/')
+  turnedAway(await b.signIn({ sub: 'second' }))
+
+  const gmail = broker(t, { email: 'owner@gmail.com' })
+  admitted(await gmail.signIn({ email: 'owner@gmail.com', hd: undefined }), '/team')
+
+  const other = broker(t, { email: 'owner@googlemail.com' })
+  turnedAway(await other.signIn({ email: 'owner@googlemail.com', hd: undefined }))
+  turnedAway(await other.signIn({ email: 'owner@gmail.com', hd: undefined }))
+  untouched(other)
+
+  assert.equal(googleRunsMailbox('owner@gmail.com', undefined), true)
+  assert.equal(googleRunsMailbox('owner@gmail.com.example.com', undefined), false)
+  assert.equal(googleRunsMailbox('owner@googlemail.com', undefined), false)
+  assert.equal(googleRunsMailbox('owner@example.com', 'EXAMPLE.com'), true)
+  assert.equal(googleRunsMailbox('owner@example.com', 'gmail.com'), false)
+})
+
+test('an owner whose mailbox Google does not run links it from a signed-in session', async (t) => {
+  const b = broker(t)
+  const created = await b.post('/auth/setup', {
+    username: 'first',
+    password: 'fixture-password-42',
+    token: b.operatorToken(),
+  })
+  const owner = sessionOf(created)!
+  turnedAway(await b.signIn({ hd: undefined }))
+  assert.deepEqual(b.rows('SELECT * FROM profile_identity'), [])
+  assert.deepEqual(b.rows('SELECT * FROM owner_google_pin'), [])
+  assert.equal((await b.signIn({ hd: undefined }, owner)).headers.location, '/?signin=linked')
+  admitted(await b.signIn({ hd: undefined }), '/')
+  // A callback never replaces the linked account, whatever address the other one carries.
+  const kept = () => [b.rows('SELECT * FROM profile_identity'), b.rows('SELECT * FROM owner_google_pin')]
+  const state = kept()
+  for (const person of [{ sub: 'second' }, { sub: 'second', email: 'other@example.com' }]) {
+    turnedAway(await b.signIn(person, owner))
+    assert.deepEqual(b.events().at(-1), refusal('unlink the linked account first'))
+    assert.deepEqual(kept(), state)
+  }
+  assert.equal((await b.signIn({}, owner)).headers.location, '/?signin=linked')
+  assert.deepEqual(kept(), state)
+  // Two links started while nothing was linked: the first to return stays.
+  assert.equal((await b.remove('/profile/google', owner)).statusCode, 200)
+  const two = [await b.begin({ sub: 'second' }, owner), await b.begin({ sub: 'third' }, owner)]
+  assert.equal((await two[0].finish()).headers.location, '/?signin=linked')
+  turnedAway(await two[1].finish())
+  assert.deepEqual(b.rows('SELECT subject FROM profile_identity'), [{ subject: 'second' }])
+  assert.deepEqual(b.rows('SELECT subject FROM owner_google_pin'), [{ subject: 'second' }])
+  // An account under another address, linked from a session, closes the way in by the configured address while it lasts.
+  assert.equal((await b.remove('/profile/google', owner)).statusCode, 200)
+  const elsewhere: Person = { sub: 'elsewhere', email: 'elsewhere@example.com' }
+  assert.equal((await b.signIn(elsewhere, owner)).headers.location, '/?signin=linked')
+  turnedAway(await b.signIn({ sub: 'second' }))
+  assert.deepEqual(b.events().at(-1), refusal('another account for the owner address'))
+  admitted(await b.signIn(elsewhere), '/')
+  assert.deepEqual(b.rows('SELECT subject FROM owner_google_pin'), [{ subject: 'second' }])
+})
+
+test('an owner with a passkey links Google only with its approval', async (t) => {
+  const b = broker(t, { origin: 'http://localhost:3000' })
+  const created = await b.post('/auth/setup', {
+    username: 'first',
+    password: 'fixture-password-42',
+    token: b.operatorToken(),
+  })
+  const owner = sessionOf(created)!
+  const key = authenticator()
+  const db = new DatabaseSync(join(b.vault, 'vault.sqlite'))
+  try {
+    db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(key.id, 'owner', 'handle', key.cose, 0, 'fixture')
+  } finally {
+    db.close()
+  }
+  // Asks for the change, answers the passkey challenge it gets back, and returns the header that approves it.
+  async function approval(ask: () => ReturnType<typeof b.post>) {
+    const asked = await ask()
+    assert.equal(asked.statusCode, 428, asked.body)
+    const { id, options } = asked.json().approval
+    const answered = await b.post('/profile/passkeys/approve', { id, response: key.assert(options.challenge) }, owner)
+    assert.equal(answered.statusCode, 200, answered.body)
+    return { 'openpassword-approval': String(answered.json().proof) }
+  }
+  const link = () => approval(() => b.post('/auth/google/start', { link: true }, owner))
+  const unlink = () => approval(() => b.remove('/profile/google', owner))
+
+  // Without a session there is no way to ask for the approval, so the address does not link.
+  turnedAway(await b.signIn({}))
+  assert.deepEqual(b.events().at(-1), refusal('linking needs a passkey approval'))
+  assert.deepEqual(b.rows('SELECT * FROM profile_identity'), [])
+  assert.deepEqual(b.rows('SELECT * FROM owner_google_pin'), [])
+
+  const first = await link()
+  assert.deepEqual(b.rows('SELECT * FROM signin_attempts WHERE session IS NOT NULL'), [])
+  assert.equal((await b.signIn({}, owner, first)).headers.location, '/?signin=linked')
+  // The approval is spent.
+  assert.equal((await b.post('/auth/google/start', { link: true }, owner, first)).statusCode, 403)
+  admitted(await b.signIn({}), '/')
+
+  turnedAway(await b.signIn({ sub: 'second' }, owner, await link()))
+  assert.deepEqual(b.rows('SELECT subject FROM profile_identity'), [{ subject: 'google-owner' }])
+  assert.deepEqual(b.rows('SELECT subject FROM owner_google_pin'), [{ subject: 'google-owner' }])
+
+  assert.equal((await b.remove('/profile/google', owner, await unlink())).statusCode, 200)
+  // The remembered account does not link itself again past a passkey.
+  turnedAway(await b.signIn({}))
+  assert.deepEqual(b.rows('SELECT * FROM profile_identity'), [])
+  assert.equal((await b.signIn({ sub: 'second' }, owner, await link())).headers.location, '/?signin=linked')
+  assert.deepEqual(b.rows('SELECT subject FROM profile_identity'), [{ subject: 'second' }])
+  assert.deepEqual(b.rows('SELECT subject FROM owner_google_pin'), [{ subject: 'second' }])
+  admitted(await b.signIn({ sub: 'second' }), '/')
 })
