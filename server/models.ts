@@ -46,12 +46,19 @@ const tool = z
       .strict(),
   })
   .strict()
+// Allowed values of `reasoning_effort`, passed to the provider unchanged and only to a provider that takes it.
+export const reasoningEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
+// The providers whose chat route takes `reasoning_effort` and `max_completion_tokens`.
+export const reasoningProviders = ['openai']
 export const chat = z
   .object({
     model: z.string().min(1).max(200),
     messages: z.array(message).min(1).max(100),
     stream: z.boolean().default(false),
-    max_tokens: z.number().int().positive(),
+    // One of the two bounds is required, never both: the route checks that and says so.
+    max_tokens: z.number().int().positive().optional(),
+    max_completion_tokens: z.number().int().positive().optional(),
+    reasoning_effort: z.enum(reasoningEfforts).optional(),
     temperature: z.number().min(0).max(2).optional(),
     tools: z
       .array(tool)

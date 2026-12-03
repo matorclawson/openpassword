@@ -52,12 +52,18 @@ export function reserveCost(
   t: Tariff,
   body: { messages: { role: string }[]; max_tokens: number },
   size: number,
+  // `max_completion_tokens` already counts the tokens the model reasons with, so nothing is added to it for reasoning;
+  // `max_tokens` is reserved with the tariff's allowance for reasoning as it always was.
+  inclusive = false,
 ) {
   const input =
     size + 16 * body.messages.length + (body.messages.some((m) => m.role === 'system') ? 64 : 0)
   return (
     price(input, Math.max(t.input, t.cache_read ?? 0, t.cache_write ?? 0)) +
-    price(body.max_tokens + t.reasoning_allowance_tokens, Math.max(t.output ?? 0, t.reasoning ?? 0)) +
+    price(
+      body.max_tokens + (inclusive ? 0 : t.reasoning_allowance_tokens),
+      Math.max(t.output ?? 0, t.reasoning ?? 0),
+    ) +
     5
   )
 }
@@ -130,13 +136,14 @@ export function billing(db: DatabaseSync) {
       ex: string,
       body: { messages: { role: string }[]; max_tokens: number },
       bytes: number,
+      inclusive = false,
     ) {
       const b = db.prepare('SELECT tariff FROM model_budgets WHERE grant_id=?').get(id)
       if (!b) return false
       const t = tariff.parse(JSON.parse(String(b.tariff)))
       // An embeddings tariff has no output rate: it must not pay for a completion.
       if (t.kind === 'embedding') throw new Refusal(403, 'This budget is for embeddings')
-      const amount = reserveCost(t, body, bytes)
+      const amount = reserveCost(t, body, bytes, inclusive)
       if (
         !db
           .prepare(
