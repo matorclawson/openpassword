@@ -17,6 +17,11 @@ export const lease = z
     // The end an armed timer enforces, and an earlier end adopted but not yet enforced (seconds).
     enforcedEnd: count,
     requestedEnd: count.nullable(),
+    // The broker's end as adopted (its clock), and the one it has been told is enforced.
+    brokerEnd: count,
+    toldEnd: count.nullable(),
+    // Removed because the host restarted: the broker is told so, as a live lease is removed early.
+    restarted: z.boolean(),
     firstSeen: count,
     boot: z.string(),
     step: z.enum(['creating', 'ready', 'removing', 'removed', 'unclean', 'refused']),
@@ -32,7 +37,15 @@ export const lease = z
 export type Lease = z.infer<typeof lease>
 
 const work = z
-  .object({ action: z.enum(['create', 'remove', 'shorten']), lease: uuid, user: z.string(), end: count, done: z.boolean() })
+  .object({
+    action: z.enum(['create', 'remove', 'shorten', 'cleanup', 'retell']),
+    lease: uuid,
+    user: z.string(),
+    // The end the broker states, and the end to enforce on this host's clock.
+    end: count,
+    local: count,
+    done: z.boolean(),
+  })
   .strict()
 export type Work = z.infer<typeof work>
 

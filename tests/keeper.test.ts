@@ -50,17 +50,17 @@ test('only a signed list for this host, newer than the last, on time and exactly
   assert.equal(expect(good).ok, true)
   const why = (r: ReturnType<typeof expect>) => (r.ok ? 'ok' : r.reason)
   assert.equal(why(readSnapshot(good, { key, host: hostId, lastSequence: 0, now: w.state.clock })), 'signature')
-  assert.equal(why(expect(good, 1)), 'sequence')
+  assert.equal(why(expect(good, good.sequence)), 'sequence')
   assert.equal(why(expect(good, 0, w.state.clock + 301000)), 'time')
   assert.equal(why(expect(good, 0, w.state.clock - 301000)), 'time')
-  assert.equal(why(expect(w.list([], { host: '22222222-2222-4222-8222-222222222222', sequence: 9 }))), 'host')
+  assert.equal(why(expect(w.list([], { host: '22222222-2222-4222-8222-222222222222' }))), 'host')
   assert.equal(why(expect({ ...good, extra: 1 })), 'envelope')
   // The number outside must be the number signed inside.
   assert.equal(why(expect({ ...good, sequence: good.sequence + 1 })), 'sequence')
   assert.equal(why(expect({ ...good, snapshot: good.snapshot + ' ' })), 'signature')
   // A signed text that is not the canonical form, has another key, or a wrong entry.
   const signed = (text: string, sequence = 5) => ({ sequence, snapshot: text, signature: w.sign(text) })
-  const body = { host: hostId, issued: w.seconds(), sequence: 5, v: 1, wanted: [] as unknown[] }
+  const body = { cleanup: [] as unknown[], host: hostId, issued: w.seconds(), sequence: 5, v: 2, wanted: [] as unknown[] }
   assert.equal(why(expect(signed(JSON.stringify(body, null, 1)))), 'encoding')
   assert.equal(why(expect(signed(JSON.stringify({ ...body, other: 1 })))), 'encoding')
   const entries = (wanted: unknown[]) => signed(w.canonical({ ...body, wanted }))
@@ -77,6 +77,17 @@ test('only a signed list for this host, newer than the last, on time and exactly
     [entry, { ...w.want(2), user: entry.user }],
   ])
     assert.equal(why(expect(entries(wrong))), 'entry', JSON.stringify(wrong))
+  // The cleanup list follows the same rules, and names nothing the wanted list does.
+  const cleaning = (cleanup: unknown[], wanted: unknown[] = []) => signed(w.canonical({ ...body, cleanup, wanted }))
+  const other = { lease: leaseId(9), user: userName(9) }
+  assert.equal(expect(cleaning([other])).ok, true)
+  for (const wrong of [
+    [{ ...other, end: 1 }],
+    [{ ...other, user: 'root' }],
+    [other, other],
+    [{ lease: entry.lease, user: userName(9) }],
+  ])
+    assert.equal(why(expect(cleaning(wrong, [entry]))), 'entry', JSON.stringify(wrong))
 })
 
 test('an accepted list makes a user with its end enforced, and the keeper says it is ready', async () => {
@@ -125,24 +136,28 @@ test('a refused or stale list changes nothing and is counted; an empty signed on
   gone(w, 1)
 })
 
-test('a later end, another name or an end past four hours refuses the whole list', async () => {
+test('a later end or another name for a known lease is refused for it alone; an end past four hours refuses the list', async () => {
   const { w, k, wanted } = await running()
   const [first] = wanted
+  let n = 2
   for (const bad of [
     { ...first, end: first.end + 1 },
     { ...first, user: userName(7) },
   ]) {
-    const applied = await k.apply(w.list([bad, w.want(2)]))
-    assert.equal(applied.accepted, false)
+    const applied = await k.apply(w.list([bad, w.want(n, first.end)]))
+    assert.deepEqual([applied.accepted, applied.accepted ? applied.held : []], [true, [first.lease]])
+    // The lease is held as recorded, and the rest of the list is carried out.
     made(w, 1, first.end)
-    assert.equal(w.accounts.has(userName(2)), false)
+    assert.equal(w.accounts.has(userName(n)), true)
+    assert.equal(w.accounts.has(userName(7)), false)
+    n++
   }
-  const long = w.want(3, w.seconds() + limits.longest + 1)
+  const long = w.want(8, w.seconds() + limits.longest + 1)
   assert.equal((await k.apply(w.list([first, long]))).accepted, false)
   // The new lease that was wrong is recorded as refused: nothing was made, and the same list is accepted after.
-  assert.equal(w.record(3).step, 'refused')
+  assert.equal(w.record(8).step, 'refused')
   assert.equal((await k.apply(w.list([first, long]))).accepted, true)
-  assert.equal(w.accounts.has(userName(3)), false)
+  assert.equal(w.accounts.has(userName(8)), false)
 })
 
 test('a name already on the host that is not the keeper\'s is a collision: nothing is touched, and it is reported', async () => {
@@ -381,4 +396,135 @@ test('a lease whose quota cannot be shown active is removed and reported failed'
   const b = collect()
   await k.report(b.send)
   assert.deepEqual(b.sent.map((x) => x.state), ['failed', 'removed'])
+})
+
+test('a lease the keeper never recorded, because the answer was lost, is verified absent and reported', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  // The broker counts lease 1 and no longer wants it; this host never saw the list that named it.
+  await k.apply(w.list([], { cleanup: [{ lease: leaseId(1), user: userName(1) }] }))
+  assert.equal(w.record(1).step, 'removed')
+  assert.equal(w.accounts.size, 0)
+  const b = collect()
+  await k.report(b.send)
+  assert.deepEqual(b.sent.map((x) => [x.lease_id, x.state, Object.values(x.counts).every((c) => c === 0)]), [[leaseId(1), 'removed', true]])
+  // The broker still counts it (the report was lost): it is said again.
+  await k.apply(w.list([], { cleanup: [{ lease: leaseId(1), user: userName(1) }] }))
+  await k.report(b.send)
+  assert.equal(b.sent.length, 2)
+  // An account of that name that the keeper did not make is not touched, and not called removed.
+  w.accounts.set(userName(2), 1000)
+  await k.apply(w.list([], { cleanup: [{ lease: leaseId(2), user: userName(2) }] }))
+  assert.equal(w.record(2).step, 'unclean')
+  assert.equal(w.accounts.get(userName(2)), 1000)
+  await k.report(b.send)
+  assert.equal(b.sent.at(-1)!.state, 'unclean')
+  w.accounts.delete(userName(2))
+  await k.tick()
+  assert.equal(w.record(2).step, 'removed')
+})
+
+test('a removal after a restart says so, for a lease that was never issued as for one that was', async () => {
+  const { w, k } = await running(2)
+  await k.report(taken)
+  w.reboot()
+  const next = w.make()
+  await next.start()
+  const b = collect()
+  await next.report(b.send)
+  assert.deepEqual(b.sent.map((x) => [x.state, x.reason]), [
+    ['removed', 'host_restarted'],
+    ['removed', 'host_restarted'],
+  ])
+})
+
+test('a host clock behind or ahead of the broker by the allowed amount keeps a lease of the longest length', async () => {
+  for (const skew of [-300, 0, 300]) {
+    const w = world(),
+      k = w.make()
+    await k.start()
+    const brokerNow = w.seconds() - skew,
+      end = brokerNow + limits.longest
+    const applied = await k.apply(w.list([{ ...w.want(1), end }], { issued: brokerNow }))
+    assert.equal(applied.accepted, true, String(skew))
+    const record = w.record(1)
+    assert.equal(record.step, 'ready', String(skew))
+    // Enforced no later than the broker's end, and no further ahead than the broker allowed from its issue.
+    assert.equal(record.enforcedEnd, Math.min(end, w.seconds() + limits.longest), String(skew))
+    assert.equal(record.brokerEnd, end)
+  }
+})
+
+test('a shorter end is enforced and then confirmed once, in the broker\'s terms', async () => {
+  const { w, k, wanted } = await running()
+  await k.report(taken)
+  const earlier = { ...wanted[0], end: wanted[0].end - 600 }
+  await k.apply(w.list([earlier]))
+  made(w, 1, earlier.end)
+  const b = collect()
+  await k.report(b.send)
+  await k.report(b.send)
+  assert.deepEqual(b.sent, [{ lease_id: leaseId(1), state: 'enforced', counts: {}, end: earlier.end }])
+})
+
+test('after a broker is restored, newer lists are read again and live and overdue leases are dealt with', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  const overdue = w.want(1, w.seconds() + 600),
+    live = w.want(2)
+  await k.apply(w.list([overdue, live]))
+  // The restored broker's own counter is old, but its sequence follows the clock and so is past what was seen.
+  w.state.sequence = 1
+  w.state.clock = (overdue.end + 100) * 1000
+  const applied = await k.apply(w.list([live], { cleanup: [{ lease: overdue.lease, user: overdue.user }] }))
+  assert.equal(applied.accepted, true)
+  gone(w, 1)
+  made(w, 2, live.end)
+})
+
+test('a passing failure during removal is not lost when a newer list arrives in the same process', async () => {
+  for (const fault of ['removeAccount', 'killSessions', 'removePrincipal', 'deleteOwnedFiles', 'stopTimer']) {
+    const { w, k } = await running()
+    w.state.fail.add(fault)
+    const first = await k.apply(w.list([]))
+    assert.equal(first.accepted, true, fault)
+    const second = await k.apply(w.list([w.want(2)]))
+    assert.equal(second.accepted, true, fault)
+    gone(w, 1)
+    assert.equal(w.record(2).step, 'ready', fault)
+  }
+})
+
+test('a passing failure while making or shortening is taken up again', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  w.state.fail.add('writePrincipal')
+  const one = w.want(1)
+  await k.apply(w.list([one]))
+  // Making failed after the account was made: it was removed, and reported failed.
+  assert.equal(w.record(1).step, 'removed')
+  const two = w.want(2)
+  await k.apply(w.list([two]))
+  w.state.fail.add('armTimer')
+  const earlier = { ...two, end: two.end - 600 }
+  const failed = await k.apply(w.list([earlier]))
+  assert.deepEqual(failed.accepted ? failed.failed : [], [two.lease])
+  await k.apply(w.list([earlier]))
+  made(w, 2, earlier.end)
+})
+
+test('a colliding new entry defers the list once; the removal in it is carried out on the next', async () => {
+  const { w, k, wanted } = await running(2)
+  w.accounts.set(userName(9), 1000)
+  const list = () => [wanted[1], w.want(9, wanted[1].end)]
+  const first = await k.apply(w.list(list()))
+  assert.equal(first.accepted, false)
+  made(w, 1, wanted[0].end)
+  const second = await k.apply(w.list(list()))
+  assert.equal(second.accepted, true)
+  gone(w, 1)
+  assert.equal(w.accounts.get(userName(9)), 1000)
 })

@@ -10,7 +10,9 @@ const MAX_TEXT = 65536
 const MAX_ENTRIES = 64
 
 export type Wanted = { lease: string; user: string; end: number }
-export type Snapshot = { host: string; sequence: number; issued: number; wanted: Wanted[] }
+// A lease the broker still counts as possibly on the host and no longer wants: verify it gone and report it.
+export type Cleanup = { lease: string; user: string }
+export type Snapshot = { host: string; sequence: number; issued: number; wanted: Wanted[]; cleanup: Cleanup[] }
 export type Rejection = 'envelope' | 'signature' | 'encoding' | 'host' | 'sequence' | 'time' | 'entry'
 export type Read = { ok: true; snapshot: Snapshot } | { ok: false; reason: Rejection }
 
@@ -65,12 +67,13 @@ export function readSnapshot(
   }
   // Exact encoding: the canonical form of what was read is the text that was signed, so no duplicate key, extra
   // space or second spelling can mean something else to another reader.
-  if (!exactly(body, ['host', 'issued', 'sequence', 'v', 'wanted']) || body.v !== 1 || canonical(body) !== text)
+  if (!exactly(body, ['cleanup', 'host', 'issued', 'sequence', 'v', 'wanted']) || body.v !== 2 || canonical(body) !== text)
     return no('encoding')
   if (body.host !== expect.host) return no('host')
   if (!positive(body.sequence) || body.sequence !== sequence || body.sequence <= expect.lastSequence) return no('sequence')
   if (!positive(body.issued) || Math.abs(Math.floor(expect.now / 1000) - body.issued) > SKEW_SECONDS) return no('time')
   if (!Array.isArray(body.wanted) || body.wanted.length > MAX_ENTRIES) return no('entry')
+  if (!Array.isArray(body.cleanup) || body.cleanup.length > MAX_ENTRIES) return no('entry')
   const wanted: Wanted[] = [],
     users = new Set<string>()
   let previous = ''
@@ -91,5 +94,24 @@ export function readSnapshot(
     users.add(entry.user)
     wanted.push({ lease: entry.lease, user: entry.user, end: entry.end })
   }
-  return { ok: true, snapshot: { host: body.host as string, sequence, issued: body.issued, wanted } }
+  const cleanup: Cleanup[] = [],
+    listed = new Set(wanted.map((w) => w.lease))
+  previous = ''
+  for (const entry of body.cleanup as unknown[]) {
+    if (
+      !exactly(entry, ['lease', 'user']) ||
+      typeof entry.lease !== 'string' ||
+      !leasePattern.test(entry.lease) ||
+      typeof entry.user !== 'string' ||
+      !userPattern.test(entry.user) ||
+      entry.lease <= previous ||
+      listed.has(entry.lease) ||
+      users.has(entry.user)
+    )
+      return no('entry')
+    previous = entry.lease
+    users.add(entry.user)
+    cleanup.push({ lease: entry.lease, user: entry.user })
+  }
+  return { ok: true, snapshot: { host: body.host as string, sequence, issued: body.issued, wanted, cleanup } }
 }

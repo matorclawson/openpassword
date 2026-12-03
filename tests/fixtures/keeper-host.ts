@@ -3,7 +3,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import type { Held, HostDriver, Remaining } from '../../keeper/driver.ts'
 import { Interrupted, keeper, remove, limits } from '../../keeper/keeper.ts'
-import { SNAPSHOT_CONTEXT, canonical, pinnedKey, type Wanted } from '../../keeper/snapshot.ts'
+import { SNAPSHOT_CONTEXT, canonical, pinnedKey, type Cleanup, type Wanted } from '../../keeper/snapshot.ts'
 
 export const hostId = '11111111-1111-4111-8111-111111111111'
 export const leaseId = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
@@ -37,9 +37,12 @@ export function world() {
     quota: true,
     readyCalls: 0,
     sequence: 0,
+    // Changes that fail once, by the name of the driver method, as a passing fault would.
+    fail: new Set<string>(),
   }
-  const change = () => {
+  const change = (name = '') => {
     if (++state.changes === state.stopAt) throw new Interrupted()
+    if (state.fail.delete(name)) throw Error('passing fault in ' + name)
   }
   const host: HostDriver = {
     files: {
@@ -70,55 +73,55 @@ export function world() {
     accountExists: async (user) => accounts.has(user),
     idInUse: async (id) => used.has(id) || [...accounts.values()].includes(id),
     maskUserManager: async (uid) => {
-      change()
+      change('maskUserManager')
       masked.add(uid)
       return true
     },
     unmaskUserManager: async (uid) => {
-      change()
+      change('unmaskUserManager')
       masked.delete(uid)
     },
     createAccount: async (user, uid) => {
-      change()
+      change('createAccount')
       accounts.set(user, uid)
       processes.set(uid, 2)
       owned.set(uid, 3)
     },
     setQuota: async (uid) => {
-      change()
+      change('setQuota')
       if (state.quota) quotas.add(uid)
       return state.quota
     },
     writePrincipal: async (user) => {
-      change()
+      change('writePrincipal')
       principals.add(user)
     },
     removePrincipal: async (user) => {
-      change()
+      change('removePrincipal')
       principals.delete(user)
     },
     armTimer: async (lease, end) => {
-      change()
+      change('armTimer')
       if (!timers.some((t) => t.lease === lease && t.end === end)) timers.push({ lease, end })
     },
     stopTimer: async (lease, end) => {
-      change()
+      change('stopTimer')
       timers = timers.filter((t) => !(t.lease === lease && t.end === end))
     },
     armedTimers: async () => timers.map((t) => ({ ...t })),
     lockAccount: async () => change(),
     killSessions: async (uid) => {
-      change()
+      change('killSessions')
       if (!state.stubborn.has(uid)) processes.set(uid, 0)
     },
     processCount: async (uid) => processes.get(uid) ?? 0,
     removeScheduledAndIpc: async () => change(),
     deleteOwnedFiles: async (_user, uid) => {
-      change()
+      change('deleteOwnedFiles')
       owned.set(uid, 0)
     },
     removeAccount: async (user, uid) => {
-      change()
+      change('removeAccount')
       accounts.delete(user)
       quotas.delete(uid)
     },
@@ -138,11 +141,23 @@ export function world() {
   }
   const seconds = () => Math.floor(state.clock / 1000)
   // The broker's side of the list: signed as server/ssh-broker.ts signs it.
-  function list(wanted: Wanted[], options: { sequence?: number; issued?: number; host?: string } = {}) {
-    const sequence = options.sequence ?? ++state.sequence
+  function list(
+    wanted: Wanted[],
+    options: { sequence?: number; issued?: number; host?: string; cleanup?: Cleanup[] } = {},
+  ) {
+    // The broker's sequence rises with its clock.
+    const sequence = options.sequence ?? Math.max(state.sequence + 1, state.clock)
     state.sequence = Math.max(state.sequence, sequence)
     const sorted = [...wanted].sort((a, b) => (a.lease < b.lease ? -1 : 1))
-    const snapshot = canonical({ host: options.host ?? hostId, issued: options.issued ?? seconds(), sequence, v: 1, wanted: sorted })
+    const cleanup = [...(options.cleanup ?? [])].sort((a, b) => (a.lease < b.lease ? -1 : 1))
+    const snapshot = canonical({
+      cleanup,
+      host: options.host ?? hostId,
+      issued: options.issued ?? seconds(),
+      sequence,
+      v: 2,
+      wanted: sorted,
+    })
     return {
       sequence,
       snapshot,
