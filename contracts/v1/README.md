@@ -198,6 +198,21 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 
 ### Lifecycle rules the cases rely on
 
+- **The list.** `poll` answers with a signed list, version 2: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
+  holds the leases the host should hold, each `{lease, user, end}`. `cleanup` names, as `{lease, user}`, every lease the
+  host may still hold and no longer should (announced, not verified gone: ending, failed, expired or unclean), so that a
+  keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
+  `cleanup`. The sequence follows the broker's clock and only rises, so that a broker restored from an older copy is soon
+  past what its keeper has seen, while an older list is never read again.
+- **Reports.** `{lease_id, state, counts}`, with `state` `ready`, `failed`, `removed`, `unclean` or `enforced`.
+  `enforced` carries `end` (seconds): the keeper enforces that end or an earlier one; it may not be later than the end at
+  approval (`ssh_lifetime_invalid`), and only moves earlier. A `removed` for a lease still live and not past its end is
+  refused, except with `reason: "host_restarted"` and every count zero: a restart ends every lease. Repeating a report
+  changes nothing.
+- **An earlier end.** The owner may `POST /admin/ssh/requests/{id}/shorten` `{end}` for a live lease, with a time in the
+  future earlier than the present end (a later one is refused, `ssh_lifetime_invalid`). The broker issues no certificate
+  past it from that moment; the keeper reads it in the list, enforces it and confirms with `enforced`. Until then the
+  request shows it as `requested_end`; what the host is known to enforce is `enforced_end`.
 - **Announced leases.** A lease is announced when a signed list the keeper fetched names it. One that ends before that
   (the requester or owner ends it, or the target is retired) cannot be on the host: the broker closes it as `removed`
   itself, and nothing waits for a report. An announced lease may be on the host, and stays so until the keeper reports it

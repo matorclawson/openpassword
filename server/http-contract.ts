@@ -200,8 +200,10 @@ export const httpContract = {
         body: schema(
           z.object({
             lease_id: text,
-            state: z.enum(['ready', 'removed', 'failed', 'unclean']),
+            state: z.enum(['ready', 'removed', 'failed', 'unclean', 'enforced']),
             counts: z.record(z.string(), z.number()).optional(),
+            end: z.number().int().optional(),
+            reason: z.literal('host_restarted').optional(),
           }).strict(),
         ),
         result: schema(z.object({ ok: z.literal(true) })),

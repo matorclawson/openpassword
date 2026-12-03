@@ -1,0 +1,198 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie",
+        "grant": "grant",
+        "keeper": "keeper"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets",
+      "body": {
+        "name": "one",
+        "keeper_host": "$keeper",
+        "sources": [
+          "192.0.2.0/29"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "target": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "idempotency_key": "contract-report-0001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "id": "body.id"
+      }
+    },
+    {
+      "op": "ssh_approve",
+      "id": "$id"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "ready",
+        "counts": {
+          "accounts": 1
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "enforced",
+        "end": 4102444800,
+        "counts": {}
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 422,
+        "code": "ssh_lifetime_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "counts": {
+          "processes": 0
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_lease_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "reason": "host_restarted",
+        "counts": {
+          "processes": 1
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_lease_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "reason": "host_restarted",
+        "counts": {
+          "processes": 0
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "reason": "host_restarted",
+        "counts": {
+          "processes": 0
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "removed"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:issue",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 410,
+        "code": "ssh_lease_ended"
+      }
+    }
+  ]
+}

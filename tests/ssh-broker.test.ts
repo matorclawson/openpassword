@@ -567,3 +567,112 @@ test('a stale approved row is closed at the poll, not promoted', async (t) => {
   const row = f.db.prepare('SELECT state,announced FROM ssh_requests WHERE id=?').get(a.id)!
   assert.deepEqual([row.state, row.announced], ['removed', 0])
 })
+
+const parsed = (r: { body: { snapshot: string } }) => JSON.parse(r.body.snapshot)
+const zeros = { users: 0, processes: 0 }
+
+test('a live lease is removed early only by a verified report that the host restarted, issued or not', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const a = await f.approved(target.id),
+    b = await f.approved(target.id)
+  await f.poll()
+  await f.report(a.id, 'ready')
+  await f.report(b.id, 'ready')
+  assert.equal((await f.call('POST', '/v1/ssh/requests/' + b.id + ':issue', {}, f.asGrant())).status, 200)
+  const restarted = (id: string, counts: object) =>
+    f.call('POST', '/v1/ssh/keeper/report', { lease_id: id, state: 'removed', reason: 'host_restarted', counts }, f.asKeeper)
+  // Without the reason, or without every count zero, a live lease stays.
+  assert.equal(code(await f.report(a.id, 'removed', zeros)), 'ssh_lease_invalid')
+  assert.equal(code(await restarted(a.id, {})), 'ssh_lease_invalid')
+  assert.equal(code(await restarted(a.id, { processes: 1 })), 'ssh_lease_invalid')
+  for (const lease of [a, b]) {
+    assert.equal((await restarted(lease.id, zeros)).status, 200)
+    // Saying it again changes nothing.
+    assert.equal((await restarted(lease.id, zeros)).status, 200)
+    assert.equal((await f.call('GET', '/admin/ssh/requests/' + lease.id, undefined, f.owner)).body.state, 'removed')
+    assert.equal(code(await f.call('POST', '/v1/ssh/requests/' + lease.id + ':issue', {}, f.asGrant())), 'ssh_lease_ended')
+  }
+  assert.equal((await f.call('GET', '/v1/ssh/requests/' + b.id, undefined, f.asGrant())).body.certificate, undefined)
+  assert.deepEqual([parsed(await f.poll()).wanted, parsed(await f.poll()).cleanup], [[], []])
+  // Only the keeper of the target speaks for it.
+  assert.equal(
+    (await f.call('POST', '/v1/ssh/keeper/report', { lease_id: a.id, state: 'removed', reason: 'host_restarted', counts: zeros }, { 'x-host': otherHost })).status,
+    403,
+  )
+})
+
+test('the list names every lease the host may still hold and no longer should, until each is verified gone', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const a = await f.approved(target.id),
+    b = await f.approved(target.id)
+  // This answer is taken as never stored by the keeper: it reports nothing about either.
+  await f.poll()
+  await f.call('POST', '/v1/ssh/requests/' + a.id + ':end', {}, f.asGrant())
+  let list = parsed(await f.poll())
+  assert.deepEqual(list.cleanup, [{ lease: a.id, user: a.principal }])
+  assert.deepEqual(list.wanted.map((x: any) => x.lease), [b.id])
+  assert.equal((await f.report(a.id, 'removed', zeros)).status, 200)
+  assert.deepEqual(parsed(await f.poll()).cleanup, [])
+  // One that runs out is named too, and so is every lease of a target being retired.
+  f.tick(3601000)
+  list = parsed(await f.poll())
+  assert.deepEqual([list.wanted, list.cleanup.map((x: any) => x.lease)], [[], [b.id]])
+  await f.call('DELETE', '/admin/ssh/targets/' + target.id, undefined, f.owner)
+  list = parsed(await f.poll())
+  assert.deepEqual(list.cleanup.map((x: any) => x.lease), [b.id])
+  assert.equal((await f.report(b.id, 'removed', zeros)).status, 200)
+  assert.equal((await f.poll()).status, 403)
+})
+
+test('an earlier end asked by the owner bounds certificates at once and is confirmed by the keeper', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const target = await f.target()
+  await f.poll()
+  const a = await f.approved(target.id)
+  await f.poll()
+  await f.report(a.id, 'ready')
+  const view = async () => (await f.call('GET', '/admin/ssh/requests/' + a.id, undefined, f.owner)).body
+  const full = Date.parse((await view()).lease_end)
+  const earlier = Math.floor(f.tick(0) / 1000) * 1000 + 600000
+  const shorten = (end: number) => f.call('POST', '/admin/ssh/requests/' + a.id + '/shorten', { end: new Date(end).toISOString() }, f.owner)
+  assert.equal(code(await shorten(full + 1000)), 'ssh_lifetime_invalid')
+  assert.equal(code(await shorten(f.tick(0) - 1000)), 'ssh_lifetime_invalid')
+  assert.equal((await shorten(earlier)).status, 200)
+  assert.equal((await shorten(earlier)).status, 200)
+  assert.equal(code(await shorten(earlier + 60000)), 'ssh_lifetime_invalid')
+  assert.equal(parsed(await f.poll()).wanted[0].end, earlier / 1000)
+  let q = await view()
+  assert.deepEqual([Date.parse(q.requested_end), Date.parse(q.enforced_end)], [earlier, full])
+  const issued = (await f.call('POST', '/v1/ssh/requests/' + a.id + ':issue', {}, f.asGrant())).body
+  assert.ok(Date.parse(issued.valid_before) <= earlier, issued.valid_before)
+  const enforced = (end: number) => f.call('POST', '/v1/ssh/keeper/report', { lease_id: a.id, state: 'enforced', end, counts: {} }, f.asKeeper)
+  assert.equal(code(await enforced(full / 1000 + 60)), 'ssh_lifetime_invalid')
+  assert.equal((await enforced(earlier / 1000)).status, 200)
+  assert.equal((await enforced(earlier / 1000)).status, 200)
+  // A later confirmation never moves it back.
+  await enforced(full / 1000)
+  q = await view()
+  assert.deepEqual([q.requested_end, Date.parse(q.enforced_end)], [null, earlier])
+  f.tick(601000)
+  const list = parsed(await f.poll())
+  assert.deepEqual([list.wanted, list.cleanup.map((x: any) => x.lease)], [[], [a.id]])
+  assert.equal((await view()).state, 'expired')
+})
+
+test('the list sequence follows the clock, so a restored broker is soon read again', async (t) => {
+  const f = await fixture(t)
+  const target = await f.target()
+  const before = (await f.poll()).body.sequence
+  f.db.prepare('UPDATE ssh_targets SET seq=1 WHERE id=?').run(target.id)
+  f.tick(1000)
+  const after = (await f.poll()).body.sequence
+  assert.ok(after > before, before + ' ' + after)
+  assert.ok((await f.poll()).body.sequence > after)
+})
