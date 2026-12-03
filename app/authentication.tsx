@@ -10,7 +10,12 @@ export function ConsoleLogin({
   request: Request
   done: (setup: boolean) => Promise<void>
 }) {
-  const [status, setStatus] = useState<{ setup: boolean; origin: string; providers: string[] }>()
+  const [status, setStatus] = useState<{
+    setup: boolean
+    origin: string
+    providers: string[]
+    google_owner?: boolean
+  }>()
   const [member, setMember] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
@@ -20,11 +25,16 @@ export function ConsoleLogin({
     [system, setSystem] = useState(false)
   useEffect(() => {
     setMember(new URLSearchParams(location.search).get('member') === '1')
+    const failed = new URLSearchParams(location.search).get('signin') === 'failed'
     request('auth/status')
-      .then(setStatus)
+      .then((s) => {
+        setStatus(s)
+        // A new installation owned through Google has no linked account or password to fall back on yet.
+        if (failed && s.setup && s.google_owner)
+          setError('Sign-in was unsuccessful. Use the Google account this installation is set up for.')
+      })
       .catch((e) => setError(e.message))
-    if (new URLSearchParams(location.search).get('signin') === 'failed')
-      setError('Sign-in was unsuccessful. Try the linked account or use your password.')
+    if (failed) setError('Sign-in was unsuccessful. Try the linked account or use your password.')
   }, [request])
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -46,6 +56,17 @@ export function ConsoleLogin({
     }
   }
   const setup = status?.setup && !member
+  // The deployment names the owner's Google account, so a new installation needs no setup code and no form.
+  const googleSetup = setup && !!status?.google_owner
+  async function continueWith(p: string) {
+    try {
+      setBusy(true)
+      location.assign((await request('auth/' + p + '/start', { link: false })).url)
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
   return (
     <section className="loginForm">
       <h1>
@@ -66,7 +87,14 @@ export function ConsoleLogin({
       ) : (
         status && (
           <>
-            {setup && !account ? (
+            {googleSetup ? (
+              <>
+                <p>Sign in with the Google account this installation is set up for.</p>
+                <button className="primary" disabled={busy} onClick={() => continueWith('google')}>
+                  Continue with Google
+                </button>
+              </>
+            ) : setup && !account ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
@@ -213,19 +241,7 @@ export function ConsoleLogin({
             {!setup &&
               !member &&
               status.providers.map((p) => (
-                <button
-                  key={p}
-                  disabled={busy}
-                  onClick={async () => {
-                    try {
-                      setBusy(true)
-                      location.assign((await request('auth/' + p + '/start', { link: false })).url)
-                    } catch (e) {
-                      setError((e as Error).message)
-                      setBusy(false)
-                    }
-                  }}
-                >
+                <button key={p} disabled={busy} onClick={() => continueWith(p)}>
                   Continue with {labels[p]}
                 </button>
               ))}
@@ -247,7 +263,13 @@ export function ConsoleLogin({
     </section>
   )
 }
-type Provider = { provider: string; client: string; callback: string; linked: boolean }
+type Provider = {
+  provider: string
+  client: string
+  callback: string
+  linked: boolean
+  managed?: boolean
+}
 export function Authentication({ request }: { request: Request }) {
   const [apps, A] = useState<Provider[]>([]),
     [message, M] = useState(''),
@@ -279,48 +301,52 @@ export function Authentication({ request }: { request: Request }) {
           <summary>
             {labels[p.provider]} · {p.linked ? 'Linked' : p.client ? 'Ready to link' : 'Optional'}
           </summary>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const form = e.currentTarget,
-                data = Object.fromEntries(new FormData(form))
-              void act(async () => {
-                await request('admin/authentication/' + p.provider, data)
-                form.reset()
-                window.dispatchEvent(new Event('signin-apps-updated'))
-                M('Saved. You can link this provider under My profile.')
-              })
-            }}
-          >
-            <p>
-              <a
-                href={
-                  p.provider === 'google'
-                    ? 'https://console.cloud.google.com/auth/clients'
-                    : p.provider === 'apple'
-                      ? 'https://developer.apple.com/account/resources/identifiers/list'
-                      : 'https://github.com/settings/developers'
-                }
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open {labels[p.provider]} developer settings
-              </a>
-            </p>
-            <label>
-              Callback URL
-              <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
-            </label>
-            <label>
-              {p.provider === 'apple' ? 'Services ID' : 'Client ID'}
-              <input name="client" defaultValue={p.client} required />
-            </label>
-            <label>
-              {p.provider === 'apple' ? 'Apple signed client secret (JWT)' : 'Client secret'}
-              <input type="password" name="secret" autoComplete="new-password" required />
-            </label>
-            <button disabled={busy}>Save credentials</button>
-          </form>
+          {p.managed ? (
+            <p>This deployment provides the {labels[p.provider]} client. It is set on the host.</p>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const form = e.currentTarget,
+                  data = Object.fromEntries(new FormData(form))
+                void act(async () => {
+                  await request('admin/authentication/' + p.provider, data)
+                  form.reset()
+                  window.dispatchEvent(new Event('signin-apps-updated'))
+                  M('Saved. You can link this provider under My profile.')
+                })
+              }}
+            >
+              <p>
+                <a
+                  href={
+                    p.provider === 'google'
+                      ? 'https://console.cloud.google.com/auth/clients'
+                      : p.provider === 'apple'
+                        ? 'https://developer.apple.com/account/resources/identifiers/list'
+                        : 'https://github.com/settings/developers'
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open {labels[p.provider]} developer settings
+                </a>
+              </p>
+              <label>
+                Callback URL
+                <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
+              </label>
+              <label>
+                {p.provider === 'apple' ? 'Services ID' : 'Client ID'}
+                <input name="client" defaultValue={p.client} required />
+              </label>
+              <label>
+                {p.provider === 'apple' ? 'Apple signed client secret (JWT)' : 'Client secret'}
+                <input type="password" name="secret" autoComplete="new-password" required />
+              </label>
+              <button disabled={busy}>Save credentials</button>
+            </form>
+          )}
           {p.client && (
             <>
               <button
@@ -335,17 +361,19 @@ export function Authentication({ request }: { request: Request }) {
               >
                 Link my {labels[p.provider]} account
               </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  act(async () => {
-                    await request('admin/authentication/' + p.provider, undefined, 'DELETE')
-                    window.dispatchEvent(new Event('signin-apps-updated'))
-                  })
-                }
-              >
-                Remove {labels[p.provider]} sign-in
-              </button>
+              {!p.managed && (
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    act(async () => {
+                      await request('admin/authentication/' + p.provider, undefined, 'DELETE')
+                      window.dispatchEvent(new Event('signin-apps-updated'))
+                    })
+                  }
+                >
+                  Remove {labels[p.provider]} sign-in
+                </button>
+              )}
             </>
           )}
         </details>

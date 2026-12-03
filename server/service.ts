@@ -11,6 +11,7 @@ import { hosts } from './hosts.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
 import { consoleAuth } from './console-auth.ts'
+import { googleOwner, type GoogleOwnerSettings } from './google-owner.ts'
 import { issueFiles, uploadFolder, bundleOperation } from './issue-files.ts'
 import { templatePlan, writeTemplate } from './template.ts'
 import { templateOps } from './template-preview.ts'
@@ -120,6 +121,7 @@ export type Limits = {
   grantPerMinute?: number
   held?: boolean
   handover?: HandoverOptions
+  googleOwner?: GoogleOwnerSettings
 }
 export function service(
   dir: string,
@@ -170,6 +172,14 @@ function createService(
     if (url.protocol !== 'https:' || url.origin !== remote || remote === origin)
       throw Error('Use a distinct HTTPS origin for the model custodian')
   }
+  // Checked before the vault is opened: an unsound sign-in setting changes nothing.
+  const deploymentGoogle = googleOwner(
+    limits.googleOwner ?? {
+      clientFile: process.env.OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE,
+      email: process.env.OPENPASSWORD_OWNER_GOOGLE_EMAIL,
+    },
+    process.env.CREDENTIALS_DIRECTORY,
+  )
   const api = Fastify({
     bodyLimit: 65536,
     routerOptions: { maxParamLength: 200 },
@@ -788,7 +798,19 @@ function createService(
   const writes = consoleWrites(api, db, session, seal, open, now)
   // Order matters: passkey approval, registered by consoleAuth, runs between these two.
   api.addHook('preHandler', writes.replay)
-  const consoleOwner = consoleAuth(api, db, origin, admin, session, startSession, seal, open, send)
+  const consoleOwner = consoleAuth(
+    api,
+    db,
+    origin,
+    admin,
+    session,
+    startSession,
+    seal,
+    open,
+    send,
+    event,
+    deploymentGoogle,
+  )
   api.addHook('preHandler', writes.claim)
   api.post('/admin/login', async (r, reply) => {
     const { token } = z.object({ token: name }).parse(r.body)

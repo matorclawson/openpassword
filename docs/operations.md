@@ -92,6 +92,45 @@ Under **Workspace → My profile**, owners, editors and viewers can add or chang
 
 For Apple, configure a Services ID, register the HTTPS domain and the displayed return URL in Apple Developer, and enter a signed Apple client-secret JWT. Rotate the JWT before expiry using the same Services ID. Local installations need a registered HTTPS domain for Apple. Password sign-in works on loopback.
 
+### Owner sign-in with a Google client from the deployment
+
+A deployment can provide one Google sign-in client and name the Google account that owns the installation. The owner then creates no OAuth app and types no secret or setup code. Two broker settings do this. Set both or neither; with neither, sign-in is as described above.
+
+| setting | value |
+| --- | --- |
+| `OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE` | absolute path of a file holding `{"client_id":"…","client_secret":"…"}` and nothing else |
+| `OPENPASSWORD_OWNER_GOOGLE_EMAIL` | the one address that owns this installation, such as `owner@example.com` |
+
+Whoever controls that Google account, or administers its Google Workspace domain, controls the owner profile and with it the vault. Whoever has root on the host can set the address, and root can already read the vault.
+
+The client file must be a regular file with one link, owned by the broker's user, with no access for group or others. A symbolic link is refused. The broker also accepts a systemd credential: a file directly inside its credentials directory, as systemd provides it. With only one setting, a malformed address, or a missing, malformed or exposed file, the broker does not start. The file is read at start, so restart the broker after replacing it. The client secret stays out of the vault database and its backups.
+
+Once per deployment, in the Google Cloud project that holds the client (a web application client), add the authorized redirect URI: the console origin followed by `/api/auth/google/callback`. The broker must reach `oauth2.googleapis.com` and `www.googleapis.com`. Then, on the server, as the administrator with sudo, keep the file root-owned with mode 0600, for example `/etc/openpassword/signin-google.json`, and add a drop-in for the broker unit (`sudo systemctl edit openpassword-broker`):
+
+```ini
+[Service]
+LoadCredential=signin-google:/etc/openpassword/signin-google.json
+Environment=OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE=%d/signin-google
+Environment=OPENPASSWORD_OWNER_GOOGLE_EMAIL=owner@example.com
+```
+
+Restart the broker (`sudo systemctl restart openpassword-broker`). The sign-in page shows **Continue with Google**. On a new installation it is the only choice. The setup-code API and CLI still work, but the console shows no setup-code form while these settings are present; remove them to set up that way in the browser.
+
+The broker asks Google for the `openid email` scopes and verifies the ID token: signature, issuer, audience, nonce, expiry and a verified address. Addresses are compared exactly after lowercasing ASCII capitals; dots and plus suffixes count.
+
+- **The configured address, no owner yet:** the owner is created and that Google account is linked. No password is set.
+- **The configured address, an owner without a linked Google account:** the account is linked and the owner is signed in. This is the way back in after a forgotten password. Connections, grants, the vault, other sign-in methods and existing sessions are kept.
+- **The configured address afterwards:** only the same Google account (the same subject identifier) is accepted. A different account carrying the address, such as a reissued mailbox, is refused. The broker remembers the account even if the owner unlinks Google, so the same account links again on its next sign-in and another does not. Unlinking therefore does not turn this way in off; removing the settings does. A signed-in owner can replace the account by unlinking and then linking another from **My profile**, which also replaces the remembered account when the new one carries the configured address. This release has no host command that clears it.
+- **A changed setting:** while the owner has a Google account linked, a new address is accepted only if it belongs to that same account.
+- **The configured address and members:** it is never linked to a member profile. If the Google account is already linked to a member, signing in with the configured address is refused, both for the member and for the owner, until the member unlinks it.
+- **Any other address:** signs in only a profile that already linked that Google account from a signed-in session, as before.
+
+**Activity** in the default workspace records the first claim, each linking of the owner's account and each refusal of a verified or unverifiable Google answer, with a reason and without addresses, account identifiers or tokens. A replayed or foreign callback is rejected without a record.
+
+While the settings are present, the console can neither edit nor remove the Google app. A Google app saved earlier through the console is left in the database, unused; it is in effect again if the settings are removed. Accounts already linked through it keep working with the deployment's client. Passkey requirements for console changes are unchanged, and signing in with Google does not ask for a passkey, as with the other sign-in methods.
+
+An owner created this way has Google as the only sign-in method. Add a username and password under **My profile** before removing the settings or returning to an earlier release; otherwise there may be no way to sign in until the settings are restored.
+
 ### Credential ownership and sharing
 
 Each workspace is an organization boundary. **Connections** lists the provider accounts you can use, with their source: **Organization**, **Owned by you**, or **Shared by** a named owner. The grant picker uses the same connections. Agent access uses scoped, expiring device tokens; the provider secret stays in the broker.
