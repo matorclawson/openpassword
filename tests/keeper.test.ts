@@ -583,7 +583,7 @@ test('a list asked for too long ago, or at an unknown time, is not acted on; set
   const late = await k.begin()
   w.state.mono += limits.transitMs + 1000
   assert.deepEqual(await k.apply(w.list([w.want(1)]), late), { accepted: false, reason: 'time', leases: [] })
-  assert.equal((await k.apply(w.list([w.want(1)]), { seen: 0, sentAt: w.state.mono + 1 })).accepted, false)
+  assert.equal((await k.apply(w.list([w.want(1)]), { seen: 0, sentAt: w.state.mono + 1, boot: 'boot-1' })).accepted, false)
   assert.equal(w.accounts.size, 0)
   const sent = await k.begin()
   w.state.mono += 10000
@@ -704,4 +704,56 @@ test('a count too large for a report is sent as the largest it carries', async (
   const b = collect()
   await k.report(b.send)
   assert.equal(b.sent.at(-1)!.counts.processes, limits.count)
+})
+
+test('a restart between adopting a list and recording a lease makes nothing from the old work', async () => {
+  // Stop the keeper before its n-th change while it makes a lease, restart the host, and start again.
+  for (let n = 1; ; n++) {
+    const w = world(),
+      first = w.make()
+    await first.start()
+    // The old boot has run for a long time: its deadlines would read far ahead in a new one.
+    w.state.mono = 86400000
+    const one = w.want(1),
+      before = await first.begin()
+    w.state.stopAt = w.state.changes + n
+    let stopped = false
+    try {
+      await first.apply(w.list([one]))
+    } catch (e) {
+      if (!(e instanceof Interrupted)) throw e
+      stopped = true
+    }
+    w.state.stopAt = 0
+    if (!stopped) {
+      assert.ok(n > 4)
+      break
+    }
+    const adopted = w.files.has('adoption.json') ? JSON.parse(w.files.get('adoption.json')!).sequence : 0
+    w.reboot()
+    const next = w.make()
+    await next.start()
+    // Nothing is on the host, and no timer is armed from the old boot's figures.
+    assert.equal(w.accounts.size, 0, String(n))
+    assert.equal(w.principals.size, 0, String(n))
+    assert.deepEqual(w.timers(), [], String(n))
+    // The list number that was accepted is kept.
+    assert.equal((await next.begin()).seen, adopted, String(n))
+    // A list asked for before the restart is not acted on after it.
+    assert.deepEqual(await next.apply(w.list([one]), before), { accepted: false, reason: 'time', leases: [] })
+    // A lease the keeper never recorded may be made from a new list, with a deadline of this boot.
+    const applied = await next.apply(w.list([one]))
+    assert.equal(applied.accepted, true, String(n))
+    if (w.accounts.size) made(w, 1, one.end)
+    else assert.equal(w.record(1).step, 'removed', String(n))
+  }
+})
+
+test('a record of an earlier boot is ended wherever it is met, whatever its deadline reads now', async () => {
+  const { w, k } = await running()
+  w.state.boot++
+  w.state.mono = 0
+  await k.tick()
+  gone(w, 1)
+  assert.equal(w.record(1).endedBoot, 'boot-2')
 })

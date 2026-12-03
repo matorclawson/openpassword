@@ -37,8 +37,9 @@ export type ReportBody = {
   boot?: string
 }
 // Taken just before a list is asked for. `seen` goes to the broker with the request, so that a broker restored from an
-// older copy moves its numbering past it; `sentAt` bounds when the list can have been issued.
-export type Poll = { seen: number; sentAt: number }
+// older copy moves its numbering past it; `sentAt`, a value of the monotonic clock of `boot`, bounds when the list can
+// have been issued.
+export type Poll = { seen: number; sentAt: number; boot: string }
 export type Answer = { status: number; code?: string | null }
 export type Applied =
   // `held`: known leases the list changed in a way not allowed, kept as recorded. `failed`: work to be tried again.
@@ -155,6 +156,15 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     }
   }
 
+  const anotherBoot = async (record: Lease) => record.boot !== (await host.bootId())
+  // A boot ends every lease made before it. Its deadlines belong to that boot and are not looked at.
+  async function endedByBoot(held: Held, record: Lease) {
+    record.restarted = true
+    if (record.step !== 'unclean') record.why = 'the host restarted'
+    await store.saveLease(record)
+    if (record.step !== 'unclean') await removeLocked(host, store, held, record.lease)
+  }
+
   // Timers for one lease, brought to exactly one at `until`: the new one first, so there is never a gap.
   async function oneTimer(id: string, until: number) {
     const armed = (await host.armedTimers()).filter((t) => t.lease === id)
@@ -224,7 +234,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     await locked(w.lease, async (held) => {
       const existing = await store.lease(w.lease)
       if (existing) {
-        if (existing.step === 'creating') await finish(held, existing)
+        if (existing.step !== 'creating') return
+        if (await anotherBoot(existing)) await endedByBoot(held, existing)
+        else await finish(held, existing)
         return
       }
       if (passed(w.until)) return refuse(w, 'ended before it was made')
@@ -262,6 +274,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   // Enforces an earlier end already recorded as requested. One that has passed ends the lease at once, whether or not a
   // timer can be armed.
   async function enforce(held: Held, record: Lease) {
+    if (await anotherBoot(record)) return endedByBoot(held, record)
     const until = record.requestedUntil
     if (until === null) return
     if (passed(until)) {
@@ -279,6 +292,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     await locked(w.lease, async (held) => {
       const record = await store.lease(w.lease)
       if (!record || !ACTIVE.includes(record.step)) return
+      if (await anotherBoot(record)) return endedByBoot(held, record)
       if (w.end < record.brokerEnd) {
         record.brokerEnd = w.end
         record.requestedUntil = Math.min(w.until, deadline(record))
@@ -331,10 +345,18 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   // One item that fails stays to be done and does not stop the others; its lease's record says where it stands, so a
   // later list plans it again.
   async function carryOut(state: Adoption) {
-    const failed: string[] = []
+    const failed: string[] = [],
+      // Work planned before a boot is not carried out where it would use a deadline: nothing is made or re-timed from it.
+      // The records of that boot are ended by reconciliation, and the next list plans whatever is still wanted afresh.
+      stale = state.boot !== (await host.bootId())
     for (const w of state.work) {
       if (w.done) continue
       try {
+        if (stale && (w.action === 'create' || w.action === 'shorten')) {
+          w.done = true
+          await store.saveAdoption(state)
+          continue
+        }
         if (w.action === 'create') await create(w)
         else if (w.action === 'shorten') await shorten(w)
         else if (w.action === 'cleanup') await cleanup(w)
@@ -358,13 +380,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       const record = await store.lease(id)
       if (!record || !HOLDING.includes(record.step)) return
       // A boot ends every lease: what was made before it is removed.
-      if (record.boot !== (await host.bootId())) {
-        record.restarted = true
-        if (record.step !== 'unclean') record.why = 'the host restarted'
-        await store.saveLease(record)
-        if (record.step !== 'unclean') await removeLocked(host, store, held, id)
-        return
-      }
+      if (await anotherBoot(record)) return endedByBoot(held, record)
       if (record.step === 'unclean') return
       // The earliest deadline ever armed or adopted holds, and is recorded before any timer is touched.
       const armed = (await host.armedTimers()).filter((t) => t.lease === id).map((t) => t.until)
@@ -465,8 +481,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     }
     if (!read.ok) return rejected(read.reason, [])
     // How long ago it was asked for, by the clock that cannot be set: unknown or long ago, and nothing is acted on.
-    const elapsed = host.monotonic() - sent.sentAt
-    if (!(elapsed >= 0 && elapsed <= limits.transitMs)) return rejected('time', [])
+    const boot = await host.bootId(),
+      elapsed = host.monotonic() - sent.sentAt
+    if (!(sent.boot === boot && elapsed >= 0 && elapsed <= limits.transitMs)) return rejected('time', [])
     const askedAt = Math.floor(sent.sentAt)
     const { bad, held } = await check(read.snapshot)
     if (bad.length) {
@@ -488,6 +505,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     const state: Adoption = {
       sequence: read.snapshot.sequence,
       key: pin,
+      boot,
       wanted: read.snapshot.wanted,
       work: plan(read.snapshot, await store.leases(), askedAt),
     }
@@ -506,7 +524,15 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   async function tick() {
     for (const record of await store.leases()) {
       try {
-        // An end that was asked for counts as soon as it has passed, whether or not its timer could be armed.
+        // An end that was asked for counts as soon as it has passed, whether or not its timer could be armed. A lease of
+        // another boot has ended, whatever its deadline reads in this one.
+        if (ACTIVE.includes(record.step) && (await anotherBoot(record))) {
+          await locked(record.lease, async (held) => {
+            const found = await store.lease(record.lease)
+            if (found && ACTIVE.includes(found.step) && (await anotherBoot(found))) await endedByBoot(held, found)
+          })
+          continue
+        }
         const due = ACTIVE.includes(record.step) && passed(deadline(record))
         if (record.step === 'removing' || due)
           await locked(record.lease, (held) => removeLocked(host, store, held, record.lease))
@@ -593,7 +619,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   const begin = async (): Promise<Poll> => {
     const found = await store.adoption()
     // A count made under another key is not this key's.
-    return { seen: found.key === pin ? found.sequence : 0, sentAt: host.monotonic() }
+    return { seen: found.key === pin ? found.sequence : 0, sentAt: host.monotonic(), boot: await host.bootId() }
   }
   return {
     begin,

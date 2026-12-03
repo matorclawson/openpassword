@@ -1,6 +1,7 @@
 // What the keeper keeps on disk. One file for the adopted snapshot and its work list, one for the identity counter and one
-// for each lease. A lease's record is written before the host is changed for it, and is changed only under that lease's
-// removal lock, so the timer-run remover and the keeper never write it at once.
+// for each lease. Every monotonic value kept here is kept with the boot it belongs to (the work list's `boot`, a lease
+// record's `boot`) and is never read in another. A lease's record is written before the host is changed for it, and is
+// changed only under that lease's removal lock, so the timer-run remover and the keeper never write it at once.
 import { z } from 'zod'
 import type { HostFiles } from './driver.ts'
 
@@ -57,6 +58,9 @@ export const adoption = z
     sequence: count,
     // The pinned snapshot key the sequence was counted under: another key starts another count.
     key: z.string(),
+    // The boot the work was planned in. Its deadlines are values of that boot's monotonic clock and mean nothing in
+    // another.
+    boot: z.string(),
     wanted: z.array(z.object({ lease: uuid, user: z.string(), end: count }).strict()),
     work: z.array(work),
   })
@@ -71,7 +75,7 @@ export function records(files: HostFiles) {
   }
   const path = (id: string) => 'leases/' + id + '.json'
   return {
-    adoption: async () => (await load('adoption.json', adoption)) ?? { sequence: 0, key: '', wanted: [], work: [] },
+    adoption: async () => (await load('adoption.json', adoption)) ?? { sequence: 0, key: '', boot: '', wanted: [], work: [] },
     saveAdoption: (value: Adoption) => files.write('adoption.json', JSON.stringify(adoption.parse(value))),
     lease: (id: string) => load(path(id), lease),
     saveLease: (value: Lease) => files.write(path(value.lease), JSON.stringify(lease.parse(value))),

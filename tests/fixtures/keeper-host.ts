@@ -194,7 +194,11 @@ export function world() {
   // A keeper whose lists, unless a test says when they were asked for, arrive at once.
   const make = () => {
     const k = keeper(host, { hostId, key })
-    return { ...k, apply: (envelope: unknown, sent?: Poll) => k.apply(envelope, sent ?? { seen: 0, sentAt: state.mono }) }
+    return {
+      ...k,
+      apply: (envelope: unknown, sent?: Poll) =>
+        k.apply(envelope, sent ?? { seen: 0, sentAt: state.mono, boot: 'boot-' + state.boot }),
+    }
   }
   // The timers that are due run the local remover, as they would without any keeper.
   async function fireTimers() {

@@ -44,7 +44,8 @@ export interface HostDriver {
   writePrincipal(user: string): Promise<void>
   removePrincipal(user: string): Promise<void>
 
-  // Timers that run the local remover without the keeper. A deadline is a value of `monotonic()` of the running boot: the
+  // Timers that run the local remover without the keeper. They do not survive a boot, and `armedTimers` lists only the
+  // running boot's. A deadline is a value of `monotonic()` of the running boot: the
   // timer fires when that clock reaches it (at once if it already has), however the wall clock is set, and the driver
   // works out the time left at the moment of arming, never from a figure computed before. One timer is named by lease and
   // deadline, so two can be armed for one lease while an earlier one replaces a later one.

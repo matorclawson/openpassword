@@ -43,7 +43,11 @@ command and no console. A driver must provide every method of `driver.ts` with t
   A list that took longer than 120 s, or whose asking time is unknown, is not acted on. The wall clock is used only to
   refuse a list whose issue time is more than 300 s from it. This assumes the driver's monotonic clock keeps counting
   through suspension and its timers follow it.
-- A boot ends every lease, so no deadline is ever compared across boots.
+- A boot ends every lease, so no deadline is ever compared across boots. Everything durable that holds a monotonic value
+  holds its boot beside it: a lease record, which is ended if met in another boot (at start, on a turn, or by work on
+  it), and the adopted list's work, whose creations and shortenings are dropped in another boot while the accepted list
+  number is kept. A request token (`begin`) carries its boot too, and a list asked for before a boot is not acted on.
+  A lease that was never recorded before the boot may be made from a new list, with a deadline of the new boot.
 - The number of the list last taken goes to the broker with each request, so a restored broker numbers past it. Numbers
   are at most 2^52. A count belongs to the pinned key: after the owner replaces it, the count starts again.
 - Restart: the earliest deadline armed or recorded holds; a lease that has ended is removed completely. A boot ends all
