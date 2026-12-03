@@ -77,3 +77,27 @@ export const chat = z
         (t) => typeof b.tool_choice === 'object' && t.function.name === b.tool_choice.function.name,
       ),
   )
+
+// Embedding models the broker offers, each with the length of its vectors. One for now; OPENPASSWORD_EMBEDDING_MODELS
+// (`id:length,id:length`) names the models offered instead, so that others can be added without a release.
+export function embeddingModels(env: string | undefined = process.env.OPENPASSWORD_EMBEDDING_MODELS) {
+  const list = env?.trim() ? env.split(',').map((x) => x.trim().split(':')) : [['text-embedding-3-large', '3072']]
+  return new Map(
+    list.map(([id, length]) => {
+      if (!/^[A-Za-z0-9._-]{1,100}$/.test(id ?? '') || !/^[1-9][0-9]{0,4}$/.test(length ?? ''))
+        throw Error('Invalid embedding model list')
+      return [id, Number(length)] as const
+    }),
+  )
+}
+// Providers whose embeddings endpoint has the OpenAI shape.
+export const embeddingProviders = ['openai']
+// What one request may carry: texts, characters in each, and characters in all.
+export const embeddingLimits = { items: 64, item: 32000, chars: 200000 }
+// No `dimensions`, no `encoding_format`: the broker asks for the model's own vector and floats, and nothing else.
+export const embeddings = z
+  .object({
+    model: z.string().min(1).max(200),
+    input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+  })
+  .strict()

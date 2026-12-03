@@ -19,7 +19,9 @@ export const tariff = z
   .object({
     budget_micro_usd: z.number().int().positive().max(1000000000000),
     input: integer,
-    output: integer,
+    // A tariff for embeddings (`kind`) prices input tokens only, so it has no output rate. Any other tariff states one.
+    output: integer.optional(),
+    kind: z.literal('embedding').optional(),
     cache_read: integer.optional(),
     cache_write: integer.optional(),
     reasoning: integer.optional(),
@@ -29,6 +31,20 @@ export const tariff = z
     as_of: z.iso.date(),
   })
   .strict()
+  .refine((t) => t.kind === 'embedding' || t.output !== undefined, { path: ['output'] })
+  // An embeddings tariff prices input tokens and nothing else: no output, cache or reasoning rate, no allowance and no
+  // usage mapping, so that nothing in it can stop a charge being settled from the input tokens the provider reports.
+  .refine(
+    (t) =>
+      t.kind !== 'embedding' ||
+      (t.output === undefined &&
+        t.cache_read === undefined &&
+        t.cache_write === undefined &&
+        t.reasoning === undefined &&
+        t.mapping === undefined &&
+        t.reasoning_allowance_tokens === 0),
+    { path: ['kind'], message: 'An embeddings tariff states input only' },
+  )
 type Tariff = z.infer<typeof tariff>
 const price = (tokens: number, rate: number) =>
   Number((BigInt(tokens) * BigInt(rate) + 999999n) / 1000000n)
@@ -41,7 +57,7 @@ export function reserveCost(
     size + 16 * body.messages.length + (body.messages.some((m) => m.role === 'system') ? 64 : 0)
   return (
     price(input, Math.max(t.input, t.cache_read ?? 0, t.cache_write ?? 0)) +
-    price(body.max_tokens + t.reasoning_allowance_tokens, Math.max(t.output, t.reasoning ?? 0)) +
+    price(body.max_tokens + t.reasoning_allowance_tokens, Math.max(t.output ?? 0, t.reasoning ?? 0)) +
     5
   )
 }
@@ -88,9 +104,14 @@ export function charge(t: Tariff, raw: unknown) {
     price(uncached, t.input) +
     price(read, t.cache_read ?? 0) +
     price(write, t.cache_write ?? 0) +
-    price(visible, t.output) +
+    price(visible, t.output ?? 0) +
     price(reason, t.reasoning ?? 0)
   )
+}
+// An embeddings charge: the input tokens the provider reports, at the input rate, and nothing else.
+function chargeInput(t: Tariff, raw: unknown) {
+  const tokens = (raw as { prompt_tokens?: unknown } | null)?.prompt_tokens
+  return integer.safeParse(tokens).success ? price(Number(tokens), t.input) : null
 }
 export function billing(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS model_budgets(grant_id TEXT PRIMARY KEY,tariff TEXT,available INTEGER NOT NULL);
@@ -112,7 +133,10 @@ export function billing(db: DatabaseSync) {
     ) {
       const b = db.prepare('SELECT tariff FROM model_budgets WHERE grant_id=?').get(id)
       if (!b) return false
-      const amount = reserveCost(tariff.parse(JSON.parse(String(b.tariff))), body, bytes)
+      const t = tariff.parse(JSON.parse(String(b.tariff)))
+      // An embeddings tariff has no output rate: it must not pay for a completion.
+      if (t.kind === 'embedding') throw new Refusal(403, 'This budget is for embeddings')
+      const amount = reserveCost(t, body, bytes)
       if (
         !db
           .prepare(
@@ -129,6 +153,42 @@ export function billing(db: DatabaseSync) {
       )
       return true
     },
+    // Embeddings: the most the input can cost is one token a byte, so the reservation covers that, and the rest comes
+    // back when the provider's own count is charged.
+    claimEmbedding(id: string, ex: string, bytes: number, count: number) {
+      const b = db.prepare('SELECT tariff FROM model_budgets WHERE grant_id=?').get(id)
+      if (!b) return false
+      const t = tariff.parse(JSON.parse(String(b.tariff)))
+      if (t.kind !== 'embedding') throw new Refusal(403, 'This budget is not for embeddings')
+      const amount = price(bytes + 16 * count, t.input) + 5
+      if (
+        !db
+          .prepare(
+            'UPDATE model_budgets SET available=available-? WHERE grant_id=? AND available>=?',
+          )
+          .run(amount, id, amount).changes
+      )
+        throw new Refusal(402, 'Model budget exhausted')
+      db.prepare("INSERT INTO model_charges VALUES(?,?,?,NULL,'reserved',?)").run(
+        ex,
+        id,
+        amount,
+        Date.now(),
+      )
+      return true
+    },
+    // The provider did not serve the request, so nothing is owed: the whole reservation comes back.
+    refund(ex: string) {
+      const b = db
+        .prepare("SELECT grant_id,reserved FROM model_charges WHERE execution=? AND state='reserved'")
+        .get(ex)
+      if (!b) return
+      db.prepare("UPDATE model_charges SET charged=0,state='refunded' WHERE execution=?").run(ex)
+      db.prepare('UPDATE model_budgets SET available=available+? WHERE grant_id=?').run(
+        Number(b.reserved),
+        b.grant_id,
+      )
+    },
     finish(ex: string, usage: unknown, confirmed: boolean) {
       const b = db
         .prepare(
@@ -136,7 +196,8 @@ export function billing(db: DatabaseSync) {
         )
         .get(ex)
       if (!b) return
-      const amount = confirmed ? charge(tariff.parse(JSON.parse(String(b.tariff))), usage) : null
+      const t = tariff.parse(JSON.parse(String(b.tariff)))
+      const amount = confirmed ? (t.kind === 'embedding' ? chargeInput(t, usage) : charge(t, usage)) : null
       if (amount === null || amount > Number(b.reserved)) {
         db.prepare("UPDATE model_charges SET state='held' WHERE execution=?").run(ex)
         return
