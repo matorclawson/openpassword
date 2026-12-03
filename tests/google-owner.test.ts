@@ -458,7 +458,9 @@ test('unsound settings stop the broker before it opens a vault', (t) => {
     '{}',
     JSON.stringify({ client_id: clientId }),
     JSON.stringify({ client_id: clientId, client_secret: '' }),
-    JSON.stringify({ web: { client_id: clientId, client_secret: clientSecret } }),
+    JSON.stringify({ installed: { client_id: clientId, client_secret: clientSecret } }),
+    JSON.stringify({ web: { client_id: clientId } }),
+    JSON.stringify({ web: { client_id: clientId, client_secret: clientSecret }, extra: 1 }),
   ]) {
     clientFile(dir, content)
     assert.throws(
@@ -484,4 +486,20 @@ test('a systemd credential is accepted only in its own form and place', () => {
   assert.equal(acceptableClientFile({ ...credential, mode: 0o100400, uid: 61000, gid: 61000 }, 61000, true), true)
   for (const change of [{ mode: 0o100444 }, { mode: 0o100460 }, { gid: 100 }, { uid: 1000 }, { links: 2 }, { regular: false }])
     assert.equal(acceptableClientFile({ ...credential, ...change }, 61000, true), false)
+})
+
+test('the web client file is accepted as the Google console downloads it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-google-download-'))
+  try {
+    const path = join(dir, 'client.json')
+    const web = { client_id: clientId, client_secret: clientSecret, project_id: 'example', redirect_uris: ['https://vault.example.com/api/auth/google/callback'] }
+    writeFileSync(path, JSON.stringify({ web }), { mode: 0o600 })
+    assert.deepEqual(googleOwner({ clientFile: path, email: 'owner@example.com' }, undefined), {
+      email: 'owner@example.com',
+      client: clientId,
+      secret: clientSecret,
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

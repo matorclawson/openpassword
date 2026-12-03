@@ -98,7 +98,7 @@ A deployment can provide one Google sign-in client and name the Google account t
 
 | setting | value |
 | --- | --- |
-| `OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE` | absolute path of a file holding `{"client_id":"…","client_secret":"…"}` and nothing else |
+| `OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE` | absolute path of the web client file as the Google console downloads it (`{"web":{…}}`), or a file holding `{"client_id":"…","client_secret":"…"}` and nothing else |
 | `OPENPASSWORD_OWNER_GOOGLE_EMAIL` | the one address that owns this installation, such as `owner@example.com` |
 
 Whoever controls that Google account, or administers its Google Workspace domain, controls the owner profile and with it the vault. Whoever has root on the host can set the address, and root can already read the vault.

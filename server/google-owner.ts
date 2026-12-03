@@ -20,6 +20,12 @@ const clientShape = z
     client_secret: z.string().max(2048).regex(/^\S+$/),
   })
   .strict()
+// The file as the Google console downloads it for a web application: the same two fields under `web`, beside others
+// this broker does not use. A desktop client (`installed`) cannot serve a console and is not accepted.
+const downloadedShape = z
+  .object({ web: z.object(clientShape.shape) })
+  .strict()
+  .transform((file) => file.web)
 
 export type ClientFile = { regular: boolean; links: number; mode: number; uid: number; gid: number }
 // A private file belongs to the broker and grants nothing to group or others. systemd may instead hand a credential
@@ -83,9 +89,12 @@ export function googleOwner(
   // A parser's message can quote the file, so none of it is passed on.
   let client: z.infer<typeof clientShape>
   try {
-    client = clientShape.parse(JSON.parse(text))
+    client = z.union([clientShape, downloadedShape]).parse(JSON.parse(text))
   } catch {
-    throw Error(named + ' must hold a JSON object with exactly the text fields client_id and client_secret')
+    throw Error(
+      named +
+        ' must hold the web client file as the Google console downloads it, or a JSON object with exactly the text fields client_id and client_secret',
+    )
   }
   return { email: folded, client: client.client_id, secret: client.client_secret }
 }
