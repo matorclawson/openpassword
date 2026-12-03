@@ -1,7 +1,7 @@
 // Public agent API. Keep request schemas for provider and model calls shared with their handlers.
 import { z } from 'zod'
 import { invocation, name } from '../packages/schemas/index.ts'
-import { chat } from './models.ts'
+import { chat, embeddings } from './models.ts'
 
 const json = (schema: object) => ({ 'application/json': { schema } })
 const schema = (value: z.ZodType) => {
@@ -277,6 +277,21 @@ export const httpContract = {
         body: schema(chat),
         compatible: true,
         stream: true,
+        parameters: [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }],
+      }),
+    },
+    '/v1/embeddings': {
+      post: endpoint('embeddings', 'Embed text with the model lease', {
+        body: schema(embeddings),
+        compatible: true,
+        result: schema(
+          z.object({
+            object: z.literal('list'),
+            data: z.array(z.object({ object: z.literal('embedding'), index: z.number(), embedding: z.array(z.number()) })),
+            model: text,
+            usage: z.object({ prompt_tokens: z.number(), total_tokens: z.number() }),
+          }),
+        ),
         parameters: [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }],
       }),
     },

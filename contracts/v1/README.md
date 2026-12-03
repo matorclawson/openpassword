@@ -61,7 +61,7 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 ## Protocol version
 
 Requests under `/v1/` carry exactly one `OpenPassword-Protocol-Version: 1`, checked before the body is read.
-`/v1/openapi.json`, `/v1/chat/completions`, `/v1/models` and `/v1/delegation/check` are answered without it.
+`/v1/openapi.json`, `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/delegation/check` are answered without it.
 
 | code | status | meaning |
 | --- | --- | --- |
@@ -166,6 +166,53 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Chat settings: `reasoning_effort` and `max_completion_tokens`
+
+`POST /v1/chat/completions` takes two more fields beside the ones it had, both passed to the provider unchanged and only
+on a connection to a provider that takes them (`openai`); on any other provider they are refused with 422.
+
+- `reasoning_effort` is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. Any other value is refused with 422.
+- `max_completion_tokens` is a positive whole number. It is the bound on what the model may write, as `max_tokens` is, and
+  one of the two is required. Giving both is refused with 422, even when they are equal. The bound, whichever field
+  carries it, may not exceed the lease's `max_tokens` (403, as before), and it is what the budget reserves against.
+  `max_completion_tokens` already counts the tokens the model reasons with, so the reservation is that cap itself at the
+  highest completion rate of the tariff (the larger of its output and reasoning rates), with nothing added for reasoning.
+  `max_tokens` is reserved as it always was, with the tariff's reasoning allowance added to it.
+- `reasoning_effort` is checked against the list above and no further: which models take it, and which of its values, is
+  narrower than that list and is the provider's to say. A model that does not support the value is refused by the
+  provider, and the call ends as any refused provider call does on this route: 502, with the reservation held as for any
+  such call.
+- The model name is passed exactly as given and must be exactly the lease's model: there is no aliasing.
+- A request without the new fields is as it was.
+
+## Embeddings
+
+`POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and
+model lease (the model must be the lease's, each call uses one of its calls), the same idempotency header, and a budget
+reserved before the provider is asked and settled on what the provider reports. Only the model `text-embedding-3-large`
+is offered (3072 numbers a vector); `OPENPASSWORD_EMBEDDING_MODELS` (`id:length,id:length`) names the models offered
+instead. The provider key never leaves the broker, and a redirect from the provider is refused.
+
+- The request is `{"model": ..., "input": text or a list of texts}` and nothing else: any other field, `dimensions` and
+  `encoding_format` included, is refused as invalid (422). The broker asks the provider for floats of the model's own length.
+- At most 64 texts, 32,000 characters in each and 200,000 in all; more is refused with 413.
+- The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":
+  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each text, each exactly
+  the model's length; otherwise nothing is returned (502). What the provider says it used is charged; without a usable
+  count the spend is unknown and the reservation stays held.
+- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text).
+  Only an answer that turns the request away unprocessed (400, 401, 403, 404, 422 or 429), or a request that was never
+  sent, returns the whole reservation; any other outcome after the request went out holds it: any other status (other
+  4xx answers included, as 408, 409, 410 or 413, and every 5xx), an unreadable answer, a timeout. A broker that has
+  released its vault to the next one holds a reservation in every such case, a refusal of the first kind included: the
+  hand-over file records a call as confirmed or ambiguous, and an ambiguous one is held. An exhausted budget
+  is refused with 402.
+- A tariff for embeddings has `"kind": "embedding"` and states `input` only: no `output`, cache or reasoning rate, no
+  reasoning allowance and no usage `mapping` (a tariff that carries one is refused), and the charge is the input tokens the
+  provider reports at the input rate. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
+  are as before.
+- Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
 
 ## Leased SSH access
 
