@@ -208,6 +208,6 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   is refused with 402.
 - A tariff for embeddings has `"kind": "embedding"` and states `input` only: no `output`, cache or reasoning rate, no
   reasoning allowance and no usage `mapping` (a tariff that carries one is refused), and the charge is the input tokens the
-  provider reports at the input rate. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
+  provider reports at the input rate. A grant with an embeddings tariff is refused (422) unless its connection's provider has embeddings and its model is one offered for them, and such a model there takes no other tariff. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).

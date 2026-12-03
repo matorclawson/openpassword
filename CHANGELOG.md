@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The console can set a money budget on an embeddings grant:** mark the model as input price only and leave the output rate empty.
+
 ## 0.5.1 · 2026-12-03
 
 ### Before you upgrade from 0.5.0

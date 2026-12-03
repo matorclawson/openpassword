@@ -1699,6 +1699,7 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
+  const embeddingOffer = embeddingModels()
   api.post('/admin/grants', async (r) => {
     const t = session(r).tenant,
       b = z
@@ -1755,6 +1756,16 @@ function createService(
           !b.operations.includes(c.provider + '.chat')
         )
           fail(422, 'Model lease requires a chat operation')
+        // A budget no route could ever spend is refused now: an input-only tariff pays only for a model this broker offers
+        // for embeddings, on a provider that has them, and such a model there takes no other tariff.
+        const embeds = embeddingProviders.includes(c.provider) && embeddingOffer.has(b.model_lease.model)
+        if (b.model_lease.tariff && (b.model_lease.tariff.kind === 'embedding') !== embeds)
+          fail(
+            422,
+            embeds
+              ? 'This model is offered for embeddings: its budget takes an input-only price'
+              : 'An input-only price is for a model offered for embeddings',
+          )
         run(
           'INSERT INTO model_leases VALUES(?,?,?,?)',
           g,
@@ -2056,7 +2067,6 @@ function createService(
         : [],
     }
   })
-  const embeddingOffer = embeddingModels()
   api.post('/v1/embeddings', async (r, reply) => {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
