@@ -172,6 +172,20 @@ test('a provider that refuses gives the reservation back', async (t) => {
   assert.equal(b.available(), b.budget)
 })
 
+test('only a refusal that was not processed gives the reservation back; any other failure holds it', async (t) => {
+  for (const [status, state] of [[400, 'refunded'], [401, 'refunded'], [429, 'refunded'], [500, 'held'], [502, 'held'], [503, 'held']] as const) {
+    const b = await broker(t, () => new Response('no', { status }))
+    assert.equal((await b.embed({ model, input: ['hello', 'world'] })).statusCode, 502, String(status))
+    assert.equal(b.charge().state, state, String(status))
+    assert.equal(b.available(), state === 'refunded' ? b.budget : b.budget - 11, String(status))
+  }
+  // An answer that cannot be read after the request went out is held as well.
+  const b = await broker(t, () => new Response('not json', { status: 200 }))
+  assert.equal((await b.embed({ model, input: ['hello', 'world'] })).statusCode, 502)
+  assert.equal(b.charge().state, 'held')
+  assert.equal(b.available(), b.budget - 11)
+})
+
 test('a spent budget is refused with 402 before the provider is asked', async (t) => {
   const b = await broker(t, good(1), { budget: 5 })
   const res = await b.embed({ model, input: 'hello' })
@@ -194,8 +208,9 @@ test('a result that is not what was asked for is not returned, and is charged on
     ['too few vectors, with usage', () => Response.json({ data: [{ index: 0, embedding: vector() }], usage: { prompt_tokens: 7, total_tokens: 7 } }), 'settled', 1],
     ['too many vectors, with usage', () => Response.json({ data: Array.from({ length: 3 }, (_, index) => ({ index, embedding: vector() })), usage: { prompt_tokens: 7, total_tokens: 7 } }), 'settled', 1],
     ['indexes that repeat', () => Response.json({ data: [{ index: 0, embedding: vector() }, { index: 0, embedding: vector() }], usage: { prompt_tokens: 7, total_tokens: 7 } }), 'settled', 1],
-    ['a vector of the wrong length, without usage', () => Response.json({ data: [{ index: 0, embedding: short }, { index: 1, embedding: vector() }] }), 'refunded', null],
+    ['a vector of the wrong length, without usage', () => Response.json({ data: [{ index: 0, embedding: short }, { index: 1, embedding: vector() }] }), 'held', null],
     ['no vectors at all', () => Response.json({ usage: { prompt_tokens: 7, total_tokens: 7 } }), 'settled', 1],
+    ['a usage count that is not a count', () => Response.json({ data: [{ index: 0, embedding: vector() }, { index: 1, embedding: vector() }], usage: { prompt_tokens: -3, total_tokens: 'many' } }), 'held', null],
     ['numbers that are not numbers', () => Response.json({ data: [{ index: 0, embedding: ['a', ...vector().slice(1)] }, { index: 1, embedding: vector() }], usage: { prompt_tokens: 7, total_tokens: 7 } }), 'settled', 1],
   ]
   for (const [why, answer, state, charged] of cases) {
@@ -206,7 +221,8 @@ test('a result that is not what was asked for is not returned, and is charged on
     assert.equal(res.body.includes(key), false, why)
     assert.equal(b.charge().state, state, why)
     if (charged !== null) assert.equal(b.charge().charged, charged, why)
-    assert.equal(b.available(), state === 'refunded' ? b.budget : b.budget - Number(charged), why)
+    // Charged on what was reported; or, when nothing usable was, held at the whole reservation. Never returned.
+    assert.equal(b.available(), state === 'settled' ? b.budget - Number(charged) : b.budget - 11, why)
   }
 })
 
@@ -234,9 +250,56 @@ test('embedding tariffs are optional in kind and still read the old ones', () =>
   assert.equal(tariff.safeParse({ ...base, kind: 'embedding' }).success, true)
   assert.equal(tariff.safeParse({ ...base, kind: 'chat', output: 2 }).success, false)
   assert.equal(tariff.parse({ ...base, output: 2 }).kind, undefined)
+  // An embeddings tariff states input only: no output, cache or reasoning rate, allowance or mapping.
+  const embedding = { ...base, kind: 'embedding' }
+  for (const extra of [
+    { output: 0 },
+    { output: 2 },
+    { cache_read: 1 },
+    { cache_write: 1 },
+    { reasoning: 1 },
+    { reasoning_allowance_tokens: 10 },
+    { mapping: { prompt: 'prompt_tokens', completion: 'completion_tokens' } },
+    { mapping: { prompt: 'usage.input_tokens', completion: 'usage.output_tokens' } },
+  ])
+    assert.equal(tariff.safeParse({ ...embedding, ...extra }).success, false, JSON.stringify(extra))
+  assert.equal(tariff.safeParse({ ...embedding, reasoning_allowance_tokens: 0 }).success, true)
   // The models offered are configured, and each has its vector length.
   assert.deepEqual([...embeddingModels(undefined)], [[model, 3072]])
   assert.deepEqual([...embeddingModels('a-model:8,b-model:16')], [['a-model', 8], ['b-model', 16]])
   assert.throws(() => embeddingModels('bad model:8'))
   assert.throws(() => embeddingModels('a-model:0'))
+})
+
+test('a grant cannot carry an embeddings tariff with a chat usage mapping, and the charge is the input tokens at the input rate', async (t) => {
+  const b = await broker(t, good(1, 30000), { budget: 300000 })
+  // 30,000 input tokens at 130,000 a million is 3,900, whatever else the response says.
+  const res = await b.embed({ model, input: 'x'.repeat(30000) })
+  assert.equal(res.statusCode, 200)
+  assert.deepEqual([b.charge().state, b.charge().charged], ['settled', 3900])
+  assert.equal(b.available(), 300000 - 3900)
+  const made = await b.post(
+    '/admin/grants',
+    {
+      label: 'Mapped',
+      connection_id: (b.db.prepare('SELECT connection_id FROM grants').get() as any).connection_id,
+      operations: ['openai.chat'],
+      hours: 1,
+      model_lease: {
+        model,
+        max_tokens: 1,
+        calls: 1,
+        tariff: {
+          kind: 'embedding',
+          source: 'https://example.com/pricing',
+          as_of: '2026-12-01',
+          budget_micro_usd: 100,
+          input: 1,
+          mapping: { prompt: 'usage.input_tokens', completion: 'usage.output_tokens' },
+        },
+      },
+    },
+    b.h,
+  )
+  assert.equal(made.statusCode, 422)
 })

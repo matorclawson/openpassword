@@ -178,11 +178,14 @@ instead. The provider key never leaves the broker, and a redirect from the provi
 - At most 64 texts, 32,000 characters in each and 200,000 in all; more is refused with 413.
 - The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":
   {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each text, each exactly
-  the model's length; otherwise nothing is returned (502), what the provider says it used is charged, and without a
-  count the reservation is refunded.
+  the model's length; otherwise nothing is returned (502). What the provider says it used is charged; without a usable
+  count the spend is unknown and the reservation stays held.
 - The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text).
-  A provider refusal returns the whole reservation. An exhausted budget is refused with 402.
-- A tariff for embeddings has `"kind": "embedding"` and states `input` only: `output` is not given, and an embeddings
-  tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
+  Only a refusal of the request itself (a 4xx answer), or a request that was never sent, returns the whole reservation;
+  any other failure after the request went out (a 5xx answer, an unreadable one, a timeout) holds it. An exhausted budget
+  is refused with 402.
+- A tariff for embeddings has `"kind": "embedding"` and states `input` only: no `output`, cache or reasoning rate, no
+  reasoning allowance and no usage `mapping` (a tariff that carries one is refused), and the charge is the input tokens the
+  provider reports at the input rate. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).

@@ -32,6 +32,19 @@ export const tariff = z
   })
   .strict()
   .refine((t) => t.kind === 'embedding' || t.output !== undefined, { path: ['output'] })
+  // An embeddings tariff prices input tokens and nothing else: no output, cache or reasoning rate, no allowance and no
+  // usage mapping, so that nothing in it can stop a charge being settled from the input tokens the provider reports.
+  .refine(
+    (t) =>
+      t.kind !== 'embedding' ||
+      (t.output === undefined &&
+        t.cache_read === undefined &&
+        t.cache_write === undefined &&
+        t.reasoning === undefined &&
+        t.mapping === undefined &&
+        t.reasoning_allowance_tokens === 0),
+    { path: ['kind'], message: 'An embeddings tariff states input only' },
+  )
 type Tariff = z.infer<typeof tariff>
 const price = (tokens: number, rate: number) =>
   Number((BigInt(tokens) * BigInt(rate) + 999999n) / 1000000n)
@@ -94,6 +107,11 @@ export function charge(t: Tariff, raw: unknown) {
     price(visible, t.output ?? 0) +
     price(reason, t.reasoning ?? 0)
   )
+}
+// An embeddings charge: the input tokens the provider reports, at the input rate, and nothing else.
+function chargeInput(t: Tariff, raw: unknown) {
+  const tokens = (raw as { prompt_tokens?: unknown } | null)?.prompt_tokens
+  return integer.safeParse(tokens).success ? price(Number(tokens), t.input) : null
 }
 export function billing(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS model_budgets(grant_id TEXT PRIMARY KEY,tariff TEXT,available INTEGER NOT NULL);
@@ -178,7 +196,8 @@ export function billing(db: DatabaseSync) {
         )
         .get(ex)
       if (!b) return
-      const amount = confirmed ? charge(tariff.parse(JSON.parse(String(b.tariff))), usage) : null
+      const t = tariff.parse(JSON.parse(String(b.tariff)))
+      const amount = confirmed ? (t.kind === 'embedding' ? chargeInput(t, usage) : charge(t, usage)) : null
       if (amount === null || amount > Number(b.reserved)) {
         db.prepare("UPDATE model_charges SET state='held' WHERE execution=?").run(ex)
         return

@@ -2110,7 +2110,9 @@ function createService(
     let status: number | null = null,
       recorded = false,
       cut = false,
-      refused = false
+      refused = false,
+      // Once the request may have reached the provider, what was reserved is spent until the provider says otherwise.
+      dispatched = false
     // Once, into the vault or, after this broker has given it up, into a file for the next one.
     function finish(state: Settlement['outcome'], usage?: unknown) {
       reply.raw.removeListener('close', onClose)
@@ -2153,6 +2155,7 @@ function createService(
       if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
       attribute(g, c, op, ex, b.model)
       // The key goes in this header only; the body is the model and the texts, and nothing else the caller sent.
+      dispatched = true
       const pending = send(providers[c.provider].origin + '/embeddings', {
         method: 'POST',
         redirect: 'error',
@@ -2166,7 +2169,9 @@ function createService(
       if (!response.ok || !response.body) {
         await response.body?.cancel()
         refused = true
-        refund()
+        // A refusal of the request itself (a 4xx) was not processed and costs nothing. Any other failure may have been.
+        if (response.status >= 400 && response.status < 500) refund()
+        else finish('ambiguous')
         throw Error('Provider refused')
       }
       const reader = response.body.getReader(),
@@ -2195,11 +2200,11 @@ function createService(
         .safeParse(raw?.data)
       const ordered = vectors.success ? [...vectors.data].sort((x, y) => x.index - y.index) : []
       if (!vectors.success || !used.success || ordered.some((v, i) => v.index !== i)) {
-        // What came back is not what was asked for. Nothing is returned or kept; what the provider says it used is
-        // charged, and without a count the reservation comes back.
+        // What came back is not what was asked for. Nothing is returned or kept. What the provider says it used is
+        // charged; without a count the spend is unknown, and what was reserved stays held.
         refused = true
         if (used.success) finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
-        else refund()
+        else finish('ambiguous')
         throw Error('Unexpected embedding response')
       }
       finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
@@ -2211,7 +2216,9 @@ function createService(
       }
     } catch {
       abort.abort()
-      finish('ambiguous')
+      // Nothing was sent: nothing is owed, and the reservation comes back. After that it is held.
+      if (dispatched) finish('ambiguous')
+      else refund()
       if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
       return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
     }
