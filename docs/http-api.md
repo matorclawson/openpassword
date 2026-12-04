@@ -18,7 +18,7 @@ For a model call, run `node examples/http/agent.ts chat` and approve a model gra
 | GET /v1/whoami, /v1/session | Read the agent identity, connection and expiry. |
 | GET /v1/connections, /v1/capabilities | Discover the authorized connection, provider operations and model lease. |
 | POST /v1/operations/{operation_id}:invoke | Send the operation ID, connection ID, arguments, expected binding and an idempotency key. |
-| GET /v1/models, POST /v1/chat/completions | Discover and use the granted model. Supply model, messages and a positive max_tokens. Set stream to true for server-sent events. |
+| GET /v1/models, POST /v1/chat/completions | Discover and use the granted model. Supply model, messages and a positive max_tokens or max_completion_tokens (a grant may be set to supply it). Set stream to true for server-sent events. See [the contract](../contracts/v1/README.md) for the accepted fields. |
 | GET /v1/activity?after=42&wait=20000 | Read the grant's activity after a cursor. Wait is in milliseconds. Use the returned cursor for the next request. |
 | POST /v1/device/token/refresh | Send the refresh token in the JSON body. Serialize refreshes and atomically replace both tokens. |
 | POST /v1/device/revoke | Revoke this agent grant. Success returns HTTP 204. |
