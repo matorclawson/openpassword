@@ -31,6 +31,7 @@ test('a release build refuses while another holds the lock, and after a killed b
   writeFileSync(join(repo, 'scripts/package.sh'), copy)
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo })
+  writeFileSync(join(repo, 'package.json'), '{"version":"0.0.0"}\n')
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'script only')
