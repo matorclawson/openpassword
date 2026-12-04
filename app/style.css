@@ -525,6 +525,9 @@ textarea {
   max-width: 540px;
   padding: 12px 0;
 }
+.signinRow strong {
+  min-width: 6.5em;
+}
 .authentication details > button {
   margin: 4px 8px 4px 0;
 }

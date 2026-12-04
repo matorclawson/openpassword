@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 
 // Saves one screen in both palettes when OPENPASSWORD_SCREEN_CAPTURES names a directory.
 // A screen laid over the page is captured as the window shows it.
@@ -21,27 +21,59 @@ export async function captureBoth(page: Page, name: string, fullPage = true) {
 // Every field says whether it is needed, and a shell command appears only on the screen meant for the person who
 // installed the server.
 export async function checkScreen(page: Page, name: string, command = false) {
-  const screen = page.locator('.loginForm')
-  await screen.waitFor()
-  const unmarked = await screen
+  await check(page.locator('.loginForm'), name, command)
+  await captureBoth(page, name)
+}
+
+// The workspace page with everything on it opened, and the two forms it leads to.
+export async function checkWorkspace(page: Page) {
+  const panel = page.locator('.panel')
+  await page.getByRole('heading', { name: 'How you sign in' }).waitFor()
+  await captureBoth(page, 'workspace')
+  const open = (value: boolean) =>
+    panel.locator('details').evaluateAll((all, value) => {
+      for (const one of all) (one as HTMLDetailsElement).open = value
+    }, value)
+  await open(true)
+  await check(panel, 'workspace', false)
+  await captureBoth(page, 'workspace-opened')
+  await open(false)
+  for (const [button, name] of [
+    ['Add member', 'add-member'],
+    ['Register app', 'register-app'],
+  ]) {
+    await page.getByRole('button', { name: button, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await check(dialog, name, false)
+    await captureBoth(page, name)
+    await dialog.getByRole('button', { name: 'Close dialog' }).click()
+  }
+}
+
+async function check(scope: Locator, name: string, command: boolean) {
+  await scope.waitFor()
+  const unmarked = await scope
     .locator('form input:not([readonly]), form select, form textarea')
     .evaluateAll((fields) =>
       fields
         .filter(
           (field) =>
             !/\((Required|Optional)\)/.test(
-              (field as HTMLInputElement).labels?.[0]?.textContent ?? '',
+              // A group of choices may say it once, in its heading.
+              ((field as HTMLInputElement).labels?.[0]?.textContent ?? '') +
+                (field.closest('fieldset')?.querySelector('legend')?.textContent ?? ''),
             ),
         )
         .map((field) => field.outerHTML),
     )
   assert.deepEqual(unmarked, [], name)
   assert.equal(
-    /setup-code|sudo |\.cjs|\/var\/lib|\/opt\//.test(await screen.innerText()),
+    /setup-code|sudo |\.cjs|\/var\/lib|\/opt\/|openpassword (host|pair|connect)/.test(
+      await scope.innerText(),
+    ),
     command,
     name,
   )
-  await captureBoth(page, name)
 }
 
 // A new installation whose host names a Google owner. The status answer stands in for those host settings.

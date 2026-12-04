@@ -334,15 +334,22 @@ export function Authentication({ request }: { request: Request }) {
   }
   return (
     <section className="authentication">
-      <h2>Authentication</h2>
-      <p>Configure the OAuth apps available to profiles on this installation.</p>
+      <h2>Sign-in options</h2>
+      <p>Optional. You only need this to add another way for people to sign in.</p>
       {apps.map((p) => (
         <details key={p.provider}>
           <summary>
-            {labels[p.provider]} · {p.linked ? 'Linked' : p.client ? 'Ready to link' : 'Optional'}
+            {labels[p.provider]} ·{' '}
+            {p.managed
+              ? 'Set up by this server'
+              : p.linked
+                ? 'Connected to your account'
+                : p.client
+                  ? 'Set up'
+                  : 'Not set up'}
           </summary>
           {p.managed ? (
-            <p>This deployment provides the {labels[p.provider]} client. It is set on the host.</p>
+            <p>This server provides {labels[p.provider]} sign-in. There is nothing to fill in.</p>
           ) : (
             <form
               onSubmit={(e) => {
@@ -353,11 +360,12 @@ export function Authentication({ request }: { request: Request }) {
                   await request('admin/authentication/' + p.provider, data)
                   form.reset()
                   window.dispatchEvent(new Event('signin-apps-updated'))
-                  M('Saved. You can link this provider under My profile.')
+                  M('Saved. You can now connect your account here or under How you sign in.')
                 })
               }}
             >
               <p>
+                1.{' '}
                 <a
                   href={
                     p.provider === 'google'
@@ -369,26 +377,30 @@ export function Authentication({ request }: { request: Request }) {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Open {labels[p.provider]} developer settings
-                </a>
+                  Open {labels[p.provider]}’s developer settings
+                </a>{' '}
+                and create a web sign-in app.
               </p>
               <label>
-                Callback URL
+                2. Copy this into its callback address box
                 <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
               </label>
+              <p>3. Paste what {labels[p.provider]} gives you.</p>
               <label>
-                {p.provider === 'apple' ? 'Services ID' : 'Client ID'}
+                {p.provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
                 <input name="client" defaultValue={p.client} required />
               </label>
               <label>
-                {p.provider === 'apple' ? 'Apple signed client secret (JWT)' : 'Client secret'}
+                {p.provider === 'apple'
+                  ? 'Signed client secret, JWT (Required)'
+                  : 'Client secret (Required)'}
                 <input type="password" name="secret" autoComplete="new-password" required />
               </label>
-              <button disabled={busy}>Save credentials</button>
+              <button disabled={busy}>Save</button>
             </form>
           )}
           {p.managed && p.linked && (
-            <p>To link another account, first unlink this one under My profile.</p>
+            <p>Your account is connected. To connect a different one, disconnect it first.</p>
           )}
           {p.client && !(p.managed && p.linked) && (
             <>
@@ -402,7 +414,7 @@ export function Authentication({ request }: { request: Request }) {
                   })
                 }
               >
-                Link my {labels[p.provider]} account
+                Connect my {labels[p.provider]} account
               </button>
               {!p.managed && (
                 <button
