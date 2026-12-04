@@ -38,6 +38,7 @@ import {
   modelLease,
   chat,
   reasoningProviders,
+  completionLimitProviders,
   embeddings,
   embeddingModels,
   embeddingProviders,
@@ -700,7 +701,7 @@ function createService(
       usageLedger.finish(value.execution, value.outcome, value.usage, value.status)
       meter.finish(value.execution, value.usage, value.outcome === 'confirmed')
       run('UPDATE runs SET state=? WHERE id=?', value.outcome, value.execution)
-      event(tenant, op + ' · ' + value.outcome, value.execution)
+      event(tenant, op + ' · ' + value.outcome + usageLedger.limitNote(value.execution), value.execution)
     })
   }
   const unrecorded = (execution: string) =>
@@ -1083,6 +1084,7 @@ function createService(
           (SELECT h.label FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=g.id) AS host,
           (SELECT h.revoked FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=g.id) AS host_revoked,
           (SELECT model FROM model_leases WHERE grant_id=g.id) AS model,
+          EXISTS(SELECT 1 FROM model_lease_defaults WHERE grant_id=g.id) AS add_missing_limit,
           (SELECT MAX(at) FROM events WHERE tenant=g.tenant AND subject=g.id AND action='CLI connected') AS connected_at
          FROM grants g WHERE tenant=? ORDER BY g.rowid DESC`,
         t,
@@ -1154,7 +1156,10 @@ function createService(
     return all(
       "SELECT c.execution,g.label,c.reserved,c.created FROM model_charges c JOIN grants g ON c.grant_id=g.id WHERE g.tenant=? AND c.state='held' ORDER BY c.created",
       s.tenant,
-    )
+    ).map((held) => {
+      const note = usageLedger.limitNote(held.execution).replace(' · ', '')
+      return note ? { ...held, limit_note: note } : held
+    })
   })
   api.post('/admin/billing/holds/:id', async (r) => {
     const s = session(r)
@@ -1185,7 +1190,7 @@ function createService(
         c.grant_id,
       )
       run('INSERT INTO model_adjustments VALUES(?,?,?)', c.execution, b.evidence_sha256, now())
-      event(s.tenant, 'Model charge reconciled', c.execution)
+      event(s.tenant, 'Model charge reconciled' + usageLedger.limitNote(c.execution), c.execution)
       return { state: 'reconciled', charged: b.actual_micro_usd }
     })
   })
@@ -1725,6 +1730,9 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS model_leases(grant_id TEXT PRIMARY KEY,model TEXT,max_tokens INTEGER,remaining INTEGER)',
   )
+  // The leases that supply a request's missing length limit. A table of its own: the lease table keeps the shape the
+  // previous release writes.
+  db.exec('CREATE TABLE IF NOT EXISTS model_lease_defaults(grant_id TEXT PRIMARY KEY)')
   db.exec(
     'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
@@ -1773,6 +1781,8 @@ function createService(
             ? 'This model is offered for embeddings: its budget takes an input-only price'
             : 'An input-only price is for a model offered for embeddings',
         )
+      if (b.model_lease.add_missing_limit && embeds)
+        fail(422, 'An embeddings model has no reply length to limit')
     }
   }
   // Every check and row of a new grant. The caller holds the transaction, so a refusal leaves nothing behind.
@@ -1809,6 +1819,7 @@ function createService(
         b.model_lease.max_tokens,
         b.model_lease.calls,
       )
+      if (b.model_lease.add_missing_limit) run('INSERT INTO model_lease_defaults VALUES(?)', g)
     }
     return { id: g, expires }
   }
@@ -2354,13 +2365,30 @@ function createService(
     // against the budget the same way whichever field carries it.
     if (b.max_tokens !== undefined && b.max_completion_tokens !== undefined)
       fail(422, 'Give max_tokens or max_completion_tokens, not both')
-    const bound = b.max_completion_tokens ?? b.max_tokens
+    const stated = b.max_completion_tokens ?? b.max_tokens
+    // A request that states no bound is refused, unless the grant says to use its own limit.
+    const supplied =
+      stated === undefined
+        ? get(
+            'SELECT l.max_tokens FROM model_leases l JOIN model_lease_defaults d ON d.grant_id=l.grant_id WHERE l.grant_id=?',
+            g.id,
+          )
+        : undefined
+    const added = supplied ? Number(supplied.max_tokens) : undefined
+    const bound = stated ?? added
     if (bound === undefined) fail(422, 'max_tokens or max_completion_tokens is required')
     if (
       (b.reasoning_effort !== undefined || b.max_completion_tokens !== undefined) &&
       !reasoningProviders.includes(c.provider)
     )
       fail(422, 'reasoning_effort and max_completion_tokens are not available for this provider')
+    // What goes to the provider: the request as it was read, with the added bound and nothing else changed.
+    const outgoing =
+      added === undefined
+        ? b
+        : completionLimitProviders.includes(c.provider)
+          ? { ...b, max_completion_tokens: added }
+          : { ...b, max_tokens: added }
 
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
@@ -2370,8 +2398,10 @@ function createService(
         g.id,
         ex,
         { messages: b.messages, max_tokens: bound! },
-        Buffer.byteLength(canonical(b)),
-        b.max_completion_tokens !== undefined,
+        Buffer.byteLength(canonical(outgoing)),
+        // Only where this route takes the field from a caller is it relied on to include reasoning; elsewhere the
+        // tariff's allowance for reasoning is reserved on top.
+        outgoing.max_completion_tokens !== undefined && reasoningProviders.includes(c.provider),
       )
       if (
         !run(
@@ -2390,12 +2420,14 @@ function createService(
         c.id,
         op,
         key,
+        // The digest is of what the caller asked; an added bound is recorded beside the call.
         digest(canonical(b)),
         c.revision,
         seal({}, ex + '/preview'),
         now(),
       )
-      event(g.tenant, 'Model request claimed', ex)
+      if (added !== undefined) usageLedger.limitAdded(ex, added)
+      event(g.tenant, 'Model request claimed' + usageLedger.limitNote(ex), ex)
     })
     function authorizeResult() {
       grant(r)
@@ -2442,7 +2474,7 @@ function createService(
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          b.stream && !remoteModel ? { ...b, stream_options: { include_usage: true } } : b,
+          b.stream && !remoteModel ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
         ),
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
       })

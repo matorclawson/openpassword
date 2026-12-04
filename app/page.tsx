@@ -65,6 +65,7 @@ type Grant = {
   host_revoked?: number
   host?: string
   model: string | null
+  add_missing_limit?: number
   id: string
   label: string
   connection_id: string
@@ -476,6 +477,7 @@ export default function Page() {
                   model: f.model,
                   calls: Number(f.calls),
                   max_tokens: Number(f.max_tokens),
+                  ...(f.add_missing_limit ? { add_missing_limit: true } : {}),
                   ...(f.budget
                     ? {
                         tariff: {
@@ -973,6 +975,8 @@ export default function Page() {
                             <small>
                               Can: {JSON.parse(g.ops).map(describeAction).join(', ')}
                               {g.model && ' · Model ' + g.model}
+                              {!!g.add_missing_limit &&
+                                ' · A request with no length limit gets this grant’s limit'}
                             </small>
                             {g.connected_at && (
                               <small>Client connected {stamp(g.connected_at)}</small>
@@ -1700,6 +1704,10 @@ export default function Page() {
                           max="32768"
                           defaultValue="1024"
                         />
+                      </label>
+                      <label className="check">
+                        <input type="checkbox" name="add_missing_limit" />
+                        <span>If a request sets no length limit, use this grant’s limit (Optional)</span>
                       </label>
                       <details>
                         <summary>Spending limit (Optional)</summary>

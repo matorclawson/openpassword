@@ -436,3 +436,27 @@ test('with a passkey, one approval covers exactly this hash and these accounts',
   assert.equal(done.statusCode, 200, done.body)
   assert.equal(b.count('grants'), 2)
 })
+
+test('a line supplies a missing length limit unless it says otherwise, and the stored bytes say which', async (t) => {
+  const b = await broker(t)
+  const host = await b.host(),
+    connection = await b.connect('openai')
+  const off = line('reviewer')
+  const made = await b.ask(
+    host,
+    request(line('writer'), { ...off, model_lease: { ...off.model_lease, add_missing_limit: false } }),
+  )
+  const view = (await b.read(made.bundle_id)).json()
+  assert.deepEqual(
+    view.manifest.lines.map((l: { model_lease: { add_missing_limit: boolean } }) => l.model_lease.add_missing_limit),
+    [true, false],
+  )
+  assert.equal((await b.approve(made.bundle_id, made.sha256, { openai: connection })).statusCode, 200)
+  assert.deepEqual(
+    b.db
+      .prepare('SELECT g.label FROM model_lease_defaults d JOIN grants g ON g.id=d.grant_id')
+      .all()
+      .map((g) => g.label),
+    ['writer'],
+  )
+})

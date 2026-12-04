@@ -40,7 +40,16 @@ const bundleLine = z
       .max(100)
       .refine((ops) => new Set(ops).size === ops.length, 'An action is listed twice'),
     hours: z.number().int().min(1).max(720),
-    model_lease: modelLease.extend({ model: shown(200), tariff: bundleTariff }).strict().optional(),
+    model_lease: modelLease
+      .extend({ model: shown(200), tariff: bundleTariff })
+      .strict()
+      // On unless the line says otherwise, and written into the stored request either way. Embeddings have no reply
+      // length.
+      .transform((lease) => ({
+        ...lease,
+        add_missing_limit: lease.add_missing_limit ?? lease.tariff.kind !== 'embedding',
+      }))
+      .optional(),
     draft_limit: z.number().int().min(1).max(100).optional(),
   })
   .strict()

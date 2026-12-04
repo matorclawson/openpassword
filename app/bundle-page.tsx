@@ -123,7 +123,19 @@ function Lines({ view, providers }: { view: BundleView; providers: Record<string
                   </td>
                   <td>{lease?.model ?? '—'}</td>
                   <td>{lease?.calls ?? '—'}</td>
-                  <td>{lease && lease.tariff.kind !== 'embedding' ? lease.max_tokens : '—'}</td>
+                  <td>
+                    {lease && lease.tariff.kind !== 'embedding' ? (
+                      <>
+                        {lease.max_tokens}
+                        <small>
+                          If a request sets no length limit, use this grant’s limit:{' '}
+                          {lease.add_missing_limit ? 'yes' : 'no, it is refused'}
+                        </small>
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   <td>{lease ? dollars(lease.tariff.budget_micro_usd) : '—'}</td>
                   <td>
                     <Price line={line} />
@@ -217,6 +229,8 @@ export function BundlePage({
     limited = lines.filter((l) => l.model_lease).length,
     unlimited = lines.length - limited,
     agents = new Set(lines.map((l) => l.label)).size
+  const chatLines = lines.filter((l) => l.model_lease && l.model_lease.tariff.kind !== 'embedding'),
+    supplying = chatLines.filter((l) => l.model_lease?.add_missing_limit).length
   // The only account of a service is picked, and shown; with several the owner picks one.
   const account = (p: BundleView['providers'][number]) =>
     p.accounts.some((a) => a.id === chosen[p.id])
@@ -262,6 +276,12 @@ export function BundlePage({
               ' ' +
                 count(unlimited, 'other line') +
                 ' cannot use a model without asking you each time.'}
+          </p>
+        )}
+        {chatLines.length > 0 && (
+          <p>
+            “If a request sets no length limit, use this grant’s limit” is on for {supplying} of{' '}
+            {count(chatLines.length, 'model line')}.
           </p>
         )}
         {view.state === 'approved' && (

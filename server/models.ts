@@ -6,6 +6,8 @@ export const modelLease = z
     tariff: tariff.optional(),
     calls: z.number().int().min(1).max(10000),
     max_tokens: z.number().int().min(1).max(32768),
+    // A chat request that states no length limit is given this lease's `max_tokens`. Off unless asked for.
+    add_missing_limit: z.boolean().optional(),
   })
   .strict()
 const fname = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
@@ -50,12 +52,15 @@ const tool = z
 export const reasoningEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
 // The providers whose chat route takes `reasoning_effort` and `max_completion_tokens`.
 export const reasoningProviders = ['openai']
+// The providers that take a limit the broker adds as `max_completion_tokens`, as the vendor registry names the field;
+// every other provider takes it as `max_tokens`.
+export const completionLimitProviders = ['openai', 'moonshot']
 export const chat = z
   .object({
     model: z.string().min(1).max(200),
     messages: z.array(message).min(1).max(100),
     stream: z.boolean().default(false),
-    // One of the two bounds is required, never both: the route checks that and says so.
+    // Never both, and one is required unless the grant's lease supplies it: the route checks that and says so.
     max_tokens: z.number().int().positive().optional(),
     max_completion_tokens: z.number().int().positive().optional(),
     reasoning_effort: z.enum(reasoningEfforts).optional(),

@@ -184,6 +184,23 @@ on a connection to a provider that takes them (`openai`); on any other provider 
 - The model name is passed exactly as given and must be exactly the lease's model: there is no aliasing.
 - A request without the new fields is as it was.
 
+### A grant that supplies a missing length limit
+
+A model lease may set `"add_missing_limit": true` (off unless asked for; grants made before the setting stay off). On such
+a grant, a chat request with neither `max_tokens` nor `max_completion_tokens` is not refused: the broker adds the lease's
+`max_tokens` as `max_completion_tokens` on `openai` and `moonshot`, and as `max_tokens` on every other provider, and
+changes nothing else. A request that states a bound is read, reserved and forwarded exactly as on any other grant. As
+before, the broker forwards its own serialization of the request it validated, not the caller's bytes.
+
+- The added bound is what is reserved against the budget and held to the lease, as if the caller had sent that field. On
+  `openai`, `max_completion_tokens` is reserved as it is; elsewhere, `moonshot` included, the tariff's allowance for
+  reasoning is reserved on top.
+- The idempotency key works as before: a key that was claimed is refused (409), whatever the second request holds. The
+  digest stored with the call is of the caller's request, without the added bound.
+- The call's activity events, its line in the consumption report and a held charge say
+  `limit added by OpenPassword: N`.
+- An embeddings lease takes no such setting (422).
+
 ## Embeddings
 
 `POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and

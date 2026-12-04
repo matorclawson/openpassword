@@ -19,6 +19,7 @@ After approval the page shows how many grants are active and collected, and **St
 - A bundle holds 1 to 100 lines and waits 24 hours. A host has at most 3 waiting.
 - Each line has its own pairing request, which lives as long as the bundle. It gives nothing until approval, and only to a request signed by the same host. Codes not collected within the 24 hours stop working, approved or not.
 - A line names a service (`provider`), never a service account.
+- `add_missing_limit` is the setting shown as **If a request sets no length limit, use this grant's limit**. In a bundle line it is on unless the line says `false` (embeddings lines have none), and the stored request states it. See [the contract](../contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).
 - A line with a `model_lease` states a spending limit and prices. A tariff with a usage `mapping` is not accepted in a bundle.
 - A grant lasts `hours` from the moment of approval, or less if the chosen service account's access ends sooner.
 - Unknown fields are refused. The stored request is the exact bytes the owner approves; any change is a new bundle.
@@ -104,6 +105,10 @@ Beyond the schema, the broker checks that `provider` is a service it knows, that
         "model": { "$ref": "#/$defs/text", "maxLength": 200 },
         "calls": { "type": "integer", "minimum": 1, "maximum": 10000 },
         "max_tokens": { "type": "integer", "minimum": 1, "maximum": 32768 },
+        "add_missing_limit": {
+          "type": "boolean",
+          "description": "If a request sets no length limit, use max_tokens. Defaults to true, or false with an embedding tariff, where true is refused."
+        },
         "tariff": { "$ref": "#/$defs/tariff" }
       }
     },
@@ -159,6 +164,7 @@ Two agents, each with its own limit of $1.50 on one model for seven days. Replac
         "model": "example-model",
         "calls": 200,
         "max_tokens": 1024,
+        "add_missing_limit": true,
         "tariff": {
           "budget_micro_usd": 1500000,
           "input": 250000,
