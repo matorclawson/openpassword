@@ -5,14 +5,15 @@ import { join } from 'node:path'
 import type { Locator, Page } from 'playwright-core'
 
 // Saves one screen in both palettes when OPENPASSWORD_SCREEN_CAPTURES names a directory.
-export async function captureBoth(page: Page, name: string) {
+// A screen laid over the page is captured as the window shows it.
+export async function captureBoth(page: Page, name: string, fullPage = true) {
   const dir = process.env.OPENPASSWORD_SCREEN_CAPTURES
   if (!dir) return
   await mkdir(dir, { recursive: true })
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
     const path = join(dir, name + '-' + colorScheme + '.png')
-    await page.screenshot({ path, animations: 'disabled', fullPage: true })
+    await page.screenshot({ path, animations: 'disabled', fullPage })
   }
   await page.emulateMedia({ colorScheme: null })
 }

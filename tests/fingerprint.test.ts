@@ -80,6 +80,24 @@ test('an old sign-in, or one never recorded, cannot set up a first passkey', asy
   }
 })
 
+test('a first ceremony cannot finish after the sign-in has aged out', async (t) => {
+  const b = await broker(t)
+  const mac = authenticator()
+  for (const sql of [
+    'UPDATE session_signins SET at=at-300001',
+    'UPDATE session_signins SET at=at+600000',
+    'DELETE FROM session_signins',
+  ]) {
+    const begun = await b.begin()
+    assert.equal(begun.statusCode, 200, begun.body)
+    b.db.exec(sql)
+    assert.equal((await b.finish(mac, begun.json())).statusCode, 403, sql)
+    assert.deepEqual(await b.labels(), [])
+    b.db.exec('INSERT OR REPLACE INTO session_signins SELECT token,' + Date.now() + ' FROM sessions')
+  }
+  assert.equal((await b.finish(mac, (await b.begin()).json())).statusCode, 200)
+})
+
 test('an unapproved first ceremony cannot finish once another passkey exists', async (t) => {
   const b = await broker(t)
   const mine = authenticator(),
