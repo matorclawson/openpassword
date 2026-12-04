@@ -3,10 +3,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { randomBytes, scrypt, createHmac, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
-import { passkeys } from './passkeys.ts'
+import { passkeys, recordSignIn } from './passkeys.ts'
 import { z } from 'zod'
 import { digest, opaque } from './store.ts'
-import { foldAddress, googleRunsMailbox, type GoogleOwner } from './google-owner.ts'
+import { foldAddress, googleRunsMailbox, type GoogleOwner, maskAddress } from './google-owner.ts'
 
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose'
 import { isIP } from 'node:net'
@@ -42,12 +42,26 @@ const googleNonce = (verifier: string) => digest('OpenPassword/google-nonce/v1/'
 function refuse(statusCode: number, message: string): never {
   throw new Refusal(statusCode, message)
 }
+// How this installation was put in place, so the first-run page can name the one command that prints a setup code.
+export function setupHelp(home: string | undefined, origin: string) {
+  if (home === '/var/lib/openpassword') return 'service' as const
+  const host = new URL(origin).hostname
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
+    ? ('local' as const)
+    : ('user' as const)
+}
+
 export function consoleAuth(
   api: FastifyInstance,
   db: DatabaseSync,
   origin: string,
   admin: string,
-  session: (r: FastifyRequest) => { role: string; token: string; member: string | null },
+  session: (r: FastifyRequest) => {
+    role: string
+    token: string
+    member: string | null
+    tenant?: string
+  },
   login: (reply: FastifyReply, member?: Record<string, any>) => void,
   seal: (v: unknown, c: string) => string,
   open: (v: string, c: string) => any,
@@ -84,16 +98,7 @@ export function consoleAuth(
     if (!member) refuse(401, 'Membership revoked')
     login(reply, member)
   }
-  passkeys(api, db, origin, session, signIn, async (id, password) => {
-    const a = db.prepare('SELECT salt,hash FROM profile_password WHERE id=?').get(id)
-    return (
-      !!a &&
-      timingSafeEqual(
-        (await derive(password, String(a.salt), 64)) as Buffer,
-        Buffer.from(String(a.hash), 'hex'),
-      )
-    )
-  })
+  passkeys(api, db, origin, session, signIn, event)
   function transaction(f: () => void) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -238,7 +243,19 @@ export function consoleAuth(
       .all()
       .map((x) => x.provider)
     if (google && !providers.includes('google')) providers.push('google')
-    return { setup: !owner(), origin, providers, ...(google ? { google_owner: true } : {}) }
+    const setup = !owner()
+    return {
+      setup,
+      origin,
+      providers,
+      ...(google ? { google_owner: true } : {}),
+      // What the sign-in page offers first, and whether it needs a password form at all.
+      ...(db.prepare('SELECT 1 FROM passkeys LIMIT 1').get() ? { passkey: true } : {}),
+      ...(db.prepare('SELECT 1 FROM profile_password LIMIT 1').get() ? { password: true } : {}),
+      // Sent only while there is no owner, for the first-run page.
+      ...(setup ? { setup_help: setupHelp(process.env.OPENPASSWORD_HOME, origin) } : {}),
+      ...(setup && google ? { owner_hint: maskAddress(google.email) } : {}),
+    }
   })
   api.post('/auth/setup', async (r, reply) => {
     const b = credentials
@@ -352,7 +369,19 @@ export function consoleAuth(
       )
       db.prepare('DELETE FROM signin_attempts WHERE provider=?').run(p)
     }
-    const sessionId = bootstrap ? 'setup' : link ? session(r).token : null,
+    // Signing in again with the account already linked, to show it is still the same person.
+    const { confirm } = z.object({ confirm: z.boolean().optional() }).parse(r.body)
+    if (confirm) {
+      if (link || bootstrap) refuse(422, 'Confirmation links and creates nothing')
+      if (!linkedSubject(profile(r), p)) refuse(409, 'That account is not connected to your profile')
+    }
+    const sessionId = bootstrap
+        ? 'setup'
+        : confirm
+          ? confirming + session(r).token
+          : link
+            ? session(r).token
+            : null,
       a = app(p)
     if (!a) refuse(404, 'Sign-in provider unavailable')
     const state = opaque(),
@@ -391,6 +420,21 @@ export function consoleAuth(
     reply.header('Set-Cookie', stateCookie(browser, 600))
     return { url: url.href }
   })
+  const confirming = 'confirm:'
+  const linkedSubject = (id: string, p: string) =>
+    db.prepare('SELECT subject FROM profile_identity WHERE id=? AND provider=?').get(id, p)?.subject
+  // Renews the sign-in time of the session that asked, and only for its own linked account.
+  function confirmedSignIn(r: FastifyRequest, token: string, p: string, sub: string) {
+    const s = session(r),
+      id = profile(r)
+    if (s.token !== token || linkedSubject(id, p) !== sub) {
+      event(s.tenant ?? 'default', 'Sign-in confirmation refused', id)
+      return '/?signin=failed'
+    }
+    recordSignIn(db, token)
+    event(s.tenant ?? 'default', 'Sign-in confirmed', id)
+    return '/?signin=confirmed'
+  }
   // Refusals name a reason only: no address, subject or token, since anyone with a Google account can cause one.
   const refused = (reason: string, subject = 'google') =>
     event('default', 'Google sign-in refused · ' + reason, subject)
@@ -434,6 +478,8 @@ export function consoleAuth(
       refused('unverified address')
       return failed
     }
+    if (String(attempt.session).startsWith(confirming))
+      return confirmedSignIn(r, String(attempt.session).slice(confirming.length), 'google', claims.sub)
     const sub = claims.sub,
       ownerAddress = foldAddress(claims.email) === d.email
     const holder = () =>
@@ -549,7 +595,7 @@ export function consoleAuth(
         // A setup-code attempt left from before the deployment provided Google belongs to the other client.
         (t.session === 'setup'
           ? !!owner() || !!deployed(p)
-          : t.session && session(r).token !== t.session)
+          : t.session && session(r).token !== String(t.session).replace(confirming, ''))
       )
         return reply.redirect('/?signin=failed')
       const token = await send(services[p][1], {
@@ -599,6 +645,10 @@ export function consoleAuth(
             : String(z.number().int().positive().parse(info.id))
       }
       if (app(p)?.secret !== a.secret) throw Error('Provider changed')
+      if (String(t.session).startsWith(confirming))
+        return reply.redirect(
+          confirmedSignIn(r, String(t.session).slice(confirming.length), p, sub),
+        )
       if (t.session) {
         transaction(() => {
           let id = 'owner'

@@ -1,4 +1,5 @@
 import { companyDemo, capture } from './company-demo.ts'
+import { captureBoth, checkGoogleSetup, checkScreen } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
@@ -72,15 +73,19 @@ try {
         })
       if (demo) {
         await p.setViewportSize({ width: 1280, height: 800 })
-        await p.getByRole('button', { name: 'On a remote server' }).click()
         await capture(p, '01-operator')
-        await p.getByRole('button', { name: 'On this computer' }).click()
       }
-      await p.getByLabel('Setup code', { exact: true }).fill(await cli('setup-code'))
-      await p.getByRole('button', { name: 'Continue to account' }).click()
+      if (!demo) {
+        await checkGoogleSetup(p, origin)
+        await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+        await checkScreen(p, 'first-run-code', true)
+      }
+      await p.getByLabel('Setup code (Required)', { exact: true }).fill(await cli('setup-code'))
+      await p.getByRole('button', { name: 'Continue', exact: true }).click()
+      if (!demo) await checkScreen(p, 'first-run-account')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Choose a password').fill('browser-only-fixture')
-      await p.getByRole('button', { name: 'Create administrator' }).click()
+      await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
+      await p.getByRole('button', { name: 'Create account' }).click()
       await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
       if (demo) return companyDemo(p, browser, origin)
       const contract = await p.request.get(origin + '/v1/openapi.json')
@@ -172,8 +177,10 @@ try {
       if (!(await p.getByRole('button', { name: 'Lock workspace' }).isVisible()))
         await p.getByRole('button', { name: 'Menu', exact: true }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).click()
+      await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
+      await checkScreen(p, 'sign-in')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Password', { exact: true }).fill('browser-only-fixture')
+      await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
       await p.setViewportSize({ width: 1280, height: 900 })
@@ -361,6 +368,11 @@ try {
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()
       await p.goto(origin + '/workspace')
+      // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
+      const offer = p.getByRole('dialog', { name: 'Fingerprint' })
+      await offer.getByRole('button', { name: 'Set up fingerprint' }).waitFor()
+      await captureBoth(p, 'fingerprint-offer', false)
+      await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Host name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Issue host enrollment token' }).click()
       const ticketArea = p
@@ -414,11 +426,10 @@ try {
         data: { active: true },
       })
       assert.equal(activated.status(), 200)
-      await p.getByText('Sign-in passkeys', { exact: true }).click()
-      await p.getByLabel('Passkey name').fill('Review authenticator')
-      await p.getByLabel('Current sign-in password').fill('browser-only-fixture')
-      await p.getByRole('button', { name: 'Add passkey' }).click()
-      await p.getByRole('button', { name: 'Remove passkey' }).waitFor()
+      // One click, no name and no password.
+      await p.getByRole('button', { name: 'Set up fingerprint' }).click()
+      await p.getByRole('button', { name: /^Remove fingerprint on / }).waitFor()
+      await captureBoth(p, 'how-you-sign-in')
       const blocked = await p.request.post(origin + '/api/admin/hosts', {
         data: { label: 'Unapproved host' },
       })
@@ -457,7 +468,9 @@ try {
       await p.getByRole('button', { name: 'Hide token' }).waitFor()
       await p.request.post(origin + '/api/admin/logout', { data: {} })
       await p.goto(origin)
-      await p.getByRole('button', { name: 'Use a passkey' }).click()
+      await p.getByRole('button', { name: 'Sign in with fingerprint' }).waitFor()
+      await checkScreen(p, 'sign-in-fingerprint')
+      await p.getByRole('button', { name: 'Sign in with fingerprint' }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),

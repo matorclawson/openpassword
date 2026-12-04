@@ -86,7 +86,7 @@ Workspace owners can pause a single operation under **Workspace → Provider dis
 
 ### Personal profiles and sign-in methods
 
-At first launch you can also expand **Create administrator with social sign-in**. Enter the installation setup code and the provider's OAuth web application credentials. Successful authorization creates the owner profile. A password is optional.
+At first launch, after entering the setup code, you can also expand **Use Google, GitHub or Apple instead**. Enter the installation setup code and the provider's OAuth web application credentials. Successful authorization creates the owner profile. A password is optional.
 
 Under **Workspace → My profile**, owners, editors and viewers can add or change their username and password, link a configured Google, GitHub or Apple account, and remove individual methods. Each identity belongs to one profile. Linking requires a signed-in session. A workspace member can use their issued access token to enroll. The owner's **Authentication** settings configure the provider applications for the installation. Removing a provider is blocked if a profile depends exclusively on it.
 
@@ -114,7 +114,7 @@ Environment=OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE=%d/signin-google
 Environment=OPENPASSWORD_OWNER_GOOGLE_EMAIL=owner@example.com
 ```
 
-Restart the broker (`sudo systemctl restart openpassword-broker`). The sign-in page shows **Continue with Google**. On a new installation it is the only choice at first; after a Google sign-in that did not succeed, the page also offers **Use a setup code instead**.
+Restart the broker (`sudo systemctl restart openpassword-broker`). The sign-in page shows **Continue with Google**. On a new installation the page names the expected account in masked form (such as `o•••@e•••.com`, visible to anyone who can open the page until the owner exists) and offers **Continue with Google**; **Other ways to set up** leads to the setup code.
 
 The broker asks Google for the `openid email` scopes and verifies the ID token: signature, issuer, audience, nonce, expiry and a verified address. Addresses are compared exactly after lowercasing ASCII capitals; dots and plus suffixes count.
 

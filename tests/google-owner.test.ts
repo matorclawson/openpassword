@@ -15,9 +15,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { setupHelp } from '../server/console-auth.ts'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
-import { acceptableClientFile, foldAddress, googleOwner, googleRunsMailbox } from '../server/google-owner.ts'
+import {
+  acceptableClientFile,
+  foldAddress,
+  googleOwner,
+  googleRunsMailbox,
+  maskAddress,
+} from '../server/google-owner.ts'
 
 const origin = 'https://vault.example.com'
 const address = 'owner@example.com'
@@ -112,8 +119,13 @@ function broker(
   const remove = (url: string, cookie: string, headers: Record<string, string> = {}) =>
     api.inject({ method: 'DELETE', url, headers: { cookie, origin: base, ...headers } })
   // Starts a sign-in and returns what is needed to come back from Google as the given person.
-  async function begin(person: Person, session = '', headers: Record<string, string> = {}) {
-    const start = await post('/auth/google/start', { link: !!session }, session, headers)
+  async function begin(
+    person: Person,
+    session = '',
+    headers: Record<string, string> = {},
+    payload: object = { link: !!session },
+  ) {
+    const start = await post('/auth/google/start', payload, session, headers)
     assert.equal(start.statusCode, 200, start.body)
     const url = new URL(start.json().url)
     const code = 'code-' + ++serial
@@ -162,6 +174,8 @@ test('a new installation is owned by the configured address in one step', async 
     origin,
     providers: ['google'],
     google_owner: true,
+    setup_help: 'user',
+    owner_hint: 'o•••@e•••.com',
   })
   const attempt = await b.begin({ email: 'Owner@Example.COM' })
   assert.equal(attempt.url.searchParams.get('client_id'), clientId)
@@ -288,6 +302,7 @@ test('an existing owner is linked by the configured address and keeps everything
     origin,
     providers: ['google'],
     google_owner: true,
+    password: true,
   })
   const attempt = await b.begin({})
   assert.equal(attempt.url.searchParams.get('client_id'), clientId)
@@ -410,7 +425,12 @@ test('a console Google app cannot be supplied with a setup code when the deploym
 
 test('without the settings Google sign-in is as before', async (t) => {
   const b = broker(t, { configured: false })
-  assert.deepEqual((await b.get('/auth/status')).json(), { setup: true, origin, providers: [] })
+  assert.deepEqual((await b.get('/auth/status')).json(), {
+    setup: true,
+    origin,
+    providers: [],
+    setup_help: 'user',
+  })
   assert.equal((await b.post('/auth/google/start', { link: false })).statusCode, 404)
   assert.deepEqual(b.rows("SELECT name FROM sqlite_master WHERE name='owner_google_pin'"), [])
   const attempt = await b.post('/auth/google/start', {
@@ -634,4 +654,47 @@ test('an owner with a passkey links Google only with its approval', async (t) =>
   assert.deepEqual(b.rows('SELECT subject FROM profile_identity'), [{ subject: 'second' }])
   assert.deepEqual(b.rows('SELECT subject FROM owner_google_pin'), [{ subject: 'second' }])
   admitted(await b.signIn({ sub: 'second' }), '/')
+})
+
+test('the first-run page is told only a masked address and which way the broker was installed', () => {
+  assert.equal(maskAddress('owner@example.com'), 'o•••@e•••.com')
+  assert.equal(maskAddress('a.b+c@mail.example.co.uk'), 'a•••@m•••.uk')
+  assert.equal(setupHelp('/var/lib/openpassword', 'https://vault.example.com'), 'service')
+  assert.equal(setupHelp(undefined, 'http://localhost:3000'), 'local')
+  assert.equal(setupHelp('/home/person/.openpassword', 'http://127.0.0.1:3000'), 'local')
+  assert.equal(setupHelp(undefined, 'https://vault.example.com'), 'user')
+})
+
+test('an old session confirms with its own Google account before it can set up a first passkey', async (t) => {
+  const b = broker(t)
+  const owner = admitted(await b.signIn({}), '/team')
+  const enroll = () => b.post('/profile/passkeys/begin', {}, owner)
+  assert.equal((await enroll()).statusCode, 200)
+  const age = () => {
+    const db = new DatabaseSync(join(b.vault, 'vault.sqlite'))
+    db.exec('UPDATE session_signins SET at=0')
+    db.close()
+  }
+  age()
+  assert.equal((await enroll()).statusCode, 403)
+  const confirm = async (person: Person) =>
+    (await b.begin(person, owner, {}, { link: false, confirm: true })).finish()
+  // Another Google account renews nothing and signs nobody in.
+  turnedAway(await confirm({ sub: 'someone-else' }))
+  assert.equal((await enroll()).statusCode, 403)
+  const done = await confirm({})
+  assert.equal(done.headers.location, '/?signin=confirmed')
+  assert.equal(sessionOf(done), undefined)
+  assert.equal((await enroll()).statusCode, 200)
+  assert.equal(
+    (await b.post('/auth/google/start', { link: true, confirm: true }, owner)).statusCode,
+    422,
+  )
+  assert.equal((await b.post('/auth/google/start', { link: false, confirm: true })).statusCode, 401)
+  assert.deepEqual(
+    b
+      .rows("SELECT action FROM events WHERE action LIKE 'Sign-in confirm%' ORDER BY id")
+      .map((r) => r.action),
+    ['Sign-in confirmation refused', 'Sign-in confirmed'],
+  )
 })

@@ -10,6 +10,7 @@ import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
+import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
 import { googleOwner, type GoogleOwnerSettings } from './google-owner.ts'
 import { issueFiles, uploadFolder, bundleOperation } from './issue-files.ts'
@@ -653,6 +654,7 @@ function createService(
         '/auth/passkey/begin',
         '/auth/passkey/finish',
         '/profile/passkeys/begin',
+        '/profile/passkeys/finish',
         '/auth/setup',
         '/auth/setup-code',
         '/auth/apple/start',
@@ -792,6 +794,8 @@ function createService(
         now() + 28800000,
       )
       if (member) run('INSERT INTO session_members VALUES(?,?)', digest(s), member.id)
+      // Every session starts with a sign-in.
+      recordSignIn(db, digest(s))
     })
     reply.header('Set-Cookie', cookie(s))
   }

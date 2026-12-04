@@ -1,8 +1,32 @@
 'use client'
 import { usePasskey } from './passkeys-client'
+import {
+  beginPasskey,
+  confirmedProvider,
+  confirmSignIn,
+  finishPasskey,
+  laterKey,
+  passkeyProblem,
+  type Attempt,
+} from './fingerprint'
 import { useEffect, useState, type FormEvent } from 'react'
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 const labels: Record<string, string> = { google: 'Google', github: 'GitHub', apple: 'Apple' }
+// One command for each way of installing; the broker says which applies.
+const setupCommands = {
+  service: {
+    where: 'On the server, run this command with sudo.',
+    text: 'sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin',
+  },
+  local: {
+    where: 'In a second terminal on this computer, in the project folder, run this command.',
+    text: 'node public/openpassword-cli.cjs setup-code',
+  },
+  user: {
+    where: 'On the server, as the account that runs OpenPassword, run this command.',
+    text: 'openpassword setup-code',
+  },
+}
 export function ConsoleLogin({
   request,
   done,
@@ -15,16 +39,19 @@ export function ConsoleLogin({
     origin: string
     providers: string[]
     google_owner?: boolean
+    owner_hint?: string
+    passkey?: boolean
+    password?: boolean
+    setup_help?: keyof typeof setupCommands
   }>()
   const [member, setMember] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const [googleFailed, setGoogleFailed] = useState(false),
-    [byCode, setByCode] = useState(false)
+  const [byCode, setByCode] = useState(false)
   const [code, setCode] = useState(''),
     [account, setAccount] = useState(false),
-    [remote, setRemote] = useState(false),
-    [system, setSystem] = useState(false)
+    [copied, setCopied] = useState(false),
+    [byPassword, setByPassword] = useState(false)
   useEffect(() => {
     setMember(new URLSearchParams(location.search).get('member') === '1')
     const failed = new URLSearchParams(location.search).get('signin') === 'failed'
@@ -33,9 +60,8 @@ export function ConsoleLogin({
         setStatus(s)
         // A new installation owned through Google has no linked account or password to fall back on yet.
         if (failed && s.setup && s.google_owner) {
-          setGoogleFailed(true)
           setError(
-            'Sign-in was unsuccessful. Use the Google account this installation is set up for. If Google does not run its mailbox, create the administrator with a setup code and link Google from My profile.',
+            'That did not work. Check that you chose ' + s.owner_hint + ' in Google, then try again.',
           )
         }
       })
@@ -54,6 +80,7 @@ export function ConsoleLogin({
           status?.setup ? 'auth/setup' : 'auth/password',
           status?.setup ? { ...data, token: code } : data,
         )
+      sessionStorage.removeItem(laterKey)
       await done(!!status?.setup && !member)
     } catch (e) {
       setError((e as Error).message)
@@ -63,8 +90,27 @@ export function ConsoleLogin({
   }
   const setup = status?.setup && !member
   // The deployment names the owner's Google account, so a new installation needs no setup code and no form.
-  // A setup code is offered once Google sign-in has not succeeded: some addresses cannot create the owner that way.
+  // A setup code stays available behind a link: some addresses cannot create the owner that way.
   const googleSetup = setup && !!status?.google_owner && !byCode
+  const command = status?.setup_help ?? 'user'
+  // One way first: a fingerprint where one is set up, then a connected account. The password form is behind a link
+  // whenever either exists.
+  const otherWays = !!status && !status.setup && (status.passkey || status.providers.length > 0)
+  const showForm = !!status && (status.setup || member || byPassword || !otherWays)
+  async function withFingerprint() {
+    setBusy(true)
+    setError('')
+    try {
+      const { id, options } = await request('auth/passkey/begin', {})
+      await request('auth/passkey/finish', { id, response: await usePasskey(options) })
+      sessionStorage.removeItem(laterKey)
+      await done(false)
+    } catch {
+      setError('Fingerprint sign-in did not complete.')
+    } finally {
+      setBusy(false)
+    }
+  }
   async function continueWith(p: string) {
     try {
       setBusy(true)
@@ -79,38 +125,39 @@ export function ConsoleLogin({
       <h1>
         {setup
           ? account
-            ? 'Create your administrator account'
-            : 'Set up your team vault'
+            ? 'Create your sign-in'
+            : byCode
+              ? 'Set up with a one-time code'
+              : 'Set up your team vault'
           : member
             ? 'Workspace member sign-in'
             : 'Sign in to OpenPassword'}
       </h1>
       {status && location.origin !== status.origin ? (
         <p role="alert">
-          This broker is configured for {status.origin}. On the deployment host, set
-          OPENPASSWORD_WEB_ORIGIN to this console’s HTTPS origin and restart the broker, or open the
-          configured address through a local tunnel.
+          This page was opened at a different address from the one OpenPassword is set up for. Open{' '}
+          <a href={status.origin}>{status.origin}</a>. If that address does not work, ask the person
+          who installed this server.
         </p>
       ) : (
         status && (
           <>
             {googleSetup ? (
               <>
-                <p>Sign in with the Google account this installation is set up for.</p>
+                <p>Sign in with the owner’s Google account: {status.owner_hint}</p>
                 <button className="primary" disabled={busy} onClick={() => continueWith('google')}>
                   Continue with Google
                 </button>
-                {googleFailed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setByCode(true)
-                      setError('')
-                    }}
-                  >
-                    Use a setup code instead
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="quietLink"
+                  onClick={() => {
+                    setByCode(true)
+                    setError('')
+                  }}
+                >
+                  Other ways to set up
+                </button>
               </>
             ) : setup && !account ? (
               <form
@@ -120,51 +167,25 @@ export function ConsoleLogin({
                   setError('')
                 }}
               >
-                <p>First, confirm you manage this installation. Where is OpenPassword running?</p>
-                <div className="setupChoice">
-                  {['On this computer', 'On a remote server'].map((label, i) => (
-                    <button
-                      type="button"
-                      key={label}
-                      aria-pressed={remote === !!i}
-                      onClick={() => {
-                        setRemote(!!i)
-                        setSystem(!!i)
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <label>
-                  Installation type
-                  <select
-                    value={system ? 'system' : 'user'}
-                    onChange={(e) => setSystem(e.target.value === 'system')}
-                  >
-                    <option value="user">User installation</option>
-                    <option value="system">Systemd service</option>
-                  </select>
-                </label>
                 <p>
-                  {remote
-                    ? 'On your computer, run this with the OpenPassword CLI. Replace user@host with your trusted SSH account.'
-                    : system
-                      ? 'On the deployment host, run this as the deployment operator.'
-                      : 'In a terminal on this computer, in the project folder, run this as the user who started OpenPassword.'}{' '}
-                  {system
-                    ? 'The service installation requires sudo on the deployment host.'
-                    : 'No sudo is needed.'}
+                  This step is for the person who installed this server. If that is not you, ask them
+                  for a setup code.
                 </p>
-                <code className="setupCommand">
-                  {remote
-                    ? 'openpassword setup-code --ssh user@host' + (system ? '' : ' --user')
-                    : system
-                      ? 'sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin'
-                      : 'node public/openpassword-cli.cjs setup-code'}
-                </code>
+                <p>{setupCommands[command].where} Then paste the code it prints.</p>
+                <code className="setupCommand">{setupCommands[command].text}</code>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigator.clipboard.writeText(setupCommands[command].text).then(
+                      () => setCopied(true),
+                      () => setError('Copying did not work. Select the command and copy it.'),
+                    )
+                  }
+                >
+                  {copied ? 'Copied' : 'Copy command'}
+                </button>
                 <label>
-                  Setup code
+                  Setup code (Required)
                   <input
                     type="password"
                     autoComplete="off"
@@ -173,34 +194,23 @@ export function ConsoleLogin({
                     onChange={(e) => setCode(e.target.value)}
                   />
                 </label>
-                <small>Paste the code printed by the CLI. It expires after ten minutes.</small>
-                <button className="primary">Continue to account</button>
-              </form>
-            ) : (
-              <form onSubmit={submit} key={String(setup) + String(member)}>
-                {!setup && !member && (
+                <small>The code works for ten minutes.</small>
+                <button className="primary">Continue</button>
+                {byCode && (
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true)
-                      try {
-                        const { id, options } = await request('auth/passkey/begin', {})
-                        await request('auth/passkey/finish', {
-                          id,
-                          response: await usePasskey(options),
-                        })
-                        await done(false)
-                      } catch {
-                        setError('Passkey sign-in did not complete.')
-                      } finally {
-                        setBusy(false)
-                      }
+                    className="quietLink"
+                    onClick={() => {
+                      setByCode(false)
+                      setError('')
                     }}
                   >
-                    Use a passkey
+                    Back to Google sign-in
                   </button>
                 )}
+              </form>
+            ) : showForm ? (
+              <form onSubmit={submit} key={String(setup) + String(member)}>
                 {setup && (
                   <p>
                     This account manages people and shared logins in your workspace.{' '}
@@ -211,24 +221,24 @@ export function ConsoleLogin({
                         setError('')
                       }}
                     >
-                      Change setup code
+                      Use a different setup code
                     </button>
                   </p>
                 )}
                 {member && (
                   <label>
-                    Workspace access token
+                    Workspace access token (Required)
                     <input required type="password" name="token" autoComplete="off" />
                   </label>
                 )}
                 {!member && (
                   <>
                     <label>
-                      Username
+                      Username (Required)
                       <input name="username" autoComplete="username" maxLength={80} required />
                     </label>
                     <label>
-                      {setup ? 'Choose a password (12 characters minimum)' : 'Password'}
+                      {setup ? 'Choose a password (Required)' : 'Password (Required)'}
                       <input
                         type="password"
                         name="password"
@@ -238,16 +248,17 @@ export function ConsoleLogin({
                         required
                       />
                     </label>
+                    {setup && <small>At least 12 characters.</small>}
                   </>
                 )}
                 <button className="primary" disabled={busy}>
-                  {setup ? 'Create administrator' : 'Sign in'}
+                  {setup ? 'Create account' : 'Sign in'}
                 </button>
               </form>
-            )}
+            ) : null}
             {setup && account && (
               <details>
-                <summary>Create administrator with social sign-in</summary>
+                <summary>Use Google, GitHub or Apple instead</summary>
                 <BootstrapSocial
                   code={code}
                   deployed={status.google_owner ? 'google' : undefined}
@@ -257,13 +268,23 @@ export function ConsoleLogin({
                 />
               </details>
             )}
-            {!setup &&
+            {!status.setup && !member && status.passkey && (
+              <button className="primary" disabled={busy} onClick={withFingerprint}>
+                Sign in with fingerprint
+              </button>
+            )}
+            {!status.setup &&
               !member &&
               status.providers.map((p) => (
                 <button key={p} disabled={busy} onClick={() => continueWith(p)}>
                   Continue with {labels[p]}
                 </button>
               ))}
+            {otherWays && !member && !byPassword && status.password && (
+              <button type="button" className="quietLink" onClick={() => setByPassword(true)}>
+                Use a password instead
+              </button>
+            )}
             {!status.setup && (
               <button
                 onClick={() => {
@@ -441,7 +462,7 @@ function BootstrapSocial({
       }}
     >
       <label>
-        Sign-in provider
+        Sign-in provider (Required)
         <select value={provider} onChange={(e) => P(e.target.value)}>
           {offered.map(([id, name]) => (
             <option key={id} value={id}>
@@ -450,18 +471,18 @@ function BootstrapSocial({
           ))}
         </select>
       </label>
-      <p>Register this callback in your provider’s web application settings.</p>
+      <p>In the provider’s developer settings, set this as the callback address.</p>
       <input
-        aria-label="Registration callback"
+        aria-label="Callback address to copy"
         value={origin + '/api/auth/' + provider + '/callback'}
         readOnly
       />
       <label>
-        {provider === 'apple' ? 'Services ID' : 'OAuth client ID'}
+        {provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
         <input name="client" required />
       </label>
       <label>
-        {provider === 'apple' ? 'Apple signed client secret (JWT)' : 'OAuth client secret'}
+        {provider === 'apple' ? 'Signed client secret, JWT (Required)' : 'Client secret (Required)'}
         <input name="secret" type="password" required />
       </label>
       <button>Continue with {labels[provider]}</button>
@@ -475,7 +496,11 @@ export function Profile({ request }: { request: Request }) {
       providers: { provider: string; linked: number }[]
     }>(),
     [message, M] = useState('')
-  const [keys, setKeys] = useState<{ id: string; label: string }[]>([])
+  const [keys, setKeys] = useState<{ id: string; label: string; added?: number }[]>([]),
+    [adding, setAdding] = useState(false),
+    [approved, setApproved] = useState<Attempt>(),
+    [renaming, setRenaming] = useState(''),
+    [busy, setBusy] = useState(false)
   async function load() {
     P(await request('profile'))
     setKeys(await request('profile/passkeys'))
@@ -486,67 +511,157 @@ export function Profile({ request }: { request: Request }) {
     window.addEventListener('signin-apps-updated', refresh)
     return () => window.removeEventListener('signin-apps-updated', refresh)
   }, [])
-  async function act(fn: () => Promise<void>) {
+  async function act(fn: () => Promise<void>, said = 'Saved.') {
+    setBusy(true)
+    M('')
     try {
       await fn()
       await load()
-      M('Profile updated.')
+      M(said)
     } catch (e) {
-      M((e as Error).message)
+      M(passkeyProblem(e))
+    } finally {
+      setBusy(false)
     }
   }
+  async function create(attempt: Attempt) {
+    await finishPasskey(request, attempt)
+    setApproved(undefined)
+    setAdding(false)
+    window.dispatchEvent(new Event('passkeys-updated'))
+  }
+  // The first passkey rests on a recent sign-in, so one click is enough. A later one is approved with a passkey
+  // already held, and then made on this device with a second click.
+  async function setUpFirst() {
+    const { recent } = await request('profile/passkeys/ready')
+    if (recent) return create(await beginPasskey(request))
+    const provider = await confirmedProvider(request)
+    if (!provider) throw Error('Lock the workspace and sign in again, then set it up.')
+    await confirmSignIn(request, provider)
+  }
+  const linked = profile?.providers.filter((p) => p.linked).length ?? 0
+  // The broker refuses to remove the last of these; say so before anyone tries.
+  const only = (profile?.username ? 1 : 0) + linked <= 1
+  const names = keys.map((k) => k.label).join(' or ')
   return (
     <section className="authentication">
-      <h2>My profile</h2>
-      <p>Workspace role · {profile?.role}</p>
-      <details>
-        <summary>Sign-in passkeys</summary>
-        {keys.map((k) => (
-          <p key={k.id}>
-            {k.label}{' '}
+      <h2>How you sign in</h2>
+      <p>Your role: {profile?.role}</p>
+      {keys.map((k) => (
+        <div className="signinRow" key={k.id}>
+          <strong>Fingerprint on {k.label}</strong>
+          <span>{k.added ? 'Added ' + new Date(k.added).toLocaleDateString() : ''}</span>
+          <button
+            aria-label={'Rename ' + k.label}
+            onClick={() => setRenaming(renaming === k.id ? '' : k.id)}
+          >
+            Rename
+          </button>
+          <button
+            aria-label={'Remove fingerprint on ' + k.label}
+            disabled={busy}
+            onClick={() =>
+              act(
+                () => request('profile/passkeys/' + encodeURIComponent(k.id), undefined, 'DELETE'),
+                'Removed.',
+              )
+            }
+          >
+            Remove
+          </button>
+          {renaming === k.id && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const label = new FormData(e.currentTarget).get('label')
+                void act(async () => {
+                  await request('profile/passkeys/name', { id: k.id, label })
+                  setRenaming('')
+                })
+              }}
+            >
+              <label>
+                New name (Required)
+                <input name="label" defaultValue={k.label} required maxLength={80} />
+              </label>
+              <button disabled={busy}>Save name</button>
+            </form>
+          )}
+        </div>
+      ))}
+      {profile?.providers
+        .filter((p) => p.linked)
+        .map(({ provider }) => (
+          <div className="signinRow" key={provider}>
+            <strong>{labels[provider]}</strong>
+            <span>Connected</span>
+          </div>
+        ))}
+      {!keys.length ? (
+        <button className="primary" disabled={busy} onClick={() => act(setUpFirst, 'Done.')}>
+          Set up fingerprint
+        </button>
+      ) : !adding ? (
+        <button onClick={() => setAdding(true)}>Add fingerprint on another device</button>
+      ) : (
+        <div>
+          <p>
+            To add a phone or another computer, open {typeof location === 'undefined' ? '' : location.origin}{' '}
+            on it, sign in, and choose this button there. When your browser asks for approval it can
+            show a QR code, so that a device you already set up can approve.
+          </p>
+          {approved ? (
             <button
+              className="primary"
+              disabled={busy}
+              onClick={() => act(() => create(approved), 'Done.')}
+            >
+              Set up this device
+            </button>
+          ) : (
+            <button
+              className="primary"
+              disabled={busy}
               onClick={() =>
-                act(() =>
-                  request('profile/passkeys/' + encodeURIComponent(k.id), undefined, 'DELETE'),
-                )
+                act(async () => setApproved(await beginPasskey(request)), 'Approved.')
               }
             >
-              Remove passkey
+              Approve with your fingerprint on {names}
             </button>
-          </p>
-        ))}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            const f = new FormData(e.currentTarget)
-            e.currentTarget.reset()
-            void act(async () => {
-              const { id, options } = await request('profile/passkeys/begin', {
-                password: f.get('password'),
-              })
-              await request('profile/passkeys/finish', {
-                id,
-                label: f.get('label'),
-                response: await usePasskey(options, true),
-              })
-            })
-          }}
-        >
-          <label>
-            Passkey name
-            <input name="label" required maxLength={80} />
-          </label>
-          <label>
-            Current sign-in password
-            <input type="password" name="password" required autoComplete="current-password" />
-          </label>
-          <button>Add passkey</button>
-        </form>
-      </details>
+          )}
+          <button
+            onClick={() => {
+              setAdding(false)
+              setApproved(undefined)
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
       <details>
-        <summary>
-          {profile?.username ? 'Change username or password' : 'Add username and password'}
-        </summary>
+        <summary>Other options</summary>
+        {profile?.providers.map(({ provider, linked }) => (
+          <div className="signinRow" key={provider}>
+            <strong>{labels[provider]}</strong>
+            <button
+              disabled={busy || (!!linked && only)}
+              onClick={() =>
+                act(async () => {
+                  if (linked) await request('profile/' + provider, undefined, 'DELETE')
+                  else
+                    location.assign(
+                      (await request('auth/' + provider + '/start', { link: true })).url,
+                    )
+                })
+              }
+            >
+              {linked ? 'Disconnect' : 'Connect'} {labels[provider]}
+            </button>
+            {!!linked && only && <small>Add a password or another account first.</small>}
+          </div>
+        ))}
+        <p>A password is optional. Nothing here needs one.</p>
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -559,12 +674,12 @@ export function Profile({ request }: { request: Request }) {
           }}
         >
           <label>
-            Username
+            Username (Required)
             <input name="username" defaultValue={profile?.username} required />
           </label>
           {profile?.username && (
             <label>
-              Current password
+              Current password (Required)
               <input
                 name="current_password"
                 type="password"
@@ -574,7 +689,7 @@ export function Profile({ request }: { request: Request }) {
             </label>
           )}
           <label>
-            New password
+            New password, at least 12 characters (Required)
             <input
               name="password"
               type="password"
@@ -583,28 +698,18 @@ export function Profile({ request }: { request: Request }) {
               required
             />
           </label>
-          <button>Save password</button>
+          <button disabled={busy}>{profile?.username ? 'Change password' : 'Add password'}</button>
         </form>
         {profile?.username && (
-          <button onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}>
+          <button
+            disabled={busy || only}
+            onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}
+          >
             Remove password
           </button>
         )}
+        {profile?.username && only && <small>Connect an account before removing it.</small>}
       </details>
-      {profile?.providers.map(({ provider, linked }) => (
-        <button
-          key={provider}
-          onClick={() =>
-            act(async () => {
-              if (linked) await request('profile/' + provider, undefined, 'DELETE')
-              else
-                location.assign((await request('auth/' + provider + '/start', { link: true })).url)
-            })
-          }
-        >
-          {linked ? 'Unlink' : 'Link'} {labels[provider]}
-        </button>
-      ))}
       {message && <p role="status">{message}</p>}
     </section>
   )

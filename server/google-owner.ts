@@ -11,6 +11,14 @@ export type GoogleOwner = { email: string; client: string; secret: string }
 // character is folded into a letter.
 export const foldAddress = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase())
 
+// Enough of an address for its holder to recognise it, for a page anyone can open: the first letter of the name and of
+// the domain, and the last label.
+export function maskAddress(email: string) {
+  const at = email.lastIndexOf('@')
+  const domain = email.slice(at + 1)
+  return email[0] + '•••@' + domain[0] + '•••' + domain.slice(domain.lastIndexOf('.'))
+}
+
 // Whether Google itself runs the mailbox, so that its verification speaks for whoever holds the address today. That is so
 // for gmail.com, and for a Workspace account whose hosted domain (the `hd` claim) is the address's own domain. For any
 // other address Google may have verified it once, for someone who no longer receives its mail.

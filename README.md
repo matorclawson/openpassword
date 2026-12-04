@@ -44,9 +44,9 @@ make setup
 make dev
 ```
 
-1. Open **http://localhost:3000**. The first visit shows **Set up your team vault**. Choose **On this computer** and **User installation**.
+1. Open **http://localhost:3000**. The first visit shows **Set up your team vault** and the command that prints a setup code.
 2. As the same account, in the project root, run `node public/openpassword-cli.cjs setup-code` in a second terminal (no sudo). The ten-minute code is for creating the first administrator.
-3. Enter the code, select **Continue to account**, choose a username and password, and create your account. First-time setup closes as soon as the administrator exists. Google, GitHub, and Apple sign-in are optional.
+3. Enter the code, select **Continue**, choose a username and password, and create your account. First-time setup closes as soon as the administrator exists. Google, GitHub, and Apple sign-in are optional.
 
 The administrator lands on **Team overview**. Choose **Add shared login** to store a team account, add a teammate and check their access record.
 
