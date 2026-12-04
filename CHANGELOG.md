@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Two release builds on one host can no longer both start.** `make package` now takes a `flock` lock instead of relying on only one caller managing to create the build directory, which not every `mkdir` guarantees.
 - **Sign in with your fingerprint.** After a sign-in, an owner or member without a passkey is offered one click to set it up: no name, no password. The first passkey rests on a sign-in at most five minutes old (an older session confirms with its connected account), later ones are approved with a passkey already held. The sign-in page offers the fingerprint first, **How you sign in** replaces the passkey and password forms, and a password is optional everywhere. Sessions from before the upgrade count as old.
 - **First-run setup asks nothing about the server.** The page no longer asks where OpenPassword runs or how it was installed; it shows the one command that prints a setup code for this installation, on the code screen only. With a Google owner configured it offers **Continue with Google**, names the expected account in masked form while no owner exists, and keeps the setup code behind **Other ways to set up**. Setup and sign-in fields say whether they are required.
 - **The Workspace page is arranged by task** (How you sign in, People, Computers, Sign-in options, Safety, model spending in dollars, Advanced), in plain words, with every field marked required or optional. Removing your only way to sign in is explained before you try.
