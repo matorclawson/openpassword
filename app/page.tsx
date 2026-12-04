@@ -117,6 +117,13 @@ const paths: Record<Tab, string> = {
   Workspace: '/workspace',
 }
 const stamp = (n: number) => new Date(n).toLocaleString()
+// Amounts are kept in millionths of a US dollar; small ones keep their digits.
+const dollars = (micro: number) =>
+  (micro / 1e6).toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 6,
+  })
 // Waits out a restart: no answer, an updating broker, the console's proxy failing to reach it, or the first attempt
 // still being applied. Only for requests that are safe to send again. Any other answer is returned at once.
 async function retried(safe: boolean, attempt: () => Promise<Response>) {
@@ -741,7 +748,7 @@ export default function Page() {
                           'Give an agent access to specific operations on one account.',
                         Approvals: 'Review the exact request before a provider write.',
                         'Vault items': 'Store shared passwords and secure notes.',
-                        Workspace: 'Manage workspace access and provider dispatch.',
+                        Workspace: 'Your sign-in, the people and computers here, and the pause switches.',
                         Activity: 'Inspect recent access decisions and provider activity.',
                       }[tab]
                     }
@@ -1021,6 +1028,27 @@ export default function Page() {
                   <>
                     <Profile request={request} />
                     {w.role === 'owner' && (
+                      <section className="authentication">
+                        <h2>People</h2>
+                        <p>
+                          Viewers can see what exists and the history. Editors can open shared
+                          passwords and give agents access.
+                        </p>
+                        {btn('Add member', () => show('member'))}
+                        {w.members
+                          .filter((m) => includes(m.label, m.role))
+                          .map((m) => (
+                            <article key={m.id}>
+                              <div className="grow">
+                                <strong>{m.label}</strong>
+                                <small>{m.role}</small>
+                              </div>
+                              {m.active ? btn('Remove access', () => show('revoke', m.id)) : 'Removed'}
+                            </article>
+                          ))}
+                      </section>
+                    )}
+                    {w.role === 'owner' && (
                       <HostDirectory
                         key={w.tenant}
                         hosts={w.hosts}
@@ -1029,37 +1057,25 @@ export default function Page() {
                       />
                     )}
                     {w.role === 'owner' && <Authentication request={request} />}
-                    {w.billing.map((b, i) => (
-                      <article key={i}>
+                    <section className="authentication">
+                      <h2>Safety</h2>
+                      <article>
+                        <ShieldCheck />
                         <div className="grow">
-                          <strong>{b.label} · Model budget</strong>
-                          <small>
-                            {b.spent} spent · {b.held} reserved · {b.available} available
-                            (micro-USD)
-                          </small>
+                          <strong>All agent activity</strong>
+                          <small>{w.paused ? 'Paused' : 'Running'} in this workspace</small>
                         </div>
+                        {w.role === 'owner' &&
+                          btn(w.paused ? 'Resume all agents' : 'Pause all agents', () =>
+                            work(async () => {
+                              await request('admin/dispatch', { paused: !w.paused })
+                              await load()
+                            }),
+                          )}
                       </article>
-                    ))}
-                    <article>
-                      <ShieldCheck />
-                      <div className="grow">
-                        <strong>Provider dispatch</strong>
-                        <small>
-                          {w.paused ? 'Paused' : 'Running'} · Applies to all workspace agents
-                        </small>
-                      </div>
-                      {w.role === 'owner' &&
-                        btn(w.paused ? 'Resume dispatch' : 'Pause dispatch', () =>
-                          work(async () => {
-                            await request('admin/dispatch', { paused: !w.paused })
-                            await load()
-                          }),
-                        )}
-                    </article>
-                    {w.role === 'owner' && (
-                      <>
+                      {w.role === 'owner' && (
                         <details>
-                          <summary>Provider dispatch controls</summary>
+                          <summary>Pause one service</summary>
                           {Object.entries(w.providers).map(([p, v]) => (
                             <div key={p}>
                               <article>
@@ -1079,7 +1095,7 @@ export default function Page() {
                                 )}
                               </article>
                               <details>
-                                <summary>{v.name} operations</summary>
+                                <summary>{v.name}: pause one action</summary>
                                 {v.actions.map((a) => (
                                   <article key={a.id}>
                                     <strong className="grow">{a.id}</strong>
@@ -1099,26 +1115,29 @@ export default function Page() {
                             </div>
                           ))}
                         </details>
-                        <article>
-                          <Building2 />
-                          <div className="grow">
-                            <strong>Team members</strong>
-                            <small>
-                              Editors manage connections and grants. Viewers can inspect inventory
-                              and audit events.
-                            </small>
-                          </div>
-                          {btn('Add member', () => show('member'))}
-                        </article>
-                        <article>
-                          <div className="grow">
-                            <strong>Identity applications</strong>
-                            <small>
-                              Allow an application to request a signed workspace identity.
-                            </small>
-                          </div>
-                          {btn('Register app', () => show('app'))}
-                        </article>
+                      )}
+                    </section>
+                    {w.billing.length > 0 && (
+                      <section className="authentication">
+                        <h2>Model spending</h2>
+                        {w.billing.map((b, i) => (
+                          <article key={i}>
+                            <div className="grow">
+                              <strong>{b.label}</strong>
+                              <small>
+                                {dollars(b.spent)} spent · {dollars(b.held)} reserved ·{' '}
+                                {dollars(b.available)} left
+                              </small>
+                            </div>
+                          </article>
+                        ))}
+                      </section>
+                    )}
+                    {w.role === 'owner' && (
+                      <section className="authentication">
+                        <h2>Advanced</h2>
+                        <p>Let another app use this workspace to sign people in.</p>
+                        {btn('Register app', () => show('app'))}
                         {w.apps
                           .filter((a) => includes(a.label, a.audience))
                           .map((a) => (
@@ -1137,18 +1156,7 @@ export default function Page() {
                               )}
                             </article>
                           ))}
-                        {w.members
-                          .filter((m) => includes(m.label, m.role))
-                          .map((m) => (
-                            <article key={m.id}>
-                              <div className="grow">
-                                <strong>{m.label}</strong>
-                                <small>{m.role}</small>
-                              </div>
-                              {m.active ? btn('Revoke', () => show('revoke', m.id)) : 'Revoked'}
-                            </article>
-                          ))}
-                      </>
+                      </section>
                     )}
                   </>
                 )}
@@ -1499,56 +1507,62 @@ export default function Page() {
             {modal === 'app' && (
               <>
                 <label>
-                  Application name
+                  App name (Required)
                   <input name="label" required />
                 </label>
                 <label>
-                  HTTPS callback URL
+                  Return address, https (Required)
                   <input name="callback" type="url" required />
+                  <small>Where the app receives the sign-in.</small>
                 </label>
                 <label>
-                  Audience
+                  App ID or domain (Required)
                   <input name="audience" required placeholder="app.example.com" />
+                  <small>The name the app expects to be called.</small>
                 </label>
                 <label>
-                  Registration duration (days)
+                  Valid for, in days (Required)
                   <input name="days" type="number" min="1" max="365" defaultValue="30" required />
                 </label>
               </>
             )}
             {modal === 'app' && (
               <fieldset>
-                <legend>Delegated actions (optional)</legend>
-                {['conversation.read', 'conversation.write', 'attention.write'].map((c) => (
+                <legend>Let the app act for you (Optional)</legend>
+                {[
+                  ['conversation.read', 'Read conversations'],
+                  ['conversation.write', 'Write in conversations'],
+                  ['attention.write', 'Ask for your attention'],
+                ].map(([c, words]) => (
                   <label key={c}>
                     <input type="checkbox" name="classes" value={c} />
-                    {c}
+                    {words} (Optional)
                   </label>
                 ))}
                 <label>
                   <input type="checkbox" name="member_write_allowed" />
-                  Allow editors to consent to write actions
+                  Let editors approve actions that write (Optional)
                 </label>
               </fieldset>
             )}
             {modal === 'member' && (
               <>
                 <label>
-                  Member name
+                  Member name (Required)
                   <input name="label" required />
                 </label>
                 <label>
-                  Role
+                  Role (Required)
                   <select name="role" defaultValue="viewer">
-                    <option value="viewer">Viewer · inventory and audit</option>
-                    <option value="editor">Editor · reveal shared logins and manage access</option>
+                    <option value="viewer">Viewer · can see what exists and the history</option>
+                    <option value="editor">Editor · can open shared passwords and give access</option>
                   </select>
                 </label>
               </>
             )}
             {modal === 'workspace' && (
               <label>
-                Workspace name
+                Workspace name (Required)
                 <input name="label" required />
               </label>
             )}

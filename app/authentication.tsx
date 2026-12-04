@@ -316,15 +316,22 @@ export function Authentication({ request }: { request: Request }) {
   }
   return (
     <section className="authentication">
-      <h2>Authentication</h2>
-      <p>Configure the OAuth apps available to profiles on this installation.</p>
+      <h2>Sign-in options</h2>
+      <p>Optional. You only need this to add another way for people to sign in.</p>
       {apps.map((p) => (
         <details key={p.provider}>
           <summary>
-            {labels[p.provider]} · {p.linked ? 'Linked' : p.client ? 'Ready to link' : 'Optional'}
+            {labels[p.provider]} ·{' '}
+            {p.managed
+              ? 'Set up by this server'
+              : p.linked
+                ? 'Connected to your account'
+                : p.client
+                  ? 'Set up'
+                  : 'Not set up'}
           </summary>
           {p.managed ? (
-            <p>This deployment provides the {labels[p.provider]} client. It is set on the host.</p>
+            <p>This server provides {labels[p.provider]} sign-in. There is nothing to fill in.</p>
           ) : (
             <form
               onSubmit={(e) => {
@@ -335,11 +342,12 @@ export function Authentication({ request }: { request: Request }) {
                   await request('admin/authentication/' + p.provider, data)
                   form.reset()
                   window.dispatchEvent(new Event('signin-apps-updated'))
-                  M('Saved. You can link this provider under My profile.')
+                  M('Saved. You can now connect your account here or under My account.')
                 })
               }}
             >
               <p>
+                1.{' '}
                 <a
                   href={
                     p.provider === 'google'
@@ -351,26 +359,30 @@ export function Authentication({ request }: { request: Request }) {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Open {labels[p.provider]} developer settings
-                </a>
+                  Open {labels[p.provider]}’s developer settings
+                </a>{' '}
+                and create a web sign-in app.
               </p>
               <label>
-                Callback URL
+                2. Copy this into its callback address box
                 <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
               </label>
+              <p>3. Paste what {labels[p.provider]} gives you.</p>
               <label>
-                {p.provider === 'apple' ? 'Services ID' : 'Client ID'}
+                {p.provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
                 <input name="client" defaultValue={p.client} required />
               </label>
               <label>
-                {p.provider === 'apple' ? 'Apple signed client secret (JWT)' : 'Client secret'}
+                {p.provider === 'apple'
+                  ? 'Signed client secret, JWT (Required)'
+                  : 'Client secret (Required)'}
                 <input type="password" name="secret" autoComplete="new-password" required />
               </label>
-              <button disabled={busy}>Save credentials</button>
+              <button disabled={busy}>Save</button>
             </form>
           )}
           {p.managed && p.linked && (
-            <p>To link another account, first unlink this one under My profile.</p>
+            <p>Your account is connected. To connect a different one, disconnect it first.</p>
           )}
           {p.client && !(p.managed && p.linked) && (
             <>
@@ -384,7 +396,7 @@ export function Authentication({ request }: { request: Request }) {
                   })
                 }
               >
-                Link my {labels[p.provider]} account
+                Connect my {labels[p.provider]} account
               </button>
               {!p.managed && (
                 <button
@@ -498,26 +510,111 @@ export function Profile({ request }: { request: Request }) {
       M((e as Error).message)
     }
   }
+  const linked = profile?.providers.filter((p) => p.linked).length ?? 0
+  // The broker refuses to remove the last way in; say so before anyone tries.
+  const only = (profile?.username ? 1 : 0) + linked <= 1
   return (
     <section className="authentication">
-      <h2>My profile</h2>
-      <p>Workspace role · {profile?.role}</p>
+      <h2>My account</h2>
+      <p>Your role: {profile?.role}</p>
+      <h3>How you sign in</h3>
+      {profile?.providers.map(({ provider, linked }) => (
+        <div className="signinRow" key={provider}>
+          <strong>{labels[provider]}</strong>
+          <span>{linked ? 'Connected' : 'Not connected'}</span>
+          <button
+            disabled={!!linked && only}
+            onClick={() =>
+              act(async () => {
+                if (linked) await request('profile/' + provider, undefined, 'DELETE')
+                else
+                  location.assign(
+                    (await request('auth/' + provider + '/start', { link: true })).url,
+                  )
+              })
+            }
+          >
+            {linked ? 'Disconnect' : 'Connect'} {labels[provider]}
+          </button>
+          {!!linked && only && <small>Add another way to sign in first.</small>}
+        </div>
+      ))}
+      <div className="signinRow">
+        <strong>Password</strong>
+        <span>{profile?.username ? 'Set for ' + profile.username : 'Not set'}</span>
+        {profile?.username && (
+          <button
+            disabled={only}
+            onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}
+          >
+            Remove password
+          </button>
+        )}
+        {profile?.username && only && <small>Add another way to sign in first.</small>}
+      </div>
       <details>
-        <summary>Sign-in passkeys</summary>
-        {keys.map((k) => (
-          <p key={k.id}>
-            {k.label}{' '}
-            <button
-              onClick={() =>
-                act(() =>
-                  request('profile/passkeys/' + encodeURIComponent(k.id), undefined, 'DELETE'),
-                )
-              }
-            >
-              Remove passkey
-            </button>
-          </p>
-        ))}
+        <summary>{profile?.username ? 'Change username or password' : 'Add a password'}</summary>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const form = e.currentTarget,
+              data = Object.fromEntries(new FormData(form))
+            void act(async () => {
+              await request('profile/password', data)
+              form.reset()
+            })
+          }}
+        >
+          <label>
+            Username (Required)
+            <input name="username" defaultValue={profile?.username} required />
+          </label>
+          {profile?.username && (
+            <label>
+              Current password (Required)
+              <input
+                name="current_password"
+                type="password"
+                required
+                autoComplete="current-password"
+              />
+            </label>
+          )}
+          <label>
+            New password (Required)
+            <input
+              name="password"
+              type="password"
+              minLength={12}
+              autoComplete="new-password"
+              required
+            />
+          </label>
+          <small>At least 12 characters.</small>
+          <button>Save password</button>
+        </form>
+      </details>
+      <div className="signinRow">
+        <strong>Passkeys</strong>
+        <span>{keys.length ? keys.length + ' added' : 'None'}</span>
+      </div>
+      {keys.map((k) => (
+        <p key={k.id}>
+          {k.label}{' '}
+          <button
+            onClick={() =>
+              act(() =>
+                request('profile/passkeys/' + encodeURIComponent(k.id), undefined, 'DELETE'),
+              )
+            }
+          >
+            Remove passkey
+          </button>
+        </p>
+      ))}
+      <details>
+        <summary>Add a passkey</summary>
+        {!profile?.username && <p>Add a password first. A passkey is added with it.</p>}
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -536,78 +633,16 @@ export function Profile({ request }: { request: Request }) {
           }}
         >
           <label>
-            Passkey name
-            <input name="label" required maxLength={80} />
+            Passkey name (Required)
+            <input name="label" required maxLength={80} placeholder="Laptop" />
           </label>
           <label>
-            Current sign-in password
+            Your password (Required)
             <input type="password" name="password" required autoComplete="current-password" />
           </label>
-          <button>Add passkey</button>
+          <button disabled={!profile?.username}>Add passkey</button>
         </form>
       </details>
-      <details>
-        <summary>
-          {profile?.username ? 'Change username or password' : 'Add username and password'}
-        </summary>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            const form = e.currentTarget,
-              data = Object.fromEntries(new FormData(form))
-            void act(async () => {
-              await request('profile/password', data)
-              form.reset()
-            })
-          }}
-        >
-          <label>
-            Username
-            <input name="username" defaultValue={profile?.username} required />
-          </label>
-          {profile?.username && (
-            <label>
-              Current password
-              <input
-                name="current_password"
-                type="password"
-                required
-                autoComplete="current-password"
-              />
-            </label>
-          )}
-          <label>
-            New password
-            <input
-              name="password"
-              type="password"
-              minLength={12}
-              autoComplete="new-password"
-              required
-            />
-          </label>
-          <button>Save password</button>
-        </form>
-        {profile?.username && (
-          <button onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}>
-            Remove password
-          </button>
-        )}
-      </details>
-      {profile?.providers.map(({ provider, linked }) => (
-        <button
-          key={provider}
-          onClick={() =>
-            act(async () => {
-              if (linked) await request('profile/' + provider, undefined, 'DELETE')
-              else
-                location.assign((await request('auth/' + provider + '/start', { link: true })).url)
-            })
-          }
-        >
-          {linked ? 'Unlink' : 'Link'} {labels[provider]}
-        </button>
-      ))}
       {message && <p role="status">{message}</p>}
     </section>
   )

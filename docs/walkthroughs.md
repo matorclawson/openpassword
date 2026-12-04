@@ -14,7 +14,7 @@ This walkthrough lets a coding agent read your GitHub profile. You need a GitHub
 
 These commands are for a trial on the machine that runs OpenPassword, from the project root. For a separate or shared agent machine, follow the [host instructions](operations.md#enroll-an-agent-host-and-approve-its-agents), which run the signing bridge as its own service account.
 
-In the web app, open **Workspace → CLI hosts**, name the machine and choose **Issue host enrollment token**. Then:
+In the web app, open **Workspace → Computers**, name the machine and choose **Create connection code**. Then:
 
 **Run as:** your own account · **Where:** the project root, in a second terminal; leave `host serve` running · **sudo:** no
 

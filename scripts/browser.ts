@@ -1,5 +1,5 @@
 import { companyDemo, capture } from './company-demo.ts'
-import { captureBoth, checkGoogleSetup, checkScreen } from './first-run-check.ts'
+import { captureBoth, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
@@ -101,10 +101,11 @@ try {
       assert.equal(pair.status(), 200)
       assert.equal((await pair.json()).verification_url, origin + '/device')
       await p.getByRole('link', { name: 'Workspace', exact: true }).click()
-      await p.getByRole('heading', { name: 'Authentication' }).waitFor()
-      await p.getByText('Google · Optional').click()
+      await p.getByRole('heading', { name: 'Sign-in options' }).waitFor()
+      await checkWorkspace(p)
+      await p.getByText('Google · Not set up').click()
       assert.equal(
-        await p.locator('details[open]').getByLabel('Callback URL').inputValue(),
+        await p.locator('details[open]').getByLabel('callback address').inputValue(),
         origin + '/api/auth/google/callback',
       )
       await p.getByRole('link', { name: 'Connections', exact: true }).click()
@@ -371,11 +372,11 @@ try {
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()
       await p.goto(origin + '/workspace')
-      await p.getByLabel('Host name').fill('Synthetic build host')
-      await p.getByRole('button', { name: 'Issue host enrollment token' }).click()
+      await p.getByLabel('Computer name').fill('Synthetic build host')
+      await p.getByRole('button', { name: 'Create connection code' }).click()
       const ticketArea = p
         .locator('section')
-        .filter({ has: p.getByRole('button', { name: 'Hide token' }) })
+        .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
       const hostTicket = await ticketArea.locator('code').last().innerText()
       assert.match(await cli('host connect', hostTicket + '\n'), /Host enrolled/)
       await p.reload()
@@ -424,9 +425,9 @@ try {
         data: { active: true },
       })
       assert.equal(activated.status(), 200)
-      await p.getByText('Sign-in passkeys', { exact: true }).click()
+      await p.getByText('Add a passkey', { exact: true }).click()
       await p.getByLabel('Passkey name').fill('Review authenticator')
-      await p.getByLabel('Current sign-in password').fill('browser-only-fixture')
+      await p.getByLabel('Your password').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Add passkey' }).click()
       await p.getByRole('button', { name: 'Remove passkey' }).waitFor()
       const blocked = await p.request.post(origin + '/api/admin/hosts', {
@@ -462,9 +463,9 @@ try {
           403,
         )
       }
-      await p.getByLabel('Host name').fill('Passkey approved host')
-      await p.getByRole('button', { name: 'Issue host enrollment token' }).click()
-      await p.getByRole('button', { name: 'Hide token' }).waitFor()
+      await p.getByLabel('Computer name').fill('Passkey approved host')
+      await p.getByRole('button', { name: 'Create connection code' }).click()
+      await p.getByRole('button', { name: 'Hide code' }).waitFor()
       await p.request.post(origin + '/api/admin/logout', { data: {} })
       await p.goto(origin)
       await p.getByRole('button', { name: 'Use a passkey' }).click()
