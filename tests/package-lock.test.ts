@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -13,13 +13,10 @@ import { fileURLToPath } from 'node:url'
 const script = fileURLToPath(new URL('../scripts/package.sh', import.meta.url))
 const build = '/tmp/openpassword-release-build'
 const lock = build + '.lock'
-const pin = /^NODE_PIN=(\S+)$/m.exec(readFileSync(script, 'utf8'))?.[1]
 const skip =
   process.platform !== 'linux'
     ? 'releases are built on Linux only'
-    : process.version !== pin
-      ? 'needs the pinned Node'
-      : existsSync(build) && 'a build directory is already there'
+    : existsSync(build) && 'a build directory is already there'
 
 test('a release build refuses while another holds the lock, and after a killed build', { skip }, async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'op-package-'))
@@ -29,7 +26,9 @@ test('a release build refuses while another holds the lock, and after a killed b
     if (made) rmSync(build, { recursive: true, force: true })
   })
   mkdirSync(join(repo, 'scripts'))
-  copyFileSync(script, join(repo, 'scripts/package.sh'))
+  // The copy accepts whichever Node runs the tests; the release pin is not what is under test.
+  const copy = readFileSync(script, 'utf8').replace(/^NODE_PIN=.*$/m, 'NODE_PIN=' + process.version)
+  writeFileSync(join(repo, 'scripts/package.sh'), copy)
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo })
   git('init', '-q')
