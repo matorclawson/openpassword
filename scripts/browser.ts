@@ -88,9 +88,6 @@ try {
       await p.getByRole('button', { name: 'Create account' }).click()
       await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
       if (demo) return companyDemo(p, browser, origin)
-      const protect = p.getByRole('region', { name: 'Protect your account' })
-      await protect.getByRole('link', { name: 'Add a passkey' }).waitFor()
-      await captureBoth(p, 'first-run-protect')
       const contract = await p.request.get(origin + '/v1/openapi.json')
       assert.equal(contract.status(), 200)
       assert.equal((await contract.json()).openapi, '3.1.0')
@@ -371,6 +368,11 @@ try {
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()
       await p.goto(origin + '/workspace')
+      // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
+      const offer = p.getByRole('dialog', { name: 'Fingerprint' })
+      await offer.getByRole('button', { name: 'Set up fingerprint' }).waitFor()
+      await captureBoth(p, 'fingerprint-offer')
+      await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Host name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Issue host enrollment token' }).click()
       const ticketArea = p
@@ -424,11 +426,10 @@ try {
         data: { active: true },
       })
       assert.equal(activated.status(), 200)
-      await p.getByText('Sign-in passkeys', { exact: true }).click()
-      await p.getByLabel('Passkey name').fill('Review authenticator')
-      await p.getByLabel('Current sign-in password').fill('browser-only-fixture')
-      await p.getByRole('button', { name: 'Add passkey' }).click()
-      await p.getByRole('button', { name: 'Remove passkey' }).waitFor()
+      // One click, no name and no password.
+      await p.getByRole('button', { name: 'Set up fingerprint' }).click()
+      await p.getByRole('button', { name: /^Remove fingerprint on / }).waitFor()
+      await captureBoth(p, 'how-you-sign-in')
       const blocked = await p.request.post(origin + '/api/admin/hosts', {
         data: { label: 'Unapproved host' },
       })
@@ -467,7 +468,9 @@ try {
       await p.getByRole('button', { name: 'Hide token' }).waitFor()
       await p.request.post(origin + '/api/admin/logout', { data: {} })
       await p.goto(origin)
-      await p.getByRole('button', { name: 'Use a passkey' }).click()
+      await p.getByRole('button', { name: 'Sign in with fingerprint' }).waitFor()
+      await checkScreen(p, 'sign-in-fingerprint')
+      await p.getByRole('button', { name: 'Sign in with fingerprint' }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),

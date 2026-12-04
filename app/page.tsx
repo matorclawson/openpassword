@@ -5,6 +5,7 @@ import { HostDirectory } from './host-directory'
 import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
+import { FingerprintOffer, laterKey } from './fingerprint'
 import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
@@ -592,6 +593,7 @@ export default function Page() {
             : null
   return (
     <div className="shell">
+      <FingerprintOffer key={w.tenant} request={request} done={() => void load()} />
       <aside data-navigation={navigation ? 'open' : 'closed'}>
         <Brand />
         <button
@@ -640,6 +642,7 @@ export default function Page() {
           onClick={() =>
             work(async () => {
               await request('admin/logout', {})
+              sessionStorage.removeItem(laterKey)
               try {
                 localStorage.setItem('openpassword.lock', String(Date.now()))
               } catch {}
