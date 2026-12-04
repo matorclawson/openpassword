@@ -551,10 +551,14 @@ export function Profile({ request }: { request: Request }) {
         <div className="signinRow" key={k.id}>
           <strong>Fingerprint on {k.label}</strong>
           <span>{k.added ? 'Added ' + new Date(k.added).toLocaleDateString() : ''}</span>
-          <button onClick={() => setRenaming(renaming === k.id ? '' : k.id)}>
-            Rename {k.label}
+          <button
+            aria-label={'Rename ' + k.label}
+            onClick={() => setRenaming(renaming === k.id ? '' : k.id)}
+          >
+            Rename
           </button>
           <button
+            aria-label={'Remove fingerprint on ' + k.label}
             disabled={busy}
             onClick={() =>
               act(
@@ -563,7 +567,7 @@ export function Profile({ request }: { request: Request }) {
               )
             }
           >
-            Remove fingerprint on {k.label}
+            Remove
           </button>
           {renaming === k.id && (
             <form
