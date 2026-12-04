@@ -1,0 +1,80 @@
+// Forwarding a request in the caller's own bytes. Allowed only where no reader of those bytes can take them to say
+// anything but what the broker validated, held to the lease and reserved for.
+import { visit } from 'jsonc-parser'
+import { Refusal } from './refusal.ts'
+
+function refuse(why: string): never {
+  throw new Refusal(422, why)
+}
+// The members that bound what a model may write.
+const bounds = new Set(['max_tokens', 'max_completion_tokens'])
+
+// Readers differ on which of two equal names counts, so a name given twice in any object is refused. A bound must also
+// be written as a plain whole number: another spelling could be rounded to a different value elsewhere.
+function inspect(text: string) {
+  const objects: Set<string>[] = []
+  let member = '',
+    problem = ''
+  try {
+    visit(
+      text,
+      {
+        onObjectBegin: () => {
+          objects.push(new Set())
+          member = ''
+        },
+        onObjectEnd: () => {
+          objects.pop()
+        },
+        onObjectProperty: (property) => {
+          const seen = objects[objects.length - 1]
+          if (seen.has(property)) problem ||= 'The request names a field twice'
+          seen.add(property)
+          member = objects.length === 1 && bounds.has(property) ? property : ''
+        },
+        onLiteralValue: (_value, offset, length) => {
+          if (member && !/^[0-9]+$/.test(text.slice(offset, offset + length)))
+            problem ||= 'Write ' + member + ' as a plain whole number'
+          member = ''
+        },
+        onError: () => {
+          problem ||= 'The request is not plain JSON'
+        },
+      },
+      { disallowComments: true },
+    )
+  } catch {
+    refuse('The request is nested too deeply')
+  }
+  if (problem) refuse(problem)
+}
+
+// The received bytes as text, which encodes back to exactly those bytes.
+export function exactText(
+  bytes: Buffer | undefined,
+  validated: object,
+  canonical: (value: unknown) => string,
+) {
+  if (!bytes) refuse('Send the request as JSON')
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+    refuse('The request must not begin with a byte order mark')
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    refuse('The request must be valid UTF-8')
+  }
+  inspect(text)
+  // Validation must have neither dropped, changed nor supplied anything, but for `stream`, which is off when left out.
+  // A member named `__proto__` never gets this far: the JSON parser refuses it.
+  if (canonical(validated) !== canonical({ stream: false, ...(JSON.parse(text) as object) }))
+    refuse('The request cannot be forwarded as it is written')
+  return text
+}
+
+// One more member at the end of the object, every byte given left where it was. The object has members already and
+// does not hold this one.
+export function withMember(text: string, name: string, value: number) {
+  const end = text.lastIndexOf('}')
+  return text.slice(0, end) + ',' + JSON.stringify(name) + ':' + value + text.slice(end)
+}

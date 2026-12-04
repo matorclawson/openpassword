@@ -189,8 +189,8 @@ on a connection to a provider that takes them (`openai`); on any other provider 
 A model lease may set `"add_missing_limit": true` (off unless asked for; grants made before the setting stay off). On such
 a grant, a chat request with neither `max_tokens` nor `max_completion_tokens` is not refused: the broker adds the lease's
 `max_tokens` as `max_completion_tokens` on `openai` and `moonshot`, and as `max_tokens` on every other provider, and
-changes nothing else. A request that states a bound is read, reserved and forwarded exactly as on any other grant. As
-before, the broker forwards its own serialization of the request it validated, not the caller's bytes.
+changes nothing else. A request that states a bound is read and reserved as on any other grant. What bytes reach the
+provider is described [below](#what-bytes-reach-the-provider).
 
 - The added bound is what is reserved against the budget and held to the lease, as if the caller had sent that field. On
   `openai`, `max_completion_tokens` is reserved as it is; elsewhere, `moonshot` included, the tariff's allowance for
@@ -216,6 +216,23 @@ A `system`, `developer`, `user` or `assistant` message may carry `name`, 1 to 64
 message's `content` is a string, as before, or a list of 1 to 128 parts, each exactly `{"type":"text","text":...}`, with
 at most 64,000 characters in all. Other part types and other keys are refused with 422. Both are passed to the provider
 as given, on every provider, and count toward the size the budget reserves from.
+
+## What bytes reach the provider
+
+By default the broker sends the provider its own JSON serialization of the request it validated: members may be in
+another order than the caller wrote them, numbers and spaces are rewritten, and `"stream":false` is added where `stream`
+was left out.
+
+A chat request whose reply is not streamed is instead sent in **the caller's exact bytes** when the grant has the
+length-limit setting or the request has `response_format`, except on a `remote_gateway` connection. If the broker adds
+the grant's limit, it inserts that one member before the final `}` and changes no other byte. Before sending bytes it
+did not write, the broker refuses with 422: a name given twice in any object, invalid UTF-8, a byte order mark, a
+`max_tokens` or `max_completion_tokens` not written as a plain whole number, and anything that validation would read
+differently from the bytes. A `__proto__` member is refused on every request, as before.
+
+The budget reserves from the larger of the size of the broker's serialization and of the bytes sent, so spaces in a
+request sent as written count too. Streamed requests are the broker's serialization with
+`stream_options.include_usage` added, as before.
 
 ## Embeddings
 

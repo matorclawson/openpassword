@@ -84,7 +84,7 @@ async function broker(t: TestContext) {
   return { api, db, owner, sent, grant, reserved, actions }
 }
 
-test('a request that states a bound is forwarded byte for byte as without the setting', async (t) => {
+test('a request that states a bound is the same with the setting, and is sent as written', async (t) => {
   const b = await broker(t)
   const off = await b.grant('openai'),
     on = await b.grant('openai', true)
@@ -96,12 +96,14 @@ test('a request that states a bound is forwarded byte for byte as without the se
     assert.equal((await off(request)).statusCode, 200)
     const plain = b.reserved()
     assert.equal((await on(request)).statusCode, 200)
-    assert.equal(b.sent.at(-1), b.sent.at(-2))
+    // Without the setting the broker writes what it read, as before; with it the caller's bytes go on.
+    assert.deepEqual(JSON.parse(b.sent.at(-2)!), { stream: false, ...request })
+    assert.equal(b.sent.at(-1), JSON.stringify(request))
     assert.equal(b.reserved(), plain)
   }
   // The broker's own serialization of the validated request, as before the setting existed.
   assert.equal(
-    b.sent[1],
+    b.sent[0],
     '{"model":"example-model","messages":[{"role":"user","content":"Hi"}],"stream":false,"max_tokens":10}',
   )
   // Both bounds, and a bound beyond the lease, are refused as before.
@@ -123,7 +125,7 @@ test('a missing bound is the lease’s, is reserved, and is recorded on the call
   const added = b.reserved()
   assert.equal(
     b.sent[0],
-    '{"model":"example-model","messages":[{"role":"user","content":"Hi"}],"stream":false,"max_completion_tokens":100}',
+    '{"model":"example-model","messages":[{"role":"user","content":"Hi"}],"max_completion_tokens":100}',
   )
   // The digest is of what was asked, and the key is spent whatever comes with it next.
   const run = b.db.prepare("SELECT hash FROM runs WHERE idem='once'").get()!

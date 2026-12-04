@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Some chat requests reach the provider byte for byte.** On a grant with the length-limit setting, or when the request has `response_format`, a reply that is not streamed is requested in the caller's own bytes, with at most the added limit inserted; duplicate names, invalid UTF-8 and a byte order mark are refused there. Other requests are forwarded as before. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
 - **Chat messages accept an optional `name`,** and a `tool` message's content may be a list of text parts. See [the contract](contracts/v1/README.md#chat-messages-names-and-tool-text-parts).
 - **Chat completions accept `response_format`** (`text`, `json_object` or `json_schema`) on `openai` connections; its size counts toward the budget reservation. See [the contract](contracts/v1/README.md#chat-settings-response_format).
 - **A model grant can supply a missing length limit.** With **If a request sets no length limit, use this grant's limit** on, a chat request that names no bound gets the grant's per-request limit instead of being refused, and that is what is reserved against the budget; its records say `limit added by OpenPassword: N`. It is on by default in bundle lines, an unchecked option when giving access by hand, and off for existing grants. Requests that name a bound are unchanged. See [the contract](contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).

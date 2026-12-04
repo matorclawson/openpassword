@@ -9,6 +9,7 @@ import { httpContract } from './http-contract.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import { bundles } from './bundles.ts'
+import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
 import { recordSignIn } from './passkeys.ts'
@@ -2339,7 +2340,19 @@ function createService(
       return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
     }
   })
-  api.post('/v1/chat/completions', async (r, reply) => {
+  // The chat route keeps the bytes it was sent, since some requests are forwarded in them. They are parsed as
+  // everywhere else.
+  const received = new WeakMap<FastifyRequest, Buffer>()
+  api.register(async (scope) => {
+    const parse = scope.getDefaultJsonParser('error', 'error')
+    scope.removeContentTypeParser('application/json')
+    scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (r, body, done) => {
+      received.set(r, body as Buffer)
+      parse(r, String(body), done)
+    })
+    scope.post('/v1/chat/completions', chatCompletions)
+  })
+  async function chatCompletions(r: FastifyRequest, reply: import('fastify').FastifyReply) {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
       b = chat.parse(r.body)
@@ -2367,14 +2380,11 @@ function createService(
       fail(422, 'Give max_tokens or max_completion_tokens, not both')
     const stated = b.max_completion_tokens ?? b.max_tokens
     // A request that states no bound is refused, unless the grant says to use its own limit.
-    const supplied =
-      stated === undefined
-        ? get(
-            'SELECT l.max_tokens FROM model_leases l JOIN model_lease_defaults d ON d.grant_id=l.grant_id WHERE l.grant_id=?',
-            g.id,
-          )
-        : undefined
-    const added = supplied ? Number(supplied.max_tokens) : undefined
+    const setting = get(
+      'SELECT l.max_tokens FROM model_leases l JOIN model_lease_defaults d ON d.grant_id=l.grant_id WHERE l.grant_id=?',
+      g.id,
+    )
+    const added = stated === undefined && setting ? Number(setting.max_tokens) : undefined
     const bound = stated ?? added
     if (bound === undefined) fail(422, 'max_tokens or max_completion_tokens is required')
     if (
@@ -2384,13 +2394,35 @@ function createService(
       fail(422, 'reasoning_effort and max_completion_tokens are not available for this provider')
     if (b.response_format !== undefined && !reasoningProviders.includes(c.provider))
       fail(422, 'response_format is not available for this provider')
-    // What goes to the provider: the request as it was read, with the added bound and nothing else changed.
+    const addedAs = completionLimitProviders.includes(c.provider)
+      ? 'max_completion_tokens'
+      : 'max_tokens'
+    // The request as it was read, with the added bound and nothing else changed.
     const outgoing =
       added === undefined
         ? b
-        : completionLimitProviders.includes(c.provider)
+        : addedAs === 'max_completion_tokens'
           ? { ...b, max_completion_tokens: added }
           : { ...b, max_tokens: added }
+    // What goes to the provider. On a grant with the length-limit setting, and for a request with a response format, a
+    // reply that is not streamed is asked for in the caller's own bytes, with at most the added bound put in. Every
+    // other request is sent as the broker writes what it read.
+    const verbatim = !b.stream && !remoteModel && (!!setting || b.response_format !== undefined)
+    let wire: string
+    if (verbatim) {
+      const own = exactText(received.get(r), b, canonical)
+      wire = added === undefined ? own : withMember(own, addedAs, added)
+    } else
+      wire = JSON.stringify(
+        b.stream && !remoteModel
+          ? { ...outgoing, stream_options: { include_usage: true } }
+          : outgoing,
+      )
+    // Reserved from at least the bytes sent.
+    const size = Math.max(
+      Buffer.byteLength(canonical(outgoing)),
+      verbatim ? Buffer.byteLength(wire) : 0,
+    )
 
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
@@ -2400,7 +2432,7 @@ function createService(
         g.id,
         ex,
         { messages: b.messages, max_tokens: bound! },
-        Buffer.byteLength(canonical(outgoing)),
+        size,
         // Only where this route takes the field from a caller is it relied on to include reasoning; elsewhere the
         // tariff's allowance for reasoning is reserved on top.
         outgoing.max_completion_tokens !== undefined && reasoningProviders.includes(c.provider),
@@ -2475,9 +2507,7 @@ function createService(
         method: 'POST',
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          b.stream && !remoteModel ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
-        ),
+        body: wire,
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
       })
       // Everything written before the provider answers has been written by now.
@@ -2551,7 +2581,7 @@ function createService(
       if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
       return fail(502, 'Model call outcome uncertain')
     }
-  })
+  }
   db.exec(
     'CREATE TABLE IF NOT EXISTS uploads(proof TEXT PRIMARY KEY,link TEXT,actor TEXT,conn TEXT,revision INTEGER,size INTEGER,mime TEXT,expires INTEGER)',
   )
