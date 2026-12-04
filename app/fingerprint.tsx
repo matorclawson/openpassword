@@ -66,7 +66,7 @@ export function FingerprintOffer({ request, done }: { request: Request; done: ()
       const provider = recent ? undefined : await confirmedProvider(request)
       if (alive) setOffer({ recent, provider })
     }
-    // Only an offer: the page works without it, and My account has the same button.
+    // Only an offer: the page works without it, and How you sign in has the same button.
     look().catch(() => {})
     return () => {
       alive = false
