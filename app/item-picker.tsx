@@ -54,7 +54,7 @@ export function ItemPicker({
       {expanded && !selected && (
         <>
           <label>
-            Find a vault item
+            Find a vault item (Optional)
             <input
               maxLength={256}
               value={query}

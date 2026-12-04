@@ -1,5 +1,5 @@
 import { companyDemo, capture } from './company-demo.ts'
-import { captureBoth, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
+import { captureBoth, checkDialog, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
@@ -109,25 +109,27 @@ try {
         origin + '/api/auth/google/callback',
       )
       await p.getByRole('link', { name: 'Connections', exact: true }).click()
+      await checkDialog(p, 'Add connection', 'add-account')
       await p.getByRole('button', { name: 'Add connection' }).click()
       await p.getByRole('dialog').locator('select').first().selectOption('github_read')
-      await p.getByLabel('Credential owner').selectOption('personal')
+      await p.getByLabel('Who owns it').selectOption('personal')
       await p.getByRole('button', { name: 'In 7 days', exact: true }).click()
-      assert.ok(await p.getByLabel('Credential expiry').inputValue())
-      await p.getByLabel('Connection name').fill('Engineering')
-      await p.getByLabel('Account identity').fill('demo@example.com')
-      await p.getByLabel('Provider credential').fill('synthetic-browser-only')
+      assert.ok(await p.getByLabel('Expires, UTC').inputValue())
+      await p.getByLabel('Account name').fill('Engineering')
+      await p.getByLabel('Account email or ID').fill('demo@example.com')
+      await p.getByLabel('Key or password from the service').fill('synthetic-browser-only')
       await p.getByRole('button', { name: 'Save connection' }).click()
       await p.getByText('Engineering', { exact: true }).waitFor()
       await p.getByRole('button', { name: 'Edit access' }).click()
       await p.getByLabel('Who can use this credential?').selectOption('organization')
       await p.getByRole('button', { name: 'Save changes' }).click()
       await p.getByText(/Owned by you.*Whole organization/).waitFor()
-      await p.getByRole('link', { name: 'Access grants', exact: true }).click()
-      await p.getByRole('button', { name: 'Issue grant' }).click()
+      await p.getByRole('link', { name: 'Agent access', exact: true }).click()
+      await checkDialog(p, 'Give access', 'give-access')
+      await p.getByRole('button', { name: 'Give access' }).click()
       await p.getByLabel('Agent name').fill('Test device')
-      await p.getByLabel('github.user.get', { exact: true }).check()
-      await p.getByRole('dialog').getByRole('button', { name: 'Issue grant' }).click()
+      await p.locator('input[value="github.user.get"]').check()
+      await p.getByRole('dialog').getByRole('button', { name: 'Give access' }).click()
       await p.getByText('Agent credentials', { exact: true }).waitFor()
       const ticket = await p.getByRole('dialog').locator('pre').last().innerText()
       const enrolled = JSON.parse(await cli('connect', ticket + '\n'))
@@ -135,11 +137,11 @@ try {
       await p.getByRole('button', { name: 'Close dialog' }).click()
       assert.equal((await p.request.get(origin + '/openpassword-cli.cjs')).status(), 200)
       const challenge = await pair.json()
-      await p.getByRole('button', { name: 'Issue grant' }).click()
+      await p.getByRole('button', { name: 'Give access' }).click()
       await p.getByLabel('Agent name').fill('Remote Codex')
-      await p.getByLabel('Existing CLI pairing code (optional)').fill(challenge.user_code)
-      await p.getByLabel('github.user.get', { exact: true }).check()
-      await p.getByRole('dialog').getByRole('button', { name: 'Issue grant' }).click()
+      await p.getByLabel('Pairing code the agent showed').fill(challenge.user_code)
+      await p.locator('input[value="github.user.get"]').check()
+      await p.getByRole('dialog').getByRole('button', { name: 'Give access' }).click()
       const headers = { 'OpenPassword-Protocol-Version': '1' }
       await p.getByRole('dialog').waitFor({ state: 'hidden' })
       const redeemed = await p.request.post(origin + '/v1/device/token', {
