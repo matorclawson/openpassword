@@ -166,9 +166,15 @@ export const actionWords: Record<string, string> = {
   'briefing.aircraft': 'Read aircraft positions',
   'briefing.rates': 'Read currency rates',
 }
+// Names the catalog no longer offers but older grants still carry.
+const earlierWords: Record<string, string> = {
+  'revolut.accounts.read': 'Read account balances',
+  'revolut.transactions.list': 'List transactions',
+}
 // Model operations are not fixed provider routes.
 export const describeAction = (id: string) =>
   actionWords[id] ??
+  earlierWords[id] ??
   (id.endsWith('.chat')
     ? 'Send requests to a language model'
     : id.endsWith('.embeddings')
