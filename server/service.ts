@@ -44,6 +44,8 @@ import {
   embeddingModels,
   embeddingProviders,
   embeddingLimits,
+  chatLimits,
+  vector,
 } from './models.ts'
 import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from './oauth.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
@@ -2163,7 +2165,20 @@ function createService(
         : [],
     }
   })
-  api.post('/v1/embeddings', async (r, reply) => {
+  // The model routes keep the bytes they were sent, since some requests are forwarded in them. They are parsed as
+  // everywhere else.
+  const bodies = new WeakMap<FastifyRequest, Buffer>()
+  api.register(async (scope) => {
+    const parse = scope.getDefaultJsonParser('error', 'error')
+    scope.removeContentTypeParser('application/json')
+    scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (r, body, done) => {
+      bodies.set(r, body as Buffer)
+      parse(r, String(body), done)
+    })
+    scope.post('/v1/chat/completions', { bodyLimit: chatLimits.bytes }, chatCompletions)
+    scope.post('/v1/embeddings', { bodyLimit: embeddingLimits.bytes }, createEmbeddings)
+  })
+  async function createEmbeddings(r: FastifyRequest, reply: import('fastify').FastifyReply) {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
       b = embeddings.parse(r.body)
@@ -2175,11 +2190,23 @@ function createService(
       fail(403, 'Model grant required')
     const length = embeddingOffer.get(b.model)
     if (length === undefined) fail(403, 'Model is not offered for embeddings')
-    const inputs = typeof b.input === 'string' ? [b.input] : b.input
+    // One entry for each vector asked for: texts, or arrays of token ids, whose count is then known exactly.
+    const list: unknown[] = typeof b.input === 'string' ? [b.input] : b.input
+    const arrays =
+      typeof list[0] === 'string'
+        ? undefined
+        : typeof list[0] === 'number'
+          ? [list as number[]]
+          : (list as number[][])
+    const texts = arrays ? [] : (list as string[])
+    const wanted = (arrays ?? texts).length,
+      tokens = arrays?.reduce((n, x) => n + x.length, 0) ?? 0
     if (
-      inputs.length > embeddingLimits.items ||
-      inputs.some((x) => x.length > embeddingLimits.item) ||
-      inputs.reduce((n, x) => n + x.length, 0) > embeddingLimits.chars
+      wanted > embeddingLimits.items ||
+      texts.some((x) => x.length > embeddingLimits.item) ||
+      texts.reduce((n, x) => n + x.length, 0) > embeddingLimits.chars ||
+      arrays?.some((x) => x.length > embeddingLimits.itemTokens) ||
+      tokens > embeddingLimits.tokens
     )
       fail(413, 'Embedding input is too large')
     checkDispatch(g.tenant, c.provider, c.provider + '.chat')
@@ -2190,11 +2217,18 @@ function createService(
         : name.parse(r.headers['idempotency-key'])
     const ex = 'exec_' + randomUUID(),
       op = c.provider + '.embeddings'
+    // Texts with no format named go to the provider as the broker writes them, asking for floats. Token arrays, and a
+    // request that names a format, go in the caller's own bytes.
+    const wire =
+      arrays || b.encoding_format !== undefined
+        ? exactText(bodies.get(r), b, canonical)
+        : JSON.stringify({ model: b.model, input: texts, encoding_format: 'float' })
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
         fail(409, 'Model request already claimed')
       // Reserved before the provider is asked, from the size of the input; settled on the tokens it reports.
-      meter.claimEmbedding(g.id, ex, Buffer.byteLength(inputs.join('')), inputs.length)
+      if (arrays) meter.claimEmbedding(g.id, ex, tokens, 0)
+      else meter.claimEmbedding(g.id, ex, Buffer.byteLength(texts.join('')), texts.length)
       if (
         !run(
           'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND remaining>0',
@@ -2270,13 +2304,13 @@ function createService(
       checkDispatch(g.tenant, c.provider, c.provider + '.chat')
       if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
       attribute(g, c, op, ex, b.model)
-      // The key goes in this header only; the body is the model and the texts, and nothing else the caller sent.
+      // The key goes in this header only.
       dispatched = true
       const pending = send(providers[c.provider].origin + '/embeddings', {
         method: 'POST',
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: b.model, input: inputs, encoding_format: 'float' }),
+        body: wire,
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
       })
       update.sent.add(r)
@@ -2312,8 +2346,13 @@ function createService(
       const count = z.object({ prompt_tokens: z.number().int().nonnegative(), total_tokens: z.number().int().nonnegative() })
       const used = count.safeParse(raw?.usage)
       const vectors = z
-        .array(z.object({ index: z.number().int().nonnegative(), embedding: z.array(z.number()).length(length!) }))
-        .length(inputs.length)
+        .array(
+          z.object({
+            index: z.number().int().nonnegative(),
+            embedding: vector(length!, b.encoding_format ?? 'float'),
+          }),
+        )
+        .length(wanted)
         .safeParse(raw?.data)
       const ordered = vectors.success ? [...vectors.data].sort((x, y) => x.index - y.index) : []
       if (!vectors.success || !used.success || ordered.some((v, i) => v.index !== i)) {
@@ -2339,19 +2378,7 @@ function createService(
       if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
       return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
     }
-  })
-  // The chat route keeps the bytes it was sent, since some requests are forwarded in them. They are parsed as
-  // everywhere else.
-  const received = new WeakMap<FastifyRequest, Buffer>()
-  api.register(async (scope) => {
-    const parse = scope.getDefaultJsonParser('error', 'error')
-    scope.removeContentTypeParser('application/json')
-    scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (r, body, done) => {
-      received.set(r, body as Buffer)
-      parse(r, String(body), done)
-    })
-    scope.post('/v1/chat/completions', chatCompletions)
-  })
+  }
   async function chatCompletions(r: FastifyRequest, reply: import('fastify').FastifyReply) {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
@@ -2410,7 +2437,7 @@ function createService(
     const verbatim = !b.stream && !remoteModel && (!!setting || b.response_format !== undefined)
     let wire: string
     if (verbatim) {
-      const own = exactText(received.get(r), b, canonical)
+      const own = exactText(bodies.get(r), b, canonical, { stream: false })
       wire = added === undefined ? own : withMember(own, addedAs, added)
     } else
       wire = JSON.stringify(

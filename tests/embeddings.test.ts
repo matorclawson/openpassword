@@ -120,9 +120,9 @@ test('another model, other fields and a wrong tariff are refused before the prov
   const b = await broker(t, good(1))
   assert.equal((await b.embed({ model: 'text-embedding-3-small', input: 'x' })).statusCode, 403)
   assert.equal((await b.embed({ model: 'gpt-4o', input: 'x' })).statusCode, 403)
-  for (const extra of [{ dimensions: 256 }, { dimensions: 3072 }, { encoding_format: 'base64' }, { user: 'someone' }, { stream: true }])
+  for (const extra of [{ dimensions: 256 }, { dimensions: 3072 }, { encoding_format: 'hex' }, { user: 'someone' }, { stream: true }])
     assert.equal((await b.embed({ model, input: 'x', ...extra })).statusCode, 422, JSON.stringify(extra))
-  for (const input of ['', [], [''], [1], { a: 1 }, null])
+  for (const input of ['', [], [''], [[]], [1.5], [-1], ['a', 1], [[1], 'a'], [['a']], { a: 1 }, null])
     assert.equal((await b.embed({ model, input })).statusCode, 422, JSON.stringify(input))
   // The model offered for embeddings is not available for chat, and an embeddings budget does not pay for a chat.
   const chat = await b.post('/v1/chat/completions', { model, max_tokens: 1, messages: [{ role: 'user', content: 'x' }] }, b.auth)

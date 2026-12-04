@@ -262,7 +262,13 @@ export const httpContract = {
         result: schema(
           z.object({
             object: z.literal('list'),
-            data: z.array(z.object({ object: z.literal('embedding'), index: z.number(), embedding: z.array(z.number()) })),
+            data: z.array(
+              z.object({
+                object: z.literal('embedding'),
+                index: z.number(),
+                embedding: z.union([z.array(z.number()), z.string()]),
+              }),
+            ),
             model: text,
             usage: z.object({ prompt_tokens: z.number(), total_tokens: z.number() }),
           }),

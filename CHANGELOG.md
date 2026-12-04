@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Larger agent requests, and embeddings from token ids.** A chat request takes up to 128 tools, 128 tool calls in one turn, 512 messages and 1 MiB. `/v1/embeddings` also takes token arrays and `encoding_format` `float` or `base64`, reserving token ids at their exact count and checking every vector's width. See [the contract](contracts/v1/README.md#embeddings).
 - **Some chat requests reach the provider byte for byte.** On a grant with the length-limit setting, or when the request has `response_format`, a reply that is not streamed is requested in the caller's own bytes, with at most the added limit inserted; duplicate names, invalid UTF-8 and a byte order mark are refused there. Other requests are forwarded as before. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
 - **Chat messages accept an optional `name`,** and a `tool` message's content may be a list of text parts. See [the contract](contracts/v1/README.md#chat-messages-names-and-tool-text-parts).
 - **Chat completions accept `response_format`** (`text`, `json_object` or `json_schema`) on `openai` connections; its size counts toward the budget reservation. See [the contract](contracts/v1/README.md#chat-settings-response_format).

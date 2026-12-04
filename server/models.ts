@@ -23,6 +23,9 @@ const call = z
 // the size the budget reserves from.
 const textLimit = 64000,
   textParts = 128
+// What a chat request may hold: as many tools as the OpenAI route takes, as many calls in one turn as there can be
+// tools, a long agent history, and a body large enough to carry them. The budget reserves from all of it.
+export const chatLimits = { messages: 512, tools: 128, calls: 128, bytes: 1048576 }
 const text = z.string().max(textLimit)
 const participant = fname.optional()
 // Content given in parts: text parts only, held together to what one string may hold.
@@ -40,7 +43,7 @@ const message = z.discriminatedUnion('role', [
       role: z.literal('assistant'),
       content: text.nullable(),
       name: participant,
-      tool_calls: z.array(call).min(1).max(32).optional(),
+      tool_calls: z.array(call).min(1).max(chatLimits.calls).optional(),
     })
     .strict()
     .refine((m) => m.content !== null || !!m.tool_calls),
@@ -90,7 +93,7 @@ export const completionLimitProviders = ['openai', 'moonshot']
 export const chat = z
   .object({
     model: z.string().min(1).max(200),
-    messages: z.array(message).min(1).max(100),
+    messages: z.array(message).min(1).max(chatLimits.messages),
     stream: z.boolean().default(false),
     // Never both, and one is required unless the grant's lease supplies it: the route checks that and says so.
     max_tokens: z.number().int().positive().optional(),
@@ -101,7 +104,7 @@ export const chat = z
     tools: z
       .array(tool)
       .min(1)
-      .max(32)
+      .max(chatLimits.tools)
       .refine((ts) => new Set(ts.map((t) => t.function.name)).size === ts.length)
       .optional(),
     tool_choice: z
@@ -137,12 +140,37 @@ export function embeddingModels(env: string | undefined = process.env.OPENPASSWO
 }
 // Providers whose embeddings endpoint has the OpenAI shape.
 export const embeddingProviders = ['openai']
-// What one request may carry: texts, characters in each, and characters in all.
-export const embeddingLimits = { items: 64, item: 32000, chars: 200000 }
-// No `dimensions`, no `encoding_format`: the broker asks for the model's own vector and floats, and nothing else.
+// What one request may carry: inputs; characters in each text and in all; tokens in each token array and in all; and
+// the size of the body.
+export const embeddingLimits = {
+  items: 64,
+  item: 32000,
+  chars: 200000,
+  itemTokens: 8192,
+  tokens: 100000,
+  bytes: 1048576,
+}
+const tokenIds = z.array(z.number().int().min(0).max(1000000000)).min(1)
+// No `dimensions`: the broker returns the model's own vector, as numbers or as the base64 of its 32-bit floats.
 export const embeddings = z
   .object({
     model: z.string().min(1).max(200),
-    input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+    input: z.union([
+      z.string().min(1),
+      z.array(z.string().min(1)).min(1),
+      tokenIds,
+      z.array(tokenIds).min(1),
+    ]),
+    encoding_format: z.enum(['float', 'base64']).optional(),
   })
   .strict()
+// One vector as the provider may give it, of exactly the model's width: that many numbers, or the base64 of four bytes
+// for each.
+export function vector(width: number, format: 'float' | 'base64'): z.ZodType<number[] | string> {
+  if (format === 'float') return z.array(z.number()).length(width)
+  return z
+    .string()
+    .length(4 * Math.ceil((width * 4) / 3))
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .refine((s) => Buffer.from(s, 'base64').length === width * 4)
+}

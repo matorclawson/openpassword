@@ -49,11 +49,13 @@ function inspect(text: string) {
   if (problem) refuse(problem)
 }
 
-// The received bytes as text, which encodes back to exactly those bytes.
+// The received bytes as text, which encodes back to exactly those bytes. `defaults` are the members validation supplies
+// where the caller left them out, each meaning what leaving it out means to the provider.
 export function exactText(
   bytes: Buffer | undefined,
   validated: object,
   canonical: (value: unknown) => string,
+  defaults: object = {},
 ) {
   if (!bytes) refuse('Send the request as JSON')
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
@@ -65,9 +67,9 @@ export function exactText(
     refuse('The request must be valid UTF-8')
   }
   inspect(text)
-  // Validation must have neither dropped, changed nor supplied anything, but for `stream`, which is off when left out.
-  // A member named `__proto__` never gets this far: the JSON parser refuses it.
-  if (canonical(validated) !== canonical({ stream: false, ...(JSON.parse(text) as object) }))
+  // Validation must have neither dropped, changed nor supplied anything else. A member named `__proto__` never gets
+  // this far: the JSON parser refuses it.
+  if (canonical(validated) !== canonical({ ...defaults, ...(JSON.parse(text) as object) }))
     refuse('The request cannot be forwarded as it is written')
   return text
 }

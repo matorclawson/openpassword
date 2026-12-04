@@ -217,6 +217,11 @@ message's `content` is a string, as before, or a list of 1 to 128 parts, each ex
 at most 64,000 characters in all. Other part types and other keys are refused with 422. Both are passed to the provider
 as given, on every provider, and count toward the size the budget reserves from.
 
+## Chat size limits
+
+A chat request holds at most 512 messages, 128 tools, 128 tool calls in one assistant message and 1 MiB in all (413
+beyond that size). The limits on single strings are unchanged.
+
 ## What bytes reach the provider
 
 By default the broker sends the provider its own JSON serialization of the request it validated: members may be in
@@ -242,14 +247,21 @@ reserved before the provider is asked and settled on what the provider reports. 
 is offered (3072 numbers a vector); `OPENPASSWORD_EMBEDDING_MODELS` (`id:length,id:length`) names the models offered
 instead. The provider key never leaves the broker, and a redirect from the provider is refused.
 
-- The request is `{"model": ..., "input": text or a list of texts}` and nothing else: any other field, `dimensions` and
-  `encoding_format` included, is refused as invalid (422). The broker asks the provider for floats of the model's own length.
-- At most 64 texts, 32,000 characters in each and 200,000 in all; more is refused with 413.
+- The request is `{"model": ..., "input": ..., "encoding_format": ...}`. `input` is a text, a list of texts, a list of
+  token ids (one input) or a list of such lists. `encoding_format` (optional) is `float` or `base64`. Any other field,
+  `dimensions` and `user` included, is refused as invalid (422).
+- Texts sent with no `encoding_format` go to the provider as the broker writes them, asking for floats of the model's own
+  length. A request with token ids or with `encoding_format` is sent in the caller's exact bytes, under the conditions in
+  [what bytes reach the provider](#what-bytes-reach-the-provider).
+- At most 64 inputs; 32,000 characters in each text and 200,000 in all; 8,192 tokens in each token array and 100,000 in
+  all; and a body of 1 MiB. More is refused with 413.
 - The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":
-  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each text, each exactly
-  the model's length; otherwise nothing is returned (502). What the provider says it used is charged; without a usable
+  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each input, each exactly
+  the model's width in the format asked for (that many numbers, or the base64 of four bytes for each: 12,288 bytes for
+  3,072); otherwise nothing is returned (502). What the provider says it used is charged; without a usable
   count the spend is unknown and the reservation stays held.
-- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text).
+- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text;
+  token ids are counted exactly).
   Only an answer that turns the request away unprocessed (400, 401, 403, 404, 422 or 429), or a request that was never
   sent, returns the whole reservation; any other outcome after the request went out holds it: any other status (other
   4xx answers included, as 408, 409, 410 or 413, and every 5xx), an unreadable answer, a timeout. A broker that has
