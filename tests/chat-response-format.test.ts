@@ -128,6 +128,76 @@ test('a schema-judged request without a length limit and a JSON request with one
   assert.equal((await strict.chat(judged)).statusCode, 422)
 })
 
+// A turn of an agent at work: named participants, a tool call, and the tool's answer in text parts.
+const conversation = [
+  { role: 'system', name: 'rules', content: 'Answer about the example file.' },
+  { role: 'developer', name: 'harness', content: 'Use the tool.' },
+  { role: 'user', name: 'requester_1', content: 'What does it say?' },
+  {
+    role: 'assistant',
+    name: 'writer-a',
+    content: null,
+    tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read', arguments: '{}' } }],
+  },
+  {
+    role: 'tool',
+    tool_call_id: 'call_1',
+    content: [
+      { type: 'text', text: 'First example part.' },
+      { type: 'text', text: 'Second example part.' },
+    ],
+  },
+]
+
+test('named messages and tool text parts are admitted, forwarded as given and reserved', async (t) => {
+  const b = await broker(t)
+  const body = {
+    model,
+    messages: conversation,
+    max_completion_tokens: 100,
+    parallel_tool_calls: false,
+    reasoning_effort: 'none',
+    response_format: verdict,
+    stream: false,
+    tools: [{ type: 'function', function: { name: 'read', parameters: { type: 'object' } } }],
+  }
+  const res = await b.chat(body)
+  assert.equal(res.statusCode, 200, res.body)
+  assert.deepEqual(b.sent[0], body)
+  const first = b.reserved()
+  const longer = conversation.map((m) =>
+    m.role === 'tool' ? { ...m, content: [{ type: 'text', text: 'x'.repeat(5000) }] } : m,
+  )
+  assert.equal((await b.chat({ ...body, messages: longer })).statusCode, 200)
+  assert.ok(b.reserved() - first >= 4900, String(b.reserved() - first))
+})
+
+test('other names and other content parts are refused', async (t) => {
+  const b = await broker(t)
+  const [system, , user, assistant, tool] = conversation
+  const part = { type: 'text', text: 'example' }
+  for (const message of [
+    { ...user, name: 'two words' },
+    { ...user, name: '' },
+    { ...user, name: 'a'.repeat(65) },
+    { ...system, name: 7 },
+    { ...assistant, name: null },
+    { ...tool, name: 'read' },
+    { ...tool, content: [] },
+    { ...tool, content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] },
+    { ...tool, content: [{ ...part, extra: 1 }] },
+    { ...tool, content: [{ type: 'text' }] },
+    { ...tool, content: ['example'] },
+    { ...tool, content: Array.from({ length: 129 }, () => part) },
+    { ...tool, content: [0, 1].map(() => ({ type: 'text', text: 'x'.repeat(32001) })) },
+    { ...user, content: [part] },
+  ]) {
+    const res = await b.chat({ model, messages: [message], max_completion_tokens: 5 })
+    assert.equal(res.statusCode, 422, JSON.stringify(message).slice(0, 80))
+  }
+  assert.deepEqual(b.sent, [])
+})
+
 test('the format counts toward what is reserved', async (t) => {
   const b = await broker(t)
   const { response_format, ...plain } = listed

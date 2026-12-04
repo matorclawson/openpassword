@@ -19,20 +19,33 @@ const call = z
     function: z.object({ name: fname, arguments: z.string().max(64000) }).strict(),
   })
   .strict()
+// The pieces a message is made of. Another shape a client sends is added here, and nothing reads message content but
+// the size the budget reserves from.
+const textLimit = 64000,
+  textParts = 128
+const text = z.string().max(textLimit)
+const participant = fname.optional()
+// Content given in parts: text parts only, held together to what one string may hold.
+const parts = z
+  .array(z.object({ type: z.literal('text'), text }).strict())
+  .min(1)
+  .max(textParts)
+  .refine((all) => all.reduce((n, p) => n + p.text.length, 0) <= textLimit, 'Text is too long')
 const message = z.discriminatedUnion('role', [
   z
-    .object({ role: z.enum(['system', 'user', 'developer']), content: z.string().max(64000) })
+    .object({ role: z.enum(['system', 'user', 'developer']), content: text, name: participant })
     .strict(),
   z
     .object({
       role: z.literal('assistant'),
-      content: z.string().max(64000).nullable(),
+      content: text.nullable(),
+      name: participant,
       tool_calls: z.array(call).min(1).max(32).optional(),
     })
     .strict()
     .refine((m) => m.content !== null || !!m.tool_calls),
   z
-    .object({ role: z.literal('tool'), tool_call_id: callId, content: z.string().max(64000) })
+    .object({ role: z.literal('tool'), tool_call_id: callId, content: z.union([text, parts]) })
     .strict(),
 ])
 const tool = z

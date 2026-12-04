@@ -210,6 +210,13 @@ takes `response_format` as exactly one of `{"type":"text"}`, `{"type":"json_obje
 it is and `strict` (optional) is true or false. Any other key or value is refused with 422. The whole field counts toward
 the size the budget reserves from, and the request as a whole stays within the 64 KiB limit.
 
+## Chat messages: names and tool text parts
+
+A `system`, `developer`, `user` or `assistant` message may carry `name`, 1 to 64 letters, digits, `_` or `-`. A `tool`
+message's `content` is a string, as before, or a list of 1 to 128 parts, each exactly `{"type":"text","text":...}`, with
+at most 64,000 characters in all. Other part types and other keys are refused with 422. Both are passed to the provider
+as given, on every provider, and count toward the size the budget reserves from.
+
 ## Embeddings
 
 `POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and

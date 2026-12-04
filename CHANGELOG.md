@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Chat messages accept an optional `name`,** and a `tool` message's content may be a list of text parts. See [the contract](contracts/v1/README.md#chat-messages-names-and-tool-text-parts).
 - **Chat completions accept `response_format`** (`text`, `json_object` or `json_schema`) on `openai` connections; its size counts toward the budget reservation. See [the contract](contracts/v1/README.md#chat-settings-response_format).
 - **A model grant can supply a missing length limit.** With **If a request sets no length limit, use this grant's limit** on, a chat request that names no bound gets the grant's per-request limit instead of being refused, and that is what is reserved against the budget; its records say `limit added by OpenPassword: N`. It is on by default in bundle lines, an unchecked option when giving access by hand, and off for existing grants. Requests that name a bound are unchanged. See [the contract](contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).
 - **Grant bundles: one approval for many exact grants.** An enrolled host sends a file of grant requests with `openpassword bundle submit`; the owner opens one page that shows every line in plain words and dollars, adds a missing service account there, and approves all of them or none. Agents collect with `openpassword bundle collect`. A bundle waits 24 hours, and **Stop all** revokes its grants. See [grant bundles](docs/grant-bundles.md).
