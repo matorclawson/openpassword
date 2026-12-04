@@ -28,9 +28,7 @@ async function broker(t: TestContext, setting?: boolean, provider = 'openai') {
   const api = service(dir, undefined, async (_url, init) => {
     sent.push(String(init?.body))
     if (JSON.parse(String(init?.body)).stream)
-      return new Response('data: {"choices":[]}\n\ndata: [DONE]\n\n', {
-        headers: { 'content-type': 'text/event-stream' },
-      })
+      return new Response(frames, { headers: { 'content-type': 'text/event-stream' } })
     return Response.json({
       choices: [{ message: { role: 'assistant', content: '{}' } }],
       usage: { prompt_tokens: 3, completion_tokens: 4 },
@@ -89,7 +87,9 @@ async function broker(t: TestContext, setting?: boolean, provider = 'openai') {
   const reserved = () =>
     Number(db.prepare('SELECT reserved FROM model_charges ORDER BY rowid DESC LIMIT 1').get()!.reserved)
   const claimed = () => Number(db.prepare('SELECT COUNT(*) AS n FROM runs').get()!.n)
-  return { chat, sent, reserved, claimed }
+  const charge = () =>
+    db.prepare('SELECT state,charged FROM model_charges ORDER BY rowid DESC LIMIT 1').get()!
+  return { chat, sent, reserved, claimed, charge }
 }
 
 test('a bounded request with a response format reaches the provider byte for byte', async (t) => {
@@ -153,7 +153,49 @@ test('bytes that could be read two ways are refused before anything is claimed o
   assert.equal(b.claimed(), 0)
 })
 
-test('streamed requests, and grants without the setting or a format, are sent as before', async (t) => {
+const frames =
+  'data: {"choices":[{"delta":{"content":"Hi"}}],"usage":null}\n\n' +
+  'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}\n\n' +
+  'data: [DONE]\n\n'
+
+test('a streamed request that asks for usage goes on as written, and its last chunk is passed on and settled', async (t) => {
+  const asked = `{ "stream":true, "stream_options":{ "include_usage": true }, "model":"example-model", "messages":[{"role":"assistant","name":"writer","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":"ok"}], "max_completion_tokens":5 }`
+  for (const setting of [undefined, true]) {
+    const b = await broker(t, setting)
+    const res = await b.chat(asked)
+    assert.equal(res.statusCode, 200, res.body)
+    assert.equal(b.sent[0], asked)
+    assert.equal(res.body, frames)
+    // Seven tokens at one micro-dollar and two at two.
+    assert.deepEqual({ ...b.charge() }, { state: 'settled', charged: 11 })
+  }
+  // Without a limit of its own, the limit is the only difference.
+  const set = await broker(t, true)
+  const open = asked.replace(', "max_completion_tokens":5', '')
+  assert.equal((await set.chat(open)).statusCode, 200)
+  const end = open.lastIndexOf('}')
+  assert.equal(set.sent[0], open.slice(0, end) + ',"max_completion_tokens":4000' + open.slice(end))
+})
+
+test('usage cannot be turned off on a budget, and stream_options goes only with a stream', async (t) => {
+  const b = await broker(t, true)
+  const ask = '"model":"example-model","messages":[{"role":"user","content":"Hi"}]'
+  const off = await b.chat(`{${ask},"stream":true,"stream_options":{"include_usage":false}}`)
+  assert.equal(off.statusCode, 422, off.body)
+  assert.match(off.json().detail, /spending limit/)
+  for (const body of [
+    `{${ask},"stream_options":{"include_usage":true}}`,
+    `{${ask},"stream":false,"stream_options":{"include_usage":true}}`,
+    `{${ask},"stream":true,"stream_options":{}}`,
+    `{${ask},"stream":true,"stream_options":{"include_usage":"yes"}}`,
+    `{${ask},"stream":true,"stream_options":{"include_usage":true,"include_obfuscation":false}}`,
+    `{${ask},"stream":true,"stream_options":null}`,
+  ])
+    assert.equal((await b.chat(body)).statusCode, 422, body)
+  assert.deepEqual(b.sent, [])
+})
+
+test('streams lacking the request for usage, and grants without the setting or a format', async (t) => {
   const written = `{ "max_tokens":5, "model":"example-model", "messages":[{"role":"user","content":"Hi"}] }`
   const rewritten =
     '{"model":"example-model","messages":[{"role":"user","content":"Hi"}],"stream":false,"max_tokens":5}'
@@ -164,13 +206,19 @@ test('streamed requests, and grants without the setting or a format, are sent as
   assert.equal((await plain.chat(written.replace('{ ', '{ "max_tokens":4, '))).statusCode, 200)
   assert.equal(plain.sent[1], rewritten)
   const set = await broker(t, true)
-  const streamed = await set.chat(`{"stream":true,"model":"example-model","messages":[{"role":"user","content":"Hi"}]}`)
+  const written2 = `{"stream":true, "model":"example-model","messages":[{"role":"user","content":"Hi"}]}`
+  const streamed = await set.chat(written2)
   assert.equal(streamed.statusCode, 200, streamed.body)
-  assert.deepEqual(JSON.parse(set.sent[0]), {
-    model,
-    messages: [{ role: 'user', content: 'Hi' }],
-    stream: true,
-    max_completion_tokens: 4000,
-    stream_options: { include_usage: true },
-  })
+  // Both missing members are put in, and nothing else is touched.
+  assert.equal(
+    set.sent[0],
+    written2.slice(0, -1) + ',"max_completion_tokens":4000,"stream_options":{"include_usage":true}}',
+  )
+  // Without the setting, a stream that does not ask is written again with the request for usage, as before.
+  const unset = await broker(t)
+  assert.equal((await unset.chat(written2.replace('{', '{"max_tokens":5,'))).statusCode, 200)
+  assert.equal(
+    unset.sent[0],
+    '{"model":"example-model","messages":[{"role":"user","content":"Hi"}],"stream":true,"max_tokens":5,"stream_options":{"include_usage":true}}',
+  )
 })

@@ -76,7 +76,7 @@ export function exactText(
 
 // One more member at the end of the object, every byte given left where it was. The object has members already and
 // does not hold this one.
-export function withMember(text: string, name: string, value: number) {
+export function withMember(text: string, name: string, value: unknown) {
   const end = text.lastIndexOf('}')
-  return text.slice(0, end) + ',' + JSON.stringify(name) + ':' + value + text.slice(end)
+  return text.slice(0, end) + ',' + JSON.stringify(name) + ':' + JSON.stringify(value) + text.slice(end)
 }

@@ -41,12 +41,13 @@ const message = z.discriminatedUnion('role', [
   z
     .object({
       role: z.literal('assistant'),
-      content: text.nullable(),
+      // May be left out, as well as null, by a turn that only calls tools.
+      content: text.nullable().optional(),
       name: participant,
       tool_calls: z.array(call).min(1).max(chatLimits.calls).optional(),
     })
     .strict()
-    .refine((m) => m.content !== null || !!m.tool_calls),
+    .refine((m) => (m.content !== null && m.content !== undefined) || !!m.tool_calls),
   z
     .object({ role: z.literal('tool'), tool_call_id: callId, content: z.union([text, parts]) })
     .strict(),
@@ -95,6 +96,8 @@ export const chat = z
     model: z.string().min(1).max(200),
     messages: z.array(message).min(1).max(chatLimits.messages),
     stream: z.boolean().default(false),
+    // Only whether a streamed reply ends with its usage, and only on a streamed request.
+    stream_options: z.object({ include_usage: z.boolean() }).strict().optional(),
     // Never both, and one is required unless the grant's lease supplies it: the route checks that and says so.
     max_tokens: z.number().int().positive().optional(),
     max_completion_tokens: z.number().int().positive().optional(),
@@ -118,6 +121,10 @@ export const chat = z
     parallel_tool_calls: z.boolean().optional(),
   })
   .strict()
+  .refine((b) => b.stream_options === undefined || b.stream, {
+    path: ['stream_options'],
+    message: 'stream_options goes with stream true',
+  })
   .refine(
     (b) =>
       typeof b.tool_choice !== 'object' ||

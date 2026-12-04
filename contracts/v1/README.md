@@ -212,6 +212,8 @@ the size the budget reserves from, and the request as a whole stays within the 6
 
 ## Chat messages: names and tool text parts
 
+An `assistant` message that calls tools may leave `content` out, as well as make it null.
+
 A `system`, `developer`, `user` or `assistant` message may carry `name`, 1 to 64 letters, digits, `_` or `-`. A `tool`
 message's `content` is a string, as before, or a list of 1 to 128 parts, each exactly `{"type":"text","text":...}`, with
 at most 64,000 characters in all. Other part types and other keys are refused with 422. Both are passed to the provider
@@ -228,16 +230,22 @@ By default the broker sends the provider its own JSON serialization of the reque
 another order than the caller wrote them, numbers and spaces are rewritten, and `"stream":false` is added where `stream`
 was left out.
 
-A chat request whose reply is not streamed is instead sent in **the caller's exact bytes** when the grant has the
-length-limit setting or the request has `response_format`, except on a `remote_gateway` connection. If the broker adds
-the grant's limit, it inserts that one member before the final `}` and changes no other byte. Before sending bytes it
+Embeddings requests, and chat requests in three cases, are instead sent in **the caller's exact bytes**: when the grant
+has the length-limit setting, when the request has `response_format`, or when it asks for
+`"stream_options":{"include_usage":true}`; never on a `remote_gateway` connection. The broker inserts only what is
+missing, before the final `}`, changing no other byte: the grant's limit, where it adds one, and on a streamed request
+without `stream_options`, `"stream_options":{"include_usage":true}`. Before sending bytes it
 did not write, the broker refuses with 422: a name given twice in any object, invalid UTF-8, a byte order mark, a
 `max_tokens` or `max_completion_tokens` not written as a plain whole number, and anything that validation would read
 differently from the bytes. A `__proto__` member is refused on every request, as before.
 
-The budget reserves from the larger of the size of the broker's serialization and of the bytes sent, so spaces in a
-request sent as written count too. Streamed requests are the broker's serialization with
+A chat budget reserves from the larger of the size of the broker's serialization and of the bytes sent, so spaces in a
+request sent as written count too. Other streamed requests are the broker's serialization with
 `stream_options.include_usage` added, as before.
+
+`stream_options` is exactly `{"include_usage": true or false}` and only goes with `"stream": true` (422 otherwise). A
+grant with a spending limit is settled from the reported usage, so `false` is refused there (422) rather than changed.
+Without a spending limit it is passed on as given.
 
 ## Embeddings
 
@@ -250,9 +258,9 @@ instead. The provider key never leaves the broker, and a redirect from the provi
 - The request is `{"model": ..., "input": ..., "encoding_format": ...}`. `input` is a text, a list of texts, a list of
   token ids (one input) or a list of such lists. `encoding_format` (optional) is `float` or `base64`. Any other field,
   `dimensions` and `user` included, is refused as invalid (422).
-- Texts sent with no `encoding_format` go to the provider as the broker writes them, asking for floats of the model's own
-  length. A request with token ids or with `encoding_format` is sent in the caller's exact bytes, under the conditions in
-  [what bytes reach the provider](#what-bytes-reach-the-provider).
+- The request is sent to the provider in the caller's exact bytes, under the conditions in
+  [what bytes reach the provider](#what-bytes-reach-the-provider). With no `encoding_format`, the answer is in floats.
+  (Earlier releases wrote the body again and added `"encoding_format":"float"`.)
 - At most 64 inputs; 32,000 characters in each text and 200,000 in all; 8,192 tokens in each token array and 100,000 in
   all; and a body of 1 MiB. More is refused with 413.
 - The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":

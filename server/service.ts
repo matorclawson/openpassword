@@ -2217,12 +2217,8 @@ function createService(
         : name.parse(r.headers['idempotency-key'])
     const ex = 'exec_' + randomUUID(),
       op = c.provider + '.embeddings'
-    // Texts with no format named go to the provider as the broker writes them, asking for floats. Token arrays, and a
-    // request that names a format, go in the caller's own bytes.
-    const wire =
-      arrays || b.encoding_format !== undefined
-        ? exactText(bodies.get(r), b, canonical)
-        : JSON.stringify({ model: b.model, input: texts, encoding_format: 'float' })
+    // The provider is sent the caller's own bytes. With no format named, it answers in floats.
+    const wire = exactText(bodies.get(r), b, canonical)
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
         fail(409, 'Model request already claimed')
@@ -2431,19 +2427,28 @@ function createService(
         : addedAs === 'max_completion_tokens'
           ? { ...b, max_completion_tokens: added }
           : { ...b, max_tokens: added }
-    // What goes to the provider. On a grant with the length-limit setting, and for a request with a response format, a
-    // reply that is not streamed is asked for in the caller's own bytes, with at most the added bound put in. Every
-    // other request is sent as the broker writes what it read.
-    const verbatim = !b.stream && !remoteModel && (!!setting || b.response_format !== undefined)
+    // A spending limit is settled from the usage the provider reports, so on such a grant it cannot be turned off.
+    if (
+      b.stream_options?.include_usage === false &&
+      get('SELECT 1 FROM model_budgets WHERE grant_id=?', g.id)
+    )
+      fail(422, 'On a grant with a spending limit, leave include_usage out or make it true')
+    // A streamed reply is asked to end with its usage, unless the caller has already said.
+    const askUsage = b.stream && !remoteModel && b.stream_options === undefined
+    // What goes to the provider. On a grant with the length-limit setting, for a request with a response format, and
+    // for a streamed request that asks for its usage, it is the caller's own bytes, with at most the missing members put
+    // in: the added bound, and the request for usage. Every other request is sent as the broker writes what it read.
+    const verbatim =
+      !remoteModel &&
+      (!!setting || b.response_format !== undefined || b.stream_options?.include_usage === true)
     let wire: string
     if (verbatim) {
-      const own = exactText(bodies.get(r), b, canonical, { stream: false })
-      wire = added === undefined ? own : withMember(own, addedAs, added)
+      wire = exactText(bodies.get(r), b, canonical, { stream: false })
+      if (added !== undefined) wire = withMember(wire, addedAs, added)
+      if (askUsage) wire = withMember(wire, 'stream_options', { include_usage: true })
     } else
       wire = JSON.stringify(
-        b.stream && !remoteModel
-          ? { ...outgoing, stream_options: { include_usage: true } }
-          : outgoing,
+        askUsage ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
       )
     // Reserved from at least the bytes sent.
     const size = Math.max(

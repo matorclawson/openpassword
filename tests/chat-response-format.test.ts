@@ -182,6 +182,8 @@ test('other names and other content parts are refused', async (t) => {
     { ...user, name: 'a'.repeat(65) },
     { ...system, name: 7 },
     { ...assistant, name: null },
+    { role: 'assistant' },
+    { role: 'assistant', content: null },
     { ...tool, name: 'read' },
     { ...tool, content: [] },
     { ...tool, content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] },
