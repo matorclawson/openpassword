@@ -2450,11 +2450,8 @@ function createService(
       wire = JSON.stringify(
         askUsage ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
       )
-    // Reserved from at least the bytes sent.
-    const size = Math.max(
-      Buffer.byteLength(canonical(outgoing)),
-      verbatim ? Buffer.byteLength(wire) : 0,
-    )
+    // Reserved from at least the bytes sent, and never from less than the plain writing of what was read.
+    const size = Math.max(Buffer.byteLength(canonical(outgoing)), Buffer.byteLength(wire))
 
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))

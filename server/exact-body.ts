@@ -9,6 +9,22 @@ function refuse(why: string): never {
 // The members that bound what a model may write.
 const bounds = new Set(['max_tokens', 'max_completion_tokens'])
 
+// A number as its digits and power of ten, so that two spellings of one value compare equal and no others do.
+function decimal(literal: string) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(literal)
+  if (!m) return undefined
+  const all = (m[2] + (m[3] ?? '')).replace(/^0+/, '')
+  const digits = all.replace(/0+$/, '')
+  if (!digits) return '0'
+  return m[1] + digits + 'e' + (Number(m[4] ?? 0) - (m[3]?.length ?? 0) + all.length - digits.length)
+}
+// Whether the broker's reading of a number is the number written. One too large, too small or too precise for that
+// reading could mean something else to the provider, which is sent the digits themselves.
+function heldExactly(literal: string) {
+  const read = Number(literal)
+  return Number.isFinite(read) && decimal(literal) === decimal(String(read))
+}
+
 // Readers differ on which of two equal names counts, so a name given twice in any object is refused. A bound must also
 // be written as a plain whole number: another spelling could be rounded to a different value elsewhere.
 function inspect(text: string) {
@@ -32,9 +48,12 @@ function inspect(text: string) {
           seen.add(property)
           member = objects.length === 1 && bounds.has(property) ? property : ''
         },
-        onLiteralValue: (_value, offset, length) => {
-          if (member && !/^[0-9]+$/.test(text.slice(offset, offset + length)))
+        onLiteralValue: (value, offset, length) => {
+          const literal = text.slice(offset, offset + length)
+          if (member && !/^[0-9]+$/.test(literal))
             problem ||= 'Write ' + member + ' as a plain whole number'
+          if (typeof value === 'number' && !heldExactly(literal))
+            problem ||= 'A number in the request cannot be held exactly'
           member = ''
         },
         onError: () => {
