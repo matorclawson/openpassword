@@ -48,9 +48,28 @@ const tool = z
       .strict(),
   })
   .strict()
+// The shape of the reply, in the forms the OpenAI route takes and no other. The schema itself is the provider's to read;
+// like the rest of the request, it counts toward what is reserved.
+const responseFormat = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text') }).strict(),
+  z.object({ type: z.literal('json_object') }).strict(),
+  z
+    .object({
+      type: z.literal('json_schema'),
+      json_schema: z
+        .object({
+          name: fname,
+          description: z.string().max(4000).optional(),
+          schema: z.record(z.string(), z.unknown()),
+          strict: z.boolean().optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+])
 // Allowed values of `reasoning_effort`, passed to the provider unchanged and only to a provider that takes it.
 export const reasoningEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
-// The providers whose chat route takes `reasoning_effort` and `max_completion_tokens`.
+// The providers whose chat route takes `reasoning_effort`, `max_completion_tokens` and `response_format`.
 export const reasoningProviders = ['openai']
 // The providers that take a limit the broker adds as `max_completion_tokens`, as the vendor registry names the field;
 // every other provider takes it as `max_tokens`.
@@ -64,6 +83,7 @@ export const chat = z
     max_tokens: z.number().int().positive().optional(),
     max_completion_tokens: z.number().int().positive().optional(),
     reasoning_effort: z.enum(reasoningEfforts).optional(),
+    response_format: responseFormat.optional(),
     temperature: z.number().min(0).max(2).optional(),
     tools: z
       .array(tool)

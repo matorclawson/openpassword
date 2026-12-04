@@ -2382,6 +2382,8 @@ function createService(
       !reasoningProviders.includes(c.provider)
     )
       fail(422, 'reasoning_effort and max_completion_tokens are not available for this provider')
+    if (b.response_format !== undefined && !reasoningProviders.includes(c.provider))
+      fail(422, 'response_format is not available for this provider')
     // What goes to the provider: the request as it was read, with the added bound and nothing else changed.
     const outgoing =
       added === undefined

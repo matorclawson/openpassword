@@ -201,6 +201,15 @@ before, the broker forwards its own serialization of the request it validated, n
   `limit added by OpenPassword: N`.
 - An embeddings lease takes no such setting (422).
 
+## Chat settings: `response_format`
+
+On a connection to a provider that takes it (`openai`; on any other it is refused with 422), `POST /v1/chat/completions`
+takes `response_format` as exactly one of `{"type":"text"}`, `{"type":"json_object"}` or
+`{"type":"json_schema","json_schema":{"name":...,"description":...,"schema":{...},"strict":...}}`, where `name` is 1 to
+64 letters, digits, `_` or `-`, `description` (optional) is at most 4,000 characters, `schema` is an object passed on as
+it is and `strict` (optional) is true or false. Any other key or value is refused with 422. The whole field counts toward
+the size the budget reserves from, and the request as a whole stays within the 64 KiB limit.
+
 ## Embeddings
 
 `POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and
