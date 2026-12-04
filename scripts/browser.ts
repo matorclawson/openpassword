@@ -119,7 +119,7 @@ try {
       await p.getByRole('button', { name: 'Save connection' }).click()
       await p.getByText('Engineering', { exact: true }).waitFor()
       await p.getByRole('button', { name: 'Edit access' }).click()
-      await p.getByLabel('Who can use this credential?').selectOption('organization')
+      await p.getByLabel('Who can use it').selectOption('organization')
       await p.getByRole('button', { name: 'Save changes' }).click()
       await p.getByText(/Owned by you.*Whole organization/).waitFor()
       await p.getByRole('link', { name: 'Agent access', exact: true }).click()
@@ -375,7 +375,7 @@ try {
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
       const offer = p.getByRole('dialog', { name: 'Fingerprint' })
       await offer.getByRole('button', { name: 'Set up fingerprint' }).waitFor()
-      await captureBoth(p, 'fingerprint-offer')
+      await captureBoth(p, 'fingerprint-offer', false)
       await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Computer name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Create connection code' }).click()

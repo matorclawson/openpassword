@@ -42,7 +42,10 @@ export function recordSignIn(db: DatabaseSync, token: string) {
 }
 export function signedInRecently(db: DatabaseSync, token: string) {
   const row = db.prepare('SELECT at FROM session_signins WHERE session=?').get(token)
-  return !!row && Date.now() - Number(row.at) < freshSignIn
+  if (!row) return false
+  const age = Date.now() - Number(row.at)
+  // A time ahead of the clock vouches for nothing: the clock has moved back since it was written.
+  return age >= 0 && age < freshSignIn
 }
 // Pending approvals of one profile, in every session it holds. Other profiles keep theirs.
 export function discardPending(db: DatabaseSync, profile: string) {
@@ -159,6 +162,8 @@ export function passkeys(
     // A ceremony begun as the first one, unapproved, does not finish once another passkey exists.
     const held = db.prepare('SELECT handle FROM passkeys WHERE profile=? LIMIT 1').get(p)
     if (held && held.handle !== a.binding) return fail()
+    // The limit holds when the passkey is stored, not only when the ceremony began.
+    if (!held && !signedInRecently(db, s.token)) return fail()
     const name = unused(p, b.label)
     db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(
       c.id,
