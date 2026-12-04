@@ -2098,6 +2098,7 @@ html[data-palette='dark'] .recordMark {
 }
 .bundle form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   max-width: 540px;
   padding-top: 12px;
@@ -2105,6 +2106,7 @@ html[data-palette='dark'] .recordMark {
 }
 .bundle form label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 .bundle select {
