@@ -118,7 +118,7 @@ try {
       await p.getByRole('button', { name: 'Save connection' }).click()
       await p.getByText('Engineering', { exact: true }).waitFor()
       await p.getByRole('button', { name: 'Edit access' }).click()
-      await p.getByLabel('Who can use this credential?').selectOption('organization')
+      await p.getByLabel('Who can use it').selectOption('organization')
       await p.getByRole('button', { name: 'Save changes' }).click()
       await p.getByText(/Owned by you.*Whole organization/).waitFor()
       await p.getByRole('link', { name: 'Agent access', exact: true }).click()
