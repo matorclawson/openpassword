@@ -82,6 +82,7 @@ export const actionWords: Record<string, string> = {
   'loops.newsletter.update_email_message': 'Change an unsent newsletter draft',
   'loops.newsletter.update_campaign_audience': 'Change who a newsletter goes to',
   'loops.newsletter.create_upload': 'Upload a newsletter image',
+  'loops.newsletter.complete_upload': 'Finish uploading a newsletter image',
   'kit.account.get': 'Read the Kit account',
   'kit.account.metrics': 'Read account email figures',
   'kit.subscribers.list': 'List subscribers',
@@ -153,8 +154,6 @@ export const actionWords: Record<string, string> = {
   'threads.container.status': 'Check a prepared Threads post',
   'reddit.posts': 'Read Reddit posts',
   'reddit.subreddit.new': 'Read new posts in a subreddit',
-  'revolut.accounts.read': 'Read account balances',
-  'revolut.transactions.list': 'List transactions',
   'revolut.business.accounts.list': 'List business accounts',
   'revolut.business.transactions.read_page': 'Read a page of business transactions',
   'supabase.projects': 'List Supabase projects',
@@ -174,4 +173,6 @@ export const describeAction = (id: string) =>
     ? 'Send requests to a language model'
     : id.endsWith('.embeddings')
       ? 'Turn text into embeddings'
-      : id)
+      : id.endsWith('.models')
+        ? 'List the models on offer'
+        : id)
