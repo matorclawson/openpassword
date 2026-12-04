@@ -56,7 +56,12 @@ export function consoleAuth(
   db: DatabaseSync,
   origin: string,
   admin: string,
-  session: (r: FastifyRequest) => { role: string; token: string; member: string | null },
+  session: (r: FastifyRequest) => {
+    role: string
+    token: string
+    member: string | null
+    tenant?: string
+  },
   login: (reply: FastifyReply, member?: Record<string, any>) => void,
   seal: (v: unknown, c: string) => string,
   open: (v: string, c: string) => any,
