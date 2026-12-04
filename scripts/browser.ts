@@ -372,7 +372,7 @@ try {
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
       const offer = p.getByRole('dialog', { name: 'Fingerprint' })
       await offer.getByRole('button', { name: 'Set up fingerprint' }).waitFor()
-      await captureBoth(p, 'fingerprint-offer')
+      await captureBoth(p, 'fingerprint-offer', false)
       await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Computer name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
