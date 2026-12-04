@@ -119,8 +119,13 @@ function broker(
   const remove = (url: string, cookie: string, headers: Record<string, string> = {}) =>
     api.inject({ method: 'DELETE', url, headers: { cookie, origin: base, ...headers } })
   // Starts a sign-in and returns what is needed to come back from Google as the given person.
-  async function begin(person: Person, session = '', headers: Record<string, string> = {}) {
-    const start = await post('/auth/google/start', { link: !!session }, session, headers)
+  async function begin(
+    person: Person,
+    session = '',
+    headers: Record<string, string> = {},
+    payload: object = { link: !!session },
+  ) {
+    const start = await post('/auth/google/start', payload, session, headers)
     assert.equal(start.statusCode, 200, start.body)
     const url = new URL(start.json().url)
     const code = 'code-' + ++serial
@@ -297,6 +302,7 @@ test('an existing owner is linked by the configured address and keeps everything
     origin,
     providers: ['google'],
     google_owner: true,
+    password: true,
   })
   const attempt = await b.begin({})
   assert.equal(attempt.url.searchParams.get('client_id'), clientId)
@@ -657,4 +663,38 @@ test('the first-run page is told only a masked address and which way the broker 
   assert.equal(setupHelp(undefined, 'http://localhost:3000'), 'local')
   assert.equal(setupHelp('/home/person/.openpassword', 'http://127.0.0.1:3000'), 'local')
   assert.equal(setupHelp(undefined, 'https://vault.example.com'), 'user')
+})
+
+test('an old session confirms with its own Google account before it can set up a first passkey', async (t) => {
+  const b = broker(t)
+  const owner = admitted(await b.signIn({}), '/team')
+  const enroll = () => b.post('/profile/passkeys/begin', {}, owner)
+  assert.equal((await enroll()).statusCode, 200)
+  const age = () => {
+    const db = new DatabaseSync(join(b.vault, 'vault.sqlite'))
+    db.exec('UPDATE session_signins SET at=0')
+    db.close()
+  }
+  age()
+  assert.equal((await enroll()).statusCode, 403)
+  const confirm = async (person: Person) =>
+    (await b.begin(person, owner, {}, { link: false, confirm: true })).finish()
+  // Another Google account renews nothing and signs nobody in.
+  turnedAway(await confirm({ sub: 'someone-else' }))
+  assert.equal((await enroll()).statusCode, 403)
+  const done = await confirm({})
+  assert.equal(done.headers.location, '/?signin=confirmed')
+  assert.equal(sessionOf(done), undefined)
+  assert.equal((await enroll()).statusCode, 200)
+  assert.equal(
+    (await b.post('/auth/google/start', { link: true, confirm: true }, owner)).statusCode,
+    422,
+  )
+  assert.equal((await b.post('/auth/google/start', { link: false, confirm: true })).statusCode, 401)
+  assert.deepEqual(
+    b
+      .rows("SELECT action FROM events WHERE action LIKE 'Sign-in confirm%' ORDER BY id")
+      .map((r) => r.action),
+    ['Sign-in confirmation refused', 'Sign-in confirmed'],
+  )
 })

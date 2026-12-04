@@ -525,13 +525,6 @@ textarea {
   max-width: 540px;
   padding: 12px 0;
 }
-.signinRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 8px 0;
-}
 .signinRow strong {
   min-width: 6.5em;
 }
@@ -2029,6 +2022,23 @@ html[data-palette='dark'] .recordMark {
   background: var(--paper);
   padding: 12px;
   border-radius: 8px;
+}
+.fingerprintOffer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-content: center;
+  padding: 24px;
+  overflow: auto;
+  background: var(--paper);
+}
+.signinRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 0;
 }
 .quietLink {
   background: none;

@@ -33,6 +33,17 @@ export type StepUp = {
   offer(profile: string, session: string, binding: string): Promise<{ id: string; options: unknown } | null>
   confirm(profile: string, session: string, binding: string, id?: string, assertion?: string): Promise<void>
 }
+// How long a sign-in speaks for the person at the keyboard when a first passkey is enrolled.
+export const freshSignIn = 300000
+// Sessions begun before this was recorded have no row and count as old.
+export function recordSignIn(db: DatabaseSync, token: string) {
+  db.exec('DELETE FROM session_signins WHERE session NOT IN (SELECT token FROM sessions)')
+  db.prepare('INSERT OR REPLACE INTO session_signins VALUES(?,?)').run(token, Date.now())
+}
+export function signedInRecently(db: DatabaseSync, token: string) {
+  const row = db.prepare('SELECT at FROM session_signins WHERE session=?').get(token)
+  return !!row && Date.now() - Number(row.at) < freshSignIn
+}
 // Pending approvals of one profile, in every session it holds. Other profiles keep theirs.
 export function discardPending(db: DatabaseSync, profile: string) {
   db.prepare(
@@ -46,7 +57,7 @@ export function passkeys(
   origin: string,
   session: (r: FastifyRequest) => Session,
   signIn: (r: FastifyReply, id: string) => void,
-  confirmPassword: (id: string, value: string) => Promise<boolean>,
+  note: (tenant: string, action: string, profile: string) => void,
 ) {
   const rpID = new URL(origin).hostname
   const fail = (): never => {
@@ -55,7 +66,9 @@ export function passkeys(
   db.exec(`CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY,profile TEXT,handle TEXT,pub BLOB,counter INTEGER,label TEXT);
  CREATE INDEX IF NOT EXISTS passkeys_profile ON passkeys(profile);
  CREATE TABLE IF NOT EXISTS pk_attempts(id TEXT PRIMARY KEY,purpose TEXT,scope TEXT,challenge TEXT,binding TEXT,expires INTEGER);
- CREATE INDEX IF NOT EXISTS pk_expiry ON pk_attempts(expires);`)
+ CREATE INDEX IF NOT EXISTS pk_expiry ON pk_attempts(expires);
+ CREATE TABLE IF NOT EXISTS session_signins(session TEXT PRIMARY KEY,at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS passkey_added(id TEXT PRIMARY KEY,at INTEGER NOT NULL);`)
   function issue(purpose: string, scope: string, challenge: string, binding = '') {
     const token = opaque()
     db.prepare('DELETE FROM pk_attempts WHERE expires<=?').run(Date.now())
@@ -79,14 +92,34 @@ export function passkeys(
     return a ?? fail()
   }
   const creds = (p: string) =>
-    db.prepare('SELECT id,label FROM passkeys WHERE profile=? ORDER BY rowid').all(p)
+    db
+      .prepare(
+        'SELECT k.id,k.label,a.at AS added FROM passkeys k LEFT JOIN passkey_added a ON a.id=k.id WHERE k.profile=? ORDER BY k.rowid',
+      )
+      .all(p)
+  const label = z.string().trim().min(1).max(80)
+  // Names are given automatically, so two devices of a kind are told apart by a number.
+  function unused(profile: string, wanted: string) {
+    const taken = new Set(creds(profile).map((c) => String(c.label)))
+    let name = wanted
+    for (let n = 2; taken.has(name); n++) name = wanted.slice(0, 74) + ' ' + n
+    return name
+  }
   const user = (s: Session) => s.member || 'owner'
   api.get('/profile/passkeys', async (r) => creds(user(session(r))))
+  api.get('/profile/passkeys/ready', async (r) => ({
+    recent: signedInRecently(db, session(r).token),
+  }))
+  // The first passkey of a profile rests on a recent sign-in. Every later one needs an approval by one it already
+  // has, which the hook below demands before this runs.
   api.post('/profile/passkeys/begin', async (r) => {
     const s = session(r),
       p = user(s),
-      b = z.object({ password: z.string().max(256) }).parse(r.body)
-    if (!(await confirmPassword(p, b.password)) || session(r).token !== s.token) fail()
+      b = z.object({ builtIn: z.boolean().optional() }).parse(r.body ?? {})
+    if (!creds(p).length && !signedInRecently(db, s.token))
+      throw Object.assign(Error('Confirm it is you by signing in again, then set up the passkey'), {
+        statusCode: 403,
+      })
     const handle = String(
       db.prepare('SELECT handle FROM passkeys WHERE profile=? LIMIT 1').get(p)?.handle ??
         randomBytes(32).toString('base64url'),
@@ -97,7 +130,12 @@ export function passkeys(
       userID: Uint8Array.from(Buffer.from(handle, 'base64url')),
       userName: p,
       attestationType: 'none',
-      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      authenticatorSelection: {
+        residentKey: 'required',
+        userVerification: 'required',
+        // A preference the browser applies; without attestation the broker cannot tell the kind of authenticator.
+        ...(b.builtIn ? { authenticatorAttachment: 'platform' as const } : {}),
+      },
       excludeCredentials: creds(p).map((c) => ({ id: String(c.id) })),
     })
     return { options, id: issue('enroll', s.token, options.challenge, handle) }
@@ -105,7 +143,7 @@ export function passkeys(
   api.post('/profile/passkeys/finish', async (r) => {
     const s = session(r),
       b = z
-        .object({ id: z.string(), label: z.string().trim().min(1).max(80), response: z.any() })
+        .object({ id: z.string(), label, response: z.any() })
         .parse(r.body)
     const a = take(b.id, 'enroll', s.token)
     const v = await verifyRegistrationResponse({
@@ -116,30 +154,49 @@ export function passkeys(
       requireUserVerification: true,
     }).catch(fail)
     if (!v.verified || !v.registrationInfo || session(r).token !== s.token) return fail()
-    const c = v.registrationInfo.credential
+    const c = v.registrationInfo.credential,
+      p = user(s)
+    // A ceremony begun as the first one, unapproved, does not finish once another passkey exists.
+    const held = db.prepare('SELECT handle FROM passkeys WHERE profile=? LIMIT 1').get(p)
+    if (held && held.handle !== a.binding) return fail()
+    const name = unused(p, b.label)
     db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(
       c.id,
-      user(s),
+      p,
       a.binding,
       c.publicKey,
       c.counter,
-      b.label,
+      name,
     )
+    db.prepare('INSERT OR REPLACE INTO passkey_added VALUES(?,?)').run(c.id, Date.now())
+    note(s.tenant ?? 'default', 'Passkey added', p)
+    return { ok: true, label: name }
+  })
+  api.post('/profile/passkeys/name', async (r) => {
+    const s = session(r),
+      p = user(s),
+      b = z.object({ id: z.string(), label }).parse(r.body)
+    if (!db.prepare('UPDATE passkeys SET label=? WHERE profile=? AND id=?').run(b.label, p, b.id).changes)
+      fail()
+    note(s.tenant ?? 'default', 'Passkey renamed', p)
     return { ok: true }
   })
   api.delete('/profile/passkeys/:id', async (r) => {
     const { id } = z.object({ id: z.string() }).parse(r.params),
-      p = user(session(r))
+      s = session(r),
+      p = user(s)
     // An approval given with a retired credential must not outlive it, so both go or neither does.
     db.exec('BEGIN IMMEDIATE')
     try {
       if (!db.prepare('DELETE FROM passkeys WHERE profile=? AND id=?').run(p, id).changes) fail()
+      db.prepare('DELETE FROM passkey_added WHERE id=?').run(id)
       discardPending(db, p)
       db.exec('COMMIT')
     } catch (e) {
       db.exec('ROLLBACK')
       throw e
     }
+    note(s.tenant ?? 'default', 'Passkey removed', p)
     return { ok: true }
   })
   const authOptions = (p?: string) =>

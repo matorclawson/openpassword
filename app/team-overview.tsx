@@ -65,7 +65,6 @@ export function TeamOverview({
         <p role="status">Loading team access…</p>
       ) : (
         <>
-          <ProtectAccount request={request} />
           <section className="teamJourney" aria-label="Team setup">
             <div className="teamSection">
               <h2>First shared login</h2>
@@ -179,37 +178,6 @@ export function TeamOverview({
           </section>
         </>
       )}
-    </section>
-  )
-}
-
-// The owner's ways in. A passkey is added with the password, so the password comes first.
-function ProtectAccount({ request }: { request: (path: string) => Promise<any> }) {
-  const [has, set] = useState<{ password: boolean; passkey: boolean }>()
-  useEffect(() => {
-    let alive = true
-    Promise.all([request('profile'), request('profile/passkeys')])
-      .then(([profile, keys]) => {
-        if (alive) set({ password: !!profile.username, passkey: keys.length > 0 })
-      })
-      // The card is a reminder; the profile page reports its own errors.
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [request])
-  if (!has || (has.password && has.passkey)) return null
-  return (
-    <section className="teamJourney" aria-label="Protect your account">
-      <div className="teamSection">
-        <h2>Protect your account</h2>
-      </div>
-      <p>
-        {has.password
-          ? 'Add a passkey so you can sign in without typing your password.'
-          : 'First add a password, as a second way in. A passkey can be added after that.'}
-      </p>
-      <a href="/workspace">{has.password ? 'Add a passkey' : 'Add a password'}</a>
     </section>
   )
 }

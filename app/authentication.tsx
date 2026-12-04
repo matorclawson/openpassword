@@ -1,5 +1,14 @@
 'use client'
 import { usePasskey } from './passkeys-client'
+import {
+  beginPasskey,
+  confirmedProvider,
+  confirmSignIn,
+  finishPasskey,
+  laterKey,
+  passkeyProblem,
+  type Attempt,
+} from './fingerprint'
 import { useEffect, useState, type FormEvent } from 'react'
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 const labels: Record<string, string> = { google: 'Google', github: 'GitHub', apple: 'Apple' }
@@ -31,6 +40,8 @@ export function ConsoleLogin({
     providers: string[]
     google_owner?: boolean
     owner_hint?: string
+    passkey?: boolean
+    password?: boolean
     setup_help?: keyof typeof setupCommands
   }>()
   const [member, setMember] = useState(false),
@@ -39,7 +50,8 @@ export function ConsoleLogin({
   const [byCode, setByCode] = useState(false)
   const [code, setCode] = useState(''),
     [account, setAccount] = useState(false),
-    [copied, setCopied] = useState(false)
+    [copied, setCopied] = useState(false),
+    [byPassword, setByPassword] = useState(false)
   useEffect(() => {
     setMember(new URLSearchParams(location.search).get('member') === '1')
     const failed = new URLSearchParams(location.search).get('signin') === 'failed'
@@ -68,6 +80,7 @@ export function ConsoleLogin({
           status?.setup ? 'auth/setup' : 'auth/password',
           status?.setup ? { ...data, token: code } : data,
         )
+      sessionStorage.removeItem(laterKey)
       await done(!!status?.setup && !member)
     } catch (e) {
       setError((e as Error).message)
@@ -80,6 +93,24 @@ export function ConsoleLogin({
   // A setup code stays available behind a link: some addresses cannot create the owner that way.
   const googleSetup = setup && !!status?.google_owner && !byCode
   const command = status?.setup_help ?? 'user'
+  // One way first: a fingerprint where one is set up, then a connected account. The password form is behind a link
+  // whenever either exists.
+  const otherWays = !!status && !status.setup && (status.passkey || status.providers.length > 0)
+  const showForm = !!status && (status.setup || member || byPassword || !otherWays)
+  async function withFingerprint() {
+    setBusy(true)
+    setError('')
+    try {
+      const { id, options } = await request('auth/passkey/begin', {})
+      await request('auth/passkey/finish', { id, response: await usePasskey(options) })
+      sessionStorage.removeItem(laterKey)
+      await done(false)
+    } catch {
+      setError('Fingerprint sign-in did not complete.')
+    } finally {
+      setBusy(false)
+    }
+  }
   async function continueWith(p: string) {
     try {
       setBusy(true)
@@ -178,31 +209,8 @@ export function ConsoleLogin({
                   </button>
                 )}
               </form>
-            ) : (
+            ) : showForm ? (
               <form onSubmit={submit} key={String(setup) + String(member)}>
-                {!setup && !member && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true)
-                      try {
-                        const { id, options } = await request('auth/passkey/begin', {})
-                        await request('auth/passkey/finish', {
-                          id,
-                          response: await usePasskey(options),
-                        })
-                        await done(false)
-                      } catch {
-                        setError('Passkey sign-in did not complete.')
-                      } finally {
-                        setBusy(false)
-                      }
-                    }}
-                  >
-                    Use a passkey
-                  </button>
-                )}
                 {setup && (
                   <p>
                     This account manages people and shared logins in your workspace.{' '}
@@ -247,7 +255,7 @@ export function ConsoleLogin({
                   {setup ? 'Create account' : 'Sign in'}
                 </button>
               </form>
-            )}
+            ) : null}
             {setup && account && (
               <details>
                 <summary>Use Google, GitHub or Apple instead</summary>
@@ -260,13 +268,23 @@ export function ConsoleLogin({
                 />
               </details>
             )}
-            {!setup &&
+            {!status.setup && !member && status.passkey && (
+              <button className="primary" disabled={busy} onClick={withFingerprint}>
+                Sign in with fingerprint
+              </button>
+            )}
+            {!status.setup &&
               !member &&
               status.providers.map((p) => (
                 <button key={p} disabled={busy} onClick={() => continueWith(p)}>
                   Continue with {labels[p]}
                 </button>
               ))}
+            {otherWays && !member && !byPassword && status.password && (
+              <button type="button" className="quietLink" onClick={() => setByPassword(true)}>
+                Use a password instead
+              </button>
+            )}
             {!status.setup && (
               <button
                 onClick={() => {
@@ -342,7 +360,7 @@ export function Authentication({ request }: { request: Request }) {
                   await request('admin/authentication/' + p.provider, data)
                   form.reset()
                   window.dispatchEvent(new Event('signin-apps-updated'))
-                  M('Saved. You can now connect your account here or under My account.')
+                  M('Saved. You can now connect your account here or under How you sign in.')
                 })
               }}
             >
@@ -490,7 +508,11 @@ export function Profile({ request }: { request: Request }) {
       providers: { provider: string; linked: number }[]
     }>(),
     [message, M] = useState('')
-  const [keys, setKeys] = useState<{ id: string; label: string }[]>([])
+  const [keys, setKeys] = useState<{ id: string; label: string; added?: number }[]>([]),
+    [adding, setAdding] = useState(false),
+    [approved, setApproved] = useState<Attempt>(),
+    [renaming, setRenaming] = useState(''),
+    [busy, setBusy] = useState(false)
   async function load() {
     P(await request('profile'))
     setKeys(await request('profile/passkeys'))
@@ -501,59 +523,153 @@ export function Profile({ request }: { request: Request }) {
     window.addEventListener('signin-apps-updated', refresh)
     return () => window.removeEventListener('signin-apps-updated', refresh)
   }, [])
-  async function act(fn: () => Promise<void>) {
+  async function act(fn: () => Promise<void>, said = 'Saved.') {
+    setBusy(true)
+    M('')
     try {
       await fn()
       await load()
-      M('Profile updated.')
+      M(said)
     } catch (e) {
-      M((e as Error).message)
+      M(passkeyProblem(e))
+    } finally {
+      setBusy(false)
     }
   }
+  async function create(attempt: Attempt) {
+    await finishPasskey(request, attempt)
+    setApproved(undefined)
+    setAdding(false)
+    window.dispatchEvent(new Event('passkeys-updated'))
+  }
+  // The first passkey rests on a recent sign-in, so one click is enough. A later one is approved with a passkey
+  // already held, and then made on this device with a second click.
+  async function setUpFirst() {
+    const { recent } = await request('profile/passkeys/ready')
+    if (recent) return create(await beginPasskey(request))
+    const provider = await confirmedProvider(request)
+    if (!provider) throw Error('Lock the workspace and sign in again, then set it up.')
+    await confirmSignIn(request, provider)
+  }
   const linked = profile?.providers.filter((p) => p.linked).length ?? 0
-  // The broker refuses to remove the last way in; say so before anyone tries.
+  // The broker refuses to remove the last of these; say so before anyone tries.
   const only = (profile?.username ? 1 : 0) + linked <= 1
+  const names = keys.map((k) => k.label).join(' or ')
   return (
     <section className="authentication">
-      <h2>My account</h2>
+      <h2>How you sign in</h2>
       <p>Your role: {profile?.role}</p>
-      <h3>How you sign in</h3>
-      {profile?.providers.map(({ provider, linked }) => (
-        <div className="signinRow" key={provider}>
-          <strong>{labels[provider]}</strong>
-          <span>{linked ? 'Connected' : 'Not connected'}</span>
+      {keys.map((k) => (
+        <div className="signinRow" key={k.id}>
+          <strong>Fingerprint on {k.label}</strong>
+          <span>{k.added ? 'Added ' + new Date(k.added).toLocaleDateString() : ''}</span>
+          <button onClick={() => setRenaming(renaming === k.id ? '' : k.id)}>
+            Rename {k.label}
+          </button>
           <button
-            disabled={!!linked && only}
+            disabled={busy}
             onClick={() =>
-              act(async () => {
-                if (linked) await request('profile/' + provider, undefined, 'DELETE')
-                else
-                  location.assign(
-                    (await request('auth/' + provider + '/start', { link: true })).url,
-                  )
-              })
+              act(
+                () => request('profile/passkeys/' + encodeURIComponent(k.id), undefined, 'DELETE'),
+                'Removed.',
+              )
             }
           >
-            {linked ? 'Disconnect' : 'Connect'} {labels[provider]}
+            Remove fingerprint on {k.label}
           </button>
-          {!!linked && only && <small>Add another way to sign in first.</small>}
+          {renaming === k.id && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const label = new FormData(e.currentTarget).get('label')
+                void act(async () => {
+                  await request('profile/passkeys/name', { id: k.id, label })
+                  setRenaming('')
+                })
+              }}
+            >
+              <label>
+                New name (Required)
+                <input name="label" defaultValue={k.label} required maxLength={80} />
+              </label>
+              <button disabled={busy}>Save name</button>
+            </form>
+          )}
         </div>
       ))}
-      <div className="signinRow">
-        <strong>Password</strong>
-        <span>{profile?.username ? 'Set for ' + profile.username : 'Not set'}</span>
-        {profile?.username && (
+      {profile?.providers
+        .filter((p) => p.linked)
+        .map(({ provider }) => (
+          <div className="signinRow" key={provider}>
+            <strong>{labels[provider]}</strong>
+            <span>Connected</span>
+          </div>
+        ))}
+      {!keys.length ? (
+        <button className="primary" disabled={busy} onClick={() => act(setUpFirst, 'Done.')}>
+          Set up fingerprint
+        </button>
+      ) : !adding ? (
+        <button onClick={() => setAdding(true)}>Add fingerprint on another device</button>
+      ) : (
+        <div>
+          <p>
+            To add a phone or another computer, open {typeof location === 'undefined' ? '' : location.origin}{' '}
+            on it, sign in, and choose this button there. When your browser asks for approval it can
+            show a QR code, so that a device you already set up can approve.
+          </p>
+          {approved ? (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => act(() => create(approved), 'Done.')}
+            >
+              Set up this device
+            </button>
+          ) : (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                act(async () => setApproved(await beginPasskey(request)), 'Approved.')
+              }
+            >
+              Approve with your fingerprint on {names}
+            </button>
+          )}
           <button
-            disabled={only}
-            onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}
+            onClick={() => {
+              setAdding(false)
+              setApproved(undefined)
+            }}
           >
-            Remove password
+            Cancel
           </button>
-        )}
-        {profile?.username && only && <small>Add another way to sign in first.</small>}
-      </div>
+        </div>
+      )}
       <details>
-        <summary>{profile?.username ? 'Change username or password' : 'Add a password'}</summary>
+        <summary>Other options</summary>
+        {profile?.providers.map(({ provider, linked }) => (
+          <div className="signinRow" key={provider}>
+            <strong>{labels[provider]}</strong>
+            <button
+              disabled={busy || (!!linked && only)}
+              onClick={() =>
+                act(async () => {
+                  if (linked) await request('profile/' + provider, undefined, 'DELETE')
+                  else
+                    location.assign(
+                      (await request('auth/' + provider + '/start', { link: true })).url,
+                    )
+                })
+              }
+            >
+              {linked ? 'Disconnect' : 'Connect'} {labels[provider]}
+            </button>
+            {!!linked && only && <small>Add a password or another account first.</small>}
+          </div>
+        ))}
+        <p>A password is optional. Nothing here needs one.</p>
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -581,7 +697,7 @@ export function Profile({ request }: { request: Request }) {
             </label>
           )}
           <label>
-            New password (Required)
+            New password, at least 12 characters (Required)
             <input
               name="password"
               type="password"
@@ -590,58 +706,17 @@ export function Profile({ request }: { request: Request }) {
               required
             />
           </label>
-          <small>At least 12 characters.</small>
-          <button>Save password</button>
+          <button disabled={busy}>{profile?.username ? 'Change password' : 'Add password'}</button>
         </form>
-      </details>
-      <div className="signinRow">
-        <strong>Passkeys</strong>
-        <span>{keys.length ? keys.length + ' added' : 'None'}</span>
-      </div>
-      {keys.map((k) => (
-        <p key={k.id}>
-          {k.label}{' '}
+        {profile?.username && (
           <button
-            onClick={() =>
-              act(() =>
-                request('profile/passkeys/' + encodeURIComponent(k.id), undefined, 'DELETE'),
-              )
-            }
+            disabled={busy || only}
+            onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}
           >
-            Remove passkey
+            Remove password
           </button>
-        </p>
-      ))}
-      <details>
-        <summary>Add a passkey</summary>
-        {!profile?.username && <p>Add a password first. A passkey is added with it.</p>}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            const f = new FormData(e.currentTarget)
-            e.currentTarget.reset()
-            void act(async () => {
-              const { id, options } = await request('profile/passkeys/begin', {
-                password: f.get('password'),
-              })
-              await request('profile/passkeys/finish', {
-                id,
-                label: f.get('label'),
-                response: await usePasskey(options, true),
-              })
-            })
-          }}
-        >
-          <label>
-            Passkey name (Required)
-            <input name="label" required maxLength={80} placeholder="Laptop" />
-          </label>
-          <label>
-            Your password (Required)
-            <input type="password" name="password" required autoComplete="current-password" />
-          </label>
-          <button disabled={!profile?.username}>Add passkey</button>
-        </form>
+        )}
+        {profile?.username && only && <small>Connect an account before removing it.</small>}
       </details>
       {message && <p role="status">{message}</p>}
     </section>
