@@ -6,7 +6,8 @@ import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
-import { describeAction } from './action-words'
+import { asksEachTime, describeAction } from './action-words'
+import { BundlePage } from './bundle-page'
 import { dollars, microDollars } from './money'
 import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
@@ -121,9 +122,6 @@ const paths: Record<Tab, string> = {
   Workspace: '/workspace',
 }
 const stamp = (n: number) => new Date(n).toLocaleString()
-// Anything that changes something at the service waits for a person; these two only read.
-const asksEachTime = (a: { id: string; method: string }) =>
-  a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
 // Waits out a restart: no answer, an updating broker, the console's proxy failing to reach it, or the first attempt
 // still being applied. Only for requests that are safe to send again. Any other answer is returned at once.
 async function retried(safe: boolean, attempt: () => Promise<Response>) {
@@ -226,13 +224,14 @@ export default function Page() {
   const pathname = usePathname()
   const [navigation, setNavigation] = useState(false)
   const [w, W] = useState<Workspace | null>(null)
+  const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const tab =
     pathname === '/' ||
     pathname.startsWith('/vault/') ||
     (pathname === '/team' && w && w.role !== 'owner')
       ? 'Vault items'
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
-        (pathname === '/device'
+        (pathname === '/device' || bundle
           ? 'Agent access'
           : pathname.startsWith('/approvals/')
             ? 'Approvals'
@@ -681,7 +680,22 @@ export default function Page() {
           </div>
         </header>
         <div className="canvas">
-          {tab === 'Team overview' ? (
+          {bundle ? (
+            <>
+              {error && !modal && error}
+              <BundlePage
+                key={w.tenant + '/' + bundle}
+                id={bundle}
+                revision={revision}
+                providers={w.providers}
+                busy={busy}
+                request={request}
+                work={work}
+                reload={load}
+                addKey={(provider) => show('connection', provider)}
+              />
+            </>
+          ) : tab === 'Team overview' ? (
             <TeamOverview
               key={w.tenant}
               name={name || w.tenant}
