@@ -27,7 +27,7 @@ export async function checkScreen(page: Page, name: string, command = false) {
 // The workspace page with everything on it opened, and the two forms it leads to.
 export async function checkWorkspace(page: Page) {
   const panel = page.locator('.panel')
-  await page.getByRole('heading', { name: 'My account' }).waitFor()
+  await page.getByRole('heading', { name: 'How you sign in' }).waitFor()
   await captureBoth(page, 'workspace')
   const open = (value: boolean) =>
     panel.locator('details').evaluateAll((all, value) => {

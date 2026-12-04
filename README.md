@@ -99,7 +99,7 @@ For a private trial over SSH, on your laptop as your own account (no sudo), forw
 | Expiry | Set a deadline for the credential itself, an individual recipient, or organization-wide sharing. A grant ends at the earliest applicable deadline. |
 | Approvals | For a tool call requiring approval, review the operation and arguments in **Approvals**. The client retries with the same request key to obtain the result. |
 | Consumption | Inspect upstream requests by credential or agent grant. Revocation stops future access and preserves the request history. |
-| Human sign-in | Link Google, GitHub, Apple, or a password under **Workspace → My account**. Configure installation-wide sign-in providers under **Workspace → Sign-in options**. |
+| Human sign-in | Link Google, GitHub, Apple, or a password under **Workspace → How you sign in**. Configure installation-wide sign-in providers under **Workspace → Sign-in options**. |
 
 ## Operate and contribute
 
