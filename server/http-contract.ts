@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { invocation, name } from '../packages/schemas/index.ts'
 import { chat, embeddings } from './models.ts'
+import { bundleRequest } from './bundles.ts'
 
 const json = (schema: object) => ({ 'application/json': { schema } })
 const schema = (value: z.ZodType) => {
@@ -128,6 +129,24 @@ export const httpContract = {
         security:[{}], body:schema(z.object({ticket:z.string().regex(/^[A-Za-z0-9_-]{43}$/)}).strict()),
         result:schema(z.object({saved:z.literal(true)}))
       })
+    },
+    '/v1/bundles': {
+      post: endpoint('requestBundle', 'Ask the owner to approve many exact grants at once', {
+        security: [{ hostProof: [] }],
+        body: schema(bundleRequest),
+        result: schema(
+          z.object({
+            bundle_id: text,
+            url: text,
+            sha256: text,
+            expires_at: text,
+            interval_seconds: z.number().int(),
+            lines: z.array(
+              z.object({ line: z.number().int(), label: text, pairing_id: text, device_code: text }),
+            ),
+          }),
+        ),
+      }),
     },
     '/v1/device/authorizations': {
       post: endpoint('pair', 'Request approval for an agent', {

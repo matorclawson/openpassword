@@ -8,6 +8,7 @@ import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
+import { bundles } from './bundles.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
 import { recordSignIn } from './passkeys.ts'
@@ -662,13 +663,15 @@ function createService(
         '/auth/google/start',
         '/v1/vault/deposits',
         '/v1/hosts/enroll',
+        '/v1/bundles',
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =
-        r.url.startsWith('/v1/device/') && r.headers['openpassword-host']
+        (r.url.startsWith('/v1/device/') || r.url.split('?')[0] === '/v1/bundles') &&
+        r.headers['openpassword-host']
           ? hostAccess.identity(r)
           : null
       sweep(attempts)
@@ -980,7 +983,7 @@ function createService(
         t,
       ),
       requests: all(
-        'SELECT p.id,p.label,h.label AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE h.tenant=? AND h.revoked=0 AND p.expires>? AND p.grant_id IS NULL ORDER BY p.rowid DESC LIMIT 100',
+        'SELECT p.id,p.label,h.label AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE h.tenant=? AND h.revoked=0 AND p.expires>? AND p.grant_id IS NULL AND p.id NOT IN (SELECT pair FROM bundle_lines) ORDER BY p.rowid DESC LIMIT 100',
         t,
         now(),
       ),
@@ -1726,8 +1729,128 @@ function createService(
     'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
   const embeddingOffer = embeddingModels()
+  type GrantTerms = {
+    label: string
+    connection_id: string
+    // Stated by a bundle line, which is written before the service account is chosen.
+    provider?: string
+    operations: string[]
+    hours: number
+    model_lease?: z.infer<typeof modelLease>
+    draft_limit?: number
+  }
+  // What a service can be asked for. A single grant and each line of a bundle pass the same checks.
+  function checkTerms(
+    provider: string,
+    b: Pick<GrantTerms, 'operations' | 'model_lease' | 'draft_limit'>,
+  ) {
+    if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
+      fail(422, 'Invalid grant')
+    if (
+      b.draft_limit &&
+      !b.operations.some((x) =>
+        [
+          'loops.newsletter.create_campaign',
+          'hubspot.newsletter.update_draft',
+          'loops.newsletter.update_email_message',
+        ].includes(x),
+      )
+    )
+      fail(403, 'Owner and unsent draft operation required')
+    if (b.model_lease) {
+      if (
+        !['openai', 'openrouter', 'moonshot', 'remote_gateway'].includes(provider) ||
+        !b.operations.includes(provider + '.chat')
+      )
+        fail(422, 'Model lease requires a chat operation')
+      // A budget no route could ever spend is refused now: an input-only tariff pays only for a model this broker offers
+      // for embeddings, on a provider that has them, and such a model there takes no other tariff.
+      const embeds = embeddingProviders.includes(provider) && embeddingOffer.has(b.model_lease.model)
+      if (b.model_lease.tariff && (b.model_lease.tariff.kind === 'embedding') !== embeds)
+        fail(
+          422,
+          embeds
+            ? 'This model is offered for embeddings: its budget takes an input-only price'
+            : 'An input-only price is for a model offered for embeddings',
+        )
+    }
+  }
+  // Every check and row of a new grant. The caller holds the transaction, so a refusal leaves nothing behind.
+  function createGrant(s: Principal, b: GrantTerms) {
+    const t = s.tenant,
+      c = conn(t, b.connection_id)
+    if (!available(c.id, profileId(s))) fail(404, 'Connection unavailable')
+    if (!c.active) fail(422, 'Invalid grant')
+    if (b.provider !== undefined && c.provider !== b.provider)
+      fail(422, 'The chosen service account belongs to a different service')
+    checkTerms(c.provider, b)
+    const g = 'dev_' + randomUUID(),
+      expires = Math.min(now() + b.hours * 3600000, accessDeadline(c.id, profileId(s)))
+    run(
+      'INSERT INTO grants VALUES(?,?,?,?,?,?,NULL,NULL,0,1)',
+      g,
+      t,
+      b.label,
+      c.id,
+      JSON.stringify(b.operations),
+      expires,
+    )
+    run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(s))
+    if (b.draft_limit) {
+      if (s.role !== 'owner') fail(403, 'Owner and unsent draft operation required')
+      run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
+    }
+    if (b.model_lease) {
+      if (b.model_lease.tariff) meter.configure(g, b.model_lease.tariff)
+      run(
+        'INSERT INTO model_leases VALUES(?,?,?,?)',
+        g,
+        b.model_lease.model,
+        b.model_lease.max_tokens,
+        b.model_lease.calls,
+      )
+    }
+    return { id: g, expires }
+  }
+  // Ties a new grant to a waiting request from an enrolled host. A request that a bundle made is taken only by that
+  // bundle's approval.
+  function bindHost(t: string, g: string, request: string, bundle = '') {
+    const pair =
+      get(
+        "SELECT p.id,p.label,h.id AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE p.id=? AND h.tenant=? AND h.revoked=0 AND p.grant_id IS NULL AND p.expires>? AND COALESCE((SELECT bundle FROM bundle_lines WHERE pair=p.id),'')=?",
+        request,
+        t,
+        now(),
+        bundle,
+      ) ?? fail(403, 'Choose a pending request from an approved host')
+    run('UPDATE pairs SET grant_id=? WHERE id=?', g, pair.id)
+    run('INSERT INTO host_grants VALUES(?,?)', g, pair.host)
+  }
+  bundles(api, db, {
+    origin,
+    canonical,
+    host: hostAccess.identity,
+    session,
+    actor,
+    event,
+    tx,
+    providerName: (provider) =>
+      Object.hasOwn(providers, provider) ? providers[provider].name : undefined,
+    checkTerms,
+    accounts: (s, provider) =>
+      all(
+        'SELECT id,label,identity FROM connections WHERE tenant=? AND provider=? AND active=1 ORDER BY label',
+        s.tenant,
+        provider,
+      )
+        .filter((c) => available(c.id, profileId(s)))
+        .map((c) => ({ id: String(c.id), label: String(c.label), identity: String(c.identity) })),
+    createGrant,
+    bindHost,
+  })
   api.post('/admin/grants', async (r) => {
-    const t = session(r).tenant,
+    const s = session(r),
+      t = s.tenant,
       b = z
         .object({
           label: name,
@@ -1741,75 +1864,10 @@ function createService(
           draft_limit: z.number().int().min(1).max(100).optional(),
         })
         .parse(r.body)
-    const c = conn(t, b.connection_id)
-    if (!available(c.id, profileId(session(r)))) fail(404, 'Connection unavailable')
-    if (
-      !c.active ||
-      b.operations.some((op) => !providers[c.provider].actions.some((a) => a.id === op))
-    )
-      fail(422, 'Invalid grant')
     return tx(() => {
-      const g = 'dev_' + randomUUID(),
-        expires = Math.min(now() + b.hours * 3600000, accessDeadline(c.id, profileId(session(r))))
-      run(
-        'INSERT INTO grants VALUES(?,?,?,?,?,?,NULL,NULL,0,1)',
-        g,
-        t,
-        b.label,
-        c.id,
-        JSON.stringify(b.operations),
-        expires,
-      )
-      run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(session(r)))
-      if (b.draft_limit) {
-        if (
-          session(r).role !== 'owner' ||
-          !b.operations.some((x) =>
-            [
-              'loops.newsletter.create_campaign',
-              'hubspot.newsletter.update_draft',
-              'loops.newsletter.update_email_message',
-            ].includes(x),
-          )
-        )
-          fail(403, 'Owner and unsent draft operation required')
-        run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
-      }
-      if (b.model_lease) {
-        if (b.model_lease.tariff) meter.configure(g, b.model_lease.tariff)
-        if (
-          !['openai', 'openrouter', 'moonshot', 'remote_gateway'].includes(c.provider) ||
-          !b.operations.includes(c.provider + '.chat')
-        )
-          fail(422, 'Model lease requires a chat operation')
-        // A budget no route could ever spend is refused now: an input-only tariff pays only for a model this broker offers
-        // for embeddings, on a provider that has them, and such a model there takes no other tariff.
-        const embeds = embeddingProviders.includes(c.provider) && embeddingOffer.has(b.model_lease.model)
-        if (b.model_lease.tariff && (b.model_lease.tariff.kind === 'embedding') !== embeds)
-          fail(
-            422,
-            embeds
-              ? 'This model is offered for embeddings: its budget takes an input-only price'
-              : 'An input-only price is for a model offered for embeddings',
-          )
-        run(
-          'INSERT INTO model_leases VALUES(?,?,?,?)',
-          g,
-          b.model_lease.model,
-          b.model_lease.max_tokens,
-          b.model_lease.calls,
-        )
-      }
+      const { id: g, expires } = createGrant(s, b)
       if (b.host_request || hostAccess.managed(t)) {
-        const pair =
-          get(
-            'SELECT p.id,p.label,h.id AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE p.id=? AND h.tenant=? AND h.revoked=0 AND p.grant_id IS NULL AND p.expires>?',
-            b.host_request || '',
-            t,
-            now(),
-          ) ?? fail(403, 'Choose a pending request from an approved host')
-        run('UPDATE pairs SET grant_id=? WHERE id=?', g, pair.id)
-        run('INSERT INTO host_grants VALUES(?,?)', g, pair.host)
+        bindHost(t, g, b.host_request || '')
         event(t, 'Access granted', g)
         return { device_id: g }
       }
