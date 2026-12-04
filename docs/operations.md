@@ -61,7 +61,7 @@ Under **Workspace → Register app**, enter the application's exact HTTPS callba
 
 ## Browser acceptance
 
-After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, mobile search and source download.
+After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, a grant bundle from submission to stop and refusal, mobile search and source download.
 
 ## Integration workflows
 
@@ -275,6 +275,8 @@ openpassword whoami
 While pair waits, a human opens Agent access, chooses Give access, matches the displayed request ID, agent and host, then selects the connection, operations and expiry. Refresh the page for new requests. Repeat for each agent. Pass the same three environment settings to the CLI's MCP process. Use separate OS accounts for mutually untrusted agents. Profile names select token records within one account. Another process running under the same UID can read them. Use openpassword forget to clear an obsolete local profile and use the web console to revoke its grant. Revoke an enrolled host before replacing a lost key or re-enrolling that machine. Host credentials identify a service installation; a copied private key can impersonate it. Hardware-backed attestation is outside this implementation.
 
 Host proofs bind the broker origin, verb, path and query, authorization header and body digest to an Ed25519 signature with a timestamp and single-use nonce. The broker checks the agent grant and current host status on authorized calls. Keep clocks synchronized. Previously accepted provider calls can finish after revocation. The CLI and its MCP server produce these proofs. Raw bearer-only model clients cannot call a host-required workspace directly.
+
+To ask for many grants at once and have the owner approve them on one page, use [grant bundles](grant-bundles.md).
 
 ## Personal private vault
 
