@@ -6,6 +6,9 @@ import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
+import { describeAction } from './action-words'
+import { budgetMicro, dollars, rateMicro } from './money'
+import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
@@ -98,7 +101,7 @@ const tabs = [
   ['Private vault', LockKeyhole],
   ['Connections', Vault],
   ['Integrations', Blocks],
-  ['Access grants', KeyRound],
+  ['Agent access', KeyRound],
   ['Approvals', ShieldCheck],
   ['Consumption', Activity],
   ['Activity', Activity],
@@ -109,7 +112,7 @@ const paths: Record<Tab, string> = {
   'Team overview': '/team',
   Connections: '/connections',
   Integrations: '/integrations',
-  'Access grants': '/grants',
+  'Agent access': '/grants',
   Approvals: '/approvals',
   Consumption: '/consumption',
   Activity: '/activity',
@@ -118,13 +121,20 @@ const paths: Record<Tab, string> = {
   Workspace: '/workspace',
 }
 const stamp = (n: number) => new Date(n).toLocaleString()
-// Amounts are kept in millionths of a US dollar; small ones keep their digits.
-const dollars = (micro: number) =>
-  (micro / 1e6).toLocaleString('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 6,
-  })
+// These may be allowed a number of unsent drafts a day without asking.
+const draftActions = [
+  'loops.newsletter.create_campaign',
+  'loops.newsletter.update_email_message',
+  'hubspot.newsletter.update_draft',
+]
+// What the person is told about waiting for their approval. Reading never waits, and the two TikTok calls only read.
+function approvalWords(a: { id: string; method: string }, owner: boolean) {
+  if (a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)) return ''
+  if (a.id.endsWith('.chat')) return 'Asks you before each one, unless you name a model below · '
+  if (owner && draftActions.includes(a.id))
+    return 'Asks you before each one, unless you allow unsent drafts below · '
+  return 'Asks you before each one · '
+}
 // Waits out a restart: no answer, an updating broker, the console's proxy failing to reach it, or the first attempt
 // still being applied. Only for requests that are safe to send again. Any other answer is returned at once.
 async function retried(safe: boolean, attempt: () => Promise<Response>) {
@@ -193,7 +203,7 @@ function ExpiryField({
   return (
     <div>
       <label>
-        {label} (UTC, optional)
+        {label}, UTC (Optional)
         <input
           type="datetime-local"
           step="any"
@@ -234,7 +244,7 @@ export default function Page() {
       ? 'Vault items'
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
         (pathname === '/device'
-          ? 'Access grants'
+          ? 'Agent access'
           : pathname.startsWith('/approvals/')
             ? 'Approvals'
             : 'Connections'))
@@ -435,7 +445,7 @@ export default function Page() {
           'admin/' +
             (tab === 'Workspace' || tab === 'Team overview'
               ? 'members'
-              : tab === 'Access grants'
+              : tab === 'Agent access'
                 ? 'grants'
                 : 'connections') +
             '/' +
@@ -459,7 +469,7 @@ export default function Page() {
             !f.price_source)
         )
           throw Error(
-            'Enter the model, the rates, pricing date and pricing source for this budget.',
+            'A spending limit needs the model, the prices, the price list address and its date.',
           )
         if (f.budget && inputOnly && f.output_rate)
           throw Error('An input-only price has no output rate. Leave that field empty.')
@@ -481,11 +491,11 @@ export default function Page() {
                   ...(f.budget
                     ? {
                         tariff: {
-                          budget_micro_usd: Number(f.budget),
-                          input: Number(f.input_rate),
+                          budget_micro_usd: budgetMicro(String(f.budget)),
+                          input: rateMicro(String(f.input_rate)),
                           ...(inputOnly
                             ? { kind: 'embedding' }
-                            : { output: Number(f.output_rate) }),
+                            : { output: rateMicro(String(f.output_rate)) }),
                           source: f.price_source,
                           as_of: f.price_date,
                         },
@@ -595,8 +605,8 @@ export default function Page() {
         ? (['Add item', () => show('item')] as const)
         : tab === 'Connections'
           ? (['Add connection', () => show('connection', Object.keys(w.providers)[0])] as const)
-          : tab === 'Access grants'
-            ? (['Issue grant', () => show('grant')] as const)
+          : tab === 'Agent access'
+            ? (['Give access', () => show('grant')] as const)
             : null
   return (
     <div className="shell">
@@ -747,8 +757,8 @@ export default function Page() {
                         Connections: 'Manage the accounts your people and agents can use.',
                         Integrations:
                           'Explore providers and the operations each connection supports.',
-                        'Access grants':
-                          'Give an agent access to specific operations on one account.',
+                        'Agent access':
+                          'Let an agent use one service account, only for the actions you pick, until a date.',
                         Approvals: 'Review the exact request before a provider write.',
                         'Vault items': 'Store shared passwords and secure notes.',
                         Workspace: 'Your sign-in, the people and computers here, and the pause switches.',
@@ -760,7 +770,7 @@ export default function Page() {
                 {creation && (
                   <button
                     className="primary"
-                    disabled={busy || (tab === 'Access grants' && !active.length)}
+                    disabled={busy || (tab === 'Agent access' && !active.length)}
                     onClick={creation[1]}
                   >
                     <Plus size={17} />
@@ -769,6 +779,11 @@ export default function Page() {
                 )}
               </div>
               {error && !modal && error}
+              {tab === 'Agent access' && !active.length && (
+                <p>
+                  To give access, first <a href="/connections">add a service account</a>.
+                </p>
+              )}
               {tab === 'Connections' && (
                 <div className="metrics">
                   {[
@@ -798,7 +813,7 @@ export default function Page() {
                       ? 'Credential vault'
                       : tab === 'Integrations'
                         ? 'Provider directory'
-                        : tab === 'Access grants'
+                        : tab === 'Agent access'
                           ? 'Agent access'
                           : tab === 'Approvals'
                             ? 'Review queue'
@@ -904,7 +919,7 @@ export default function Page() {
                     open={(id) => show('provider', id)}
                   />
                 )}
-                {tab === 'Access grants' &&
+                {tab === 'Agent access' &&
                   (w.grants.length ? (
                     w.grants
                       .filter((g) => {
@@ -924,7 +939,7 @@ export default function Page() {
                           <div className="grow">
                             <strong>{g.label}</strong>
                             <small>
-                              {g.host || 'Standalone grant'} · {grantState(g)} · Expires{' '}
+                              {g.host || 'Not tied to a computer'} · {grantState(g)} · Expires{' '}
                               {stamp(g.expires)}
                             </small>
                             {(() => {
@@ -953,15 +968,20 @@ export default function Page() {
                               )
                             })()}
                             <small>
-                              Allowed operations · {JSON.parse(g.ops).join(', ')}
+                              Can: {JSON.parse(g.ops).map(describeAction).join(', ')}
                               {g.model && ' · Model ' + g.model}
                             </small>
                             {g.connected_at && (
                               <small>Client connected {stamp(g.connected_at)}</small>
                             )}
-                            <small>
-                              Grant ID · <code>{g.id}</code>
-                            </small>
+                            <details>
+                              <summary>Details</summary>
+                              <small>
+                                Actions · {JSON.parse(g.ops).join(', ')}
+                                <br />
+                                Access ID · <code>{g.id}</code>
+                              </small>
+                            </details>
                           </div>
                           {g.active && g.expires > Date.now()
                             ? btn('Revoke', () => show('revoke', g.id))
@@ -971,11 +991,11 @@ export default function Page() {
                   ) : (
                     <div className="empty">
                       <KeyRound />
-                      <h3>No grants issued</h3>
+                      <h3>No agent has access yet</h3>
                       <p>
                         {active.length
-                          ? 'Issue a grant to pair an agent or generate scoped credentials.'
-                          : 'Add a connection to issue your first grant.'}
+                          ? 'Choose Give access to connect your first agent.'
+                          : 'Add a service account first.'}
                       </p>
                     </div>
                   ))}
@@ -1183,12 +1203,12 @@ export default function Page() {
                     selected === 'notion'
                       ? 'Connect Notion with OAuth'
                       : 'Connect Google with OAuth',
-                  connection: 'Add connection',
+                  connection: 'Add a service account',
                   provider: w.providers[selected]?.name,
                   sharing: 'Edit access',
                   rotate: 'Rotate credential',
                   revoke: 'Revoke access',
-                  grant: tokens ? 'Agent credentials' : 'Issue access grant',
+                  grant: tokens ? 'Agent credentials' : 'Give an agent access',
                   workspace: 'New workspace',
                 } as Record<string, string>
               )[modal]
@@ -1286,7 +1306,7 @@ export default function Page() {
             {modal === 'connection' && (
               <>
                 <label>
-                  Provider
+                  Service (Required)
                   <select value={selected} onChange={(e) => S(e.target.value)}>
                     {Object.entries(w.providers).map(([id, p]) => (
                       <option key={id} value={id}>
@@ -1296,40 +1316,29 @@ export default function Page() {
                   </select>
                 </label>
                 <label>
-                  Connection name
+                  Account name (Required)
                   <input name="label" required placeholder="Editorial account" />
+                  <small>Your own name for it.</small>
                 </label>
                 <label>
-                  Account identity
+                  Account email or ID (Required)
                   <input name="external_identity" required placeholder="team@example.com" />
+                  <small>Whose account this key or password belongs to.</small>
                 </label>
               </>
             )}
-            {modal === 'connection' &&
-              [
-                'google_workspace',
-                'google_sheets',
-                'supabase_data',
-                'revolut',
-                'loops',
-                'hubspot',
-              ].includes(selected) && (
-                <label>
-                  {selected === 'google_workspace'
-                    ? 'Authorized Gmail label IDs'
-                    : selected === 'google_sheets'
-                      ? 'Authorized spreadsheet IDs'
-                      : selected === 'revolut'
-                        ? 'Authorized Revolut account IDs'
-                        : selected === 'hubspot'
-                          ? 'Authorized template directories (end each with /) and, for issue bundles, one upload folder (start and end it with /)'
-                          : selected === 'loops'
-                            ? 'Authorized Loops list IDs'
-                            : 'Authorized database tables'}{' '}
-                  (comma-separated)
-                  <input name="resources" placeholder="INBOX, Label_123" />
-                </label>
-              )}
+            {modal === 'connection' && resourceFields[selected] && (
+              <label key={selected}>
+                {resourceFields[selected].label} (
+                {resourceFields[selected].needed ? 'Required' : 'Optional'})
+                <input
+                  name="resources"
+                  required={resourceFields[selected].needed}
+                  placeholder={resourceFields[selected].example}
+                />
+                <small>Separate several with commas. {resourceFields[selected].help}</small>
+              </label>
+            )}
             {modal === 'connection' &&
               !sourceItem &&
               selected === 'google_workspace' &&
@@ -1345,25 +1354,25 @@ export default function Page() {
                   {location.origin}/api/oauth/{selected === 'notion' ? 'notion' : 'google'}/callback
                 </code>
                 <label>
-                  Connection name
+                  Account name (Required)
                   <input name="label" required />
                 </label>
                 <label>
-                  Client ID
+                  Client ID (Required)
                   <input name="client_id" required />
                 </label>
                 <label>
-                  Client secret
+                  Client secret (Required)
                   <input name="client_secret" type="password" required />
                 </label>
                 {selected !== 'notion' && (
                   <>
                     <label>
-                      Authorized Gmail label IDs (optional)
+                      Gmail label IDs it may read (Optional)
                       <input name="resources" />
                     </label>
                     <label>
-                      Access scope
+                      What Google should allow (Required)
                       <select name="scope">
                         {[
                           'drive.readonly',
@@ -1389,7 +1398,7 @@ export default function Page() {
             )}
             {['connection', 'oauth'].includes(modal) && (
               <label>
-                Credential owner
+                Who owns it (Required)
                 <select
                   name="ownership"
                   defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
@@ -1402,7 +1411,7 @@ export default function Page() {
               </label>
             )}
             {['connection', 'oauth'].includes(modal) && (
-              <ExpiryField label="Credential expiry" name="expires_at" />
+              <ExpiryField label="Expires" name="expires_at" />
             )}
             {modal === 'sharing' &&
               (() => {
@@ -1410,11 +1419,11 @@ export default function Page() {
                 return (
                   <>
                     <label>
-                      Connection name
+                      Account name (Required)
                       <input name="label" defaultValue={c.label} required />
                     </label>
                     <label>
-                      Who can use this credential?
+                      Who can use it (Required)
                       <select name="visibility" defaultValue={c.visibility}>
                         {c.source !== 'Organization' && (
                           <>
@@ -1437,7 +1446,7 @@ export default function Page() {
                     />
                     {c.source !== 'Organization' && (
                       <fieldset>
-                        <legend>People with access when “Specific people” is selected</legend>
+                        <legend>People with access when “Specific people” is selected (Optional)</legend>
                         {w.directory.map((m) => (
                           <div key={m.id}>
                             <label>
@@ -1468,10 +1477,10 @@ export default function Page() {
             {['connection', 'rotate'].includes(modal) && !sourceItem && (
               <label>
                 {selected === 'supabase_data'
-                  ? 'Credential JSON with project and key'
+                  ? 'Project and key, as JSON (Required)'
                   : selected === 'twilio'
-                    ? 'Account SID and auth token (SID:token)'
-                    : 'Provider credential'}
+                    ? 'Account SID and auth token, as SID:token (Required)'
+                    : 'Key or password from the service (Required)'}
                 <input type="password" autoComplete="new-password" name="secret" required />
               </label>
             )}
@@ -1572,11 +1581,12 @@ export default function Page() {
             {modal === 'grant' && (
               <>
                 <label>
-                  Agent name
-                  <input name="label" required />
+                  Agent name (Required)
+                  <input name="label" required placeholder="Newsletter assistant" />
+                  <small>Your own name for it.</small>
                 </label>
                 <label>
-                  Connection
+                  Service account (Required)
                   <select
                     value={grantId}
                     onChange={(e) => {
@@ -1592,16 +1602,17 @@ export default function Page() {
                   </select>
                 </label>
                 <fieldset>
-                  <legend>Allowed operations</legend>
+                  <legend>What it may do (Required: pick at least one)</legend>
                   <p>
-                    The agent can run the selected operations through OpenPassword. The provider
-                    credential stays in the vault.
+                    The agent acts through OpenPassword and never receives the service’s password or
+                    key.
                   </p>
                   {selectedConnection &&
                     w.providers[selectedConnection.provider].actions.map((a) => (
                       <label className="check" key={a.id}>
                         <input
                           type="checkbox"
+                          value={a.id}
                           checked={checked.includes(a.id)}
                           onChange={(e) =>
                             C(
@@ -1611,38 +1622,51 @@ export default function Page() {
                             )
                           }
                         />
-                        {a.id}
+                        <span>
+                          {describeAction(a.id)}
+                          <small>
+                            {approvalWords(a, w.role === 'owner')}
+                            {a.id}
+                          </small>
+                        </span>
                       </label>
                     ))}
                 </fieldset>
                 {w.role === 'owner' &&
-                  checked.some((op) =>
-                    [
-                      'loops.newsletter.create_campaign',
-                      'loops.newsletter.update_email_message',
-                      'hubspot.newsletter.update_draft',
-                    ].includes(op),
-                  ) && (
+                  checked.some((op) => draftActions.includes(op)) && (
                     <label>
-                      Preapproved unsent drafts per UTC day (optional)
+                      Unsent drafts it may make each day without asking (Optional)
                       <input name="draft_limit" type="number" min="1" max="100" />
+                      <small>
+                        Up to this many a day (UTC) are made without asking you; a HubSpot change that
+                        names an audience still asks. Leave empty to be asked every time.
+                      </small>
                     </label>
                   )}
                 <label>
-                  Grant duration (hours)
+                  How long, in hours (Required)
                   <input type="number" min="1" max="720" defaultValue="24" name="hours" required />
-                </label>{' '}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    const field = e.currentTarget.form?.elements.namedItem(
-                      'hours',
-                    ) as HTMLInputElement
-                    field.value = '168'
-                  }}
-                >
-                  Set to 7 days
-                </button>
+                </label>
+                <div>
+                  {[
+                    ['1 day', 24],
+                    ['7 days', 168],
+                    ['30 days', 720],
+                  ].map(([words, hours]) => (
+                    <button
+                      key={words}
+                      type="button"
+                      onClick={(e) => {
+                        const field = e.currentTarget.form?.elements.namedItem(
+                          'hours',
+                        ) as HTMLInputElement
+                        field.value = String(hours)
+                      }}
+                    >
+                      {words}
+                    </button>
+                  ))}
+                </div>
                 {selectedConnection?.access_expires_at && (
                   <small>
                     Access ends no later than {stamp(selectedConnection.access_expires_at)}.
@@ -1651,17 +1675,18 @@ export default function Page() {
                 {!!selectedConnection &&
                   checked.includes(selectedConnection.provider + '.chat') && (
                     <fieldset>
-                      <legend>Standing model access (optional)</legend>
+                      <legend>Use a model without asking each time (Optional)</legend>
                       <label>
-                        Authorized model
-                        <input name="model" placeholder="Exact provider model ID" />
+                        Model (Optional)
+                        <input name="model" placeholder="The provider’s model name" />
+                        <small>Leave empty to be asked before each request.</small>
                       </label>
                       <label>
-                        Maximum requests
+                        Most requests (Required with a model)
                         <input name="calls" type="number" min="1" max="10000" defaultValue="10" />
                       </label>
                       <label>
-                        Maximum output tokens per request
+                        Longest reply, in tokens (Required with a model)
                         <input
                           name="max_tokens"
                           type="number"
@@ -1671,29 +1696,31 @@ export default function Page() {
                         />
                       </label>
                       <details>
-                        <summary>Monetary budget (optional)</summary>
+                        <summary>Spending limit (Optional)</summary>
                         <label>
-                          Budget in micro-USD
-                          <input name="budget" type="number" min="1" />
+                          Limit, US$, up to 1,000,000 (Required for a spending limit)
+                          <input name="budget" inputMode="decimal" placeholder="5.00" />
                         </label>
                         <label>
-                          Input micro-USD per million tokens
-                          <input name="input_rate" type="number" min="0" />
+                          Input price, US$ per million tokens, 0 to 1,000 (Required for a spending
+                          limit)
+                          <input name="input_rate" inputMode="decimal" />
                         </label>
                         <label>
-                          Output micro-USD per million tokens
-                          <input name="output_rate" type="number" min="0" />
+                          Output price, US$ per million tokens, 0 to 1,000 (Required for a spending
+                          limit, except embeddings)
+                          <input name="output_rate" inputMode="decimal" />
                         </label>
                         <label>
                           <input type="checkbox" name="input_only" />
-                          Embeddings model: input price only, no output rate
+                          Embeddings model with no output price (Optional)
                         </label>
                         <label>
-                          Pricing source
+                          Web address of the price list (Required for a spending limit)
                           <input name="price_source" type="url" />
                         </label>
                         <label>
-                          Pricing date
+                          Date you read the price (Required for a spending limit)
                           <input name="price_date" type="date" />
                         </label>
                       </details>
@@ -1701,29 +1728,32 @@ export default function Page() {
                   )}
                 {w.managed_hosts ? (
                   <label>
-                    Requesting agent and approved host
+                    Which agent request (Required)
                     <select name="host_request" required defaultValue="">
-                      <option value="">Choose a pending request</option>
+                      <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.label} on {r.host} · {r.id}
                         </option>
                       ))}
                     </select>
-                    <small>Run openpassword pair on the agent, then refresh this page.</small>
+                    <small>
+                      {w.requests.length
+                        ? 'The request the agent made from its computer.'
+                        : 'No agent is waiting. Ask for access from the agent’s computer, then close this and refresh.'}
+                    </small>
                   </label>
                 ) : (
                   <>
-                    {' '}
                     <label>
-                      Credential delivery
+                      How the agent receives it (Required)
                       <select name="delivery">
-                        <option value="enroll">One-time CLI enrollment token</option>
-                        <option value="api">API access and refresh tokens</option>
+                        <option value="enroll">A one-time code for the command-line client</option>
+                        <option value="api">API access tokens</option>
                       </select>
                     </label>
                     <label>
-                      Existing CLI pairing code (optional)
+                      Pairing code the agent showed (Optional)
                       <input name="user_code" />
                     </label>
                   </>
@@ -1743,7 +1773,7 @@ export default function Page() {
                     connection: 'Save connection',
                     sharing: 'Save changes',
                     rotate: 'Rotate credential',
-                    grant: 'Issue grant',
+                    grant: 'Give access',
                     revoke: 'Revoke access',
                     workspace: 'Create workspace',
                   } as Record<string, string>

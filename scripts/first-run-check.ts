@@ -58,7 +58,7 @@ async function check(scope: Locator, name: string, command: boolean) {
       fields
         .filter(
           (field) =>
-            !/\((Required|Optional)\)/.test(
+            !/\((Required|Optional)[^)]*\)/.test(
               // A group of choices may say it once, in its heading.
               ((field as HTMLInputElement).labels?.[0]?.textContent ?? '') +
                 (field.closest('fieldset')?.querySelector('legend')?.textContent ?? ''),
@@ -74,6 +74,18 @@ async function check(scope: Locator, name: string, command: boolean) {
     command,
     name,
   )
+}
+
+// The forms behind the buttons on a page, each opened, checked and closed again.
+export async function checkDialog(page: Page, button: string, name: string) {
+  await page.getByRole('button', { name: button, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('details').evaluateAll((all) => {
+    for (const one of all) (one as HTMLDetailsElement).open = true
+  })
+  await check(dialog, name, false)
+  await captureBoth(page, name)
+  await dialog.getByRole('button', { name: 'Close dialog' }).click()
 }
 
 // A new installation whose host names a Google owner. The status answer stands in for those host settings.

@@ -6,7 +6,7 @@ Use the same public HTTPS origin as the web console. All agent routes start with
 
 1. Set `OPENPASSWORD_BROKER` to the deployed origin, for example `https://vault.example.com`. Fetch the public OpenAPI 3.1 document with `curl -fsS "$OPENPASSWORD_BROKER/v1/openapi.json"`. Import it into your API tooling to browse the core agent endpoints.
 2. On an [enrolled host](operations.md#enroll-an-agent-host-and-approve-its-agents), set `OPENPASSWORD_HOST_SOCKET` to its signing bridge socket. From the source directory run `node examples/http/agent.ts github` with Node 24. The example uses built-in fetch and the local socket. It requires no installed npm packages.
-3. In **Access grants**, approve the displayed request for a GitHub connection and the `github.user.get` operation. The script reads the connected GitHub login and revokes its demo grant. To keep a service connected, retain its token pair privately and rotate it before expiry.
+3. In **Agent access**, approve the displayed request for a GitHub connection and the `github.user.get` operation. The script reads the connected GitHub login and revokes its demo grant. To keep a service connected, retain its token pair privately and rotate it before expiry.
 
 For a model call, run `node examples/http/agent.ts chat` and approve a model grant with a remaining call. It requests one short completion under that grant and revokes the demo grant afterward.
 
