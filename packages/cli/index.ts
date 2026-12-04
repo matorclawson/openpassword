@@ -227,6 +227,27 @@ async function main() {
     serveHost(client.origin, process.env.OPENPASSWORD_HOST_SOCKET)
     return
   }
+  if (cmd === 'host' && args[0] === 'proxy' && args.length <= 2) {
+    const port = Number(args[1] ?? 0)
+    if ((args[1] !== undefined && !/^\d{1,5}$/.test(args[1])) || port > 65535)
+      throw Error('Usage: openpassword host proxy [PORT]')
+    if (!process.env.OPENPASSWORD_HOST_SOCKET)
+      throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
+    // Refused here, before anything listens, when this profile holds no grant.
+    await tokens()
+    // One renewal at a time in this process, before the lock shared with other processes is taken.
+    let pending: Promise<string> | undefined
+    const { serveProxy } = await import('./proxy.js')
+    serveProxy(client.origin, port, () => {
+      pending ??= tokens()
+        .then((t) => t.access_token)
+        .finally(() => {
+          pending = undefined
+        })
+      return pending
+    })
+    return
+  }
   if (cmd === 'bundle') {
     if (args[0] === 'submit' && (args.length === 2 || args.length === 3)) {
       const { submitBundle } = await import('./bundle.js')
@@ -344,7 +365,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

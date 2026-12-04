@@ -44,6 +44,8 @@ The example obtains the proof directly from the signing socket. A Node service u
 
 Use the broker's configured public origin without a trailing slash. For JSON, the broker hashes its parsed body serialized with JavaScript JSON.stringify. Match that representation, including escaping, numeric formatting and property order. A bodyless request or absent authorization uses the hash of the empty string. Binary routes use the body bytes. Sign again after changing any input or retrying. Standalone grants in workspaces that explicitly allow them use the same HTTP routes with the bearer token alone.
 
+A program that cannot sign, such as a stock OpenAI SDK, can use a host-bound grant through [the loopback proxy](operations.md#use-an-openai-sdk-with-a-host-bound-grant).
+
 For example, this calls the deployed API with curl on an approved host. Supply the short-lived agent token as OPENPASSWORD_ACCESS_TOKEN through the calling service’s secret store. From the repository root, use Node 24 to request a proof and pass the headers to curl on stdin.
 
 **API client operator · enrolled client host · no sudo**

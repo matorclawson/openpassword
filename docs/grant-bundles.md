@@ -51,7 +51,7 @@ openpassword bundle collect < line-001.code
 openpassword whoami
 ```
 
-`bundle collect` waits for the owner's decision, then keeps the tokens in that profile. An HTTP client can instead poll `POST /v1/device/token` with the code as `device_code` and a host proof, as for any [pairing](http-api.md).
+`bundle collect` waits for the owner's decision, then keeps the tokens in that profile. An OpenAI SDK can then use the grant through [the loopback proxy](operations.md#use-an-openai-sdk-with-a-host-bound-grant). An HTTP client can instead poll `POST /v1/device/token` with the code as `device_code` and a host proof, as for any [pairing](http-api.md).
 
 ## The request
 
