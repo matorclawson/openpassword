@@ -1,4 +1,5 @@
 import { companyDemo, capture } from './company-demo.ts'
+import { captureBoth, checkGoogleSetup, checkScreen } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
@@ -72,17 +73,24 @@ try {
         })
       if (demo) {
         await p.setViewportSize({ width: 1280, height: 800 })
-        await p.getByRole('button', { name: 'On a remote server' }).click()
         await capture(p, '01-operator')
-        await p.getByRole('button', { name: 'On this computer' }).click()
       }
-      await p.getByLabel('Setup code', { exact: true }).fill(await cli('setup-code'))
-      await p.getByRole('button', { name: 'Continue to account' }).click()
+      if (!demo) {
+        await checkGoogleSetup(p, origin)
+        await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+        await checkScreen(p, 'first-run-code', true)
+      }
+      await p.getByLabel('Setup code (Required)', { exact: true }).fill(await cli('setup-code'))
+      await p.getByRole('button', { name: 'Continue', exact: true }).click()
+      if (!demo) await checkScreen(p, 'first-run-account')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Choose a password').fill('browser-only-fixture')
-      await p.getByRole('button', { name: 'Create administrator' }).click()
+      await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
+      await p.getByRole('button', { name: 'Create account' }).click()
       await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
       if (demo) return companyDemo(p, browser, origin)
+      const protect = p.getByRole('region', { name: 'Protect your account' })
+      await protect.getByRole('link', { name: 'Add a passkey' }).waitFor()
+      await captureBoth(p, 'first-run-protect')
       const contract = await p.request.get(origin + '/v1/openapi.json')
       assert.equal(contract.status(), 200)
       assert.equal((await contract.json()).openapi, '3.1.0')
@@ -172,8 +180,10 @@ try {
       if (!(await p.getByRole('button', { name: 'Lock workspace' }).isVisible()))
         await p.getByRole('button', { name: 'Menu', exact: true }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).click()
+      await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
+      await checkScreen(p, 'sign-in')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Password', { exact: true }).fill('browser-only-fixture')
+      await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
       await p.setViewportSize({ width: 1280, height: 900 })

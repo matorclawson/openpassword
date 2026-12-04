@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { passkeys } from './passkeys.ts'
 import { z } from 'zod'
 import { digest, opaque } from './store.ts'
-import { foldAddress, googleRunsMailbox, type GoogleOwner } from './google-owner.ts'
+import { foldAddress, googleRunsMailbox, type GoogleOwner, maskAddress } from './google-owner.ts'
 
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose'
 import { isIP } from 'node:net'
@@ -42,6 +42,15 @@ const googleNonce = (verifier: string) => digest('OpenPassword/google-nonce/v1/'
 function refuse(statusCode: number, message: string): never {
   throw new Refusal(statusCode, message)
 }
+// How this installation was put in place, so the first-run page can name the one command that prints a setup code.
+export function setupHelp(home: string | undefined, origin: string) {
+  if (home === '/var/lib/openpassword') return 'service' as const
+  const host = new URL(origin).hostname
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
+    ? ('local' as const)
+    : ('user' as const)
+}
+
 export function consoleAuth(
   api: FastifyInstance,
   db: DatabaseSync,
@@ -238,7 +247,16 @@ export function consoleAuth(
       .all()
       .map((x) => x.provider)
     if (google && !providers.includes('google')) providers.push('google')
-    return { setup: !owner(), origin, providers, ...(google ? { google_owner: true } : {}) }
+    const setup = !owner()
+    return {
+      setup,
+      origin,
+      providers,
+      ...(google ? { google_owner: true } : {}),
+      // Sent only while there is no owner, for the first-run page.
+      ...(setup ? { setup_help: setupHelp(process.env.OPENPASSWORD_HOME, origin) } : {}),
+      ...(setup && google ? { owner_hint: maskAddress(google.email) } : {}),
+    }
   })
   api.post('/auth/setup', async (r, reply) => {
     const b = credentials

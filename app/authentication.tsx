@@ -3,6 +3,21 @@ import { usePasskey } from './passkeys-client'
 import { useEffect, useState, type FormEvent } from 'react'
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 const labels: Record<string, string> = { google: 'Google', github: 'GitHub', apple: 'Apple' }
+// One command for each way of installing; the broker says which applies.
+const setupCommands = {
+  service: {
+    where: 'On the server, run this command with sudo.',
+    text: 'sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin',
+  },
+  local: {
+    where: 'In a second terminal on this computer, in the project folder, run this command.',
+    text: 'node public/openpassword-cli.cjs setup-code',
+  },
+  user: {
+    where: 'On the server, as the account that runs OpenPassword, run this command.',
+    text: 'openpassword setup-code',
+  },
+}
 export function ConsoleLogin({
   request,
   done,
@@ -15,16 +30,16 @@ export function ConsoleLogin({
     origin: string
     providers: string[]
     google_owner?: boolean
+    owner_hint?: string
+    setup_help?: keyof typeof setupCommands
   }>()
   const [member, setMember] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const [googleFailed, setGoogleFailed] = useState(false),
-    [byCode, setByCode] = useState(false)
+  const [byCode, setByCode] = useState(false)
   const [code, setCode] = useState(''),
     [account, setAccount] = useState(false),
-    [remote, setRemote] = useState(false),
-    [system, setSystem] = useState(false)
+    [copied, setCopied] = useState(false)
   useEffect(() => {
     setMember(new URLSearchParams(location.search).get('member') === '1')
     const failed = new URLSearchParams(location.search).get('signin') === 'failed'
@@ -33,9 +48,8 @@ export function ConsoleLogin({
         setStatus(s)
         // A new installation owned through Google has no linked account or password to fall back on yet.
         if (failed && s.setup && s.google_owner) {
-          setGoogleFailed(true)
           setError(
-            'Sign-in was unsuccessful. Use the Google account this installation is set up for. If Google does not run its mailbox, create the administrator with a setup code and link Google from My profile.',
+            'That did not work. Check that you chose ' + s.owner_hint + ' in Google, then try again.',
           )
         }
       })
@@ -63,8 +77,9 @@ export function ConsoleLogin({
   }
   const setup = status?.setup && !member
   // The deployment names the owner's Google account, so a new installation needs no setup code and no form.
-  // A setup code is offered once Google sign-in has not succeeded: some addresses cannot create the owner that way.
+  // A setup code stays available behind a link: some addresses cannot create the owner that way.
   const googleSetup = setup && !!status?.google_owner && !byCode
+  const command = status?.setup_help ?? 'user'
   async function continueWith(p: string) {
     try {
       setBusy(true)
@@ -79,38 +94,39 @@ export function ConsoleLogin({
       <h1>
         {setup
           ? account
-            ? 'Create your administrator account'
-            : 'Set up your team vault'
+            ? 'Create your sign-in'
+            : byCode
+              ? 'Set up with a one-time code'
+              : 'Set up your team vault'
           : member
             ? 'Workspace member sign-in'
             : 'Sign in to OpenPassword'}
       </h1>
       {status && location.origin !== status.origin ? (
         <p role="alert">
-          This broker is configured for {status.origin}. On the deployment host, set
-          OPENPASSWORD_WEB_ORIGIN to this console’s HTTPS origin and restart the broker, or open the
-          configured address through a local tunnel.
+          This page was opened at a different address from the one OpenPassword is set up for. Open{' '}
+          <a href={status.origin}>{status.origin}</a>. If that address does not work, ask the person
+          who installed this server.
         </p>
       ) : (
         status && (
           <>
             {googleSetup ? (
               <>
-                <p>Sign in with the Google account this installation is set up for.</p>
+                <p>Sign in with the owner’s Google account: {status.owner_hint}</p>
                 <button className="primary" disabled={busy} onClick={() => continueWith('google')}>
                   Continue with Google
                 </button>
-                {googleFailed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setByCode(true)
-                      setError('')
-                    }}
-                  >
-                    Use a setup code instead
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="quietLink"
+                  onClick={() => {
+                    setByCode(true)
+                    setError('')
+                  }}
+                >
+                  Other ways to set up
+                </button>
               </>
             ) : setup && !account ? (
               <form
@@ -120,51 +136,25 @@ export function ConsoleLogin({
                   setError('')
                 }}
               >
-                <p>First, confirm you manage this installation. Where is OpenPassword running?</p>
-                <div className="setupChoice">
-                  {['On this computer', 'On a remote server'].map((label, i) => (
-                    <button
-                      type="button"
-                      key={label}
-                      aria-pressed={remote === !!i}
-                      onClick={() => {
-                        setRemote(!!i)
-                        setSystem(!!i)
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <label>
-                  Installation type
-                  <select
-                    value={system ? 'system' : 'user'}
-                    onChange={(e) => setSystem(e.target.value === 'system')}
-                  >
-                    <option value="user">User installation</option>
-                    <option value="system">Systemd service</option>
-                  </select>
-                </label>
                 <p>
-                  {remote
-                    ? 'On your computer, run this with the OpenPassword CLI. Replace user@host with your trusted SSH account.'
-                    : system
-                      ? 'On the deployment host, run this as the deployment operator.'
-                      : 'In a terminal on this computer, in the project folder, run this as the user who started OpenPassword.'}{' '}
-                  {system
-                    ? 'The service installation requires sudo on the deployment host.'
-                    : 'No sudo is needed.'}
+                  This step is for the person who installed this server. If that is not you, ask them
+                  for a setup code.
                 </p>
-                <code className="setupCommand">
-                  {remote
-                    ? 'openpassword setup-code --ssh user@host' + (system ? '' : ' --user')
-                    : system
-                      ? 'sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin'
-                      : 'node public/openpassword-cli.cjs setup-code'}
-                </code>
+                <p>{setupCommands[command].where} Then paste the code it prints.</p>
+                <code className="setupCommand">{setupCommands[command].text}</code>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigator.clipboard.writeText(setupCommands[command].text).then(
+                      () => setCopied(true),
+                      () => setError('Copying did not work. Select the command and copy it.'),
+                    )
+                  }
+                >
+                  {copied ? 'Copied' : 'Copy command'}
+                </button>
                 <label>
-                  Setup code
+                  Setup code (Required)
                   <input
                     type="password"
                     autoComplete="off"
@@ -173,8 +163,20 @@ export function ConsoleLogin({
                     onChange={(e) => setCode(e.target.value)}
                   />
                 </label>
-                <small>Paste the code printed by the CLI. It expires after ten minutes.</small>
-                <button className="primary">Continue to account</button>
+                <small>The code works for ten minutes.</small>
+                <button className="primary">Continue</button>
+                {byCode && (
+                  <button
+                    type="button"
+                    className="quietLink"
+                    onClick={() => {
+                      setByCode(false)
+                      setError('')
+                    }}
+                  >
+                    Back to Google sign-in
+                  </button>
+                )}
               </form>
             ) : (
               <form onSubmit={submit} key={String(setup) + String(member)}>
@@ -211,24 +213,24 @@ export function ConsoleLogin({
                         setError('')
                       }}
                     >
-                      Change setup code
+                      Use a different setup code
                     </button>
                   </p>
                 )}
                 {member && (
                   <label>
-                    Workspace access token
+                    Workspace access token (Required)
                     <input required type="password" name="token" autoComplete="off" />
                   </label>
                 )}
                 {!member && (
                   <>
                     <label>
-                      Username
+                      Username (Required)
                       <input name="username" autoComplete="username" maxLength={80} required />
                     </label>
                     <label>
-                      {setup ? 'Choose a password (12 characters minimum)' : 'Password'}
+                      {setup ? 'Choose a password (Required)' : 'Password (Required)'}
                       <input
                         type="password"
                         name="password"
@@ -238,16 +240,17 @@ export function ConsoleLogin({
                         required
                       />
                     </label>
+                    {setup && <small>At least 12 characters.</small>}
                   </>
                 )}
                 <button className="primary" disabled={busy}>
-                  {setup ? 'Create administrator' : 'Sign in'}
+                  {setup ? 'Create account' : 'Sign in'}
                 </button>
               </form>
             )}
             {setup && account && (
               <details>
-                <summary>Create administrator with social sign-in</summary>
+                <summary>Use Google, GitHub or Apple instead</summary>
                 <BootstrapSocial
                   code={code}
                   deployed={status.google_owner ? 'google' : undefined}
@@ -441,7 +444,7 @@ function BootstrapSocial({
       }}
     >
       <label>
-        Sign-in provider
+        Sign-in provider (Required)
         <select value={provider} onChange={(e) => P(e.target.value)}>
           {offered.map(([id, name]) => (
             <option key={id} value={id}>
@@ -450,18 +453,18 @@ function BootstrapSocial({
           ))}
         </select>
       </label>
-      <p>Register this callback in your provider’s web application settings.</p>
+      <p>In the provider’s developer settings, set this as the callback address.</p>
       <input
-        aria-label="Registration callback"
+        aria-label="Callback address to copy"
         value={origin + '/api/auth/' + provider + '/callback'}
         readOnly
       />
       <label>
-        {provider === 'apple' ? 'Services ID' : 'OAuth client ID'}
+        {provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
         <input name="client" required />
       </label>
       <label>
-        {provider === 'apple' ? 'Apple signed client secret (JWT)' : 'OAuth client secret'}
+        {provider === 'apple' ? 'Signed client secret, JWT (Required)' : 'Client secret (Required)'}
         <input name="secret" type="password" required />
       </label>
       <button>Continue with {labels[provider]}</button>

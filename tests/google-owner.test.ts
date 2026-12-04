@@ -15,9 +15,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { setupHelp } from '../server/console-auth.ts'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
-import { acceptableClientFile, foldAddress, googleOwner, googleRunsMailbox } from '../server/google-owner.ts'
+import {
+  acceptableClientFile,
+  foldAddress,
+  googleOwner,
+  googleRunsMailbox,
+  maskAddress,
+} from '../server/google-owner.ts'
 
 const origin = 'https://vault.example.com'
 const address = 'owner@example.com'
@@ -162,6 +169,8 @@ test('a new installation is owned by the configured address in one step', async 
     origin,
     providers: ['google'],
     google_owner: true,
+    setup_help: 'user',
+    owner_hint: 'o•••@e•••.com',
   })
   const attempt = await b.begin({ email: 'Owner@Example.COM' })
   assert.equal(attempt.url.searchParams.get('client_id'), clientId)
@@ -410,7 +419,12 @@ test('a console Google app cannot be supplied with a setup code when the deploym
 
 test('without the settings Google sign-in is as before', async (t) => {
   const b = broker(t, { configured: false })
-  assert.deepEqual((await b.get('/auth/status')).json(), { setup: true, origin, providers: [] })
+  assert.deepEqual((await b.get('/auth/status')).json(), {
+    setup: true,
+    origin,
+    providers: [],
+    setup_help: 'user',
+  })
   assert.equal((await b.post('/auth/google/start', { link: false })).statusCode, 404)
   assert.deepEqual(b.rows("SELECT name FROM sqlite_master WHERE name='owner_google_pin'"), [])
   const attempt = await b.post('/auth/google/start', {
@@ -634,4 +648,13 @@ test('an owner with a passkey links Google only with its approval', async (t) =>
   assert.deepEqual(b.rows('SELECT subject FROM profile_identity'), [{ subject: 'second' }])
   assert.deepEqual(b.rows('SELECT subject FROM owner_google_pin'), [{ subject: 'second' }])
   admitted(await b.signIn({ sub: 'second' }), '/')
+})
+
+test('the first-run page is told only a masked address and which way the broker was installed', () => {
+  assert.equal(maskAddress('owner@example.com'), 'o•••@e•••.com')
+  assert.equal(maskAddress('a.b+c@mail.example.co.uk'), 'a•••@m•••.uk')
+  assert.equal(setupHelp('/var/lib/openpassword', 'https://vault.example.com'), 'service')
+  assert.equal(setupHelp(undefined, 'http://localhost:3000'), 'local')
+  assert.equal(setupHelp('/home/person/.openpassword', 'http://127.0.0.1:3000'), 'local')
+  assert.equal(setupHelp(undefined, 'https://vault.example.com'), 'user')
 })

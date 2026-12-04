@@ -52,7 +52,7 @@ try {
     assert.equal(await p.locator('details[open]').count(), 1)
   }
   await p.goto(origin)
-  await p.getByLabel('Setup code', { exact: true }).waitFor()
+  await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
   await pair('onboarding')
   const post = async (path: string, data: object) => {
     const r = await p.request.post(origin + '/api/' + path, { data })
