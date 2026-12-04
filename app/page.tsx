@@ -6,9 +6,9 @@ import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
-import { asksEachTime, describeAction } from './action-words'
+import { describeAction } from './action-words'
 import { BundlePage } from './bundle-page'
-import { dollars, microDollars } from './money'
+import { budgetMicro, dollars, rateMicro } from './money'
 import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
@@ -123,6 +123,20 @@ const paths: Record<Tab, string> = {
   Workspace: '/workspace',
 }
 const stamp = (n: number) => new Date(n).toLocaleString()
+// These may be allowed a number of unsent drafts a day without asking.
+const draftActions = [
+  'loops.newsletter.create_campaign',
+  'loops.newsletter.update_email_message',
+  'hubspot.newsletter.update_draft',
+]
+// What the person is told about waiting for their approval. Reading never waits, and the two TikTok calls only read.
+function approvalWords(a: { id: string; method: string }, owner: boolean) {
+  if (a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)) return ''
+  if (a.id.endsWith('.chat')) return 'Asks you before each one, unless you name a model below · '
+  if (owner && draftActions.includes(a.id))
+    return 'Asks you before each one, unless you allow unsent drafts below · '
+  return 'Asks you before each one · '
+}
 // Waits out a restart: no answer, an updating broker, the console's proxy failing to reach it, or the first attempt
 // still being applied. Only for requests that are safe to send again. Any other answer is returned at once.
 async function retried(safe: boolean, attempt: () => Promise<Response>) {
@@ -481,11 +495,11 @@ export default function Page() {
                   ...(f.budget
                     ? {
                         tariff: {
-                          budget_micro_usd: microDollars(String(f.budget)),
-                          input: microDollars(String(f.input_rate)),
+                          budget_micro_usd: budgetMicro(String(f.budget)),
+                          input: rateMicro(String(f.input_rate)),
                           ...(inputOnly
                             ? { kind: 'embedding' }
-                            : { output: microDollars(String(f.output_rate)) }),
+                            : { output: rateMicro(String(f.output_rate)) }),
                           source: f.price_source,
                           as_of: f.price_date,
                         },
@@ -1343,7 +1357,7 @@ export default function Page() {
                   required={resourceFields[selected].needed}
                   placeholder={resourceFields[selected].example}
                 />
-                <small>Separate several with commas. Nothing else in the account can be used.</small>
+                <small>Separate several with commas. {resourceFields[selected].help}</small>
               </label>
             )}
             {modal === 'connection' &&
@@ -1632,7 +1646,7 @@ export default function Page() {
                         <span>
                           {describeAction(a.id)}
                           <small>
-                            {asksEachTime(a) ? 'Asks you before each one · ' : ''}
+                            {approvalWords(a, w.role === 'owner')}
                             {a.id}
                           </small>
                         </span>
@@ -1640,17 +1654,14 @@ export default function Page() {
                     ))}
                 </fieldset>
                 {w.role === 'owner' &&
-                  checked.some((op) =>
-                    [
-                      'loops.newsletter.create_campaign',
-                      'loops.newsletter.update_email_message',
-                      'hubspot.newsletter.update_draft',
-                    ].includes(op),
-                  ) && (
+                  checked.some((op) => draftActions.includes(op)) && (
                     <label>
                       Unsent drafts it may make each day without asking (Optional)
                       <input name="draft_limit" type="number" min="1" max="100" />
-                      <small>Counted per day, UTC. Leave empty to be asked every time.</small>
+                      <small>
+                        Up to this many a day (UTC) are made without asking you; a HubSpot change that
+                        names an audience still asks. Leave empty to be asked every time.
+                      </small>
                     </label>
                   )}
                 <label>
@@ -1712,16 +1723,17 @@ export default function Page() {
                       <details>
                         <summary>Spending limit (Optional)</summary>
                         <label>
-                          Limit, US$ (Required for a spending limit)
+                          Limit, US$, up to 1,000,000 (Required for a spending limit)
                           <input name="budget" inputMode="decimal" placeholder="5.00" />
                         </label>
                         <label>
-                          Input price, US$ per million tokens (Required for a spending limit)
+                          Input price, US$ per million tokens, 0 to 1,000 (Required for a spending
+                          limit)
                           <input name="input_rate" inputMode="decimal" />
                         </label>
                         <label>
-                          Output price, US$ per million tokens (Required for a spending limit,
-                          except embeddings)
+                          Output price, US$ per million tokens, 0 to 1,000 (Required for a spending
+                          limit, except embeddings)
                           <input name="output_rate" inputMode="decimal" />
                         </label>
                         <label>
