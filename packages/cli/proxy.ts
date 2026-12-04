@@ -1,6 +1,9 @@
 // A loopback door for a program that cannot sign: an unmodified OpenAI SDK points its base address here, and the proxy
 // sends each model request on with one grant profile's access token and a fresh proof from the host's signing bridge.
-// One process serves one profile. Nothing the caller sends chooses the grant, and no body or token is ever printed.
+// One process serves one profile, to callers that present the key it wrote for them: a loopback address is open to
+// every account on the machine, so reaching it is not enough. Nothing the caller sends chooses the grant, and no key,
+// body or token is ever printed.
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
@@ -39,7 +42,15 @@ function signedForm(body: Buffer) {
   return JSON.stringify(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text))
 }
 
-export function serveProxy(origin: string, port: number, access: () => Promise<string>) {
+const digest = (value: string) => createHash('sha256').update(value).digest()
+
+export function serveProxy(
+  origin: string,
+  port: number,
+  key: string,
+  access: () => Promise<string>,
+) {
+  const expected = digest('Bearer ' + key)
   let own: string[] = []
   async function forward(request: IncomingMessage, response: ServerResponse) {
     // Only this address by its loopback names: a name made to resolve here is turned away.
@@ -48,6 +59,8 @@ export function serveProxy(origin: string, port: number, access: () => Promise<s
     // A browser names the page it acts for. Nothing here is for a web page.
     if (request.headers.origin !== undefined)
       return refuse(response, 403, 'This proxy does not serve web pages')
+    if (!timingSafeEqual(digest(String(request.headers.authorization)), expected))
+      return refuse(response, 401, 'Give this proxy’s key as the API key')
     const path = String(request.url),
       method = String(request.method)
     if (!Object.hasOwn(routes, path) || routes[path] !== method)

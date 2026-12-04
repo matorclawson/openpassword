@@ -280,7 +280,7 @@ To ask for many grants at once and have the owner approve them on one page, use 
 
 ## Use an OpenAI SDK with a host-bound grant
 
-A stock SDK cannot add a host proof. `openpassword host proxy` runs a loopback address that adds one: point the SDK's base address at it and give it any placeholder as its API key. It serves one grant profile, the one named by `OPENPASSWORD_AGENT`; start one process for each profile.
+A stock SDK cannot add a host proof. `openpassword host proxy` runs a loopback address that adds one: point the SDK's base address at it and give it, as its API key, the key the proxy writes when it starts (a new one each run, in a file only that account can read; the path is printed, and `OPENPASSWORD_PROXY_KEY_FILE` chooses it). It serves one grant profile, the one named by `OPENPASSWORD_AGENT`; start one process for each profile.
 
 **Run as:** the agent's OS account, with access to the signing socket · **Where:** the agent host · **sudo:** no
 
@@ -293,7 +293,7 @@ openpassword host proxy 4180   # prints http://127.0.0.1:4180/v1 and keeps runni
 
 Without a port it takes a free one and prints it. It listens on 127.0.0.1 only and serves `POST /v1/chat/completions`, `POST /v1/embeddings` and `GET /v1/models`; anything else is 404. It drops the caller's `Authorization` and OpenPassword headers, adds the profile's access token and a fresh proof, renews the token itself, sends the body bytes unchanged, forwards `Idempotency-Key`, and returns the broker's status, content type and reply, streamed replies as they arrive. It refuses bodies over 1 MiB, any `Host` other than its own loopback address, and any request with an `Origin` header. It prints no body or token. A host proof covers the body as the broker parses it, not its spacing.
 
-**Whoever can connect to the port can use the grant,** within its limits, other local accounts included. Where workers must not share grants, give each a sandbox that can reach only its own proxy's port. An SDK that retries by itself makes a new call, and a new charge, unless it sends an `Idempotency-Key`; turn automatic retries off for model calls where that matters.
+**Whoever holds the proxy's key and can reach its port can use the grant,** within its limits. A request without the key is refused before anything is sent. Where workers must not share grants, give each only its own proxy's key, in a sandbox that cannot read the others. An SDK that retries by itself makes a new call, and a new charge, unless it sends an `Idempotency-Key`; turn automatic retries off for model calls where that matters.
 
 ## Personal private vault
 

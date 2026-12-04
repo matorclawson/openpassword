@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { request } from 'node:http'
 import { once } from 'node:events'
@@ -141,13 +141,21 @@ test('an unmodified client uses a host-bound grant through the loopback proxy', 
 
   async function proxy(agent: string) {
     const child = cli(agent, 'host', 'proxy')
+    let said = ''
+    child.stderr.on('data', (part) => (said += part))
     const [first] = await once(child.stdout, 'data')
     const base = new URL(String(first).trim())
     assert.equal(base.hostname, '127.0.0.1')
     assert.equal(base.pathname, '/v1')
+    while (!said.includes('.key')) await once(child.stderr, 'data')
+    const keyFile = said.match(/API key for this proxy is in (.+)/)![1].trim()
+    assert.equal(statSync(keyFile).mode & 0o777, 0o600)
+    const own = 'Bearer ' + readFileSync(keyFile, 'utf8').trim()
+    assert.ok(!said.includes(own.slice(7)))
     return (method: string, path: string, body = '', headers: Record<string, string> = {}) =>
       new Promise<{ status: number; type: string; text: string }>((resolve, reject) => {
-        const req = request({ host: '127.0.0.1', port: base.port, method, path, headers }, (res) => {
+        const sent = { authorization: own, ...headers }
+        const req = request({ host: '127.0.0.1', port: base.port, method, path, headers: sent }, (res) => {
           let text = ''
           res.on('data', (part) => (text += part))
           res.on('end', () =>
@@ -161,10 +169,17 @@ test('an unmodified client uses a host-bound grant through the loopback proxy', 
   }
   const writer = await proxy('writer')
   const body = `{ "messages":[{"role":"user","content":"caf\\u00e9 é"}],  "model":"${chatModel}", "max_completion_tokens":5 }`
-  // What the caller claims to be counts for nothing.
+  // Reaching the port is not enough: without this proxy's key nothing is sent anywhere.
+  for (const authorization of ['', 'Bearer not-the-key', 'Bearer synthetic-key'])
+    assert.equal(
+      (await writer('POST', '/v1/chat/completions', body, { authorization })).status,
+      401,
+      authorization,
+    )
+  assert.equal(upstream.length, 0)
+  // What else the caller claims to be counts for nothing.
   const first = await writer('POST', '/v1/chat/completions', body, {
     'content-type': 'application/json',
-    authorization: 'Bearer not-a-real-token',
     'openpassword-host': 'not-a-real-proof',
     'openpassword-protocol-version': '9',
     'idempotency-key': 'once',

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { enroll, serveHost, proof } from './host.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
-import { mkdirSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -237,8 +237,23 @@ async function main() {
     await tokens()
     // One renewal at a time in this process, before the lock shared with other processes is taken.
     let pending: Promise<string> | undefined
+    // A new key each run, in a file only this account can read. Whoever is to use the grant is given that file.
+    const profile = process.env.OPENPASSWORD_AGENT?.trim() ?? ''
+    const keyFile =
+      process.env.OPENPASSWORD_PROXY_KEY_FILE ||
+      join(
+        dir,
+        'proxy-' +
+          createHash('sha256').update(JSON.stringify([client.origin, profile])).digest('hex').slice(0, 16) +
+          '.key',
+      )
+    const key = 'opx_' + randomBytes(32).toString('base64url')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    rmSync(keyFile, { force: true })
+    writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+    console.error('API key for this proxy is in ' + keyFile)
     const { serveProxy } = await import('./proxy.js')
-    serveProxy(client.origin, port, () => {
+    serveProxy(client.origin, port, key, () => {
       pending ??= tokens()
         .then((t) => t.access_token)
         .finally(() => {
