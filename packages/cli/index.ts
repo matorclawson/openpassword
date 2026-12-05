@@ -238,22 +238,31 @@ async function main() {
     // One renewal at a time in this process, before the lock shared with other processes is taken.
     let pending: Promise<string> | undefined
     // A new key each run, in a file only this account can read. Whoever is to use the grant is given that file.
+    // It is written once this process holds its port: a start that fails touches no running proxy's file.
     const profile = process.env.OPENPASSWORD_AGENT?.trim() ?? ''
-    const keyFile =
-      process.env.OPENPASSWORD_PROXY_KEY_FILE ||
-      join(
-        dir,
-        'proxy-' +
-          createHash('sha256').update(JSON.stringify([client.origin, profile])).digest('hex').slice(0, 16) +
-          '.key',
-      )
+    const named = createHash('sha256')
+      .update(JSON.stringify([client.origin, profile]))
+      .digest('hex')
+      .slice(0, 16)
     const key = 'opx_' + randomBytes(32).toString('base64url')
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    rmSync(keyFile, { force: true })
-    writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
-    console.error('API key for this proxy is in ' + keyFile)
+    const publish = (bound: number) => {
+      const keyFile =
+        process.env.OPENPASSWORD_PROXY_KEY_FILE || join(dir, 'proxy-' + named + '-' + bound + '.key')
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      rmSync(keyFile, { force: true })
+      writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+      console.error('API key for this proxy is in ' + keyFile)
+      // On the way out, only a file that still holds this run's key is removed.
+      return () => {
+        try {
+          if (readFileSync(keyFile, 'utf8') === key + '\n') rmSync(keyFile)
+        } catch {
+          // Already gone, or no longer readable: there is nothing of this run's to remove.
+        }
+      }
+    }
     const { serveProxy } = await import('./proxy.js')
-    serveProxy(client.origin, port, key, () => {
+    serveProxy(client.origin, port, key, publish, () => {
       pending ??= tokens()
         .then((t) => t.access_token)
         .finally(() => {
