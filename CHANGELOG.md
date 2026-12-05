@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
 - **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.
 - **Streaming clients that ask for usage, and turns with no content.** Chat completions accept `stream_options` (`include_usage`) on streamed requests and an assistant message with tool calls and no `content`. A request that asks for usage, and every embeddings request, now reaches the provider byte for byte; embeddings no longer have `encoding_format` added. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
 - **A loopback signing proxy for stock SDKs.** `openpassword host proxy` serves one host-bound grant profile on 127.0.0.1 to an unmodified OpenAI SDK, adding the access token and a host proof and passing chat completions, embeddings and the model list through. See [the instructions](docs/operations.md#use-an-openai-sdk-with-a-host-bound-grant).
