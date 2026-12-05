@@ -197,7 +197,7 @@ function createService(
   const identity = releaseIdentity()
   // First, and on the raw response, so refusals and streamed answers carry it too.
   api.addHook('onRequest', async (_r, reply) => {
-    reply.raw.setHeader(releaseHeader, identity)
+    if (identity) reply.raw.setHeader(releaseHeader, identity)
   })
   const update = releasing(api)
   const closer = limits.held ? heldClose(api) : undefined

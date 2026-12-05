@@ -15,7 +15,7 @@ function folder(t: import('node:test').TestContext) {
   return dir
 }
 
-test('release identity names the commit only for a matching RELEASE.json', (t) => {
+test('release identity is the version in a checkout, with the commit from a matching RELEASE.json', (t) => {
   const dir = folder(t)
   const version = releasePackage.version
   const write = (body: string) => writeFileSync(join(dir, 'RELEASE.json'), body)
@@ -31,8 +31,10 @@ test('release identity names the commit only for a matching RELEASE.json', (t) =
     'not json',
   ]) {
     write(body)
-    assert.equal(releaseIdentity(dir), version, body)
+    assert.equal(releaseIdentity(dir), undefined, body)
   }
+  // A version of another shape is never put in a header.
+  assert.equal(releaseIdentity(folder(t), '1.2.3\r\nx: y'), undefined)
 })
 
 test('answers and refusals both carry the release header', async (t) => {
