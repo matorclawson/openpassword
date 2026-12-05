@@ -4,7 +4,9 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { OpenPassword } from '../packages/client/index.ts'
+import { approvalLines } from '../server/approvals.ts'
 import { service } from '../server/service.ts'
 
 async function broker(
@@ -169,4 +171,43 @@ test('a host-bound grant needs its host proof', async (t) => {
   await signed.invoke(connection, 'x.publish', { text: 'Example' }, 'a..b')
   assert.equal((await signed.approvals('a..b')).length, 1)
   await assert.rejects(new OpenPassword(b.address, tokens.access_token).approvals(), refused(403))
+})
+
+test('an undecided or unused request from an earlier connection revision is not listed', async (t) => {
+  const b = await broker(t)
+  const connection = await b.connect()
+  const one = await agent(b, connection)
+  const unused = await one.write('unused')
+  const declined = await one.write('declined')
+  await one.write('undecided')
+  await b.admin('/admin/approvals/' + unused.execution_id, { approve: true })
+  await b.admin('/admin/approvals/' + declined.execution_id, { approve: false })
+  assert.equal((await one.client.approvals()).length, 3)
+  await b.admin('/admin/connections/' + connection + '/rotate', { secret: 'rotated-example' })
+  assert.deepEqual(
+    (await one.client.approvals()).map((line) => [line.idempotency_key, line.state]),
+    [['declined', 'declined']],
+  )
+})
+
+test('a request withdrawn without being declined is not listed', (t) => {
+  // A grant that withdraws its requests cannot ask afterwards, so the stored rows are set up directly.
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(
+    'CREATE TABLE runs(id TEXT,tenant TEXT,actor TEXT,conn TEXT,op TEXT,idem TEXT,revision INTEGER,state TEXT,created INTEGER);' +
+      'CREATE TABLE events(tenant TEXT,action TEXT,subject TEXT,at INTEGER)',
+  )
+  const run = db.prepare("INSERT INTO runs VALUES(?,'t','a','c','x.publish',?,1,'denied',?)")
+  run.run('never-decided', 'k1', 1)
+  run.run('approved-then-withdrawn', 'k2', 2)
+  run.run('declined', 'k3', 3)
+  const event = db.prepare("INSERT INTO events VALUES('t',?,?,0)")
+  event.run('Request approved', 'approved-then-withdrawn')
+  event.run('Request denied', 'declined')
+  const lines = approvalLines(db, { tenant: 't', actor: 'a', connection: 'c', revision: 1 })
+  assert.deepEqual(
+    lines.map((line) => line.approval_id),
+    ['declined'],
+  )
 })
