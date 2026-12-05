@@ -14,7 +14,7 @@ test('renaming preserves credentials, grants and pending approval decisions', as
   const api = service(dir, origin, async (_url, init) => {
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer synthetic-provider-input')
     sends++
-    return Response.json({ data: { id: 'example-post' } })
+    return Response.json({ data: { id: '123' } })
   })
   const db = new DatabaseSync(join(dir, 'vault.sqlite'), { readOnly: true })
   t.after(async () => {
@@ -139,7 +139,9 @@ test('renaming preserves credentials, grants and pending approval decisions', as
   assert.equal((await post('/admin/switch', { id: 'default' }, owner)).statusCode, 200)
   assert.equal((await post('/admin/approvals/' + allowed.execution_id, { approve: true }, owner)).statusCode, 200)
   assert.equal((await post('/admin/approvals/' + denied.execution_id, { approve: false }, owner)).statusCode, 200)
-  assert.equal((await invoke('first-write')).json().status, 'confirmed')
+  const completed = (await invoke('first-write')).json()
+  assert.equal(completed.status, 'confirmed')
+  assert.equal(completed.result.post_id, '123')
   assert.equal((await invoke('second-write')).json().status, 'refused')
   assert.equal(sends, 1)
   assert.equal((await api.inject({ method: 'DELETE', url: '/admin/connections/' + c, headers: owner })).statusCode, 200)

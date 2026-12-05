@@ -15,7 +15,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from urllib.parse import quote
 
 CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "contracts", "v1", "cases")
 STEP_KEYS = {"op", "do", "cookie", "method", "path", "key", "headers", "body", "seconds", "level", "how", "set", "listen_pid", "listen_fds", "text", "expect", "counts", "save"}
@@ -27,27 +26,23 @@ class Failed(Exception):
 
 def field(value, path):
     for part in path.split("."):
-        if isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", part) and int(part) < len(value):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
             value = value[int(part)]
-        elif isinstance(value, dict) and part in value:
-            value = value[part]
-        else:
+            continue
+        if not isinstance(value, dict) or part not in value:
             raise Failed("reply has no field " + path)
+        value = value[part]
     return value
 
 
-def path_segment(match, saved):
-    value = fill("$" + match[1], saved)
-    if not isinstance(value, str) or value in ("", ".", ".."):
-        raise Failed("path segment must be a nonempty string")
-    return quote(value, safe="")
-
-
 def fill(value, saved):
-    if isinstance(value, str) and value.startswith("$"):
+    if isinstance(value, str) and value.startswith("$") and not value.startswith("${"):
         if value[1:] not in saved:
             raise Failed("nothing saved as " + value)
         return saved[value[1:]]
+    if isinstance(value, str):
+        # "${name}" inside a longer string, as in a path or a header, inserts a saved value.
+        return re.sub(r"\$\{(\w+)\}", lambda m: str(fill("$" + m.group(1), saved)), value)
     if isinstance(value, dict):
         return {k: fill(v, saved) for k, v in value.items()}
     if isinstance(value, list):
@@ -95,12 +90,6 @@ def run(case, writer, reader):
                         driver = Driver(reader, store)
                         continue
                     message = {k: v for k, v in step.items() if k not in ("expect", "counts", "save")}
-                    if message.get("op") == "call" and isinstance(message.get("path"), str):
-                        message["path"] = re.sub(
-                            r"(?<=/)\{\$([a-zA-Z_][a-zA-Z_0-9]*)\}(?=/|$)",
-                            lambda match: path_segment(match, saved),
-                            message["path"],
-                        )
                     result = driver.request(fill(message, saved))
                     for path, wanted in step.get("expect", {}).items():
                         wanted = fill(wanted, saved)

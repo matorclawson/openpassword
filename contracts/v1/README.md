@@ -42,7 +42,9 @@ A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; th
 
 `cases/NAME.json` holds `steps`. A step is a driver request with, optionally, `expect` (fields of the result, compared
 with their JSON type), `counts` (lengths of lists in the result) and `save` (name a field, used later as `"$name"`).
-`{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text. Dotted result paths can select a zero-based list index, as in `body.connections.0.label`. A call path can use a saved string as a whole segment, as in `/admin/connections/{$connection}/label`. The runner URL-encodes that value.
+A string that is `"$name"` becomes the saved value; `${name}` inside a longer string inserts it. A numeric part of a field
+name picks from a list.
+`{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
 
 ## Refusal codes
 

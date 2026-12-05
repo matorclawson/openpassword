@@ -59,7 +59,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 401
       },
@@ -70,7 +70,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 422
       },
@@ -82,7 +82,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 422
       },
@@ -95,7 +95,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 200,
         "replayed": false
@@ -112,7 +112,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 200,
         "replayed": true
@@ -166,7 +166,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 404
       },
@@ -190,7 +190,7 @@
     {
       "op": "call",
       "method": "DELETE",
-      "path": "/admin/connections/{$connection}",
+      "path": "/admin/connections/${connection}",
       "expect": {
         "status": 200
       },
@@ -199,7 +199,7 @@
     {
       "op": "call",
       "method": "POST",
-      "path": "/admin/connections/{$connection}/label",
+      "path": "/admin/connections/${connection}/label",
       "expect": {
         "status": 409
       },
