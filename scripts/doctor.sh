@@ -45,6 +45,10 @@ fi
 need_major=${need%%.*}
 need_rest=${need#*.}
 need_minor=${need_rest%%[!0-9]*}
+# A module may ask for a language version (1.25) or a release (1.25.0). Only a release rules out its candidates.
+need_tail=${need_rest#"$need_minor"}
+need_patch=${need_tail#.}
+need_patch=${need_patch%%[!0-9]*}
 case "$need_major:$need_minor" in
 *[!0-9:]* | :* | *:)
 	missing "go: engines/go.mod names no readable version"
@@ -65,13 +69,25 @@ elif have go; then
 	case "$major:$minor" in
 	*[!0-9:]* | :* | *:) missing "go: could not read its version" ;;
 	*)
+		tail=${rest#"$minor"}
+		new=no
 		if [ "$major" -gt "$need_major" ]; then
-			ok "go $number"
-		elif [ "$major" -eq "$need_major" ] && [ "$minor" -ge "$need_minor" ]; then
-			ok "go $number"
-		else
-			missing "go $number is older than $need_major.$need_minor"
+			new=yes
+		elif [ "$major" -eq "$need_major" ] && [ "$minor" -gt "$need_minor" ]; then
+			new=yes
+		elif [ "$major" -eq "$need_major" ] && [ "$minor" -eq "$need_minor" ]; then
+			case $tail in
+			rc* | beta*)
+				if [ -z "$need_patch" ]; then new=yes; fi
+				;;
+			*)
+				patch=${tail#.}
+				patch=${patch%%[!0-9]*}
+				if [ "${patch:-0}" -ge "${need_patch:-0}" ]; then new=yes; fi
+				;;
+			esac
 		fi
+		if [ "$new" = yes ]; then ok "go $number"; else missing "go $number is older than $need"; fi
 		;;
 	esac
 else
