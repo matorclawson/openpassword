@@ -281,3 +281,18 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   provider reports at the input rate. A grant with an embeddings tariff is refused (422) unless its connection's provider has embeddings and its model is one offered for them, and such a model there takes no other tariff. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
+
+## Connector reads
+
+Connector cases use the normal operation route with a fresh connection and a scoped grant. They never contact a live provider. A driver can implement two additional requests.
+
+| op | fields | result |
+| --- | --- | --- |
+| `connector_setup` | `setup` with grant `operations` and either `allowed_chat_ids` or Twilio `account_id`, `configured_sender` and fixed `now` | |
+| `connector_call` | `operation`, `arguments`, queued `provider_responses`, optional invocation `key` | `status`, `result`, `refusal`, `replayed`, `provider_requests` |
+
+The driver queues synthetic provider responses in order and fails if responses are left unused. Provider request expectations describe the HTTP method, path and parameters. Telegram uses the final action component so the credential never appears in case output. The case transport withholds credentials from all observations.
+
+Telegram's bounded update operation uses the connection's resource list as the set of allowed numeric chat IDs. Its provider POST does not carry an offset and never drains the queue. A truncated provider window or a reset cursor returns a refusal. The selected page includes only the approved chat IDs and is bounded by count and bytes.
+
+Directional WhatsApp reads require one configured sender in the connection's resource list. Inbound list is bounded to a 15-minute window, includes the cursor second and refuses an incomplete provider window. Inbound get can reread an older message only to that configured sender. Outbound reads only project messages from the configured sender and expose a body digest. Incomplete outbound lists set `complete` to false.
