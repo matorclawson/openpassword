@@ -58,9 +58,13 @@ test('a healthy installation on its own ports passes and prints no setting', () 
 })
 
 test('no setting appears in output, errors, or a shell trace', () => {
-  const failing = [{}, { stat: 'exit 1' }, { ss: 'exit 1' }]
-  const badPort = { systemctl: healthy.systemctl.replace('PORT=4200', 'PORT=oops') }
-  for (const changes of [...failing, badPort])
+  const cases: Record<string, string>[] = [
+    {},
+    { stat: 'exit 1' },
+    { ss: 'exit 1' },
+    { systemctl: healthy.systemctl.replace('PORT=4200', 'PORT=oops') },
+  ]
+  for (const changes of cases)
     for (const flags of [[], ['-x'], ['-v'], ['-a', '-x']])
       assert.doesNotMatch(verify(changes, [], flags).out, /not-to-be-printed/)
 })
