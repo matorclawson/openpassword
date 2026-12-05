@@ -12,6 +12,10 @@ const telegramWindow = 100
 const resultBudget = 60 * 1024
 const providerBudget = 256 * 1024
 const twilioPages = 5
+const twilioPageSize = 100
+const twilioWindow = twilioPages * twilioPageSize
+// An incomplete inbound page may also carry the SIDs seen in its last second.
+const inboundBudget = resultBudget - (twilioWindow * 37 + 128)
 
 export class ConnectorReadError extends Error {}
 
@@ -33,7 +37,9 @@ const instant = z.iso
   .datetime({ precision: 0 })
   .refine((value) => new Date(value).toISOString().replace('.000', '') === value)
 const inboundInput = z.strictObject({
-  after: z.strictObject({ date_sent: instant, sid }).nullish(),
+  after: z
+    .strictObject({ date_sent: instant, sid, seen_sids: z.array(sid).max(twilioWindow).optional() })
+    .nullish(),
   limit: z.number().int().min(1).max(50).default(50),
   sender: number.nullish(),
 })
@@ -48,12 +54,12 @@ const fetchInput = z.strictObject({ message_sid: sid })
 function bytes(value: unknown) {
   return JSON.stringify(value).replace(/[^\x00-\x7e]/g, '\\u0000').length
 }
-function prefix<T>(rows: T[], limit: number) {
+function prefix<T>(rows: T[], limit: number, budget = resultBudget) {
   const selected: T[] = []
   let size = 2
   for (const row of rows.slice(0, limit)) {
     size += bytes(row) + (selected.length ? 1 : 0)
-    if (size > resultBudget) break
+    if (size > budget) break
     selected.push(row)
   }
   return selected
@@ -252,6 +258,13 @@ function inboundMessage(row: Record<string, unknown>, sender: string, after: str
   }
 }
 
+function byTimeAndSid(
+  a: { date_sent: string; message_sid: string },
+  b: { date_sent: string; message_sid: string },
+) {
+  return a.date_sent.localeCompare(b.date_sent) || a.message_sid.localeCompare(b.message_sid)
+}
+
 function outboundMessage(row: Record<string, unknown>, sender: string) {
   const date_sent = dateOf(row)
   const message_sid = sid.safeParse(row.sid),
@@ -351,7 +364,7 @@ export function twilioReadPlan(
         : floor.replace(/\.\d{3}Z$/, 'Z')
   const root = path + '.json'
   const url = new URL(origin + root)
-  url.searchParams.set('PageSize', '100')
+  url.searchParams.set('PageSize', String(twilioPageSize))
   url.searchParams.set('To', 'to' in argsRead ? argsRead.to : sender)
   url.searchParams.set('DateSent>', since.slice(0, 10))
   const counterparty = 'sender' in argsRead ? argsRead.sender : null
@@ -366,13 +379,21 @@ export function twilioReadPlan(
       for (let page = 0; page < twilioPages; page++) {
         authorize()
         const data = await request(send, next)
-        if (!data || !Array.isArray(data.messages) || data.messages.length > 100)
+        if (!data || !Array.isArray(data.messages) || data.messages.length > twilioPageSize)
           throw new ConnectorReadError('twilio_unavailable')
         const rows = data.messages.map(record)
         all.push(...rows)
         const token = data.next_page_uri
+        if (token === null) {
+          covered = true
+          break
+        }
+        if (typeof token !== 'string' || token.length > 4096 || !token.startsWith(root + '?'))
+          throw new ConnectorReadError('twilio_unavailable')
+        next = new URL(origin + token)
+        if (next.pathname !== root || !next.search || next.hash)
+          throw new ConnectorReadError('twilio_unavailable')
         if (
-          !token ||
           rows.some((row) => {
             const date = dateOf(row)
             return date !== null && date < since
@@ -381,42 +402,52 @@ export function twilioReadPlan(
           covered = true
           break
         }
-        if (typeof token !== 'string' || token.length > 4096 || !token.startsWith(root + '?'))
-          throw new ConnectorReadError('twilio_unavailable')
-        next = new URL(origin + token)
-        if (next.pathname !== root || next.hash) throw new ConnectorReadError('twilio_unavailable')
       }
       if (incoming && !covered) throw new ConnectorReadError('inbound_window_truncated')
-      const ordered = all
-        .flatMap<
-          NonNullable<ReturnType<typeof inboundMessage> | ReturnType<typeof outboundMessage>>
-        >((row) => {
-          if (incoming) {
-            const item = inboundMessage(row, sender, since)
-            return item && (!counterparty || item.from === counterparty) ? [item] : []
-          }
-          const item = outboundMessage(row, sender)
-          return item && 'to' in argsRead && item.to === argsRead.to && item.date_sent >= since
-            ? [item]
-            : []
-        })
-        .sort(
-          (a, b) =>
-            a.date_sent.localeCompare(b.date_sent) || a.message_sid.localeCompare(b.message_sid),
-        )
-      const messages = prefix(ordered, argsRead.limit)
-      const last = messages.at(-1)
-      return {
-        messages,
-        complete: covered && messages.length === ordered.length,
-        ...(incoming
-          ? {
-              next_after: last
-                ? { date_sent: last.date_sent, sid: last.message_sid }
-                : (after ?? null),
-            }
-          : {}),
+      if (incoming) {
+        const kept = new Map<string, NonNullable<ReturnType<typeof inboundMessage>>>()
+        for (const row of all) {
+          const item = inboundMessage(row, sender, since)
+          if (item && (!counterparty || item.from === counterparty) && !kept.has(item.message_sid))
+            kept.set(item.message_sid, item)
+        }
+        const seen = new Set(after?.seen_sids)
+        const unreported = [...kept.values()]
+          .filter((item) => item.date_sent !== after?.date_sent || !seen.has(item.message_sid))
+          .sort(byTimeAndSid)
+        const messages = prefix(unreported, argsRead.limit, inboundBudget)
+        const last = messages.at(-1)
+        const complete = messages.length === unreported.length
+        const cursor = last
+          ? { date_sent: last.date_sent, sid: last.message_sid }
+          : after
+            ? { date_sent: after.date_sent, sid: after.sid }
+            : null
+        if (last && cursor && !complete) {
+          const emitted = new Set(messages.map((item) => item.message_sid))
+          const seen_sids = [...kept.values()]
+            .filter(
+              (item) =>
+                item.date_sent === last.date_sent &&
+                (emitted.has(item.message_sid) ||
+                  (item.date_sent === after?.date_sent && seen.has(item.message_sid))),
+            )
+            .map((item) => item.message_sid)
+            .sort()
+          return { messages, complete, next_after: { ...cursor, seen_sids } }
+        }
+        return { messages, complete, next_after: cursor }
       }
+      if (!('to' in argsRead)) throw new ConnectorReadError('twilio_unavailable')
+      const recipient = argsRead.to
+      const ordered = all
+        .flatMap((row) => {
+          const item = outboundMessage(row, sender)
+          return item && item.to === recipient && item.date_sent >= since ? [item] : []
+        })
+        .sort(byTimeAndSid)
+      const messages = prefix(ordered, argsRead.limit)
+      return { messages, complete: covered && messages.length === ordered.length }
     },
   }
 }
