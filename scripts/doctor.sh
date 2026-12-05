@@ -1,9 +1,13 @@
 #!/bin/sh
 # make doctor: says whether this machine has what the project needs. It installs and writes nothing, reads no
 # project data or environment file, and reaches no network. Exit 0 when every required tool is present and new
-# enough, 1 otherwise. Missing optional tools are notes.
+# enough, 1 otherwise. Missing optional tools are notes. The one project file it reads is engines/go.mod.
 export GOTOOLCHAIN=local GOENV=off
 bad=0
+case $0 in
+*/*) root=${0%/*}/.. ;;
+*) root=.. ;;
+esac
 
 ok() { printf 'ok       %s\n' "$1"; }
 missing() { printf 'MISSING  %s\n' "$1"; bad=1; }
@@ -28,7 +32,26 @@ for tool in npm make; do
 	if have "$tool"; then ok "$tool"; else missing "$tool"; fi
 done
 
-if have go; then
+# The Go version the engines ask for, read from their module file.
+need=''
+if [ -r "$root/engines/go.mod" ]; then
+	while read -r key value _; do
+		if [ "$key" = go ]; then
+			need=$value
+			break
+		fi
+	done <"$root/engines/go.mod"
+fi
+need_major=${need%%.*}
+need_rest=${need#*.}
+need_minor=${need_rest%%[!0-9]*}
+case "$need_major:$need_minor" in
+*[!0-9:]* | :* | *:) missing "go: engines/go.mod names no readable version" need='' ;;
+esac
+
+if [ -z "$need" ]; then
+	:
+elif have go; then
 	# Run away from the project so that no go.mod asks for another toolchain.
 	version=$(cd / && go version 2>/dev/null)
 	number=${version#go version go}
@@ -39,17 +62,17 @@ if have go; then
 	case "$major:$minor" in
 	*[!0-9:]* | :* | *:) missing "go: could not read its version" ;;
 	*)
-		if [ "$major" -gt 1 ]; then
+		if [ "$major" -gt "$need_major" ]; then
 			ok "go $number"
-		elif [ "$major" -eq 1 ] && [ "$minor" -ge 25 ]; then
+		elif [ "$major" -eq "$need_major" ] && [ "$minor" -ge "$need_minor" ]; then
 			ok "go $number"
 		else
-			missing "go $number is older than 1.25"
+			missing "go $number is older than $need_major.$need_minor"
 		fi
 		;;
 	esac
 else
-	missing "go 1.25 or later (needed by make setup)"
+	missing "go $need_major.$need_minor or later (needed by make setup)"
 fi
 
 optional() {
