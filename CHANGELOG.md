@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A second proxy start no longer overwrites a running proxy's key.** The key file is written once the proxy listens, is named for the profile and the port, and is removed when the proxy is stopped.
+- A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
 - **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.
 - **Streaming clients that ask for usage, and turns with no content.** Chat completions accept `stream_options` (`include_usage`) on streamed requests and an assistant message with tool calls and no `content`. A request that asks for usage, and every embeddings request, now reaches the provider byte for byte; embeddings no longer have `encoding_format` added. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
 - **A loopback signing proxy for stock SDKs.** `openpassword host proxy` serves one host-bound grant profile on 127.0.0.1 to an unmodified OpenAI SDK, adding the access token and a host proof and passing chat completions, embeddings and the model list through. See [the instructions](docs/operations.md#use-an-openai-sdk-with-a-host-bound-grant).
@@ -42,7 +43,6 @@
 - **Chat completions accept `reasoning_effort` and `max_completion_tokens`** on `openai` connections. Exactly one of `max_tokens` and `max_completion_tokens` is required. See [the contract](contracts/v1/README.md).
 - **A budgeted embeddings route, `POST /v1/embeddings`,** for `text-embedding-3-large`, under the same grant, model lease and budget as chat, with an input-only embeddings tariff. See [the contract](contracts/v1/README.md).
 - **Returning to the release before an upgrade** has a procedure and a command (`deploy/return.ts`) for when the updater refuses `--rollback`; it loses what was written since (see [engine operations](docs/engine-operations.md)).
-- A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
 - A broker that is told to stop twice still finishes the requests it has: a second delivery of the same signal used to end it at once.
 - The JavaScript client, and with it the CLI and MCP tools, sends a request again by itself, starting new attempts for up to 30 seconds, when the broker answers `broker_updating`: nothing was sent to a provider or billed. No other refusal is repeated; a call that may be billed is left to the caller, so that it is never charged twice without asking.
 - The console has its own server entry (`server/console.ts`). It can take its listening socket from the service manager, stops accepting when told to stop, and gives open calls such as model streams up to 65 seconds. The shipped units still run `next start`.
