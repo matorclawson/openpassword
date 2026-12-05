@@ -6,6 +6,9 @@ import { join } from 'node:path'
 const inputs = [
   'public/appearance.js',
   'server/dostoevsky/index.js',
+  'deploy/edge/Caddyfile',
+  'deploy/edge/caddy-wait-for-interface.conf',
+  'deploy/edge/network-policy.example.hujson',
   'engines/go.mod',
   'engines/go.sum',
   'README.md',

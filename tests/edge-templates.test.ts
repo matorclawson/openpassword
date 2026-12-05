@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -20,8 +20,23 @@ test('the network policy example parses and opens only SSH and HTTPS', () => {
   const body = edge('network-policy.example.hujson')
     .replace(/^\s*\/\/.*$/gm, '')
     .replace(/,(\s*[\]}])/g, '$1')
-  const policy = JSON.parse(body) as { grants: { ip: string[] }[] }
+  const policy = JSON.parse(body) as {
+    grants: { ip: string[] }[]
+    tests: { src: string; deny?: string[] }[]
+  }
   assert.deepEqual([...new Set(policy.grants.flatMap((g) => g.ip))].sort(), ['tcp:22', 'tcp:443'])
+  // The fragment must keep a test that fails while some broader rule still reaches the host.
+  const unrelated = policy.tests.find((t) => t.src === 'tag:openpassword-unrelated')
+  assert.deepEqual(unrelated?.deny, ['tag:openpassword:22', 'tag:openpassword:443'])
+})
+
+test('the public source download holds every edge template', () => {
+  execFileSync(process.execPath, ['--import', 'tsx', 'scripts/source.ts'], { stdio: 'pipe' })
+  const listed = execFileSync('tar', ['-tzf', 'public/openpassword-source.tar.gz'], {
+    encoding: 'utf8',
+  }).split('\n')
+  for (const name of readdirSync('deploy/edge'))
+    assert.ok(listed.includes('deploy/edge/' + name), name)
 })
 
 test('the boot wait succeeds once the interface has an address and fails without one', () => {

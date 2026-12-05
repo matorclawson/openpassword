@@ -26,6 +26,21 @@ the line.
 
 Keep the proxy's response timeout above 20 seconds.
 
+## Private network policy
+
+Adding `network-policy.example.hujson` to an existing Tailscale policy restricts nothing by itself. Tailscale starts a
+tailnet with an allow-all rule, and `grants` and legacy `acls` rules are additive.
+
+1. Review every existing rule whose destination matches the OpenPassword host (`*`, its tag, its owner, its address or
+   a group that covers it). Remove or narrow each one.
+2. Add the fragment, keeping its `tests`. Extend the `deny` tests with your own users, groups and tags that must not
+   reach the host.
+3. After saving, check from an authorized machine that HTTPS connects, and from a machine that is not authorized that
+   neither port 443 nor port 22 does.
+
+See https://tailscale.com/docs/reference/examples/acls and
+https://tailscale.com/docs/features/access-control/grants/grants-explained.
+
 ## What is tested and what is not
 
 `tests/edge-templates.test.ts` checks that the Caddy site forwards to the console unit's port, that the policy example
