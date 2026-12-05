@@ -9,6 +9,7 @@ import { httpContract } from './http-contract.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import releasePackage from '../package.json' with { type: 'json' }
+import { releaseHeader, releaseIdentity } from './release-identity.ts'
 import { activity } from './activity.ts'
 import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
@@ -187,6 +188,11 @@ function createService(
     // With a held socket the next broker takes new connections, so a request that still reaches this one is answered.
     ...(limits.held ? { return503OnClosing: false } : {}),
     ...(proxies ? { trustProxy: proxies } : {}),
+  })
+  const identity = releaseIdentity()
+  // First, and on the raw response, so refusals and streamed answers carry it too.
+  api.addHook('onRequest', async (_r, reply) => {
+    reply.raw.setHeader(releaseHeader, identity)
   })
   const update = releasing(api)
   const closer = limits.held ? heldClose(api) : undefined
