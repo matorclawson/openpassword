@@ -354,14 +354,11 @@ export function twilioReadPlan(
       },
     }
   }
-  const floor = new Date(now - 15 * 60000).toISOString()
+  const floor = new Date(now - 15 * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z')
   const after = 'after' in argsRead ? argsRead.after : null
-  const since =
-    'since' in argsRead
-      ? argsRead.since
-      : after && Date.parse(after.date_sent) >= Date.parse(floor)
-        ? after.date_sent
-        : floor.replace(/\.\d{3}Z$/, 'Z')
+  if (after && after.date_sent < floor)
+    throw new ConnectorReadError('inbound_cursor_expired')
+  const since = 'since' in argsRead ? argsRead.since : after?.date_sent ?? floor
   const root = path + '.json'
   const url = new URL(origin + root)
   url.searchParams.set('PageSize', String(twilioPageSize))

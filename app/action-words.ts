@@ -115,7 +115,7 @@ export const actionWords: Record<string, string> = {
   'hubspot.newsletter.publish_template_source': 'Publish a newsletter template',
   'telegram.bot.get': 'Read the Telegram bot’s details',
   'telegram.updates': 'Read messages sent to the bot',
-  'telegram.updates.read': 'Read recent updates in selected chats',
+  'telegram.updates.read': 'Read recent updates in selected chats without consuming them',
   'telegram.send': 'Send a Telegram message',
   'telegram.callback.answer': 'Answer a button press in Telegram',
   'twilio.messages.list': 'List text messages',

@@ -189,6 +189,22 @@
         ]
       },
       "op": "connector_call"
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "after": {
+          "date_sent": "2026-01-01T11:44:59Z",
+          "sid": "SM00000000000000000000000000000003"
+        }
+      },
+      "provider_responses": [],
+      "expect": {
+        "status": 200,
+        "refusal": "inbound_cursor_expired",
+        "provider_requests": []
+      }
     }
   ]
 }
