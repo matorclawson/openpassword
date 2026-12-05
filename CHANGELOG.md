@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.5.3 · 2026-12-05
+
+### Before you upgrade from 0.5.2
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.2.
+- **Sessions from before the upgrade count as old,** so adding your first passkey from one asks you to confirm with your connected account or to sign in again.
+- **A script that starts `openpassword host proxy` must read the key file the proxy prints** and give that key to its SDK. Requests without it are refused.
+- **Building a release now needs `flock`** (util-linux) on the build host.
+
+### Changes
 
 - **Two release builds on one host can no longer both start.** `make package` now takes a `flock` lock instead of relying on only one caller managing to create the build directory, which not every `mkdir` guarantees.
 - **A second proxy start no longer overwrites a running proxy's key.** The key file is written once the proxy listens, is named for the profile and the port, and is removed when the proxy is stopped.
