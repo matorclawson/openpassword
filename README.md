@@ -6,7 +6,7 @@ OpenPassword is a self-hosted credential manager and model router. Your provider
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/grants-dark.png">
-  <img src="docs/img/grants-light.png" alt="Access grants for three agents, each tied to one connection with an expiry">
+  <img src="docs/img/grants-light.png" alt="Agent access for three agents, each tied to one connection with an expiry">
 </picture>
 
 *One grant per agent: what it may do, and until when.*
@@ -78,7 +78,7 @@ To connect an application or agent, add a **connection**, a named provider accou
 
 For a personal password or API key, open **Private vault**, generate and confirm your saved key, choose a separate vault passphrase, and add the item there. **Delegate to gateway** creates a separate provider connection only when you authorize a copy.
 
-Run `openpassword host connect` as the dedicated host service account on the agent machine, and `openpassword pair` as each agent's own account; the [host instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents) say which steps need sudo. For a machine that runs several agents, create a **connection code** under Workspace → Computers, then run `openpassword host connect` on that machine and start its signing bridge. Each agent runs `openpassword pair` through the bridge. Approve each request under Access grants with its own connection, operations and expiry. New workspaces require host approval. Existing standalone workspaces switch when their first host enrolls. Follow the [host installation and agent enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents).
+Run `openpassword host connect` as the dedicated host service account on the agent machine, and `openpassword pair` as each agent's own account; the [host instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents) say which steps need sudo. For a machine that runs several agents, create a **connection code** under Workspace → Computers, then run `openpassword host connect` on that machine and start its signing bridge. Each agent runs `openpassword pair` through the bridge. Approve each request under Agent access with its own connection, operations and expiry. New workspaces require host approval. Existing standalone workspaces switch when their first host enrolls. Follow the [host installation and agent enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents).
 
 ## Deploy on a server
 

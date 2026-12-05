@@ -50,6 +50,23 @@ export async function checkWorkspace(page: Page) {
   }
 }
 
+// The grant bundle page with its folded parts opened: fields marked, no commands, and on a phone the wide table scrolls
+// inside the page rather than moving it.
+export async function checkBundle(page: Page, name: string) {
+  const bundle = page.locator('.bundle')
+  await bundle.waitFor()
+  await bundle.locator('details').evaluateAll((all) => {
+    for (const one of all) (one as HTMLDetailsElement).open = true
+  })
+  await check(page.locator('.canvas'), name, false)
+  await captureBoth(page, name)
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name)
+  await captureBoth(page, name + '-phone')
+  if (size) await page.setViewportSize(size)
+}
+
 async function check(scope: Locator, name: string, command: boolean) {
   await scope.waitFor()
   const unmarked = await scope
@@ -58,7 +75,7 @@ async function check(scope: Locator, name: string, command: boolean) {
       fields
         .filter(
           (field) =>
-            !/\((Required|Optional)\)/.test(
+            !/\((Required|Optional)[^)]*\)/.test(
               // A group of choices may say it once, in its heading.
               ((field as HTMLInputElement).labels?.[0]?.textContent ?? '') +
                 (field.closest('fieldset')?.querySelector('legend')?.textContent ?? ''),
@@ -74,6 +91,18 @@ async function check(scope: Locator, name: string, command: boolean) {
     command,
     name,
   )
+}
+
+// The forms behind the buttons on a page, each opened, checked and closed again.
+export async function checkDialog(page: Page, button: string, name: string) {
+  await page.getByRole('button', { name: button, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('details').evaluateAll((all) => {
+    for (const one of all) (one as HTMLDetailsElement).open = true
+  })
+  await check(dialog, name, false)
+  await captureBoth(page, name)
+  await dialog.getByRole('button', { name: 'Close dialog' }).click()
 }
 
 // A new installation whose host names a Google owner. The status answer stands in for those host settings.

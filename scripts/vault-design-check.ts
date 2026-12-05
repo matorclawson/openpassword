@@ -227,7 +227,7 @@ try {
   for (const [path, heading] of [
     ['integrations', 'Integrations'],
     ['connections', 'Connections'],
-    ['grants', 'Access grants'],
+    ['grants', 'Agent access'],
     ['consumption', 'Consumption'],
     ['activity', 'Activity'],
     ['approvals', 'Approvals'],
@@ -311,17 +311,17 @@ try {
   await p.getByRole('button', { name: 'Use for a provider connection' }).click()
   const dialog = p.getByRole('dialog')
   await dialog.locator('select').first().selectOption('openai')
-  await dialog.getByLabel('Connection name').fill('Team OpenAI')
-  await dialog.getByLabel('Account identity').fill('studio-team')
+  await dialog.getByLabel('Account name').fill('Team OpenAI')
+  await dialog.getByLabel('Account email or ID').fill('studio-team')
   await dialog.getByRole('button', { name: 'Save connection' }).click()
   await p.getByRole('link', { name: 'Team OpenAI' }).click()
   await p.getByRole('button', { name: 'Give an agent access' }).click()
   await dialog.getByLabel('Agent name').fill('Codex')
-  await dialog.getByLabel('openai.chat', { exact: true }).check()
-  await dialog.getByLabel('Authorized model').fill('demo-model')
-  await dialog.getByRole('button', { name: 'Set to 7 days' }).click()
-  assert.equal(await dialog.getByLabel('Grant duration').inputValue(), '168')
-  await dialog.getByRole('button', { name: 'Issue grant' }).click()
+  await dialog.locator('input[value="openai.chat"]').check()
+  await dialog.getByLabel('Model (Optional)').fill('demo-model')
+  await dialog.getByRole('button', { name: '7 days', exact: true }).click()
+  assert.equal(await dialog.getByLabel('How long, in hours').inputValue(), '168')
+  await dialog.getByRole('button', { name: 'Give access' }).click()
   await dialog.getByRole('heading', { name: 'Agent credentials' }).waitFor()
   await dialog.getByRole('button', { name: 'Close dialog' }).click()
   await p.getByRole('link', { name: 'Codex', exact: true }).click()

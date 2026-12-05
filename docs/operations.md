@@ -61,7 +61,7 @@ Under **Workspace → Register app**, enter the application's exact HTTPS callba
 
 ## Browser acceptance
 
-After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, mobile search and source download.
+After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, a grant bundle from submission to stop and refusal, mobile search and source download.
 
 ## Integration workflows
 
@@ -168,9 +168,9 @@ Deploy the private gate artifact using the archive updater below.
 
 ## CLI enrollment and live activity
 
-The installation setup code is read on the server and entered in the browser. For a pre-existing standalone workspace, create a grant in the target workspace and choose **One-time CLI enrollment token**. The server stores a digest of this ticket. Redeeming it consumes the ticket and issues the device credentials in one SQLite transaction. Existing paired devices can continue to refresh their credentials. If the client loses the response during enrollment, revoke that grant and issue a new ticket.
+The installation setup code is read on the server and entered in the browser. For a pre-existing standalone workspace, create a grant in the target workspace and choose **A one-time code for the command-line client**. The server stores a digest of this ticket. Redeeming it consumes the ticket and issues the device credentials in one SQLite transaction. Existing paired devices can continue to refresh their credentials. If the client loses the response during enrollment, revoke that grant and issue a new ticket.
 
-Use the CLI download served by the installation. Set `OPENPASSWORD_BROKER` and `OPENPASSWORD_AGENT` in the environment of both the CLI and its MCP process. Compare `openpassword whoami` with the ID under **Access grants**. The **CLI connected** timestamp records redemption. An MCP `whoami` call verifies which grant the running harness is using.
+Use the CLI download served by the installation. Set `OPENPASSWORD_BROKER` and `OPENPASSWORD_AGENT` in the environment of both the CLI and its MCP process. Compare `openpassword whoami` with the ID under **Agent access**. The **CLI connected** timestamp records redemption. An MCP `whoami` call verifies which grant the running harness is using.
 
 The browser long-polls `/api/admin/activity` with its authenticated session. Owners see the selected workspace; members see their own audit actions. The agent endpoint `/v1/activity` returns only events attributed to the authenticated grant. Both return the latest 100 visible events in chronological order on first contact. Pass `after=<last-id>` to read subsequent pages. An idle request waits up to 20 seconds. A timeout returns an empty page and preserves the cursor. To resume a CLI stream, run `openpassword watch LAST_EVENT_ID`.
 
@@ -225,7 +225,7 @@ On a systemd installation, `openpassword setup-code --ssh operator@host` uses th
 sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin
 ```
 
-A user installation can run `openpassword setup-code` on its host as its service owner (no sudo), with its existing OPENPASSWORD_HOME and OPENPASSWORD_PORT settings. A remote user installation can use `--ssh operator@host --user` when these settings and the executable are available to the noninteractive SSH shell. Enter the code only at your deployment's known console origin. Generating a new code invalidates the previous code. A canceled social enrollment needs a fresh code. Complete account setup, enroll the host under Workspace → Computers, then approve each agent request under Access grants.
+A user installation can run `openpassword setup-code` on its host as its service owner (no sudo), with its existing OPENPASSWORD_HOME and OPENPASSWORD_PORT settings. A remote user installation can use `--ssh operator@host --user` when these settings and the executable are available to the noninteractive SSH shell. Enter the code only at your deployment's known console origin. Generating a new code invalidates the previous code. A canceled social enrollment needs a fresh code. Complete account setup, enroll the host under Workspace → Computers, then approve each agent request under Agent access.
 
 ## Vault threat boundary
 
@@ -272,9 +272,28 @@ openpassword pair
 openpassword whoami
 ```
 
-While pair waits, a human opens Access grants, chooses Issue grant, matches the displayed request ID, agent and host, then selects the connection, operations and expiry. Refresh the page for new requests. Repeat for each agent. Pass the same three environment settings to the CLI's MCP process. Use separate OS accounts for mutually untrusted agents. Profile names select token records within one account. Another process running under the same UID can read them. Use openpassword forget to clear an obsolete local profile and use the web console to revoke its grant. Revoke an enrolled host before replacing a lost key or re-enrolling that machine. Host credentials identify a service installation; a copied private key can impersonate it. Hardware-backed attestation is outside this implementation.
+While pair waits, a human opens Agent access, chooses Give access, matches the displayed request ID, agent and host, then selects the connection, operations and expiry. Refresh the page for new requests. Repeat for each agent. Pass the same three environment settings to the CLI's MCP process. Use separate OS accounts for mutually untrusted agents. Profile names select token records within one account. Another process running under the same UID can read them. Use openpassword forget to clear an obsolete local profile and use the web console to revoke its grant. Revoke an enrolled host before replacing a lost key or re-enrolling that machine. Host credentials identify a service installation; a copied private key can impersonate it. Hardware-backed attestation is outside this implementation.
 
 Host proofs bind the broker origin, verb, path and query, authorization header and body digest to an Ed25519 signature with a timestamp and single-use nonce. The broker checks the agent grant and current host status on authorized calls. Keep clocks synchronized. Previously accepted provider calls can finish after revocation. The CLI and its MCP server produce these proofs. Raw bearer-only model clients cannot call a host-required workspace directly.
+
+To ask for many grants at once and have the owner approve them on one page, use [grant bundles](grant-bundles.md).
+
+## Use an OpenAI SDK with a host-bound grant
+
+A stock SDK cannot add a host proof. `openpassword host proxy` runs a loopback address that adds one: point the SDK's base address at it and give it, as its API key, the key the proxy writes once it listens (a new one each run, in a file only that account can read, named for the profile and the port; the path is printed). A start that fails writes nothing, and a stopped proxy removes its file. `OPENPASSWORD_PROXY_KEY_FILE` chooses the path instead; give each running proxy its own. It serves one grant profile, the one named by `OPENPASSWORD_AGENT`; start one process for each profile.
+
+**Run as:** the agent's OS account, with access to the signing socket · **Where:** the agent host · **sudo:** no
+
+```sh
+export OPENPASSWORD_BROKER=https://your-console.example
+export OPENPASSWORD_HOST_SOCKET=/run/openpassword-host/bridge.sock
+export OPENPASSWORD_AGENT=codex-project-a
+openpassword host proxy 4180   # prints http://127.0.0.1:4180/v1 and keeps running
+```
+
+Without a port it takes a free one and prints it. It listens on 127.0.0.1 only and serves `POST /v1/chat/completions`, `POST /v1/embeddings` and `GET /v1/models`; anything else is 404. It drops the caller's `Authorization` and OpenPassword headers, adds the profile's access token and a fresh proof, renews the token itself, sends the body bytes unchanged, forwards `Idempotency-Key`, and returns the broker's status, content type and reply, streamed replies as they arrive. It refuses bodies over 1 MiB, any `Host` other than its own loopback address, and any request with an `Origin` header. It prints no body or token. A host proof covers the body as the broker parses it, not its spacing.
+
+**Whoever holds the proxy's key and can reach its port can use the grant,** within its limits. A request without the key is refused before anything is sent. Where workers must not share grants, give each only its own proxy's key, in a sandbox that cannot read the others. An SDK that retries by itself makes a new call, and a new charge, unless it sends an `Idempotency-Key`; turn automatic retries off for model calls where that matters.
 
 ## Personal private vault
 
