@@ -171,6 +171,8 @@ async function handle(q: any) {
       status: r.statusCode,
       code: body?.code ?? null,
       replayed: r.headers['openpassword-replayed'] === 'true',
+      // A release is named as a version, with the commit appended for an installed release.
+      release_named: /^\d+\.\d+\.\d+(\+[0-9a-f]{12})?$/.test(String(r.headers['openpassword-release'])),
       body,
     }
   }
