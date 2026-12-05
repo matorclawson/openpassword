@@ -7,8 +7,6 @@ const inputs = [
   'public/appearance.js',
   'server/dostoevsky/index.js',
   'deploy/edge/Caddyfile',
-  'deploy/edge/caddy-wait-for-interface.conf',
-  'deploy/edge/network-policy.example.hujson',
   'engines/go.mod',
   'engines/go.sum',
   'README.md',
@@ -39,7 +37,7 @@ function collect(dir: string) {
         collect(path)
     } else if (
       entry.isFile() &&
-      (/\.(ts|tsx|py|toml|yml|css|json|woff2|mjs|webp|png|txt|md|service|sh)$/.test(entry.name) ||
+      (/\.(ts|tsx|py|toml|yml|css|json|woff2|mjs|webp|png|txt|md|service|timer|conf|hujson|svg|sh)$/.test(entry.name) ||
         entry.name === 'LICENSE')
     )
       inputs.push(path)

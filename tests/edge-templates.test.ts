@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -21,22 +21,39 @@ test('the network policy example parses and opens only SSH and HTTPS', () => {
     .replace(/^\s*\/\/.*$/gm, '')
     .replace(/,(\s*[\]}])/g, '$1')
   const policy = JSON.parse(body) as {
-    grants: { ip: string[] }[]
+    grants: { src: string[]; dst: string[]; ip: string[] }[]
     tests: { src: string; deny?: string[] }[]
   }
   assert.deepEqual([...new Set(policy.grants.flatMap((g) => g.ip))].sort(), ['tcp:22', 'tcp:443'])
+  assert.deepEqual(
+    policy.grants.map((g) => [g.src, g.dst, g.ip]),
+    [
+      [['tag:openpassword-client'], ['tag:openpassword'], ['tcp:443']],
+      [['autogroup:admin'], ['tag:openpassword'], ['tcp:22', 'tcp:443']],
+    ],
+  )
   // The fragment must keep a test that fails while some broader rule still reaches the host.
   const unrelated = policy.tests.find((t) => t.src === 'tag:openpassword-unrelated')
   assert.deepEqual(unrelated?.deny, ['tag:openpassword:22', 'tag:openpassword:443'])
 })
 
-test('the public source download holds every edge template', () => {
+test('every tracked file that ships is in the public source download', (t) => {
+  // An extracted source copy has no history to compare with.
+  if (!existsSync('.git')) return t.skip('not a git checkout')
+  const payload = readFileSync('scripts/package.sh', 'utf8').match(/^payload=\(([^)]+)\)$/m)?.[1]
+  assert.ok(payload)
+  const shipped = execFileSync('git', ['ls-files', '--', ...payload.split(' ')], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean)
+  assert.ok(shipped.includes('deploy/edge/Caddyfile'))
   execFileSync(process.execPath, ['--import', 'tsx', 'scripts/source.ts'], { stdio: 'pipe' })
   const listed = execFileSync('tar', ['-tzf', 'public/openpassword-source.tar.gz'], {
     encoding: 'utf8',
   }).split('\n')
-  for (const name of readdirSync('deploy/edge'))
-    assert.ok(listed.includes('deploy/edge/' + name), name)
+  assert.deepEqual(
+    shipped.filter((name) => !listed.includes(name)),
+    [],
+  )
 })
 
 test('the boot wait succeeds once the interface has an address and fails without one', () => {
@@ -55,7 +72,8 @@ test('the boot wait succeeds once the interface has an address and fails without
     execFileSync('/bin/sh', ['-c', script], {
       env: { ...process.env, PATH: dir + ':/usr/bin:/bin', OPENPASSWORD_BIND_INTERFACE: 'example0' },
     })
-  stub('ip', 'echo "2: example0 inet 192.0.2.10/32"')
+  // Answers only the exact question about the named interface.
+  stub('ip', '[ "$*" = "-4 -o addr show dev example0" ] && echo "2: example0 inet 192.0.2.10/32"')
   run()
   stub('ip', 'exit 1')
   assert.throws(run)

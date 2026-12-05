@@ -11,6 +11,9 @@ replace the example names, and check the result with your own tools.
 
 ## Use
 
+Use Caddy 2.5 or later: from that version it replaces an `X-Forwarded-For` header sent by an untrusted client, which
+the per-address limits rely on.
+
 On the server, as the administrator with sudo:
 
 1. Copy `Caddyfile` to `/etc/caddy/Caddyfile` (merge it if you already have sites) and replace `vault.example.com`.

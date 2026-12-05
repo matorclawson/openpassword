@@ -10,6 +10,8 @@ vault.example.com {
 	# bind 192.0.2.10
 
 	header -Server
+	# Tells browsers to use HTTPS only for this name. Remove it if you might serve this name over plain HTTP.
+	header Strict-Transport-Security "max-age=31536000"
 	# The console. It forwards the broker's paths to the broker itself, so the broker needs no site of its own.
 	reverse_proxy 127.0.0.1:3000
 }
