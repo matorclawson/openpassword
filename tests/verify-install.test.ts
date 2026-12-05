@@ -34,13 +34,13 @@ esac`,
 }
 
 // The stand-in folders are left for the system to clear.
-function verify(changes: Record<string, string> = {}, args: string[] = []) {
+function verify(changes: Record<string, string> = {}, args: string[] = [], flags: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'op-verify-'))
   for (const [name, body] of Object.entries({ ...healthy, ...changes })) {
     writeFileSync(join(dir, name), '#!/bin/sh\n' + body + '\n')
     chmodSync(join(dir, name), 0o755)
   }
-  const run = spawnSync('/bin/sh', [resolve('deploy/verify-install.sh'), ...args], {
+  const run = spawnSync('/bin/sh', [...flags, resolve('deploy/verify-install.sh'), ...args], {
     env: { ...process.env, PATH: dir },
     encoding: 'utf8',
     timeout: 30000,
@@ -54,6 +54,14 @@ test('a healthy installation on its own ports passes and prints no setting', () 
   assert.match(out, /^ok {4}both units listen on loopback only$/m)
   assert.match(out, /^ok {4}state directory is closed/m)
   assert.doesNotMatch(out, /FAIL|not-to-be-printed/)
+})
+
+test('no setting appears in output, errors, or a shell trace', () => {
+  const failing = [{}, { stat: 'exit 1' }, { ss: 'exit 1' }]
+  const badPort = { systemctl: healthy.systemctl.replace('PORT=4200', 'PORT=oops') }
+  for (const changes of [...failing, badPort])
+    for (const flags of [[], ['-x'], ['-v'], ['-a', '-x']])
+      assert.doesNotMatch(verify(changes, [], flags).out, /not-to-be-printed/)
 })
 
 test('each broken condition fails', () => {

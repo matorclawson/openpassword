@@ -9,6 +9,10 @@
 # It does not open files in the state directory. From the units' settings it takes the two ports and the broker's
 # state directory path, and nothing else.
 # Not covered: sockets held by a systemd socket unit, UDP and Unix sockets, and any firewall.
+# The units' settings may hold secrets. They pass through variables here, so tracing stays off even under sh -x.
+set +x
+set +v
+set +a
 set -u
 set -f
 bad=0
@@ -80,7 +84,7 @@ find_broker_port() {
 		OPENPASSWORD_PORT=*) broker_port=${word#OPENPASSWORD_PORT=} ;;
 		esac
 	done
-	settings=''
+	settings='' word=''
 	number "$broker_port"
 }
 
@@ -116,7 +120,7 @@ find_state_dir() {
 			OPENPASSWORD_HOME=*) state_dir=${word#OPENPASSWORD_HOME=} ;;
 			esac
 		done
-		settings=''
+		settings='' word=''
 	fi
 	if [ -n "$1" ]; then
 		if [ -n "$state_dir" ] && [ "$state_dir" != "$1" ]; then return 1; fi
