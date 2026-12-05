@@ -3,6 +3,45 @@
 ## Unreleased
 
 - A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
+- **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.
+- **Streaming clients that ask for usage, and turns with no content.** Chat completions accept `stream_options` (`include_usage`) on streamed requests and an assistant message with tool calls and no `content`. A request that asks for usage, and every embeddings request, now reaches the provider byte for byte; embeddings no longer have `encoding_format` added. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
+- **A loopback signing proxy for stock SDKs.** `openpassword host proxy` serves one host-bound grant profile on 127.0.0.1 to an unmodified OpenAI SDK, adding the access token and a host proof and passing chat completions, embeddings and the model list through. See [the instructions](docs/operations.md#use-an-openai-sdk-with-a-host-bound-grant).
+- **Larger agent requests, and embeddings from token ids.** A chat request takes up to 128 tools, 128 tool calls in one turn, 512 messages and 1 MiB. `/v1/embeddings` also takes token arrays and `encoding_format` `float` or `base64`, reserving token ids at their exact count and checking every vector's width. See [the contract](contracts/v1/README.md#embeddings).
+- **Some chat requests reach the provider byte for byte.** On a grant with the length-limit setting, or when the request has `response_format`, a reply that is not streamed is requested in the caller's own bytes, with at most the added limit inserted; duplicate names, invalid UTF-8 and a byte order mark are refused there. Other requests are forwarded as before. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
+- **Chat messages accept an optional `name`,** and a `tool` message's content may be a list of text parts. See [the contract](contracts/v1/README.md#chat-messages-names-and-tool-text-parts).
+- **Chat completions accept `response_format`** (`text`, `json_object` or `json_schema`) on `openai` connections; its size counts toward the budget reservation. See [the contract](contracts/v1/README.md#chat-settings-response_format).
+- **A model grant can supply a missing length limit.** With **If a request sets no length limit, use this grant's limit** on, a chat request that names no bound gets the grant's per-request limit instead of being refused, and that is what is reserved against the budget; its records say `limit added by OpenPassword: N`. It is on by default in bundle lines, an unchecked option when giving access by hand, and off for existing grants. Requests that name a bound are unchanged. See [the contract](contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).
+- **Grant bundles: one approval for many exact grants.** An enrolled host sends a file of grant requests with `openpassword bundle submit`; the owner opens one page that shows every line in plain words and dollars, adds a missing service account there, and approves all of them or none. Agents collect with `openpassword bundle collect`. A bundle waits 24 hours, and **Stop all** revokes its grants. See [grant bundles](docs/grant-bundles.md).
+- **Sign in with your fingerprint.** After a sign-in, an owner or member without a passkey is offered one click to set it up: no name, no password. The first passkey rests on a sign-in at most five minutes old (an older session confirms with its connected account), later ones are approved with a passkey already held. The sign-in page offers the fingerprint first, **How you sign in** replaces the passkey and password forms, and a password is optional everywhere. Sessions from before the upgrade count as old.
+- **First-run setup asks nothing about the server.** The page no longer asks where OpenPassword runs or how it was installed; it shows the one command that prints a setup code for this installation, on the code screen only. With a Google owner configured it offers **Continue with Google**, names the expected account in masked form while no owner exists, and keeps the setup code behind **Other ways to set up**. Setup and sign-in fields say whether they are required.
+- **Giving an agent access, and adding a service account, read in plain words.** Every action is described and says when it will ask you first, prices and limits are typed in dollars, each service names what it can be limited to, and every field says whether it is required. The **Access grants** page is now **Agent access**.
+- **The Workspace page is arranged by task** (How you sign in, People, Computers, Sign-in options, Safety, model spending in dollars, Advanced), in plain words, with every field marked required or optional. Removing your only way to sign in is explained before you try.
+
+## 0.5.2 · 2026-12-03
+
+### Before you upgrade from 0.5.1
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.1.
+- **An owner created through Google has no other way to sign in** until you add a password under My profile (a passkey needs one first). Removing the two Google settings, or going back to 0.5.1, locks such an owner out until the settings and this release are back.
+
+### Changes
+
+- **The console can set a money budget on an embeddings grant:** mark the model as input price only and leave the output rate empty.
+- **A deployment can name the owner's Google account.** With `OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE` and `OPENPASSWORD_OWNER_GOOGLE_EMAIL` both set, the sign-in page offers **Continue with Google**, also on a new installation: where Google runs that mailbox (`@gmail.com`, or a Workspace account of the address's own domain), signing in creates the owner, or links an existing owner who has neither a Google account linked nor a passkey, without a password. For any other address, link Google from a signed-in owner session. Only the Google account first admitted for the address is accepted afterwards, and a linked account is changed only by unlinking it first. Claims, links and refusals appear in Activity. With neither setting, sign-in is unchanged; with only one, or an unsound client file, the broker refuses to start. See [the deployment reference](docs/operations.md#owner-sign-in-with-a-google-client-from-the-deployment).
+
+## 0.5.1 · 2026-12-03
+
+### Before you upgrade from 0.5.0
+
+- **Take an encrypted backup and prove that it restores first** (see the 0.5.0 notes below for the two steps).
+- **The updater still stops both services to switch releases.** It asks the broker to drain for up to 90 seconds, stops it, copies the vault, proves the new release and then starts it. The held socket, hand-over and side-by-side pieces listed below are not used by the shipped units or the updater yet.
+
+### Changes
+
+- **Chat completions accept `reasoning_effort` and `max_completion_tokens`** on `openai` connections. Exactly one of `max_tokens` and `max_completion_tokens` is required. See [the contract](contracts/v1/README.md).
+- **A budgeted embeddings route, `POST /v1/embeddings`,** for `text-embedding-3-large`, under the same grant, model lease and budget as chat, with an input-only embeddings tariff. See [the contract](contracts/v1/README.md).
+- **Returning to the release before an upgrade** has a procedure and a command (`deploy/return.ts`) for when the updater refuses `--rollback`; it loses what was written since (see [engine operations](docs/engine-operations.md)).
 - A broker that is told to stop twice still finishes the requests it has: a second delivery of the same signal used to end it at once.
 - The JavaScript client, and with it the CLI and MCP tools, sends a request again by itself, starting new attempts for up to 30 seconds, when the broker answers `broker_updating`: nothing was sent to a provider or billed. No other refusal is repeated; a call that may be billed is left to the caller, so that it is never charged twice without asking.
 - The console has its own server entry (`server/console.ts`). It can take its listening socket from the service manager, stops accepting when told to stop, and gives open calls such as model streams up to 65 seconds. The shipped units still run `next start`.

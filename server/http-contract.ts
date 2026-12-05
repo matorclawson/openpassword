@@ -1,7 +1,8 @@
 // Public agent API. Keep request schemas for provider and model calls shared with their handlers.
 import { z } from 'zod'
 import { invocation, name } from '../packages/schemas/index.ts'
-import { chat } from './models.ts'
+import { chat, embeddings } from './models.ts'
+import { bundleRequest } from './bundles.ts'
 
 const json = (schema: object) => ({ 'application/json': { schema } })
 const schema = (value: z.ZodType) => {
@@ -129,6 +130,24 @@ export const httpContract = {
         result:schema(z.object({saved:z.literal(true)}))
       })
     },
+    '/v1/bundles': {
+      post: endpoint('requestBundle', 'Ask the owner to approve many exact grants at once', {
+        security: [{ hostProof: [] }],
+        body: schema(bundleRequest),
+        result: schema(
+          z.object({
+            bundle_id: text,
+            url: text,
+            sha256: text,
+            expires_at: text,
+            interval_seconds: z.number().int(),
+            lines: z.array(
+              z.object({ line: z.number().int(), label: text, pairing_id: text, device_code: text }),
+            ),
+          }),
+        ),
+      }),
+    },
     '/v1/device/authorizations': {
       post: endpoint('pair', 'Request approval for an agent', {
         security: pairing,
@@ -233,6 +252,27 @@ export const httpContract = {
         body: schema(chat),
         compatible: true,
         stream: true,
+        parameters: [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }],
+      }),
+    },
+    '/v1/embeddings': {
+      post: endpoint('embeddings', 'Embed text with the model lease', {
+        body: schema(embeddings),
+        compatible: true,
+        result: schema(
+          z.object({
+            object: z.literal('list'),
+            data: z.array(
+              z.object({
+                object: z.literal('embedding'),
+                index: z.number(),
+                embedding: z.union([z.array(z.number()), z.string()]),
+              }),
+            ),
+            model: text,
+            usage: z.object({ prompt_tokens: z.number(), total_tokens: z.number() }),
+          }),
+        ),
         parameters: [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }],
       }),
     },

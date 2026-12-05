@@ -60,7 +60,7 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 ## Protocol version
 
 Requests under `/v1/` carry exactly one `OpenPassword-Protocol-Version: 1`, checked before the body is read.
-`/v1/openapi.json`, `/v1/chat/completions`, `/v1/models` and `/v1/delegation/check` are answered without it.
+`/v1/openapi.json`, `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/delegation/check` are answered without it.
 
 | code | status | meaning |
 | --- | --- | --- |
@@ -170,3 +170,120 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Chat settings: `reasoning_effort` and `max_completion_tokens`
+
+`POST /v1/chat/completions` takes two more fields beside the ones it had, both passed to the provider unchanged and only
+on a connection to a provider that takes them (`openai`); on any other provider they are refused with 422.
+
+- `reasoning_effort` is one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`. Any other value is refused with 422.
+- `max_completion_tokens` is a positive whole number. It is the bound on what the model may write, as `max_tokens` is, and
+  one of the two is required. Giving both is refused with 422, even when they are equal. The bound, whichever field
+  carries it, may not exceed the lease's `max_tokens` (403, as before), and it is what the budget reserves against.
+  `max_completion_tokens` already counts the tokens the model reasons with, so the reservation is that cap itself at the
+  highest completion rate of the tariff (the larger of its output and reasoning rates), with nothing added for reasoning.
+  `max_tokens` is reserved as it always was, with the tariff's reasoning allowance added to it.
+- `reasoning_effort` is checked against the list above and no further: which models take it, and which of its values, is
+  narrower than that list and is the provider's to say. A model that does not support the value is refused by the
+  provider, and the call ends as any refused provider call does on this route: 502, with the reservation held as for any
+  such call.
+- The model name is passed exactly as given and must be exactly the lease's model: there is no aliasing.
+- A request without the new fields is as it was.
+
+### A grant that supplies a missing length limit
+
+A model lease may set `"add_missing_limit": true` (off unless asked for; grants made before the setting stay off). On such
+a grant, a chat request with neither `max_tokens` nor `max_completion_tokens` is not refused: the broker adds the lease's
+`max_tokens` as `max_completion_tokens` on `openai` and `moonshot`, and as `max_tokens` on every other provider, and
+changes nothing else. A request that states a bound is read and reserved as on any other grant. What bytes reach the
+provider is described [below](#what-bytes-reach-the-provider).
+
+- The added bound is what is reserved against the budget and held to the lease, as if the caller had sent that field. On
+  `openai`, `max_completion_tokens` is reserved as it is; elsewhere, `moonshot` included, the tariff's allowance for
+  reasoning is reserved on top.
+- The idempotency key works as before: a key that was claimed is refused (409), whatever the second request holds. The
+  digest stored with the call is of the caller's request, without the added bound.
+- The call's activity events, its line in the consumption report and a held charge say
+  `limit added by OpenPassword: N`.
+- An embeddings lease takes no such setting (422).
+
+## Chat settings: `response_format`
+
+On a connection to a provider that takes it (`openai`; on any other it is refused with 422), `POST /v1/chat/completions`
+takes `response_format` as exactly one of `{"type":"text"}`, `{"type":"json_object"}` or
+`{"type":"json_schema","json_schema":{"name":...,"description":...,"schema":{...},"strict":...}}`, where `name` is 1 to
+64 letters, digits, `_` or `-`, `description` (optional) is at most 4,000 characters, `schema` is an object passed on as
+it is and `strict` (optional) is true or false. Any other key or value is refused with 422. The whole field counts toward
+the size the budget reserves from, and the request as a whole stays within the 64 KiB limit.
+
+## Chat messages: names and tool text parts
+
+An `assistant` message that calls tools may leave `content` out, as well as make it null.
+
+A `system`, `developer`, `user` or `assistant` message may carry `name`, 1 to 64 letters, digits, `_` or `-`. A `tool`
+message's `content` is a string, as before, or a list of 1 to 128 parts, each exactly `{"type":"text","text":...}`, with
+at most 64,000 characters in all. Other part types and other keys are refused with 422. Both are passed to the provider
+as given, on every provider, and count toward the size the budget reserves from.
+
+## Chat size limits
+
+A chat request holds at most 512 messages, 128 tools, 128 tool calls in one assistant message and 1 MiB in all (413
+beyond that size). The limits on single strings are unchanged.
+
+## What bytes reach the provider
+
+By default the broker sends the provider its own JSON serialization of the request it validated: members may be in
+another order than the caller wrote them, numbers and spaces are rewritten, and `"stream":false` is added where `stream`
+was left out.
+
+Embeddings requests, and chat requests in three cases, are instead sent in **the caller's exact bytes**: when the grant
+has the length-limit setting, when the request has `response_format`, or when it asks for
+`"stream_options":{"include_usage":true}`; never on a `remote_gateway` connection. The broker inserts only what is
+missing, before the final `}`, changing no other byte: the grant's limit, where it adds one, and on a streamed request
+without `stream_options`, `"stream_options":{"include_usage":true}`. Before sending bytes it
+did not write, the broker refuses with 422: a name given twice in any object, invalid UTF-8, a byte order mark, a
+`max_tokens` or `max_completion_tokens` not written as a plain whole number, and anything that validation would read
+differently from the bytes. A `__proto__` member is refused on every request, as before.
+
+A chat budget reserves from the larger of the size of the broker's serialization and of the bytes sent, so spaces in a
+request sent as written count too. Other streamed requests are the broker's serialization with
+`stream_options.include_usage` added, as before.
+
+`stream_options` is exactly `{"include_usage": true or false}` and only goes with `"stream": true` (422 otherwise). A
+grant with a spending limit is settled from the reported usage, so `false` is refused there (422) rather than changed.
+Without a spending limit it is passed on as given.
+
+## Embeddings
+
+`POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and
+model lease (the model must be the lease's, each call uses one of its calls), the same idempotency header, and a budget
+reserved before the provider is asked and settled on what the provider reports. Only the model `text-embedding-3-large`
+is offered (3072 numbers a vector); `OPENPASSWORD_EMBEDDING_MODELS` (`id:length,id:length`) names the models offered
+instead. The provider key never leaves the broker, and a redirect from the provider is refused.
+
+- The request is `{"model": ..., "input": ..., "encoding_format": ...}`. `input` is a text, a list of texts, a list of
+  token ids (one input) or a list of such lists. `encoding_format` (optional) is `float` or `base64`. Any other field,
+  `dimensions` and `user` included, is refused as invalid (422).
+- The request is sent to the provider in the caller's exact bytes, under the conditions in
+  [what bytes reach the provider](#what-bytes-reach-the-provider). With no `encoding_format`, the answer is in floats.
+  (Earlier releases wrote the body again and added `"encoding_format":"float"`.)
+- At most 64 inputs; 32,000 characters in each text and 200,000 in all; 8,192 tokens in each token array and 100,000 in
+  all; and a body of 1 MiB. More is refused with 413.
+- The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":
+  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each input, each exactly
+  the model's width in the format asked for (that many numbers, or the base64 of four bytes for each: 12,288 bytes for
+  3,072); otherwise nothing is returned (502). What the provider says it used is charged; without a usable
+  count the spend is unknown and the reservation stays held.
+- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text;
+  token ids are counted exactly).
+  Only an answer that turns the request away unprocessed (400, 401, 403, 404, 422 or 429), or a request that was never
+  sent, returns the whole reservation; any other outcome after the request went out holds it: any other status (other
+  4xx answers included, as 408, 409, 410 or 413, and every 5xx), an unreadable answer, a timeout. A broker that has
+  released its vault to the next one holds a reservation in every such case, a refusal of the first kind included: the
+  hand-over file records a call as confirmed or ambiguous, and an ambiguous one is held. An exhausted budget
+  is refused with 402.
+- A tariff for embeddings has `"kind": "embedding"` and states `input` only: no `output`, cache or reasoning rate, no
+  reasoning allowance and no usage `mapping` (a tariff that carries one is refused), and the charge is the input tokens the
+  provider reports at the input rate. A grant with an embeddings tariff is refused (422) unless its connection's provider has embeddings and its model is one offered for them, and such a model there takes no other tariff. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
+  are as before.
+- Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
