@@ -116,16 +116,21 @@ test('a state directory the unit does not settle needs the caller, who may not c
   const other = ['--state-dir', '/srv/other']
   const refused = /could not be settled from the broker unit/
   const passes = /^ok {4}state directory is closed/m
-  // Replaceable by a file, or removed again by the unit: the caller names it, in agreement with the unit.
-  for (const systemctl of [
-    healthy.systemctl.replace('*EnvironmentFiles*) : ;;', '*EnvironmentFiles*) echo /etc/x.env ;;'),
-    healthy.systemctl.replace('*UnsetEnvironment*) : ;;', '*UnsetEnvironment*) echo OPENPASSWORD_HOME ;;'),
-  ]) {
-    assert.notEqual(systemctl, healthy.systemctl)
-    assert.match(verify({ systemctl }).out, refused)
-    assert.match(verify({ systemctl }, own).out, passes)
-    assert.match(verify({ systemctl }, other).out, refused)
-  }
+  const unset = (entry: string) =>
+    healthy.systemctl.replace('*UnsetEnvironment*) : ;;', '*UnsetEnvironment*) echo ' + entry + ' ;;')
+  // Replaceable by a file: the caller names it, in agreement with the unit.
+  const filed = healthy.systemctl.replace('*EnvironmentFiles*) : ;;', '*EnvironmentFiles*) echo /etc/x.env ;;')
+  assert.match(verify({ systemctl: filed }).out, refused)
+  assert.match(verify({ systemctl: filed }, own).out, passes)
+  assert.match(verify({ systemctl: filed }, other).out, refused)
+  // Removed by the unit: the caller names it, and the removed value is not held against that name.
+  const gone = unset('OPENPASSWORD_HOME')
+  assert.match(verify({ systemctl: gone }).out, refused)
+  assert.match(verify({ systemctl: gone }, own).out, passes)
+  const elsewhere = gone.replace('HOME=/var/lib/openpassword', 'HOME=/srv/stale')
+  assert.match(verify({ systemctl: elsewhere }, own).out, passes)
+  // Removal only of one particular value cannot be judged.
+  for (const args of [[], own]) assert.match(verify({ systemctl: unset('OPENPASSWORD_HOME=/srv/b') }, args).out, refused)
   // Named, but quoted, escaped, or holding a space: nothing the caller says can be compared with it.
   for (const systemctl of [
     healthy.systemctl.replace('echo "OPENPASSWORD_' + home, `echo '"OPENPASSWORD_HOME=/var/lib/openpassword two"' "`),

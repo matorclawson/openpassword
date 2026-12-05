@@ -114,12 +114,17 @@ loopback() {
 find_unit_home() {
 	unit_home=''
 	unit_settled=yes
+	removed=no
 	if ! files=$(systemctl show "$broker" --property=EnvironmentFiles --value); then return 1; fi
 	if ! unset_names=$(systemctl show "$broker" --property=UnsetEnvironment --value); then return 1; fi
 	if [ -n "$files" ]; then unit_settled=no; fi
-	case $unset_names in
-	*OPENPASSWORD_HOME*) unit_settled=no ;;
-	esac
+	# The bare name removes the setting whatever its value. Any other form that mentions it cannot be judged here.
+	for word in $unset_names; do
+		case $word in
+		OPENPASSWORD_HOME) removed=yes ;;
+		*OPENPASSWORD_HOME*) return 1 ;;
+		esac
+	done
 	if ! settings=$(systemctl show "$broker" --property=Environment --value); then return 1; fi
 	clear=yes
 	case $settings in
@@ -141,6 +146,11 @@ find_unit_home() {
 			return 1
 			;;
 		esac
+	fi
+	# A removed value is not what the broker gets, so nothing is compared with it.
+	if [ "$removed" = yes ]; then
+		unit_home=''
+		unit_settled=no
 	fi
 	settings='' word=''
 }
