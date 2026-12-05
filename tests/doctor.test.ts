@@ -1,18 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // Runs the doctor with a PATH that holds only stand-in tools. The folders are left for the system to clear.
-function doctor(tools: Record<string, string>) {
+function doctor(tools: Record<string, string>, script = resolve('scripts/doctor.sh')) {
   const dir = mkdtempSync(join(tmpdir(), 'op-doctor-'))
   for (const [name, output] of Object.entries(tools)) {
     writeFileSync(join(dir, name), "#!/bin/sh\nprintf '%s\\n' '" + output + "'\n")
     chmodSync(join(dir, name), 0o755)
   }
-  const run = spawnSync('/bin/sh', [resolve('scripts/doctor.sh')], {
+  const run = spawnSync('/bin/sh', [script], {
     env: { ...process.env, PATH: dir },
     encoding: 'utf8',
     timeout: 30000,
@@ -29,6 +29,15 @@ test('required tools that are present and new enough pass, and missing optional 
   assert.match(out, /^ok {7}go 1\.25\.0$/m)
   assert.match(out, /^note {5}borg not found/m)
   assert.doesNotMatch(out, /MISSING/)
+})
+
+test('a copy without a readable engines module file fails once, saying so', () => {
+  const copy = join(mkdtempSync(join(tmpdir(), 'op-doctor-copy-')), 'scripts')
+  mkdirSync(copy)
+  copyFileSync('scripts/doctor.sh', join(copy, 'doctor.sh'))
+  const { code, out } = doctor(good, join(copy, 'doctor.sh'))
+  assert.equal(code, 1, out)
+  assert.deepEqual(out.match(/^MISSING.*$/gm), ['MISSING  go: engines/go.mod names no readable version'])
 })
 
 test('an old, unreadable, or absent required tool fails', () => {

@@ -46,7 +46,10 @@ need_major=${need%%.*}
 need_rest=${need#*.}
 need_minor=${need_rest%%[!0-9]*}
 case "$need_major:$need_minor" in
-*[!0-9:]* | :* | *:) missing "go: engines/go.mod names no readable version" need='' ;;
+*[!0-9:]* | :* | *:)
+	missing "go: engines/go.mod names no readable version"
+	need=''
+	;;
 esac
 
 if [ -z "$need" ]; then
