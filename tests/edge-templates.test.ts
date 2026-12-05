@@ -9,7 +9,7 @@ const edge = (name: string) => readFileSync(join('deploy/edge', name), 'utf8')
 
 test('the Caddy site forwards to the port the console unit listens on', () => {
   const unit = readFileSync('deploy/systemd/openpassword-web.service', 'utf8')
-  const port = unit.match(/ next start -H 127\.0\.0\.1 -p (\d+)/)?.[1]
+  const port = unit.match(/\bnext start -H 127\.0\.0\.1 -p (\d+)/)?.[1]
   assert.ok(port)
   const targets = [...edge('Caddyfile').matchAll(/^\s*reverse_proxy (\S+)$/gm)].map((m) => m[1])
   assert.deepEqual(targets, ['127.0.0.1:' + port])
