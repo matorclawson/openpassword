@@ -16,7 +16,7 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
   ) {
     return (
       <section>
-        <dl>
+        <dl className="[&>dt]:font-semibold [&>dd]:mb-3 [&>dd>pre]:mt-1">
           <dt>Requested author</dt>
           <dd>
             <bdi>{value.author}</bdi>
@@ -33,13 +33,13 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
           <dd>
             <bdi>{value.lifecycleState}</bdi>
           </dd>
+          <dt>Post commentary</dt>
+          <dd>
+            <pre>
+              <bdi>{value.commentary}</bdi>
+            </pre>
+          </dd>
         </dl>
-        <p>
-          <strong>Post commentary</strong>
-        </p>
-        <pre>
-          <bdi>{value.commentary}</bdi>
-        </pre>
         <details>
           <summary>Review exact request</summary>
           <pre>{JSON.stringify(value, null, 2)}</pre>

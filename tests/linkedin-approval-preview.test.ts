@@ -22,7 +22,9 @@ test('LinkedIn approvals show every line of commentary and the requested posting
   assert.match(html, /Distribution.*MAIN_FEED/s)
   assert.match(html, /Publication state.*PUBLISHED/)
   const escapedCommentary = request.commentary.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  assert.ok(html.includes('<bdi>' + escapedCommentary + '</bdi>'))
+  assert.ok(
+    html.includes('<dt>Post commentary</dt><dd><pre><bdi>' + escapedCommentary + '</bdi></pre></dd>'),
+  )
   assert.doesNotMatch(html, /<script>/)
   assert.match(html, /Review exact request/)
 })
