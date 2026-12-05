@@ -9,6 +9,7 @@
 - **Sessions from before the upgrade count as old,** so adding your first passkey from one asks you to confirm with your connected account or to sign in again.
 - **A script that starts `openpassword host proxy` must read the key file the proxy prints** and give that key to its SDK. Requests without it are refused.
 - **Building a release now needs `flock`** (util-linux) on the build host.
+- **If you go back to 0.5.2 and keep the live vault,** grants approved as a bundle stay active but **Stop all** is gone: stop the bundle before you go back, or revoke its grants one by one afterwards. A grant's setting that supplies a missing length limit stops working too, so a request without one is refused again. The documented return procedure instead restores the copy of the vault taken before the upgrade.
 
 ### Changes
 
