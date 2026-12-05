@@ -186,7 +186,7 @@ To reproduce the gateway load checks, in the project root on a development machi
 sudo sh /opt/openpassword/current/deploy/verify-install.sh
 ```
 
-It changes nothing. It checks that both units are active, that every TCP listener of either unit is on loopback and each listens on its configured port, that both health endpoints answer, and that the state directory is closed to group and others. It takes only the two ports from the units' settings and opens no file in the state directory. From a machine that must not reach the service ports, `sh deploy/verify-install.sh --outside vault.example.com 3000 4141` checks that HTTPS health answers there and that both ports do not. It does not cover a socket held by a systemd socket unit, UDP or Unix sockets, or a firewall.
+It changes nothing. It checks that both units are active, that every TCP listener of either unit is on loopback and each listens on its configured port, that both health endpoints answer, and that the state directory is closed to group and others. It takes only the two ports and the broker's state directory path from the units' settings, and opens no file in that directory. If the broker unit reads an environment file or names no directory, add `--state-dir /var/lib/openpassword` with the directory you have confirmed. From a machine that must not reach the service ports, `sh deploy/verify-install.sh --outside vault.example.com 3000 4141` checks that HTTPS returns the health result there and that neither port accepts a connection. It ignores proxies and curl configuration files, and counts anything inconclusive as a failure. It does not cover a socket held by a systemd socket unit, UDP or Unix sockets, or a firewall.
 
 ## Upgrade a running systemd installation
 

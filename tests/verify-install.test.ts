@@ -15,6 +15,7 @@ const healthy: Record<string, string> = {
   id: 'echo 0',
   systemctl: `case "$*" in
 "is-active --quiet "*) exit 0 ;;
+*EnvironmentFiles*) : ;;
 *Environment*) echo "OPENPASSWORD_HOME=/var/lib/openpassword ${secret} OPENPASSWORD_PORT=4200" ;;
 *ExecStart*) echo "{ path=/opt/node ; argv[]=/opt/node next start -H 127.0.0.1 -p 3100 ; ignore_errors=no }" ;;
 *) exit 1 ;;
@@ -29,7 +30,7 @@ echo '${socket('0.0.0.0:22', 33)}'`,
 *) exit 1 ;;
 esac`,
   curl: `echo '{"status":"ok"}'`,
-  stat: 'echo 700',
+  stat: `case "$*" in *" /var/lib/openpassword") echo '700 directory' ;; *) exit 1 ;; esac`,
 }
 
 // The stand-in folders are left for the system to clear.
@@ -68,7 +69,17 @@ test('each broken condition fails', () => {
     [{ ss: `echo '${socket('127.0.0.1:4141', 11)}'` }, /broker is not listening on port 4200/],
     [{ curl: `echo '{"status":"draining"}'` }, /broker health is not ok/],
     [{ curl: 'exit 7' }, /health does not answer/],
-    [{ stat: 'echo 750' }, /mode 750 lets group or others in/],
+    [{ stat: `echo '750 directory'` }, /mode 750 lets group or others in/],
+    [{ stat: `echo '600 regular file'` }, /path is not a directory/],
+    // The unit points somewhere else: the directory it names is the one checked.
+    [
+      { systemctl: healthy.systemctl.replace('HOME=/var/lib/openpassword', 'HOME=/srv/elsewhere') },
+      /mode could not be read/,
+    ],
+    [
+      { systemctl: healthy.systemctl.replace('*EnvironmentFiles*) : ;;', '*EnvironmentFiles*) echo /etc/x.env ;;') },
+      /could not be settled from the broker unit/,
+    ],
     [{ stat: 'exit 1' }, /mode could not be read/],
   ]
   for (const [changes, line] of cases) {
@@ -79,14 +90,29 @@ test('each broken condition fails', () => {
   }
 })
 
-test('from outside, HTTPS must answer and the service ports must be closed', () => {
+test('a state directory given by the caller is used only when the unit does not contradict it', () => {
+  assert.equal(verify({}, ['--state-dir', '/var/lib/openpassword']).code, 0)
+  assert.match(verify({}, ['--state-dir', '/srv/other']).out, /could not be settled/)
+  const fromFile = healthy.systemctl.replace('*EnvironmentFiles*) : ;;', '*EnvironmentFiles*) echo /etc/x.env ;;')
+  assert.equal(verify({ systemctl: fromFile }, ['--state-dir', '/var/lib/openpassword']).code, 0)
+})
+
+test('from outside, HTTPS must give the health result and no service port may accept a connection', () => {
   const args = ['--outside', 'vault.example.com', '3100', '4200']
-  const curl = (ports: number) => `case "$*" in *https://*) exit 0 ;; *) exit ${ports} ;; esac`
-  for (const closed of [7, 28]) assert.equal(verify({ curl: curl(closed) }, args).code, 0)
-  assert.match(verify({ curl: curl(0) }, args).out, /port 3100 is reachable/)
-  const unresolved = verify({ curl: curl(6) }, args)
-  assert.equal(unresolved.code, 1)
-  assert.match(unresolved.out, /could not be checked \(curl exit 6\)/)
+  // The stand-in refuses to answer unless the configuration file and proxies are switched off.
+  const curl = (ports: string, https = `echo '{"status":"ok"}'`) =>
+    `[ "$1 $2 $3" = "-q --noproxy *" ] || exit 99\ncase "$*" in *https://*) ${https} ;; *) ${ports} ;; esac`
+  const result = (times: string, code: number) => `echo '${times}'; exit ${code}`
+  for (const closed of [result('0.002 0.000000', 7), result('0.002 0.000000', 28)])
+    assert.equal(verify({ curl: curl(closed) }, args).code, 0)
+  // Connected, then silence: reachable, although curl reports a timeout.
+  for (const open of [result('0.002 0.004', 28), result('0.002 0.004', 0), result('0.002 0.004', 52)])
+    assert.match(verify({ curl: curl(open) }, args).out, /port 3100 is reachable/)
+  for (const unknown of [result('0.000000 0.000000', 28), result('0.000000 0.000000', 6)])
+    assert.match(verify({ curl: curl(unknown) }, args).out, /port 3100 could not be checked/)
+  const redirect = verify({ curl: curl(result('0.002 0.000000', 7), `echo '<a href=x>moved</a>'`) }, args)
+  assert.equal(redirect.code, 1)
+  assert.match(redirect.out, /without the health result/)
   assert.equal(verify({ curl: 'exit 7' }, args).code, 1)
   assert.equal(verify({}, ['--outside', 'a/b', '1', '2']).code, 2)
   assert.equal(verify({}, ['--outside', 'vault.example.com']).code, 2)

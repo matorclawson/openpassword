@@ -1,12 +1,13 @@
 #!/bin/sh
 # Checks an installed systemd deployment. It changes nothing and prints check names and outcomes only.
 #
-#   On the installed host, as root:       sh deploy/verify-install.sh
+#   On the installed host, as root:       sh deploy/verify-install.sh [--state-dir DIR]
 #   From a machine that must not reach    sh deploy/verify-install.sh --outside HOST CONSOLE_PORT BROKER_PORT
 #   the service ports:
 #
 # Exit 0 when every check passes, 1 when one fails, 2 on wrong use. A tool that fails or says nothing is a failure.
-# It does not open files in the state directory. From the units' settings it takes the two ports and nothing else.
+# It does not open files in the state directory. From the units' settings it takes the two ports and the broker's
+# state directory path, and nothing else.
 # Not covered: sockets held by a systemd socket unit, UDP and Unix sockets, and any firewall.
 set -u
 set -f
@@ -28,22 +29,45 @@ number() {
 	[ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
+# curl without the caller's configuration file or proxies, so that it measures from this machine.
+direct() { curl -q --noproxy '*' "$@"; }
+nonzero() {
+	case $1 in
+	*[1-9]*) return 0 ;;
+	esac
+	return 1
+}
+
 outside() {
 	host=$1
-	if curl -sS -o /dev/null --max-time 15 --fail "https://$host/api/health"; then
-		pass "HTTPS health answers"
+	if body=$(direct -sS --fail --max-time 15 "https://$host/api/health"); then
+		case $body in
+		*'"status":"ok"'*) pass "HTTPS health is ok" ;;
+		*)
+			fail "HTTPS answers without the health result"
+			return
+			;;
+		esac
 	else
-		fail "HTTPS health does not answer"
+		fail "HTTPS health does not answer, so the ports cannot be judged from here"
+		return
 	fi
 	for port in "$2" "$3"; do
-		curl -sS -o /dev/null --connect-timeout 5 --max-time 10 "http://$host:$port/" 2>/dev/null
+		times=$(direct -s -o /dev/null --connect-timeout 5 --max-time 10 \
+			-w '%{time_namelookup} %{time_connect}' "http://$host:$port/")
 		code=$?
-		# 7: connection refused or unreachable. 28: no answer in time. Anything else proves nothing.
-		case $code in
-		7 | 28) pass "port $port is closed from here" ;;
-		0 | 52 | 56) fail "port $port is reachable from here" ;;
-		*) fail "port $port could not be checked (curl exit $code)" ;;
-		esac
+		looked=${times%% *}
+		connected=${times##* }
+		# A connection that opened means reachable, whatever happened afterwards.
+		if nonzero "$connected"; then
+			fail "port $port is reachable from here"
+		elif [ "$code" = 7 ]; then
+			pass "port $port refuses or is unreachable from here"
+		elif [ "$code" = 28 ] && nonzero "$looked"; then
+			pass "port $port does not accept a connection from here"
+		else
+			fail "port $port could not be checked (curl exit $code)"
+		fi
 	done
 }
 
@@ -76,6 +100,30 @@ find_console_port() {
 loopback() {
 	case $1 in
 	127.* | '[::1]':* | '[::ffff:127.'*) return 0 ;;
+	esac
+	return 1
+}
+
+# Sets state_dir to the directory the broker unit itself is given. A path given by the caller must agree with it,
+# and is required when the unit's settings do not settle the question.
+find_state_dir() {
+	state_dir=''
+	if ! files=$(systemctl show "$broker" --property=EnvironmentFiles --value); then return 1; fi
+	if [ -z "$files" ]; then
+		if ! settings=$(systemctl show "$broker" --property=Environment --value); then return 1; fi
+		for word in $settings; do
+			case $word in
+			OPENPASSWORD_HOME=*) state_dir=${word#OPENPASSWORD_HOME=} ;;
+			esac
+		done
+		settings=''
+	fi
+	if [ -n "$1" ]; then
+		if [ -n "$state_dir" ] && [ "$state_dir" != "$1" ]; then return 1; fi
+		state_dir=$1
+	fi
+	case $state_dir in
+	/*) return 0 ;;
 	esac
 	return 1
 }
@@ -139,7 +187,7 @@ listeners() {
 }
 
 health() {
-	if body=$(curl -sS --fail --max-time 10 "$2"); then
+	if body=$(direct -sS --fail --max-time 10 "$2"); then
 		case $body in
 		*'"status":"ok"'*) pass "$1 health is ok" ;;
 		*) fail "$1 health is not ok" ;;
@@ -172,11 +220,14 @@ inside() {
 		health broker "http://127.0.0.1:$broker_port/health"
 		health console "http://127.0.0.1:$console_port/api/health"
 	fi
-	# Only the directory's own mode is read.
-	if mode=$(stat -L -c %a "${OPENPASSWORD_STATE_DIR:-/var/lib/openpassword}"); then
-		case $mode in
-		?00) pass "state directory is closed to group and others" ;;
-		*) fail "state directory mode $mode lets group or others in" ;;
+	# Only the directory's own type and mode are read.
+	if ! find_state_dir "$1"; then
+		fail "state directory could not be settled from the broker unit; check --state-dir"
+	elif found=$(stat -L -c '%a %F' "$state_dir"); then
+		case $found in
+		?00' directory') pass "state directory is closed to group and others" ;;
+		*' directory') fail "state directory mode ${found%% *} lets group or others in" ;;
+		*) fail "state directory path is not a directory" ;;
 		esac
 	else
 		fail "state directory mode could not be read"
@@ -185,7 +236,14 @@ inside() {
 
 case ${1-} in
 '')
-	inside
+	inside ''
+	;;
+--state-dir)
+	if [ "$#" != 2 ] || [ -z "$2" ]; then
+		echo 'usage: verify-install.sh --state-dir DIR' >&2
+		exit 2
+	fi
+	inside "$2"
 	;;
 --outside)
 	if [ "$#" != 4 ] || ! number "$3" || ! number "$4"; then
@@ -201,7 +259,7 @@ case ${1-} in
 	outside "$2" "$3" "$4"
 	;;
 *)
-	echo 'usage: verify-install.sh [--outside HOST CONSOLE_PORT BROKER_PORT]' >&2
+	echo 'usage: verify-install.sh [--state-dir DIR | --outside HOST CONSOLE_PORT BROKER_PORT]' >&2
 	exit 2
 	;;
 esac
