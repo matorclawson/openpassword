@@ -1,0 +1,14 @@
+// Example Tailscale policy fragment for a private installation. Merge it into your own policy, keeping the default
+// of denying everything else. The tag names are examples.
+{
+	"tagOwners": {
+		"tag:openpassword": ["autogroup:admin"],
+		"tag:openpassword-client": ["autogroup:admin"],
+	},
+	"grants": [
+		// Tagged clients reach the installation, on HTTPS only.
+		{ "src": ["tag:openpassword-client"], "dst": ["tag:openpassword"], "ip": ["tcp:443"] },
+		// Administration.
+		{ "src": ["autogroup:admin"], "dst": ["tag:openpassword"], "ip": ["tcp:22", "tcp:443"] },
+	],
+}
