@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process'
+import type { Readable, Writable } from 'node:stream'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
@@ -8,26 +9,41 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// scripts/package.sh builds in one fixed directory. These run it far enough to take or be refused
-// that directory, in a throwaway repository that holds nothing to build.
+// scripts/package.sh builds in one fixed directory. These run a copy of it far enough to take or be
+// refused its directory, in a throwaway repository that holds nothing to build. The copy is given a
+// build directory of its own, so that a test run never meets a real build or another test run.
 const script = fileURLToPath(new URL('../scripts/package.sh', import.meta.url))
-const build = '/tmp/openpassword-release-build'
-const lock = build + '.lock'
-const skip =
-  process.platform !== 'linux'
-    ? 'releases are built on Linux only'
-    : existsSync(build) && 'a build directory is already there'
+const fixed = /^build=\/tmp\/openpassword-release-build$/m
+const skip = process.platform !== 'linux' && 'releases are built on Linux only'
 
-test('a release build refuses while another holds the lock, and after a killed build', { skip }, async (t) => {
-  const repo = mkdtempSync(join(tmpdir(), 'op-package-'))
-  let made = false
-  t.after(() => {
-    rmSync(repo, { recursive: true, force: true })
-    if (made) rmSync(build, { recursive: true, force: true })
+// Resolves when the holder says it has the lock; fails when it ends, cannot start or says nothing.
+function holding(holder: ChildProcessByStdio<Writable, Readable, null>) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the lock holder said nothing')), 10000)
+    const settle = (error?: Error) => {
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve()
+    }
+    createInterface({ input: holder.stdout }).once('line', () => settle())
+    holder.once('error', settle)
+    holder.once('exit', (code) => settle(new Error('the lock holder ended first, status ' + code)))
   })
-  mkdirSync(join(repo, 'scripts'))
+}
+
+test('a release build refuses while another holds the lock, and after a killed build', { skip, timeout: 120000 }, async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'op-package-')),
+    repo = join(scratch, 'repo'),
+    build = join(scratch, 'release-build'),
+    lock = build + '.lock'
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  mkdirSync(join(repo, 'scripts'), { recursive: true })
+  const source = readFileSync(script, 'utf8')
+  assert.match(source, fixed)
   // The copy accepts whichever Node runs the tests; the release pin is not what is under test.
-  const copy = readFileSync(script, 'utf8').replace(/^NODE_PIN=.*$/m, 'NODE_PIN=' + process.version)
+  const copy = source
+    .replace(fixed, "build='" + build + "'")
+    .replace(/^NODE_PIN=.*$/m, 'NODE_PIN=' + process.version)
   writeFileSync(join(repo, 'scripts/package.sh'), copy)
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo })
@@ -35,12 +51,13 @@ test('a release build refuses while another holds the lock, and after a killed b
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'script only')
-  const run = () => spawnSync('bash', ['scripts/package.sh', 'HEAD'], { cwd: repo, encoding: 'utf8' })
+  const run = () =>
+    spawnSync('bash', ['scripts/package.sh', 'HEAD'], { cwd: repo, encoding: 'utf8', timeout: 30000 })
 
   const holder = spawn('flock', ['-n', lock, 'sh', '-c', 'echo held; read line'], { stdio: ['pipe', 'pipe', 'inherit'] })
   const closed = once(holder, 'close')
   t.after(() => holder.stdin.end())
-  await once(createInterface({ input: holder.stdout }), 'line')
+  await holding(holder)
   const busy = run()
   assert.equal(busy.status, 1)
   assert.match(busy.stderr, /another build holds/)
@@ -50,7 +67,6 @@ test('a release build refuses while another holds the lock, and after a killed b
   await closed
 
   mkdirSync(build, { mode: 0o700 })
-  made = true
   writeFileSync(join(build, 'left-behind'), 'x')
   const stale = run()
   assert.equal(stale.status, 1)
@@ -58,7 +74,6 @@ test('a release build refuses while another holds the lock, and after a killed b
   assert.equal(readFileSync(join(build, 'left-behind'), 'utf8'), 'x')
   assert.equal(existsSync(join(repo, 'dist-release')), false)
   rmSync(build, { recursive: true })
-  made = false
 
   // With neither, it takes the directory, fails for want of anything to build, and lets both go.
   const free = run()
