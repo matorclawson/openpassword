@@ -25,3 +25,13 @@ On the server, as the administrator with sudo:
 the line.
 
 Keep the proxy's response timeout above 20 seconds.
+
+## What is tested and what is not
+
+`tests/edge-templates.test.ts` checks that the Caddy site forwards to the console unit's port, that the policy example
+parses and names only SSH and HTTPS ports, and that the boot wait's shell loop succeeds or fails with stand-ins for
+`ip` and `sleep`.
+
+Not tested: `caddy validate` or a running Caddy with this file, certificate issuance, the drop-in under systemd on a
+real boot, the policy in a Tailscale account, and the request path from a browser through this proxy to the console
+and broker.
