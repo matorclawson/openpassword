@@ -108,35 +108,40 @@ loopback() {
 	return 1
 }
 
-# The broker's OPENPASSWORD_HOME as far as the unit's settings settle it, in unit_home; empty when they do not.
-# An environment file can replace it, UnsetEnvironment can remove it, and a quoted or escaped list cannot be split
-# on spaces with certainty.
+# Reads the broker unit's own OPENPASSWORD_HOME into unit_home. unit_settled says whether that is what the broker
+# gets: an environment file can replace it and UnsetEnvironment can remove it. Fails when the setting is named in a
+# list that cannot be split on spaces with certainty (quotes, escapes, or a value with spaces).
 find_unit_home() {
 	unit_home=''
+	unit_settled=yes
 	if ! files=$(systemctl show "$broker" --property=EnvironmentFiles --value); then return 1; fi
 	if ! unset_names=$(systemctl show "$broker" --property=UnsetEnvironment --value); then return 1; fi
-	if [ -n "$files" ]; then return 0; fi
+	if [ -n "$files" ]; then unit_settled=no; fi
 	case $unset_names in
-	*OPENPASSWORD_HOME*) return 0 ;;
+	*OPENPASSWORD_HOME*) unit_settled=no ;;
 	esac
 	if ! settings=$(systemctl show "$broker" --property=Environment --value); then return 1; fi
+	clear=yes
 	case $settings in
-	*\"* | *\'* | *\\*)
-		settings=''
-		return 0
-		;;
+	*\"* | *\'* | *\\*) clear=no ;;
 	esac
 	for word in $settings; do
 		case $word in
 		OPENPASSWORD_HOME=*) unit_home=${word#OPENPASSWORD_HOME=} ;;
 		*=*) ;;
-		*)
-			# A piece without a name belongs to a value with spaces.
-			unit_home=''
-			break
-			;;
+		*) clear=no ;;
 		esac
 	done
+	if [ "$clear" = no ]; then
+		unit_home=''
+		unit_settled=no
+		case $settings in
+		*OPENPASSWORD_HOME*)
+			settings='' word=''
+			return 1
+			;;
+		esac
+	fi
 	settings='' word=''
 }
 
@@ -147,7 +152,7 @@ find_state_dir() {
 	if [ -n "$1" ]; then
 		if [ -n "$unit_home" ] && [ "$unit_home" != "$1" ]; then return 1; fi
 		state_dir=$1
-	else
+	elif [ "$unit_settled" = yes ]; then
 		state_dir=$unit_home
 	fi
 	case $state_dir in

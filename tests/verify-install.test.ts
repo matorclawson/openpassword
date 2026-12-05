@@ -110,25 +110,40 @@ test('a state directory given by the caller is used only when the unit does not 
   assert.equal(verify({ systemctl: fromFile }, ['--state-dir', '/var/lib/openpassword']).code, 0)
 })
 
-test('a state directory the unit does not settle needs the caller, and is never guessed', () => {
+test('a state directory the unit does not settle needs the caller, who may not contradict the unit', () => {
   const home = 'HOME=/var/lib/openpassword'
-  const unsettled = [
-    // Removed again by the unit.
+  const own = ['--state-dir', '/var/lib/openpassword']
+  const other = ['--state-dir', '/srv/other']
+  const refused = /could not be settled from the broker unit/
+  const passes = /^ok {4}state directory is closed/m
+  // Replaceable by a file, or removed again by the unit: the caller names it, in agreement with the unit.
+  for (const systemctl of [
+    healthy.systemctl.replace('*EnvironmentFiles*) : ;;', '*EnvironmentFiles*) echo /etc/x.env ;;'),
     healthy.systemctl.replace('*UnsetEnvironment*) : ;;', '*UnsetEnvironment*) echo OPENPASSWORD_HOME ;;'),
-    // A path with a space, quoted or not.
+  ]) {
+    assert.notEqual(systemctl, healthy.systemctl)
+    assert.match(verify({ systemctl }).out, refused)
+    assert.match(verify({ systemctl }, own).out, passes)
+    assert.match(verify({ systemctl }, other).out, refused)
+  }
+  // Named, but quoted, escaped, or holding a space: nothing the caller says can be compared with it.
+  for (const systemctl of [
     healthy.systemctl.replace('echo "OPENPASSWORD_' + home, `echo '"OPENPASSWORD_HOME=/var/lib/openpassword two"' "`),
     healthy.systemctl.replace(home, home + ' two'),
     healthy.systemctl.replace(home, 'HOME=/var/lib/openpassword\\\\x20two'),
-  ]
-  for (const systemctl of unsettled) {
+  ]) {
     assert.notEqual(systemctl, healthy.systemctl)
-    const alone = verify({ systemctl })
-    assert.equal(alone.code, 1, alone.out)
-    assert.match(alone.out, /could not be settled from the broker unit/)
-    assert.doesNotMatch(alone.out, /not-to-be-printed/)
-    const named = verify({ systemctl }, ['--state-dir', '/var/lib/openpassword'])
-    assert.match(named.out, /^ok {4}state directory is closed/m)
+    for (const args of [[], own]) {
+      const { code, out } = verify({ systemctl }, args)
+      assert.equal(code, 1, out)
+      assert.match(out, refused)
+      assert.doesNotMatch(out, /not-to-be-printed/)
+    }
   }
+  // A quoted list that does not name the directory at all leaves it to the caller.
+  const unnamed = healthy.systemctl.replace('OPENPASSWORD_' + home, `OTHER='x'`)
+  assert.match(verify({ systemctl: unnamed }).out, refused)
+  assert.match(verify({ systemctl: unnamed }, own).out, passes)
 })
 
 test('from outside, HTTPS must give the health result and no service port may accept a connection', () => {
