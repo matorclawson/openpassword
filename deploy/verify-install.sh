@@ -108,23 +108,47 @@ loopback() {
 	return 1
 }
 
-# Sets state_dir to the directory the broker unit itself is given. A path given by the caller must agree with it,
-# and is required when the unit's settings do not settle the question.
+# The broker's OPENPASSWORD_HOME as far as the unit's settings settle it, in unit_home; empty when they do not.
+# An environment file can replace it, UnsetEnvironment can remove it, and a quoted or escaped list cannot be split
+# on spaces with certainty.
+find_unit_home() {
+	unit_home=''
+	if ! files=$(systemctl show "$broker" --property=EnvironmentFiles --value); then return 1; fi
+	if ! unset_names=$(systemctl show "$broker" --property=UnsetEnvironment --value); then return 1; fi
+	if [ -n "$files" ]; then return 0; fi
+	case $unset_names in
+	*OPENPASSWORD_HOME*) return 0 ;;
+	esac
+	if ! settings=$(systemctl show "$broker" --property=Environment --value); then return 1; fi
+	case $settings in
+	*\"* | *\'* | *\\*)
+		settings=''
+		return 0
+		;;
+	esac
+	for word in $settings; do
+		case $word in
+		OPENPASSWORD_HOME=*) unit_home=${word#OPENPASSWORD_HOME=} ;;
+		*=*) ;;
+		*)
+			# A piece without a name belongs to a value with spaces.
+			unit_home=''
+			break
+			;;
+		esac
+	done
+	settings='' word=''
+}
+
+# Sets state_dir. A path given by the caller must agree with the unit's, and is required when the unit settles none.
 find_state_dir() {
 	state_dir=''
-	if ! files=$(systemctl show "$broker" --property=EnvironmentFiles --value); then return 1; fi
-	if [ -z "$files" ]; then
-		if ! settings=$(systemctl show "$broker" --property=Environment --value); then return 1; fi
-		for word in $settings; do
-			case $word in
-			OPENPASSWORD_HOME=*) state_dir=${word#OPENPASSWORD_HOME=} ;;
-			esac
-		done
-		settings='' word=''
-	fi
+	if ! find_unit_home; then return 1; fi
 	if [ -n "$1" ]; then
-		if [ -n "$state_dir" ] && [ "$state_dir" != "$1" ]; then return 1; fi
+		if [ -n "$unit_home" ] && [ "$unit_home" != "$1" ]; then return 1; fi
 		state_dir=$1
+	else
+		state_dir=$unit_home
 	fi
 	case $state_dir in
 	/*) return 0 ;;

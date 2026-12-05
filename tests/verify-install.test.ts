@@ -16,6 +16,7 @@ const healthy: Record<string, string> = {
   systemctl: `case "$*" in
 "is-active --quiet "*) exit 0 ;;
 *EnvironmentFiles*) : ;;
+*UnsetEnvironment*) : ;;
 *Environment*) echo "OPENPASSWORD_HOME=/var/lib/openpassword ${secret} OPENPASSWORD_PORT=4200" ;;
 *ExecStart*) echo "{ path=/opt/node ; argv[]=/opt/node next start -H 127.0.0.1 -p 3100 ; ignore_errors=no }" ;;
 *) exit 1 ;;
@@ -103,6 +104,27 @@ test('a state directory given by the caller is used only when the unit does not 
   assert.match(verify({}, ['--state-dir', '/srv/other']).out, /could not be settled/)
   const fromFile = healthy.systemctl.replace('*EnvironmentFiles*) : ;;', '*EnvironmentFiles*) echo /etc/x.env ;;')
   assert.equal(verify({ systemctl: fromFile }, ['--state-dir', '/var/lib/openpassword']).code, 0)
+})
+
+test('a state directory the unit does not settle needs the caller, and is never guessed', () => {
+  const home = 'HOME=/var/lib/openpassword'
+  const unsettled = [
+    // Removed again by the unit.
+    healthy.systemctl.replace('*UnsetEnvironment*) : ;;', '*UnsetEnvironment*) echo OPENPASSWORD_HOME ;;'),
+    // A path with a space, quoted or not.
+    healthy.systemctl.replace('echo "OPENPASSWORD_' + home, `echo '"OPENPASSWORD_HOME=/var/lib/openpassword two"' "`),
+    healthy.systemctl.replace(home, home + ' two'),
+    healthy.systemctl.replace(home, 'HOME=/var/lib/openpassword\\\\x20two'),
+  ]
+  for (const systemctl of unsettled) {
+    assert.notEqual(systemctl, healthy.systemctl)
+    const alone = verify({ systemctl })
+    assert.equal(alone.code, 1, alone.out)
+    assert.match(alone.out, /could not be settled from the broker unit/)
+    assert.doesNotMatch(alone.out, /not-to-be-printed/)
+    const named = verify({ systemctl }, ['--state-dir', '/var/lib/openpassword'])
+    assert.match(named.out, /^ok {4}state directory is closed/m)
+  }
 })
 
 test('from outside, HTTPS must give the health result and no service port may accept a connection', () => {
