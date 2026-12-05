@@ -38,7 +38,7 @@ test('the boot wait succeeds once the interface has an address and fails without
   stub('sleep', 'exit 0')
   const run = () =>
     execFileSync('/bin/sh', ['-c', script], {
-      env: { PATH: dir + ':/usr/bin:/bin', OPENPASSWORD_BIND_INTERFACE: 'example0' },
+      env: { ...process.env, PATH: dir + ':/usr/bin:/bin', OPENPASSWORD_BIND_INTERFACE: 'example0' },
     })
   stub('ip', 'echo "2: example0 inet 192.0.2.10/32"')
   run()
