@@ -50,12 +50,21 @@ sha() { local h; h=$(sha256sum "$1" | cut -d' ' -f1); [[ "$h" =~ ^[0-9a-f]{64}$ 
 root=$PWD
 out=$root/dist-release
 # Next embeds absolute build paths in its output and derives module ids from them, so the build
-# directory must be the same on every run and every host. It is a fixed path, created atomically
-# and owner-only (it holds per-build key material); a second concurrent or stale build refuses
-# rather than sharing it. Ownership is taken before anything else is changed and held until exit,
-# so a refused invocation touches nothing and a running build cannot be disturbed.
+# directory must be the same on every run and every host. It is a fixed path and owner-only (it
+# holds per-build key material); a second concurrent or stale build refuses rather than sharing it.
+# Concurrent builds are excluded by a kernel lock on an open descriptor, not by which one manages
+# to create the directory: not every mkdir lets only one caller win. The lock file is never
+# removed, so every build locks the same inode. A directory left by a build that was killed still
+# refuses until someone removes it. Both are checked before anything else is changed and the lock
+# is held until exit, so a refused invocation touches nothing and a running build is not disturbed.
 build=/tmp/openpassword-release-build
-mkdir -m 0700 "$build" || { echo "package: $build exists (another build, or a stale one: remove it)" >&2; exit 1; }
+lock_file=$build.lock
+command -v flock >/dev/null || { echo "package: flock (util-linux) is required" >&2; exit 1; }
+[ ! -L "$lock_file" ] || { echo "package: $lock_file is a symbolic link" >&2; exit 1; }
+{ exec 9>>"$lock_file"; } 2>/dev/null || { echo "package: cannot open $lock_file (does another account own it?)" >&2; exit 1; }
+flock -n 9 || { echo "package: another build holds $lock_file" >&2; exit 1; }
+[ ! -e "$build" ] && [ ! -L "$build" ] || { echo "package: $build exists (left by a stopped build: remove it)" >&2; exit 1; }
+mkdir -m 0700 "$build"
 trap 'rm -f "$out"/*.partial; rm -rf "$build"' EXIT
 rm -rf "$out"
 mkdir -m 0700 "$out"
@@ -80,7 +89,7 @@ name="openpassword-$version-linux-$arch"
   npm run packages
   npm run build
   npm prune --omit=dev
-)
+) 9>&-
 # Release operations supplies only a detached signature and the independently trusted public key.
 : "${OPENPASSWORD_CLI_SIGNATURE:?Set the gate-approved CLI signature file}"
 : "${OPENPASSWORD_CLI_PUBLIC_KEY:?Set the release signing public key file}"
