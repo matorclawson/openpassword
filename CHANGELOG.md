@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A command-line or MCP caller can state the connector revision.** `openpassword invoke-json`, the MCP `invoke` tool and both Node clients now pass `connector_revision` to the broker, which refuses a revision it does not run.
+
 ## 0.5.3 · 2026-12-05
 
 ### Before you upgrade from 0.5.2

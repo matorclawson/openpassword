@@ -206,6 +206,7 @@ export class OpenPassword {
     args: Record<string, unknown>,
     idempotency_key: string,
     expect?: { external_identity: string; connection_revision: string },
+    connector_revision?: string,
   ) {
     return this.request('/v1/operations/' + encodeURIComponent(operation_id) + ':invoke', {
       connection_id,
@@ -213,6 +214,7 @@ export class OpenPassword {
       arguments: args,
       idempotency_key,
       ...(expect ? { expect } : {}),
+      ...(connector_revision ? { connector_revision } : {}),
     })
   }
 
