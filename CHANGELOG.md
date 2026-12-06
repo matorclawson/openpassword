@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
+
 ## 0.5.4 · 2026-12-06
 
 ### Before you upgrade from 0.5.3
@@ -10,7 +14,6 @@
 
 ### Changes
 
-- **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **A Gemini image route.** A Gemini connection can make images with one allow-listed model, each paid call needing its own approval. The key is sent only in a fixed request header, redirects are refused, and the image is kept as a stored artifact; every kind of stored artifact is now bounded to 256 MiB for each workspace. See [the contract](contracts/v1/README.md#gemini-image-generation).
 - **YouTube playlists and video details.** The Google connection can read videos, list playlists, create private playlists, add a video to a playlist the owner listed on the connection while it reads as private, and edit a video's details. Making a video or playlist public is not offered. See [the contract](contracts/v1/README.md#youtube-playlists-and-video-details).
 - Workspace owners can expand a registered identity application to see its status, ID, audience, callback URL, and expiry.
