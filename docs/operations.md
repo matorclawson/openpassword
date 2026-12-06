@@ -280,7 +280,7 @@ To ask for many grants at once and have the owner approve them on one page, use 
 
 ## Use an OpenAI SDK with a host-bound grant
 
-A stock SDK cannot add a host proof. `openpassword host proxy` runs a loopback address that adds one: point the SDK's base address at it and give it, as its API key, the key the proxy writes when it starts (a new one each run, in a file only that account can read; the path is printed, and `OPENPASSWORD_PROXY_KEY_FILE` chooses it). It serves one grant profile, the one named by `OPENPASSWORD_AGENT`; start one process for each profile.
+A stock SDK cannot add a host proof. `openpassword host proxy` runs a loopback address that adds one: point the SDK's base address at it and give it, as its API key, the key the proxy writes once it listens (a new one each run, in a file only that account can read, named for the profile and the port; the path is printed). A start that fails writes nothing, and a stopped proxy removes its file. `OPENPASSWORD_PROXY_KEY_FILE` chooses the path instead; give each running proxy its own. It serves one grant profile, the one named by `OPENPASSWORD_AGENT`; start one process for each profile.
 
 **Run as:** the agent's OS account, with access to the signing socket · **Where:** the agent host · **sudo:** no
 
