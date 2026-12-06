@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Workspace owners can expand a registered identity application to see its status, ID, audience, callback URL, and expiry.
+
 ## 0.5.3 · 2026-12-05
 
 ### Before you upgrade from 0.5.2
