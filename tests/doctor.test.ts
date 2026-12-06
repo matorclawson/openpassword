@@ -48,6 +48,14 @@ test('the whole required version counts, patch and release candidates included',
     ['1.25.3', '1.26rc1', 0],
     ['1.25.0', '1.25beta1', 1],
     ['1.25', '1.25rc1', 0],
+    ['1.25rc2', '1.25rc1', 1],
+    ['1.25rc2', '1.25rc2', 0],
+    ['1.25rc2', '1.25rc10', 0],
+    ['1.25rc1', '1.25beta2', 1],
+    ['1.25beta2', '1.25beta1', 1],
+    ['1.25beta2', '1.25rc1', 0],
+    ['1.25rc2', '1.25.0', 0],
+    ['1.25rc2', '1.24.9', 1],
   ]
   for (const [need, found, expected] of cases) {
     const tools = { ...good, go: 'go version go' + found + ' linux/arm64' }
@@ -73,7 +81,7 @@ test('an old, unreadable, or absent required tool fails', () => {
     [{ ...good, go: 'go version devel linux/arm64' }, /go: could not read its version/],
     // A release candidate comes before the release the module asks for.
     [{ ...good, go: 'go version go1.25rc1 linux/arm64' }, /go 1\.25rc1 is older than 1\.25\.0/],
-    [{ node: good.node, npm: '', make: '' }, /MISSING {2}go 1\.25 or later/],
+    [{ node: good.node, npm: '', make: '' }, /MISSING {2}go 1\.25\.0 or later/],
   ]
   for (const [tools, line] of cases) {
     const { code, out } = doctor(tools)

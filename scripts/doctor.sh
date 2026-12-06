@@ -45,10 +45,24 @@ fi
 need_major=${need%%.*}
 need_rest=${need#*.}
 need_minor=${need_rest%%[!0-9]*}
-# A module may ask for a language version (1.25) or a release (1.25.0). Only a release rules out its candidates.
+# A module may ask for a language version (1.25), a prerelease (1.25rc2) or a release (1.25.0). Within one minor
+# version Go orders them: language version, betas, release candidates, releases.
 need_tail=${need_rest#"$need_minor"}
 need_patch=${need_tail#.}
 need_patch=${need_patch%%[!0-9]*}
+
+# Sets stage (1 beta, 2 release candidate, 0 neither) and serial from the text after a minor version.
+prerelease() {
+	case $1 in
+	beta*) stage=1 serial=${1#beta} ;;
+	rc*) stage=2 serial=${1#rc} ;;
+	*) stage=0 serial='' ;;
+	esac
+	serial=${serial%%[!0-9]*}
+	serial=${serial:-0}
+}
+prerelease "$need_tail"
+need_stage=$stage need_serial=$serial
 case "$need_major:$need_minor" in
 *[!0-9:]* | :* | *:)
 	missing "go: engines/go.mod names no readable version"
@@ -78,7 +92,16 @@ elif have go; then
 		elif [ "$major" -eq "$need_major" ] && [ "$minor" -eq "$need_minor" ]; then
 			case $tail in
 			rc* | beta*)
-				if [ -z "$need_patch" ]; then new=yes; fi
+				prerelease "$tail"
+				if [ -z "$need_tail" ]; then
+					new=yes
+				elif [ "$need_stage" -gt 0 ]; then
+					if [ "$stage" -gt "$need_stage" ]; then
+						new=yes
+					elif [ "$stage" -eq "$need_stage" ] && [ "$serial" -ge "$need_serial" ]; then
+						new=yes
+					fi
+				fi
 				;;
 			*)
 				patch=${tail#.}
@@ -91,7 +114,7 @@ elif have go; then
 		;;
 	esac
 else
-	missing "go $need_major.$need_minor or later (needed by make setup)"
+	missing "go $need or later (needed by make setup)"
 fi
 
 optional() {
