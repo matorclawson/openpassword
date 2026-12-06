@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.4 · 2026-12-06
+
+### Before you upgrade from 0.5.3
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.3.
+- **Stored artifacts now share one limit:** each workspace may keep at most 256 MiB of unexpired artifacts, whichever operation made them.
+
+### Changes
 
 - **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
 - **A Gemini image route.** A Gemini connection can make images with one allow-listed model, each paid call needing its own approval. The key is sent only in a fixed request header, redirects are refused, and the image is kept as a stored artifact; every kind of stored artifact is now bounded to 256 MiB for each workspace. See [the contract](contracts/v1/README.md#gemini-image-generation).
