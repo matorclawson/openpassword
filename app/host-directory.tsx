@@ -27,11 +27,11 @@ export function HostDirectory({
   }
   return (
     <section className="authentication">
-      <h2>CLI hosts</h2>
+      <h2>Computers</h2>
       <p>
-        Approve one bridge per machine. Each agent on that machine requests its own grant.
-        Connecting the first host disables standalone agent tokens in this workspace. Re-pair
-        existing agents through their host.
+        Connect each computer that runs agents; each agent on it then asks for its own access. Once
+        the first computer is connected, agents set up without one stop working until they are
+        connected through a computer.
       </p>
       <form
         onSubmit={(e) => {
@@ -41,19 +41,19 @@ export function HostDirectory({
         }}
       >
         <label>
-          Host name
-          <input name="label" required maxLength={100} />
+          Computer name (Required)
+          <input name="label" required maxLength={100} placeholder="Office laptop" />
         </label>
-        <button disabled={busy}>Issue host enrollment token</button>
+        <button disabled={busy}>Create connection code</button>
       </form>
       {ticket && (
         <section>
           <p>
-            Run <code>openpassword host connect</code> as the bridge service user. Paste this token
-            within ten minutes.
+            On that computer, run <code>openpassword host connect</code> and paste this code within
+            ten minutes.
           </p>
           <code>{ticket}</code>
-          <button onClick={() => T('')}>Hide token</button>
+          <button onClick={() => T('')}>Hide code</button>
         </section>
       )}
       {hosts.map((h) => (
@@ -78,7 +78,7 @@ export function HostDirectory({
                 })
               }
             >
-              Revoke host {h.label}
+              Remove computer {h.label}
             </button>
           )}
         </article>

@@ -1,6 +1,6 @@
 # Replacement status
 
-This is a working 0.5.0 candidate. Earlier deployments of the predecessor service still have capabilities and wire contracts that this version does not fully implement. The names in the provider directory identify executable adapters. They do not establish method-for-method parity or vendor certification.
+This is a working 0.5.3 candidate. Earlier deployments of the predecessor service still have capabilities and wire contracts that this version does not fully implement. The names in the provider directory identify executable adapters. They do not establish method-for-method parity or vendor certification.
 
 The comparison baselines are the predecessor service at b83b7f7ce30e10521cfdc4fa6e81352a3e771b04 and its integrations library at 4647f2cd9f79dbbcd168165d719f6ba1173f05f6. The inventories below describe the exported source. Unbuilt proposals in the reference integration backlog are separate from shipped Python functionality.
 
@@ -28,7 +28,7 @@ The TypeScript registry is authoritative for exact callable operation IDs, argum
 
 | Reference family | Coverage in this release | Examples of remaining depth |
 |---|---|---|
-| Google Calendar, Docs, Drive, Gmail, Sheets, Slides, YouTube | Scoped HTTP operations, Google OAuth, selected Sheets resources, Gmail golden artifact and YouTube session/relay. | Full Drive content/permission workflows, wide payload and scope coverage, multi-account consent lifecycle, all YouTube job recovery/retention. |
+| Google Calendar, Docs, Drive, Gmail, Sheets, Slides, YouTube | Scoped HTTP operations, Google OAuth, selected Sheets resources, Gmail golden artifact and YouTube session/relay. YouTube video reads, private playlists and video detail edits. | Full Drive content/permission workflows, wide payload and scope coverage, multi-account consent lifecycle, all YouTube job recovery/retention. |
 | GitHub, Reddit | Repository, release and listing operations; bounded source reads, content digest and transient-body replay behavior. | End-to-end GitHub installation lifecycle, precise read projection/error corpus and live qualification of application-only Reddit mint. |
 | HubSpot, Kit, Loops | CRM/email reads and draft operations, subscriber projection, campaign creation and manifest-bound Loops imports. | HubSpot draft creation/fill and template upload/publish are implemented. Issue bundles support encrypted staging, issued-image checks, per-step receipts and approved draft substitutions. Loops supports message, audience and upload completion. Remaining work includes theme lifecycle, Kit sequences, reviewed sending and state reconciliation. |
 | Bluesky, Mastodon | Profiles, feeds, AT Protocol record creation and status publication. | Bluesky recovery/facets and discovery of arbitrary Mastodon instances. |
