@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A request body with a number too large to hold is refused.** A JSON number beyond what a double can represent (`1e400`) anywhere in a request now gets 400 instead of being read as `null`. Valid requests are unchanged. See [the contract](contracts/v1/README.md#request-digest).
 - **The request digest is defined.** How `receipt.request_digest` is computed is written down byte for byte, with language-neutral cases. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#request-digest).
 - A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
 - **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.

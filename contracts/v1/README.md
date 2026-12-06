@@ -316,8 +316,13 @@ The canonical text has no white space between tokens.
   and U+2029 included.
 - A number is read as IEEE 754 binary64 and written as ECMAScript writes it: the shortest digits that read back as the
   same value; plain notation from 1e-6 up to but not including 1e21, otherwise `d.ddde+n` or `d.ddde-n`; negative zero
-  is `0`. Digits beyond binary64's precision are lost, and a number too large for it is written `null`, so such requests
-  share a digest with the value they are read as. A caller that needs exact large numbers sends them as strings.
+  is `0`. Digits beyond binary64's precision are lost, so such requests share a digest with the value they are read as. A caller
+  that needs exact large numbers sends them as strings. A number too large for binary64, such as `1e400`, is not
+  digested: see below.
 
 [`request-digest.json`](request-digest.json) holds cases: `request` is the text of a request body, `canonical` the text
 digested and `request_digest` the result. An implementation must produce both from `request`.
+
+Any JSON request body that holds a number too large for binary64 (`1e400`, `-1e400`), at any depth, in an object or a
+list, is refused with 400 before authentication, approval, digest or dispatch. It would otherwise be read as an
+infinite value and digested as `null`. The refusal has no code.
