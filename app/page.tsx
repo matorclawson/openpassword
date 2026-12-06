@@ -1406,6 +1406,7 @@ export default function Page() {
                           'calendar.readonly',
                           'youtube.readonly',
                           'youtube.upload',
+                          'youtube',
                         ].map((v) => (
                           <option key={v} value={'https://www.googleapis.com/auth/' + v}>
                             {v}
