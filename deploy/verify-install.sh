@@ -114,6 +114,7 @@ loopback() {
 find_unit_home() {
 	unit_home=''
 	unit_settled=yes
+	unreadable=no
 	removed=no
 	if ! files=$(systemctl show "$broker" --property=EnvironmentFiles --value); then return 1; fi
 	if ! unset_names=$(systemctl show "$broker" --property=UnsetEnvironment --value); then return 1; fi
@@ -122,7 +123,10 @@ find_unit_home() {
 	for word in $unset_names; do
 		case $word in
 		OPENPASSWORD_HOME) removed=yes ;;
-		*OPENPASSWORD_HOME*) return 1 ;;
+		*OPENPASSWORD_HOME*)
+			unreadable=yes
+			return 1
+			;;
 		esac
 	done
 	if ! settings=$(systemctl show "$broker" --property=Environment --value); then return 1; fi
@@ -143,6 +147,7 @@ find_unit_home() {
 		case $settings in
 		*OPENPASSWORD_HOME*)
 			settings='' word=''
+			unreadable=yes
 			return 1
 			;;
 		esac
@@ -265,7 +270,11 @@ inside() {
 	fi
 	# Only the directory's own type and mode are read.
 	if ! find_state_dir "$1"; then
-		fail "state directory could not be settled from the broker unit; check --state-dir"
+		if [ "$unreadable" = yes ]; then
+			fail "state directory could not be settled from the broker unit, and --state-dir cannot override that: move quoted, escaped or spaced Environment= settings to an EnvironmentFile=, name OPENPASSWORD_HOME in UnsetEnvironment= only by itself, then give --state-dir"
+		else
+			fail "state directory could not be settled from the broker unit; check --state-dir"
+		fi
 	elif found=$(stat -L -c '%a %F' "$state_dir"); then
 		case $found in
 		?00' directory') pass "state directory is closed to group and others" ;;

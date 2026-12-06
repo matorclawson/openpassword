@@ -130,7 +130,8 @@ test('a state directory the unit does not settle needs the caller, who may not c
   const elsewhere = gone.replace('HOME=/var/lib/openpassword', 'HOME=/srv/stale')
   assert.match(verify({ systemctl: elsewhere }, own).out, passes)
   // Removal only of one particular value cannot be judged.
-  for (const args of [[], own]) assert.match(verify({ systemctl: unset('OPENPASSWORD_HOME=/srv/b') }, args).out, refused)
+  const beyond = /--state-dir cannot override that: move quoted/
+  for (const args of [[], own]) assert.match(verify({ systemctl: unset('OPENPASSWORD_HOME=/srv/b') }, args).out, beyond)
   // Named, but quoted, escaped, or holding a space: nothing the caller says can be compared with it.
   for (const systemctl of [
     healthy.systemctl.replace('echo "OPENPASSWORD_' + home, `echo '"OPENPASSWORD_HOME=/var/lib/openpassword two"' "`),
@@ -142,9 +143,16 @@ test('a state directory the unit does not settle needs the caller, who may not c
       const { code, out } = verify({ systemctl }, args)
       assert.equal(code, 1, out)
       assert.match(out, refused)
+      assert.match(out, beyond)
       assert.doesNotMatch(out, /not-to-be-printed/)
     }
   }
+  // An unrelated quoted entry beside the unit's own line is refused in the same way.
+  const beside = healthy.systemctl.replace(home, home + ` OTHER='x'`)
+  assert.notEqual(beside, healthy.systemctl)
+  assert.match(verify({ systemctl: beside }, own).out, beyond)
+  // Where the caller can settle it, the advice stays the short one.
+  assert.doesNotMatch(verify({ systemctl: filed }, other).out, beyond)
   // A quoted list that does not name the directory at all leaves it to the caller.
   const unnamed = healthy.systemctl.replace('OPENPASSWORD_' + home, `OTHER='x'`)
   assert.match(verify({ systemctl: unnamed }).out, refused)
