@@ -8,9 +8,13 @@ import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
+import { bundles } from './bundles.ts'
+import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
+import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
+import { googleOwner, type GoogleOwnerSettings } from './google-owner.ts'
 import { issueFiles, uploadFolder, bundleOperation } from './issue-files.ts'
 import { templatePlan, writeTemplate } from './template.ts'
 import { templateOps } from './template-preview.ts'
@@ -31,7 +35,18 @@ import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
 import { Readable } from 'node:stream'
-import { modelLease, chat } from './models.ts'
+import {
+  modelLease,
+  chat,
+  reasoningProviders,
+  completionLimitProviders,
+  embeddings,
+  embeddingModels,
+  embeddingProviders,
+  embeddingLimits,
+  chatLimits,
+  vector,
+} from './models.ts'
 import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from './oauth.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -118,6 +133,7 @@ export type Limits = {
   artifactBytes?: number
   held?: boolean
   handover?: HandoverOptions
+  googleOwner?: GoogleOwnerSettings
 }
 export function service(
   dir: string,
@@ -168,6 +184,14 @@ function createService(
     if (url.protocol !== 'https:' || url.origin !== remote || remote === origin)
       throw Error('Use a distinct HTTPS origin for the model custodian')
   }
+  // Checked before the vault is opened: an unsound sign-in setting changes nothing.
+  const deploymentGoogle = googleOwner(
+    limits.googleOwner ?? {
+      clientFile: process.env.OPENPASSWORD_SIGNIN_GOOGLE_CLIENT_FILE,
+      email: process.env.OPENPASSWORD_OWNER_GOOGLE_EMAIL,
+    },
+    process.env.CREDENTIALS_DIRECTORY,
+  )
   const api = Fastify({
     bodyLimit: 65536,
     routerOptions: { maxParamLength: 200 },
@@ -584,7 +608,13 @@ function createService(
     reply.header('OpenPassword-Protocol-Version', '1')
     if (
       r.url.startsWith('/v1/') &&
-      !['/v1/openapi.json', '/v1/chat/completions', '/v1/models', '/v1/delegation/check'].includes(
+      ![
+        '/v1/openapi.json',
+        '/v1/chat/completions',
+        '/v1/embeddings',
+        '/v1/models',
+        '/v1/delegation/check',
+      ].includes(
         r.url.split('?')[0],
       )
     ) {
@@ -635,6 +665,7 @@ function createService(
         '/auth/passkey/begin',
         '/auth/passkey/finish',
         '/profile/passkeys/begin',
+        '/profile/passkeys/finish',
         '/auth/setup',
         '/auth/setup-code',
         '/auth/apple/start',
@@ -642,13 +673,15 @@ function createService(
         '/auth/google/start',
         '/v1/vault/deposits',
         '/v1/hosts/enroll',
+        '/v1/bundles',
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =
-        r.url.startsWith('/v1/device/') && r.headers['openpassword-host']
+        (r.url.startsWith('/v1/device/') || r.url.split('?')[0] === '/v1/bundles') &&
+        r.headers['openpassword-host']
           ? hostAccess.identity(r)
           : null
       sweep(attempts)
@@ -677,7 +710,7 @@ function createService(
       usageLedger.finish(value.execution, value.outcome, value.usage, value.status)
       meter.finish(value.execution, value.usage, value.outcome === 'confirmed')
       run('UPDATE runs SET state=? WHERE id=?', value.outcome, value.execution)
-      event(tenant, op + ' · ' + value.outcome, value.execution)
+      event(tenant, op + ' · ' + value.outcome + usageLedger.limitNote(value.execution), value.execution)
     })
   }
   const unrecorded = (execution: string) =>
@@ -774,13 +807,27 @@ function createService(
         now() + 28800000,
       )
       if (member) run('INSERT INTO session_members VALUES(?,?)', digest(s), member.id)
+      // Every session starts with a sign-in.
+      recordSignIn(db, digest(s))
     })
     reply.header('Set-Cookie', cookie(s))
   }
   const writes = consoleWrites(api, db, session, seal, open, now)
   // Order matters: passkey approval, registered by consoleAuth, runs between these two.
   api.addHook('preHandler', writes.replay)
-  const consoleOwner = consoleAuth(api, db, origin, admin, session, startSession, seal, open, send)
+  const consoleOwner = consoleAuth(
+    api,
+    db,
+    origin,
+    admin,
+    session,
+    startSession,
+    seal,
+    open,
+    send,
+    event,
+    deploymentGoogle,
+  )
   api.addHook('preHandler', writes.claim)
   api.post('/admin/login', async (r, reply) => {
     const { token } = z.object({ token: name }).parse(r.body)
@@ -946,7 +993,7 @@ function createService(
         t,
       ),
       requests: all(
-        'SELECT p.id,p.label,h.label AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE h.tenant=? AND h.revoked=0 AND p.expires>? AND p.grant_id IS NULL ORDER BY p.rowid DESC LIMIT 100',
+        'SELECT p.id,p.label,h.label AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE h.tenant=? AND h.revoked=0 AND p.expires>? AND p.grant_id IS NULL AND p.id NOT IN (SELECT pair FROM bundle_lines) ORDER BY p.rowid DESC LIMIT 100',
         t,
         now(),
       ),
@@ -1046,6 +1093,7 @@ function createService(
           (SELECT h.label FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=g.id) AS host,
           (SELECT h.revoked FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=g.id) AS host_revoked,
           (SELECT model FROM model_leases WHERE grant_id=g.id) AS model,
+          EXISTS(SELECT 1 FROM model_lease_defaults WHERE grant_id=g.id) AS add_missing_limit,
           (SELECT MAX(at) FROM events WHERE tenant=g.tenant AND subject=g.id AND action='CLI connected') AS connected_at
          FROM grants g WHERE tenant=? ORDER BY g.rowid DESC`,
         t,
@@ -1117,7 +1165,10 @@ function createService(
     return all(
       "SELECT c.execution,g.label,c.reserved,c.created FROM model_charges c JOIN grants g ON c.grant_id=g.id WHERE g.tenant=? AND c.state='held' ORDER BY c.created",
       s.tenant,
-    )
+    ).map((held) => {
+      const note = usageLedger.limitNote(held.execution).replace(' · ', '')
+      return note ? { ...held, limit_note: note } : held
+    })
   })
   api.post('/admin/billing/holds/:id', async (r) => {
     const s = session(r)
@@ -1148,7 +1199,7 @@ function createService(
         c.grant_id,
       )
       run('INSERT INTO model_adjustments VALUES(?,?,?)', c.execution, b.evidence_sha256, now())
-      event(s.tenant, 'Model charge reconciled', c.execution)
+      event(s.tenant, 'Model charge reconciled' + usageLedger.limitNote(c.execution), c.execution)
       return { state: 'reconciled', charged: b.actual_micro_usd }
     })
   })
@@ -1720,11 +1771,138 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS model_leases(grant_id TEXT PRIMARY KEY,model TEXT,max_tokens INTEGER,remaining INTEGER)',
   )
+  // The leases that supply a request's missing length limit. A table of its own: the lease table keeps the shape the
+  // previous release writes.
+  db.exec('CREATE TABLE IF NOT EXISTS model_lease_defaults(grant_id TEXT PRIMARY KEY)')
   db.exec(
     'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
+  const embeddingOffer = embeddingModels()
+  type GrantTerms = {
+    label: string
+    connection_id: string
+    // Stated by a bundle line, which is written before the service account is chosen.
+    provider?: string
+    operations: string[]
+    hours: number
+    model_lease?: z.infer<typeof modelLease>
+    draft_limit?: number
+  }
+  // What a service can be asked for. A single grant and each line of a bundle pass the same checks.
+  function checkTerms(
+    provider: string,
+    b: Pick<GrantTerms, 'operations' | 'model_lease' | 'draft_limit'>,
+  ) {
+    if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
+      fail(422, 'Invalid grant')
+    if (
+      b.draft_limit &&
+      !b.operations.some((x) =>
+        [
+          'loops.newsletter.create_campaign',
+          'hubspot.newsletter.update_draft',
+          'loops.newsletter.update_email_message',
+        ].includes(x),
+      )
+    )
+      fail(403, 'Owner and unsent draft operation required')
+    if (b.model_lease) {
+      if (
+        !['openai', 'openrouter', 'moonshot', 'remote_gateway'].includes(provider) ||
+        !b.operations.includes(provider + '.chat')
+      )
+        fail(422, 'Model lease requires a chat operation')
+      // A budget no route could ever spend is refused now: an input-only tariff pays only for a model this broker offers
+      // for embeddings, on a provider that has them, and such a model there takes no other tariff.
+      const embeds = embeddingProviders.includes(provider) && embeddingOffer.has(b.model_lease.model)
+      if (b.model_lease.tariff && (b.model_lease.tariff.kind === 'embedding') !== embeds)
+        fail(
+          422,
+          embeds
+            ? 'This model is offered for embeddings: its budget takes an input-only price'
+            : 'An input-only price is for a model offered for embeddings',
+        )
+      if (b.model_lease.add_missing_limit && embeds)
+        fail(422, 'An embeddings model has no reply length to limit')
+    }
+  }
+  // Every check and row of a new grant. The caller holds the transaction, so a refusal leaves nothing behind.
+  function createGrant(s: Principal, b: GrantTerms) {
+    const t = s.tenant,
+      c = conn(t, b.connection_id)
+    if (!available(c.id, profileId(s))) fail(404, 'Connection unavailable')
+    if (!c.active) fail(422, 'Invalid grant')
+    if (b.provider !== undefined && c.provider !== b.provider)
+      fail(422, 'The chosen service account belongs to a different service')
+    checkTerms(c.provider, b)
+    const g = 'dev_' + randomUUID(),
+      expires = Math.min(now() + b.hours * 3600000, accessDeadline(c.id, profileId(s)))
+    run(
+      'INSERT INTO grants VALUES(?,?,?,?,?,?,NULL,NULL,0,1)',
+      g,
+      t,
+      b.label,
+      c.id,
+      JSON.stringify(b.operations),
+      expires,
+    )
+    run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(s))
+    if (b.draft_limit) {
+      if (s.role !== 'owner') fail(403, 'Owner and unsent draft operation required')
+      run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
+    }
+    if (b.model_lease) {
+      if (b.model_lease.tariff) meter.configure(g, b.model_lease.tariff)
+      run(
+        'INSERT INTO model_leases VALUES(?,?,?,?)',
+        g,
+        b.model_lease.model,
+        b.model_lease.max_tokens,
+        b.model_lease.calls,
+      )
+      if (b.model_lease.add_missing_limit) run('INSERT INTO model_lease_defaults VALUES(?)', g)
+    }
+    return { id: g, expires }
+  }
+  // Ties a new grant to a waiting request from an enrolled host. A request that a bundle made is taken only by that
+  // bundle's approval.
+  function bindHost(t: string, g: string, request: string, bundle = '') {
+    const pair =
+      get(
+        "SELECT p.id,p.label,h.id AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE p.id=? AND h.tenant=? AND h.revoked=0 AND p.grant_id IS NULL AND p.expires>? AND COALESCE((SELECT bundle FROM bundle_lines WHERE pair=p.id),'')=?",
+        request,
+        t,
+        now(),
+        bundle,
+      ) ?? fail(403, 'Choose a pending request from an approved host')
+    run('UPDATE pairs SET grant_id=? WHERE id=?', g, pair.id)
+    run('INSERT INTO host_grants VALUES(?,?)', g, pair.host)
+  }
+  bundles(api, db, {
+    origin,
+    canonical,
+    host: hostAccess.identity,
+    session,
+    actor,
+    event,
+    tx,
+    providerName: (provider) =>
+      Object.hasOwn(providers, provider) ? providers[provider].name : undefined,
+    checkTerms,
+    accounts: (s, provider) =>
+      all(
+        'SELECT id,label,identity FROM connections WHERE tenant=? AND provider=? AND active=1 ORDER BY label',
+        s.tenant,
+        provider,
+      )
+        .filter((c) => available(c.id, profileId(s)))
+        .map((c) => ({ id: String(c.id), label: String(c.label), identity: String(c.identity) })),
+    createGrant,
+    bindHost,
+  })
   api.post('/admin/grants', async (r) => {
-    const t = session(r).tenant,
+    const s = session(r),
+      t = s.tenant,
       b = z
         .object({
           label: name,
@@ -1738,65 +1916,10 @@ function createService(
           draft_limit: z.number().int().min(1).max(100).optional(),
         })
         .parse(r.body)
-    const c = conn(t, b.connection_id)
-    if (!available(c.id, profileId(session(r)))) fail(404, 'Connection unavailable')
-    if (
-      !c.active ||
-      b.operations.some((op) => !providers[c.provider].actions.some((a) => a.id === op))
-    )
-      fail(422, 'Invalid grant')
     return tx(() => {
-      const g = 'dev_' + randomUUID(),
-        expires = Math.min(now() + b.hours * 3600000, accessDeadline(c.id, profileId(session(r))))
-      run(
-        'INSERT INTO grants VALUES(?,?,?,?,?,?,NULL,NULL,0,1)',
-        g,
-        t,
-        b.label,
-        c.id,
-        JSON.stringify(b.operations),
-        expires,
-      )
-      run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(session(r)))
-      if (b.draft_limit) {
-        if (
-          session(r).role !== 'owner' ||
-          !b.operations.some((x) =>
-            [
-              'loops.newsletter.create_campaign',
-              'hubspot.newsletter.update_draft',
-              'loops.newsletter.update_email_message',
-            ].includes(x),
-          )
-        )
-          fail(403, 'Owner and unsent draft operation required')
-        run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
-      }
-      if (b.model_lease) {
-        if (b.model_lease.tariff) meter.configure(g, b.model_lease.tariff)
-        if (
-          !['openai', 'openrouter', 'moonshot', 'remote_gateway'].includes(c.provider) ||
-          !b.operations.includes(c.provider + '.chat')
-        )
-          fail(422, 'Model lease requires a chat operation')
-        run(
-          'INSERT INTO model_leases VALUES(?,?,?,?)',
-          g,
-          b.model_lease.model,
-          b.model_lease.max_tokens,
-          b.model_lease.calls,
-        )
-      }
+      const { id: g, expires } = createGrant(s, b)
       if (b.host_request || hostAccess.managed(t)) {
-        const pair =
-          get(
-            'SELECT p.id,p.label,h.id AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE p.id=? AND h.tenant=? AND h.revoked=0 AND p.grant_id IS NULL AND p.expires>?',
-            b.host_request || '',
-            t,
-            now(),
-          ) ?? fail(403, 'Choose a pending request from an approved host')
-        run('UPDATE pairs SET grant_id=? WHERE id=?', g, pair.id)
-        run('INSERT INTO host_grants VALUES(?,?)', g, pair.host)
+        bindHost(t, g, b.host_request || '')
         event(t, 'Access granted', g)
         return { device_id: g }
       }
@@ -2080,7 +2203,217 @@ function createService(
         : [],
     }
   })
-  api.post('/v1/chat/completions', async (r, reply) => {
+  // The model routes keep the bytes they were sent, since some requests are forwarded in them. They are parsed as
+  // everywhere else.
+  const bodies = new WeakMap<FastifyRequest, Buffer>()
+  api.register(async (scope) => {
+    const parse = scope.getDefaultJsonParser('error', 'error')
+    scope.removeContentTypeParser('application/json')
+    scope.addContentTypeParser('application/json', { parseAs: 'buffer' }, (r, body, done) => {
+      bodies.set(r, body as Buffer)
+      parse(r, String(body), done)
+    })
+    scope.post('/v1/chat/completions', { bodyLimit: chatLimits.bytes }, chatCompletions)
+    scope.post('/v1/embeddings', { bodyLimit: embeddingLimits.bytes }, createEmbeddings)
+  })
+  async function createEmbeddings(r: FastifyRequest, reply: import('fastify').FastifyReply) {
+    const g = grant(r),
+      c = conn(g.tenant, g.connection_id),
+      b = embeddings.parse(r.body)
+    if (
+      !c.active ||
+      !embeddingProviders.includes(c.provider) ||
+      !JSON.parse(g.ops).includes(c.provider + '.chat')
+    )
+      fail(403, 'Model grant required')
+    const length = embeddingOffer.get(b.model)
+    if (length === undefined) fail(403, 'Model is not offered for embeddings')
+    // One entry for each vector asked for: texts, or arrays of token ids, whose count is then known exactly.
+    const list: unknown[] = typeof b.input === 'string' ? [b.input] : b.input
+    const arrays =
+      typeof list[0] === 'string'
+        ? undefined
+        : typeof list[0] === 'number'
+          ? [list as number[]]
+          : (list as number[][])
+    const texts = arrays ? [] : (list as string[])
+    const wanted = (arrays ?? texts).length,
+      tokens = arrays?.reduce((n, x) => n + x.length, 0) ?? 0
+    if (
+      wanted > embeddingLimits.items ||
+      texts.some((x) => x.length > embeddingLimits.item) ||
+      texts.reduce((n, x) => n + x.length, 0) > embeddingLimits.chars ||
+      arrays?.some((x) => x.length > embeddingLimits.itemTokens) ||
+      tokens > embeddingLimits.tokens
+    )
+      fail(413, 'Embedding input is too large')
+    checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
+    const key =
+      r.headers['idempotency-key'] === undefined
+        ? randomUUID()
+        : name.parse(r.headers['idempotency-key'])
+    const ex = 'exec_' + randomUUID(),
+      op = c.provider + '.embeddings'
+    // The provider is sent the caller's own bytes. With no format named, it answers in floats.
+    const wire = exactText(bodies.get(r), b, canonical)
+    tx(() => {
+      if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
+        fail(409, 'Model request already claimed')
+      // Reserved before the provider is asked, from the size of the input; settled on the tokens it reports.
+      if (arrays) meter.claimEmbedding(g.id, ex, tokens, 0)
+      else meter.claimEmbedding(g.id, ex, Buffer.byteLength(texts.join('')), texts.length)
+      if (
+        !run(
+          'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND remaining>0',
+          g.id,
+          b.model,
+        ).changes
+      )
+        fail(403, 'Model lease exhausted or out of scope')
+      run(
+        "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?, 'running',?,NULL,?)",
+        ex,
+        g.tenant,
+        g.id,
+        c.id,
+        op,
+        key,
+        digest(canonical(b)),
+        c.revision,
+        seal({}, ex + '/preview'),
+        now(),
+      )
+      event(g.tenant, 'Model request claimed', ex)
+    })
+    const abort = new AbortController()
+    const onClose = () => abort.abort()
+    reply.raw.once('close', onClose)
+    let status: number | null = null,
+      recorded = false,
+      cut = false,
+      refused = false,
+      // Once the request may have reached the provider, what was reserved is spent until the provider says otherwise.
+      dispatched = false
+    // Once, into the vault or, after this broker has given it up, into a file for the next one.
+    function finish(state: Settlement['outcome'], usage?: unknown) {
+      reply.raw.removeListener('close', onClose)
+      if (recorded) return
+      const value = { execution: ex, outcome: state, status, usage }
+      if (files && update.phase() === 'released') files.settle(value)
+      else settle(g.tenant, op, value)
+      recorded = true
+      update.calls.delete(ex)
+    }
+    // The provider did not serve the request: nothing is owed, and the reservation comes back whole.
+    function refund() {
+      reply.raw.removeListener('close', onClose)
+      if (recorded) return
+      if (files && update.phase() === 'released') files.settle({ execution: ex, outcome: 'ambiguous', status, usage: undefined })
+      else
+        tx(() => {
+          usageLedger.finish(ex, 'failed_safe', undefined, status)
+          meter.refund(ex)
+          run("UPDATE runs SET state='failed_safe' WHERE id=?", ex)
+          event(g.tenant, op + ' · refunded', ex)
+        })
+      recorded = true
+      update.calls.delete(ex)
+    }
+    update.calls.set(ex, {
+      cut() {
+        cut = true
+        try {
+          // A request that never went out costs nothing; one that did stays held.
+          if (dispatched) finish('ambiguous')
+          else refund()
+        } finally {
+          abort.abort()
+        }
+      },
+    })
+    try {
+      const secret = await credential(c)
+      grant(r)
+      checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+      if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
+      attribute(g, c, op, ex, b.model)
+      // The key goes in this header only.
+      dispatched = true
+      const pending = send(providers[c.provider].origin + '/embeddings', {
+        method: 'POST',
+        redirect: 'error',
+        headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+        body: wire,
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
+      })
+      update.sent.add(r)
+      const response = await pending
+      status = response.status
+      if (!response.ok || !response.body) {
+        await response.body?.cancel()
+        refused = true
+        // Only these answers say the request was turned away unprocessed: invalid, not authorized, not permitted, unknown
+        // model, not valid for the schema, over a rate or quota. Any other status, a 4xx included, may have been billed.
+        if ([400, 401, 403, 404, 422, 429].includes(response.status)) refund()
+        else finish('ambiguous')
+        throw Error('Provider refused')
+      }
+      const reader = response.body.getReader(),
+        chunks: Buffer[] = []
+      let size = 0
+      for (;;) {
+        const v = await reader.read()
+        if (v.done) break
+        size += v.value.length
+        if (size > 8388608) {
+          await reader.cancel()
+          throw Error('Embedding response too large')
+        }
+        chunks.push(Buffer.from(v.value))
+      }
+      grant(r)
+      checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+      const live = conn(g.tenant, c.id)
+      if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+      const raw = JSON.parse(Buffer.concat(chunks).toString())
+      const count = z.object({ prompt_tokens: z.number().int().nonnegative(), total_tokens: z.number().int().nonnegative() })
+      const used = count.safeParse(raw?.usage)
+      const vectors = z
+        .array(
+          z.object({
+            index: z.number().int().nonnegative(),
+            embedding: vector(length!, b.encoding_format ?? 'float'),
+          }),
+        )
+        .length(wanted)
+        .safeParse(raw?.data)
+      const ordered = vectors.success ? [...vectors.data].sort((x, y) => x.index - y.index) : []
+      if (!vectors.success || !used.success || ordered.some((v, i) => v.index !== i)) {
+        // What came back is not what was asked for. Nothing is returned or kept. What the provider says it used is
+        // charged; without a count the spend is unknown, and what was reserved stays held.
+        refused = true
+        if (used.success) finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
+        else finish('ambiguous')
+        throw Error('Unexpected embedding response')
+      }
+      finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
+      return {
+        object: 'list',
+        data: ordered.map((v) => ({ object: 'embedding', index: v.index, embedding: v.embedding })),
+        model: b.model,
+        usage: { prompt_tokens: used.data.prompt_tokens, total_tokens: used.data.total_tokens },
+      }
+    } catch {
+      abort.abort()
+      // Nothing was sent: nothing is owed, and the reservation comes back. After that it is held.
+      if (dispatched) finish('ambiguous')
+      else refund()
+      if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
+      return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
+    }
+  }
+  async function chatCompletions(r: FastifyRequest, reply: import('fastify').FastifyReply) {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
       b = chat.parse(r.body)
@@ -2102,17 +2435,81 @@ function createService(
         : name.parse(r.headers['idempotency-key'])
     const ex = 'exec_' + randomUUID(),
       op = c.provider + '.chat'
+    // The bound on what the model may write: one of two fields, never both. It is held to the lease and reserved
+    // against the budget the same way whichever field carries it.
+    if (b.max_tokens !== undefined && b.max_completion_tokens !== undefined)
+      fail(422, 'Give max_tokens or max_completion_tokens, not both')
+    const stated = b.max_completion_tokens ?? b.max_tokens
+    // A request that states no bound is refused, unless the grant says to use its own limit.
+    const setting = get(
+      'SELECT l.max_tokens FROM model_leases l JOIN model_lease_defaults d ON d.grant_id=l.grant_id WHERE l.grant_id=?',
+      g.id,
+    )
+    const added = stated === undefined && setting ? Number(setting.max_tokens) : undefined
+    const bound = stated ?? added
+    if (bound === undefined) fail(422, 'max_tokens or max_completion_tokens is required')
+    if (
+      (b.reasoning_effort !== undefined || b.max_completion_tokens !== undefined) &&
+      !reasoningProviders.includes(c.provider)
+    )
+      fail(422, 'reasoning_effort and max_completion_tokens are not available for this provider')
+    if (b.response_format !== undefined && !reasoningProviders.includes(c.provider))
+      fail(422, 'response_format is not available for this provider')
+    const addedAs = completionLimitProviders.includes(c.provider)
+      ? 'max_completion_tokens'
+      : 'max_tokens'
+    // The request as it was read, with the added bound and nothing else changed.
+    const outgoing =
+      added === undefined
+        ? b
+        : addedAs === 'max_completion_tokens'
+          ? { ...b, max_completion_tokens: added }
+          : { ...b, max_tokens: added }
+    // A spending limit is settled from the usage the provider reports, so on such a grant it cannot be turned off.
+    if (
+      b.stream_options?.include_usage === false &&
+      get('SELECT 1 FROM model_budgets WHERE grant_id=?', g.id)
+    )
+      fail(422, 'On a grant with a spending limit, leave include_usage out or make it true')
+    // A streamed reply is asked to end with its usage, unless the caller has already said.
+    const askUsage = b.stream && !remoteModel && b.stream_options === undefined
+    // What goes to the provider. On a grant with the length-limit setting, for a request with a response format, and
+    // for a streamed request that asks for its usage, it is the caller's own bytes, with at most the missing members put
+    // in: the added bound, and the request for usage. Every other request is sent as the broker writes what it read.
+    const verbatim =
+      !remoteModel &&
+      (!!setting || b.response_format !== undefined || b.stream_options?.include_usage === true)
+    let wire: string
+    if (verbatim) {
+      wire = exactText(bodies.get(r), b, canonical, { stream: false })
+      if (added !== undefined) wire = withMember(wire, addedAs, added)
+      if (askUsage) wire = withMember(wire, 'stream_options', { include_usage: true })
+    } else
+      wire = JSON.stringify(
+        askUsage ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
+      )
+    // Reserved from at least the bytes sent, and never from less than the plain writing of what was read.
+    const size = Math.max(Buffer.byteLength(canonical(outgoing)), Buffer.byteLength(wire))
 
     tx(() => {
       if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
         fail(409, 'Model request already claimed')
-      meter.claim(g.id, ex, b, Buffer.byteLength(canonical(b)))
+      if (embeddingOffer.has(b.model)) fail(403, 'Use the embeddings route for this model')
+      meter.claim(
+        g.id,
+        ex,
+        { messages: b.messages, max_tokens: bound! },
+        size,
+        // Only where this route takes the field from a caller is it relied on to include reasoning; elsewhere the
+        // tariff's allowance for reasoning is reserved on top.
+        outgoing.max_completion_tokens !== undefined && reasoningProviders.includes(c.provider),
+      )
       if (
         !run(
           'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND max_tokens>=? AND remaining>0',
           g.id,
           b.model,
-          b.max_tokens,
+          bound!,
         ).changes
       )
         fail(403, 'Model lease exhausted or out of scope')
@@ -2124,12 +2521,14 @@ function createService(
         c.id,
         op,
         key,
+        // The digest is of what the caller asked; an added bound is recorded beside the call.
         digest(canonical(b)),
         c.revision,
         seal({}, ex + '/preview'),
         now(),
       )
-      event(g.tenant, 'Model request claimed', ex)
+      if (added !== undefined) usageLedger.limitAdded(ex, added)
+      event(g.tenant, 'Model request claimed' + usageLedger.limitNote(ex), ex)
     })
     function authorizeResult() {
       grant(r)
@@ -2175,9 +2574,7 @@ function createService(
         method: 'POST',
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          b.stream && !remoteModel ? { ...b, stream_options: { include_usage: true } } : b,
-        ),
+        body: wire,
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120000)]),
       })
       // Everything written before the provider answers has been written by now.
@@ -2251,7 +2648,7 @@ function createService(
       if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
       return fail(502, 'Model call outcome uncertain')
     }
-  })
+  }
   db.exec(
     'CREATE TABLE IF NOT EXISTS uploads(proof TEXT PRIMARY KEY,link TEXT,actor TEXT,conn TEXT,revision INTEGER,size INTEGER,mime TEXT,expires INTEGER)',
   )
@@ -2494,6 +2891,28 @@ function createService(
     pruneArtifacts()
     if (a.id === 'gemini.image.generate' && artifactBytes(g.tenant) >= artifactMax)
       fail(409, 'Artifact storage is full')
+    if (a.id === 'youtube.playlist_items.insert') {
+      // Only playlists the owner listed on the connection as `playlist:<id>` may be added to.
+      const allowed: string[] = JSON.parse(
+        get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]',
+      )
+      const snippet = b.arguments.snippet as
+        | { playlistId?: unknown; resourceId?: { kind?: unknown; videoId?: unknown } }
+        | undefined
+      const playlist = snippet?.playlistId
+      // A malformed request is refused as such; a well-formed one for a playlist the owner did not list is outside.
+      if (
+        !snippet ||
+        typeof snippet !== 'object' ||
+        typeof playlist !== 'string' ||
+        !/^[A-Za-z0-9_-]{2,64}$/.test(playlist) ||
+        snippet.resourceId?.kind !== 'youtube#video' ||
+        typeof snippet.resourceId.videoId !== 'string' ||
+        !/^[A-Za-z0-9_-]{11}$/.test(snippet.resourceId.videoId)
+      )
+        fail(422, 'Invalid operation arguments')
+      if (!allowed.includes('playlist:' + playlist)) fail(403, 'Resource outside connection')
+    }
     if (
       ['google_sheets', 'supabase_data'].includes(c.provider) ||
       ['revolut.business.transactions.read_page', 'revolut.transactions.list'].includes(a.id)
@@ -2758,6 +3177,26 @@ function createService(
         )
       )
         throw Error('Upload unavailable')
+      if (a.id === 'youtube.playlist_items.insert') {
+        // A listed playlist may be public, and a video added to a public playlist is discoverable whatever its own
+        // setting. The destination is read now, with the same credential, and must be private at this moment.
+        const playlist = String((b.arguments.snippet as { playlistId: string }).playlistId)
+        const check = await send(
+          'https://www.googleapis.com/youtube/v3/playlists?part=status&id=' + encodeURIComponent(playlist),
+          { headers: request.init.headers, redirect: 'error', signal: AbortSignal.timeout(15000) },
+        )
+        if (!check.ok) {
+          await check.body?.cancel()
+          throw Error('Playlist is not private')
+        }
+        const found = (await check.json()) as { items?: { status?: { privacyStatus?: string } }[] }
+        if (found.items?.[0]?.status?.privacyStatus !== 'private') throw Error('Playlist is not private')
+        // The grant, the dispatch policy and the connection may have changed while that answer was awaited.
+        grant(r)
+        checkDispatch(g.tenant, c.provider, a.id)
+        const live = conn(g.tenant, c.id)
+        if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+      }
       if (draftId) {
         request.url.pathname += '/' + draftId
         const before = await send(request.url, {

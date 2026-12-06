@@ -173,6 +173,17 @@ for (const [id, p] of Object.entries(providers))
       if (a.id.endsWith('.batch_update')) args.requests = []
       if (a.id === 'gemini.image.generate')
         Object.assign(args, { model: 'gemini-3.1-flash-image', prompt: 'A lighthouse at dusk' })
+      if (a.id === 'youtube.videos.update')
+        Object.assign(args, {
+          part: 'snippet',
+          snippet: { title: 'Title', description: '', categoryId: '27', tags: [] },
+        })
+      if (a.id === 'youtube.playlists.create')
+        Object.assign(args, {
+          part: 'snippet,status',
+          snippet: { title: 'Series' },
+          status: { privacyStatus: 'private' },
+        })
       if (id === 'google_sheets')
         Object.assign(args, {
           spreadsheet_id: 'a'.repeat(24),
