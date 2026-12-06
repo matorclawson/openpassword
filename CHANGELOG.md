@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.4 · 2026-12-06
+
+### Before you upgrade from 0.5.3
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.3.
+- **Stored artifacts now share one limit:** each workspace may keep at most 256 MiB of unexpired artifacts, whichever operation made them.
+
+### Changes
 
 - **What the GitHub door admits is written down.** The checks the door routes make before answering that no door is enrolled now have language-neutral cases in the contract, run against the server. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#github-door-admission).
 - **A Gemini image route.** A Gemini connection can make images with one allow-listed model, each paid call needing its own approval. The key is sent only in a fixed request header, redirects are refused, and the image is kept as a stored artifact; every kind of stored artifact is now bounded to 256 MiB for each workspace. See [the contract](contracts/v1/README.md#gemini-image-generation).
