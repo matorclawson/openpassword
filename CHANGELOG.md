@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The request digest is defined.** How `receipt.request_digest` is computed is written down byte for byte, with language-neutral cases. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#request-digest).
 - A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
 - **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.
 - **Streaming clients that ask for usage, and turns with no content.** Chat completions accept `stream_options` (`include_usage`) on streamed requests and an assistant message with tool calls and no `content`. A request that asks for usage, and every embeddings request, now reaches the provider byte for byte; embeddings no longer have `encoding_format` added. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
