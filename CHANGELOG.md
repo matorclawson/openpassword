@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **YouTube playlists and video details.** The Google connection can read videos, list playlists, create private playlists, add a video to a playlist the owner listed on the connection while it reads as private, and edit a video's details. Making a video or playlist public is not offered. See [the contract](contracts/v1/README.md#youtube-playlists-and-video-details).
 - Workspace owners can expand a registered identity application to see its status, ID, audience, callback URL, and expiry.
 
 ## 0.5.3 · 2026-12-05
