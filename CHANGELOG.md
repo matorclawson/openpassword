@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Two release builds on one host can no longer both start.** `make package` now takes a `flock` lock instead of relying on only one caller managing to create the build directory, which not every `mkdir` guarantees.
 - **A second proxy start no longer overwrites a running proxy's key.** The key file is written once the proxy listens, is named for the profile and the port, and is removed when the proxy is stopped.
 - A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
 - **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.
