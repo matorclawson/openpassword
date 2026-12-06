@@ -48,6 +48,7 @@ export function serveProxy(
   origin: string,
   port: number,
   key: string,
+  publish: (bound: number) => () => void,
   access: () => Promise<string>,
 ) {
   const expected = digest('Bearer ' + key)
@@ -131,13 +132,23 @@ export function serveProxy(
     console.error('The proxy could not listen on that port')
     process.exitCode = 1
   })
+  let withdraw = () => {}
   server.listen(port, '127.0.0.1', () => {
     const bound = (server.address() as AddressInfo).port
     own = ['127.0.0.1:' + bound, 'localhost:' + bound]
+    try {
+      withdraw = publish(bound)
+    } catch {
+      console.error('The proxy could not write its key file')
+      process.exitCode = 1
+      server.close()
+      return
+    }
     console.log('http://127.0.0.1:' + bound + '/v1')
   })
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {
+      withdraw()
       server.close()
       server.closeAllConnections()
     })

@@ -152,7 +152,7 @@ test('an unmodified client uses a host-bound grant through the loopback proxy', 
     assert.equal(statSync(keyFile).mode & 0o777, 0o600)
     const own = 'Bearer ' + readFileSync(keyFile, 'utf8').trim()
     assert.ok(!said.includes(own.slice(7)))
-    return (method: string, path: string, body = '', headers: Record<string, string> = {}) =>
+    const call = (method: string, path: string, body = '', headers: Record<string, string> = {}) =>
       new Promise<{ status: number; type: string; text: string }>((resolve, reject) => {
         const sent = { authorization: own, ...headers }
         const req = request({ host: '127.0.0.1', port: base.port, method, path, headers: sent }, (res) => {
@@ -166,6 +166,7 @@ test('an unmodified client uses a host-bound grant through the loopback proxy', 
         req.on('error', reject)
         req.end(body)
       })
+    return Object.assign(call, { child, keyFile, port: base.port })
   }
   const writer = await proxy('writer')
   const body = `{ "messages":[{"role":"user","content":"caf\\u00e9 é"}],  "model":"${chatModel}", "max_completion_tokens":5 }`
@@ -177,6 +178,24 @@ test('an unmodified client uses a host-bound grant through the loopback proxy', 
       authorization,
     )
   assert.equal(upstream.length, 0)
+  // A second start on a port that is taken fails, and leaves the running proxy's key file as it was.
+  const theirs = readFileSync(writer.keyFile, 'utf8')
+  const second = cli('writer', 'host', 'proxy', writer.port)
+  let refusal = ''
+  second.stderr.on('data', (part) => (refusal += part))
+  assert.equal((await once(second, 'close'))[0], 1, refusal)
+  assert.match(refusal, /could not listen/)
+  assert.ok(!refusal.includes('API key'))
+  assert.equal(readFileSync(writer.keyFile, 'utf8'), theirs)
+  // Another proxy for the same profile has its own file, and takes it away when it is stopped.
+  const other = await proxy('writer')
+  assert.notEqual(other.keyFile, writer.keyFile)
+  assert.equal(readFileSync(writer.keyFile, 'utf8'), theirs)
+  const closed = once(other.child, 'close')
+  other.child.kill('SIGTERM')
+  await closed
+  assert.throws(() => statSync(other.keyFile), { code: 'ENOENT' })
+  assert.equal((await writer('GET', '/v1/models')).status, 200)
   // What else the caller claims to be counts for nothing.
   const first = await writer('POST', '/v1/chat/completions', body, {
     'content-type': 'application/json',
