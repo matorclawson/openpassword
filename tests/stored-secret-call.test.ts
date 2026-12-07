@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { connect } from 'node:net'
 import { buildRequest, callPolicy } from '../packages/connectors/index.ts'
@@ -23,13 +24,19 @@ const policy = {
 const tokenFile = (dir: string) => join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!)
 type Sent = { url: string; method: string; headers: Headers; body: Buffer; redirect: string }
 
-async function broker(t: { after: (fn: () => Promise<void>) => void }, privateHosts = '') {
+async function broker(
+  t: { after: (fn: () => Promise<void>) => void },
+  privateHosts = '',
+  limits: { grantPerMinute?: number } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'op-stored-secret-'))
   const sent: Sent[] = []
   let answer: () => Response = () => Response.json({ ok: true })
   // Names are answered here, never by DNS: by default with a public documentation address.
   let resolved: { address: string; family: number }[] = [{ address: '203.0.113.10', family: 4 }]
   const looked: string[] = []
+  // A test may hold the next lookup open, to change things while the call is resolving.
+  let pause: { reached: () => void; wait: Promise<void> } | undefined
   const api = service(
     dir,
     undefined,
@@ -48,9 +55,16 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }, privateHo
     {
       lookup: async (host: string) => {
         looked.push(host)
+        const held = pause
+        pause = undefined
+        if (held) {
+          held.reached()
+          await held.wait
+        }
         return resolved
       },
       secretCallPrivateHosts: privateHosts,
+      ...limits,
     },
   )
   t.after(async () => {
@@ -96,6 +110,19 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }, privateHo
     sent,
     looked,
     token: String(g.access_token),
+    grantId: String(g.device_id),
+    pauseLookup: () => {
+      let reached = () => {},
+        release = () => {}
+      const arrived = new Promise<void>((done) => {
+        reached = () => done()
+      })
+      const wait = new Promise<void>((done) => {
+        release = () => done()
+      })
+      pause = { reached, wait }
+      return { arrived, release }
+    },
     resolve: (to: { address: string; family: number }[]) => {
       resolved = to
     },
@@ -305,8 +332,8 @@ test('a POST waits for the owner, shows no key, and goes out only once approved'
     body_bytes: 16,
     body_sha256: createHash('sha256').update('{"text":"Hello"}').digest('hex'),
     body_shown: true,
-    body_format: 'json',
-    body_text: '{\n  "text": "Hello"\n}',
+    body_text: '{"text":"Hello"}',
+    opaque: false,
   })
   // Asking again before the decision sends nothing.
   assert.equal((await b.call(args, 'post-1')).json().status, 'approval_required')
@@ -541,20 +568,27 @@ test('the approval shows the values and body that make one write differ from ano
   assert.equal(three.body_text, 'Jello')
   assert.notEqual(one.body_sha256, three.body_sha256)
   // A long value is cut, but two that differ past the cut still read differently.
-  const long = (end: string) => 'a'.repeat(600) + end
-  const cutA = await preview({ method: 'POST', path: '/v1/speech', headers: { 'x-note': long('1') }, body: 'x' }, 'cut-1')
-  const cutB = await preview({ method: 'POST', path: '/v1/speech', headers: { 'x-note': long('2') }, body: 'x' }, 'cut-2')
-  assert.match(cutA.headers['x-note'], /cut: 601 characters, sha256 [0-9a-f]{16}/)
-  assert.notEqual(cutA.headers['x-note'], cutB.headers['x-note'])
+  // Long values are shown whole while everything fits in the budget.
+  const long = 'a'.repeat(900) + '1'
+  const whole = await preview({ method: 'POST', path: '/v1/speech', headers: { 'x-note': long }, body: 'x' }, 'long-1')
+  assert.equal(whole.headers['x-note'], long)
+  // A JSON body is shown exactly as sent: duplicate members and full-precision numbers are not rewritten.
+  const exact = '{"amount": 12345678901234567890.123456789, "to": "a", "to": "b"}'
+  const json = await preview({ method: 'POST', path: '/v1/speech', body: exact }, 'exact-1')
+  assert.equal(json.body_text, exact)
+  assert.equal(json.body_sha256, createHash('sha256').update(exact).digest('hex'))
   // Text up to 16 KiB is shown whole.
   const page = 'word '.repeat(3000)
   assert.equal((await preview({ method: 'POST', path: '/v1/speech', body: page }, 'page-1')).body_text, page)
-  // A body that cannot be shown is refused, unless the owner allows writes unseen.
+  // Query values beyond what one approval can show (16 KiB in all) are not shown in part.
+  const wide = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['q' + i, String(i).repeat(2000)]))
+  // A body or value that cannot be shown is refused, unless the owner allows writes unseen.
   for (const [args, idem] of [
     [{ method: 'POST', path: '/v1/speech', body: 'x'.repeat(16385) }, 'opaque-1'],
     [{ method: 'POST', path: '/v1/speech', body_base64: Buffer.from([0, 255, 1]).toString('base64') }, 'opaque-2'],
     [{ method: 'POST', path: '/v1/speech', body: 'a\u0000b' }, 'opaque-3'],
-    [{ method: 'POST', path: '/v1/speech', body: 'pay ‮evil' }, 'opaque-4'],
+    [{ method: 'POST', path: '/v1/speech', query: wide, body: 'x' }, 'opaque-6'],
+    [{ method: 'POST', path: '/v1/speech', body: 'pay \u202Eevil' }, 'opaque-4'],
   ] as const) {
     const res = await b.call(args, idem)
     assert.equal(res.statusCode, 422, res.body)
@@ -566,6 +600,11 @@ test('the approval shows the values and body that make one write differ from ano
   assert.equal(unseen.body_shown, false)
   assert.equal(unseen.body_text, null)
   assert.equal(unseen.body_sha256, createHash('sha256').update(binary).digest('hex'))
+  assert.equal(unseen.opaque, true)
+  const wideView = await preview({ method: 'POST', path: '/v1/speech', query: wide, body: 'x' }, 'opaque-7')
+  assert.equal(wideView.opaque, true)
+  assert.equal(wideView.query.q0, wide.q0)
+  assert.deepEqual(wideView.query.q9, { bytes: 2000, sha256: createHash('sha256').update(wide.q9).digest('hex') })
   const view = await b.workspace()
   assert.equal(JSON.stringify(view.approvals).includes(key), false)
   const approval = view.approvals.find((x: { preview: { body_shown?: boolean } }) => x.preview.body_shown === false)
@@ -573,4 +612,95 @@ test('the approval shows the values and body that make one write differ from ano
   const done = (await b.call({ method: 'POST', path: '/v1/speech', body_base64: binary.toString('base64') }, 'opaque-5')).json()
   assert.equal(done.status, 'confirmed')
   assert.deepEqual(b.sent.at(-1)!.body, binary)
+  // A read is not held for approval, so a long query does not stop it.
+  assert.equal((await b.setPolicy({ ...policy, opaque_writes: false })).statusCode, 200)
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices', query: wide }, 'wide-read')).json().status, 'confirmed')
+})
+
+test('a large body is refused before it is read for an ineligible issuer, a spent rate or a host-bound grant', async (t) => {
+  const large = (b: Awaited<ReturnType<typeof broker>>, port: number) =>
+    rawStatus(port, rawHead('/v1/operations/' + op + ':invoke', 2 * 65536, b.token))
+  const ready = async (b: Awaited<ReturnType<typeof broker>>) => {
+    assert.equal((await b.setPolicy({ ...policy, opaque_writes: true })).statusCode, 200)
+    return Number(new URL(await b.api.listen({ host: '127.0.0.1', port: 0 })).port)
+  }
+  // The credential has passed its deadline, so the grant's issuer may no longer use it.
+  const expired = await broker(t)
+  const expiredPort = await ready(expired)
+  const db = new DatabaseSync(join(expired.dir, 'vault.sqlite'))
+  db.prepare("INSERT OR REPLACE INTO credential_deadlines VALUES(?,'credential',1)").run(expired.connection)
+  db.close()
+  assert.equal(await large(expired, expiredPort), 401)
+  // Two requests a minute: two calls spend them, and the large one is refused unread.
+  const limited = await broker(t, '', { grantPerMinute: 2 })
+  const limitedPort = await ready(limited)
+  await limited.call({ method: 'GET', path: '/v1/voices' }, 'rate-1')
+  await limited.call({ method: 'GET', path: '/v1/voices' }, 'rate-2')
+  assert.equal(await large(limited, limitedPort), 429)
+  // A grant bound to a host proves itself over the body, so it keeps the ordinary limit.
+  const bound = await broker(t)
+  const boundPort = await ready(bound)
+  const hostDb = new DatabaseSync(join(bound.dir, 'vault.sqlite'))
+  hostDb.prepare('INSERT INTO host_grants VALUES(?,?)').run(bound.grantId, 'host-example')
+  hostDb.close()
+  assert.equal(await large(bound, boundPort), 413)
+  assert.equal(expired.sent.length + limited.sent.length + bound.sent.length, 0)
+})
+
+test('a change while the host is being resolved stops the call before it is sent', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  // The policy changes during the lookup.
+  let held = b.pauseLookup()
+  let pending = b.call({ method: 'GET', path: '/v1/voices' }, 'race-1')
+  await held.arrived
+  assert.equal((await b.setPolicy({ ...policy, paths: ['/v1/voices', '/v1/other'] })).statusCode, 200)
+  held.release()
+  let out = (await pending).json()
+  assert.equal(out.status, 'failed_safe')
+  assert.equal(out.normalized_error.code, 'CONNECTION_CHANGED')
+  // Dispatch is paused during the lookup.
+  held = b.pauseLookup()
+  pending = b.call({ method: 'GET', path: '/v1/voices' }, 'race-2')
+  await held.arrived
+  assert.equal((await b.send('POST', '/admin/dispatch', { paused: true }, b.h)).statusCode, 200)
+  held.release()
+  out = (await pending).json()
+  assert.equal(out.status, 'failed_safe')
+  assert.equal(out.normalized_error.code, 'DISPATCH_PAUSED')
+  assert.equal((await b.send('POST', '/admin/dispatch', { paused: false }, b.h)).statusCode, 200)
+  // The grant is revoked during the lookup.
+  held = b.pauseLookup()
+  pending = b.call({ method: 'GET', path: '/v1/voices' }, 'race-3')
+  await held.arrived
+  assert.equal((await b.send('DELETE', '/admin/grants/' + b.grantId, undefined, b.h)).statusCode, 200)
+  held.release()
+  out = (await pending).json()
+  assert.equal(out.status, 'failed_safe')
+  assert.equal(out.normalized_error.code, 'GRANT_CHANGED')
+  assert.equal(b.sent.length, 0)
+})
+
+test('a host the operator listed still may not resolve to the broker itself', async (t) => {
+  const b = await broker(t, 'api.example.com')
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  await b.api.listen({ host: '127.0.0.1', port: 0 })
+  let n = 0
+  for (const to of [
+    [{ address: '127.0.0.1', family: 4 }],
+    [{ address: '::ffff:127.0.0.1', family: 6 }],
+    [
+      { address: '10.1.2.3', family: 4 },
+      { address: '127.0.0.1', family: 4 },
+    ],
+  ]) {
+    b.resolve(to)
+    const out = (await b.call({ method: 'GET', path: '/v1/voices' }, 'self-' + n++)).json()
+    assert.equal(out.status, 'failed_safe', JSON.stringify(to))
+    assert.equal(out.normalized_error.code, 'DESTINATION_REFUSED')
+  }
+  assert.equal(b.sent.length, 0)
+  // Another private address is still allowed for the listed host.
+  b.resolve([{ address: '10.1.2.3', family: 4 }])
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'self-ok')).json().status, 'confirmed')
 })

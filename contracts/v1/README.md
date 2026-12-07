@@ -349,9 +349,12 @@ agent never receives the key.
 - Without a policy, `stored_secret.call` is refused with 409 before anything is recorded.
 - `POST /v1/operations/stored_secret.call:invoke` must state `Content-Length` (411 otherwise, before any body is read).
   A body over 64 KiB is read only when the headers alone show a live grant that names `stored_secret.call` on a stored
-  secret with a call policy, and the stated length is at most `max_request_bytes` × 4/3 plus 64 KiB; otherwise it is
-  refused with 413 before the body is read. Every other operation keeps the 64 KiB limit. The grant is then checked in
-  full as for any call.
+  secret with a call policy, whose issuer may still use the connection (401 otherwise), that is within its request rate
+  (429 otherwise, the request counted once) and that is not bound to an enrolled host, and the stated length is at most
+  `max_request_bytes` × 4/3 plus 64 KiB; otherwise it is refused with 413 before the body is read. A host-bound grant's
+  proof covers the body, so it cannot be checked first: such a grant, and any grant in a workspace that requires host
+  binding, sends at most 64 KiB here. Every other operation keeps the 64 KiB limit. The grant is then checked in full,
+  host proof included, as for any call.
 - `arguments` is `{"method","path","query","headers","body"}` or with `body_base64` in place of `body` (one body at
   most, none for `GET`). `method` must be in the policy. `path` must start with one of the policy's prefixes at a segment
   boundary (`/v1/text` admits `/v1/text/abc`, not `/v1/text-admin`) and may hold no `..` or `.` segment, no `//`, no
@@ -364,7 +367,11 @@ agent never receives the key.
   fe80::/10), unspecified, multicast or reserved, in IPv4, IPv6 or an IPv6 form carrying IPv4, or an address the broker
   listens on. The connection then goes to the address it checked, with the TLS name and certificate of the host. A
   refused destination is never contacted: the outcome is `failed_safe` with `DESTINATION_REFUSED`, for a write too. Hosts
-  the operator lists in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` when the broker starts may resolve to private addresses.
+  the operator lists in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` when the broker starts may resolve to private addresses,
+  never to one the broker listens on (or, when it listens on every address, to any address of its machine).
+- After the lookup and immediately before the request is handed over, the grant (still active and naming the
+  operation), dispatch stops, the connection (still active, same revision) and the call policy are read again. A change
+  refuses the call unsent: `failed_safe` with `GRANT_CHANGED`, `DISPATCH_PAUSED` or `CONNECTION_CHANGED`.
 - The broker sends to `origin` + `path` and never follows a redirect: a 3xx answer is refused. The answer is read under
   `max_response_bytes` and refused whole if larger. An answer that contains the key is refused.
 - A confirmed call answers `result: {"status","headers","body_base64","body_bytes","body_sha256"}`, whatever the
@@ -372,9 +379,11 @@ agent never receives the key.
   `request-id`. The body is not kept: a repeat of the call with the same idempotency key answers with the same result
   without `body_base64`.
 - A `GET` is a read and runs at once. Any other method needs the owner's approval for that exact request, like other
-  operations that act on an account. The approval shows the method, origin, path, every query and header value (a value
-  over 500 characters is cut, marked with its length and the start of its sha256), the body's size and sha256, and the
-  body itself when it is UTF-8 text of at most 16 KiB without control or reordering characters (JSON laid out to read).
-  A write whose body cannot be shown that way is refused (422) unless the policy sets `opaque_writes: true`; with it the
-  owner approves such a write seeing only its size and digest. The key is never part of the approval. `GET /v1/capabilities` lists the operation with
+  operations that act on an account. The approval shows the method, origin and path, and then the query and header
+  values and the body exactly as they are sent, never reformatted, for as much as fits in 16 KiB together (names
+  included). A value or body that does not fit, or that is not UTF-8 text free of control characters other than tab and
+  line breaks and of characters that reorder text, is shown only as `{"bytes","sha256"}`; the body's size and sha256 are
+  always shown. A write with anything not shown is refused (422) unless the policy sets `opaque_writes: true`; with it
+  the owner approves such a write seeing only the size and digest of what is not shown. Query names are printable ASCII.
+  The key is never part of the approval. `GET /v1/capabilities` lists the operation with
   `approval: "exact_unless_get"` and the connection's `call_policy`.

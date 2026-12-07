@@ -82,6 +82,15 @@ const fail = (statusCode: number, message: string): never => {
 const ARTIFACT_BYTES_MAX = 256 * 1048576
 class ArtifactFull extends Error {}
 class ConnectionChanged extends Error {}
+// A call stopped before anything was handed to the transport.
+class Unsent extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
 const now = () => Date.now(),
   iso = (n: number) => new Date(n).toISOString()
 const canonical = (v: unknown): string =>
@@ -1792,6 +1801,21 @@ function createService(
       return []
     }
   }
+  function recheckSecretCall(grantId: string, op: string, c: Row, policy: CallPolicy) {
+    const g = get('SELECT * FROM grants WHERE id=? AND active=1 AND expires>?', grantId, now())
+    if (!g || g.connection_id !== c.id || !JSON.parse(g.ops).includes(op))
+      throw new Unsent('GRANT_CHANGED', 'grant_changed')
+    try {
+      checkDispatch(g.tenant, c.provider, op)
+    } catch {
+      throw new Unsent('DISPATCH_PAUSED', 'dispatch_paused')
+    }
+    const live = get('SELECT active,revision FROM connections WHERE tenant=? AND id=?', g.tenant, c.id)
+    if (!live || !live.active || live.revision !== c.revision)
+      throw new Unsent('CONNECTION_CHANGED', 'connection_changed')
+    if (JSON.stringify(secretPolicy(c.id) ?? null) !== JSON.stringify(policy))
+      throw new Unsent('CONNECTION_CHANGED', 'connection_changed')
+  }
   function secretPolicy(c: string): CallPolicy | undefined {
     const row = get('SELECT policy FROM secret_call_policies WHERE conn=?', c)
     return row ? callPolicy.parse(JSON.parse(String(row.policy))) : undefined
@@ -2918,28 +2942,38 @@ function createService(
   const operationBody = 65536,
     // Room for the JSON around a stored-key call's body: method, path, query, headers and the invocation's own fields.
     envelopeBytes = 65536
-  // The most a stored-key call may send, decided from its headers alone before any of its body is read: a live grant
-  // that names the operation, on a stored secret with a call policy. Anyone else keeps the usual limit. The handler
-  // still checks the grant in full, host proof included.
-  function secretCallLimit(r: FastifyRequest) {
-    const token = /^Bearer ([A-Za-z0-9_-]+)$/.exec(r.headers.authorization || '')?.[1]
-    if (!token) return operationBody
-    const g = get(
-      'SELECT tenant,connection_id,ops FROM grants WHERE access=? AND active=1 AND access_until>? AND expires>?',
-      digest(token),
-      now(),
-      now(),
-    )
-    if (!g || !JSON.parse(g.ops).includes(secretCallOperation)) return operationBody
-    const c = get('SELECT provider,active FROM connections WHERE tenant=? AND id=?', g.tenant, g.connection_id)
-    const p = c?.active && c.provider === 'stored_secret' ? secretPolicy(g.connection_id) : undefined
-    return p ? Math.max(operationBody, Math.ceil(p.max_request_bytes / 3) * 4 + envelopeBytes) : operationBody
-  }
+  // A stored-key call over 64 KiB is admitted from its headers alone, before any of its body is read: a live grant that
+  // names the operation, whose issuer may still use the connection, that is within its request rate and is not bound to
+  // a host (a host's proof covers the body, so it cannot be checked first), on a stored secret with a call policy whose
+  // size the stated length fits. Anyone else keeps the usual limit. The handler still checks the grant in full.
   async function admitSecretCall(r: FastifyRequest) {
     // A body of unstated length could only be judged by reading it, so this route takes none.
     if (r.headers['content-length'] === undefined) fail(411, 'Send this call with a Content-Length')
     const declared = Number(r.headers['content-length'])
-    if (declared > operationBody && declared > secretCallLimit(r)) fail(413, 'Request body is too large')
+    if (!(declared > operationBody)) return
+    const tooLarge = () => fail(413, 'Request body is too large')
+    const token = /^Bearer ([A-Za-z0-9_-]+)$/.exec(r.headers.authorization || '')?.[1]
+    if (!token) return tooLarge()
+    const g =
+      get(
+        'SELECT * FROM grants WHERE access=? AND active=1 AND access_until>? AND expires>?',
+        digest(token),
+        now(),
+        now(),
+      ) ?? tooLarge()
+    if (!JSON.parse(g.ops).includes(secretCallOperation)) tooLarge()
+    if (
+      get('SELECT host FROM host_grants WHERE grant_id=?', g.id) ||
+      hostAccess.managed(g.tenant) ||
+      r.headers['openpassword-host']
+    )
+      tooLarge()
+    checkIssuer(g)
+    const c = get('SELECT provider,active FROM connections WHERE tenant=? AND id=?', g.tenant, g.connection_id)
+    const p = c?.active && c.provider === 'stored_secret' ? secretPolicy(g.connection_id) : undefined
+    if (!p || declared > Math.ceil(p.max_request_bytes / 3) * 4 + envelopeBytes) tooLarge()
+    // Counted here, once for the request: the handler's own grant check does not count it again.
+    countGrant(r, g.id)
   }
   async function invokeOperation(r: FastifyRequest, operation: string) {
     const g = grant(r),
@@ -3038,7 +3072,7 @@ function createService(
     if (unseen)
       fail(
         422,
-        'This body cannot be shown for approval (binary, not plain text, or over 16 KiB); the owner allows such writes with opaque_writes in the call policy',
+        'This write cannot be shown in full for approval (a body that is not plain text, or over 16 KiB of query, headers and body); the owner allows such writes with opaque_writes in the call policy',
       )
     if (
       !c.active ||
@@ -3441,6 +3475,8 @@ function createService(
         // The address is resolved and checked here, at the moment of sending, and the connection goes to that address
         // only. A transport given to the broker (a test's) is used as it is, after the same check.
         const target = await vetDestination(request.url.hostname, resolveHost, egressHosts, ownAddresses())
+        // The lookup was awaited: what allowed this call is read again, with nothing awaited between this and the send.
+        recheckSecretCall(g.id, a.id, c, policy)
         const limit = policy.max_response_bytes,
           res = await usageLedger.sendVia(
             transport === fetch ? pinnedFetch(target) : transport,
@@ -3983,7 +4019,7 @@ function createService(
       }
     } catch (e) {
       changed = e instanceof ConnectionChanged
-      const unsent = e instanceof DestinationRefused
+      const unsent = e instanceof DestinationRefused || e instanceof Unsent
       outcome = {
         // A refused destination was never contacted, so even a write is known not to have happened.
         status: effect && !unsent ? 'ambiguous' : 'failed_safe',
@@ -3991,6 +4027,8 @@ function createService(
         normalized_error:
           e instanceof ArtifactFull
             ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
+            : e instanceof Unsent
+              ? { code: e.code, message: e.message }
             : unsent
               ? { code: 'DESTINATION_REFUSED', message: 'destination_refused' }
             : e instanceof ConnectionChanged

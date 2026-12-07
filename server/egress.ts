@@ -1,4 +1,5 @@
 import { BlockList, isIP } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { request } from 'node:https'
 import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
@@ -81,6 +82,30 @@ export function privateHosts(value: string | undefined) {
   return new Set(list)
 }
 export class DestinationRefused extends Error {}
+const unspecified = (a: string) => a === '0.0.0.0' || a === '::'
+const loopback = (a: string) => (isIP(a) === 4 ? a.startsWith('127.') : a === '::1')
+// One spelling per address: an IPv4-mapped IPv6 address as its IPv4 form, any other IPv6 address fully expanded.
+function plain(raw: string) {
+  const address = normal(raw)
+  if (isIP(address) !== 6) return address
+  const g = groups(address)
+  if (!g) return address
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff)
+    return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.')
+  return g.every((x) => x === 0) ? '::' : g.join(':') === '0:0:0:0:0:0:0:1' ? '::1' : g.map((x) => x.toString(16)).join(':')
+}
+// Whether an address reaches this broker: one it listens on, or, when it listens on every address, any address of this
+// machine (loopback included).
+export function ownAddress(raw: string, own: string[]): boolean {
+  const address = plain(raw),
+    mine = own.map(plain)
+  if (mine.includes(address)) return true
+  if (!mine.some(unspecified)) return false
+  if (loopback(address) || unspecified(address)) return true
+  return Object.values(networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .some((i) => plain(i.address) === address)
+}
 // Resolves the host once, refuses it if any address it gives is not public (or is the broker's own), and returns the
 // one address the connection will use.
 export async function vetDestination(
@@ -98,11 +123,10 @@ export async function vetDestination(
     throw new DestinationRefused('no address')
   }
   if (!found.length) throw new DestinationRefused('no address')
-  if (!allowed.has(host)) {
-    const mine = new Set(own.map(normal))
-    if (found.some((a) => privateAddress(a.address) || mine.has(normal(a.address))))
-      throw new DestinationRefused('destination refused')
-  }
+  // The broker's own addresses are refused for every host: the operator's list admits private addresses, never these.
+  if (found.some((a) => ownAddress(a.address, own))) throw new DestinationRefused('destination refused')
+  if (!allowed.has(host) && found.some((a) => privateAddress(a.address)))
+    throw new DestinationRefused('destination refused')
   const chosen = found[0]
   if (![4, 6].includes(chosen.family) || isIP(normal(chosen.address)) !== chosen.family)
     throw new DestinationRefused('no address')

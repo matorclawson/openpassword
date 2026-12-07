@@ -44,22 +44,29 @@ export function ApprovalPreview({ value }: { value: unknown }) {
     )
   }
   if (value && typeof value === 'object' && 'schema' in value && value.schema === 'secret-call/1') {
+    type Unshown = { bytes: number; sha256: string }
     const call = value as unknown as {
       method: string
       origin: string
       path: string
-      query: Record<string, string>
-      headers: Record<string, string>
+      query: Record<string, string | Unshown>
+      headers: Record<string, string | Unshown>
       body_bytes: number
       body_sha256: string | null
       body_shown: boolean
-      body_format: 'json' | 'text' | null
       body_text: string | null
     }
-    const pairs = (r: Record<string, string>) =>
+    const pairs = (r: Record<string, string | Unshown>) =>
       Object.entries(r).map(([k, v]) => (
         <li key={k}>
-          <code>{k}</code>: <code>{v}</code>
+          <code>{k}</code>:{' '}
+          {typeof v === 'string' ? (
+            <code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{v}</code>
+          ) : (
+            <em>
+              not shown: {v.bytes.toLocaleString()} bytes, sha256 {v.sha256}
+            </em>
+          )}
         </li>
       ))
     return (
@@ -86,10 +93,13 @@ export function ApprovalPreview({ value }: { value: unknown }) {
           {call.body_sha256 ? ' · sha256 ' + call.body_sha256 : ''}
         </p>
         {call.body_text !== null ? (
-          <pre>{call.body_text}</pre>
+          <>
+            <p>The body, exactly as it is sent:</p>
+            <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{call.body_text}</pre>
+          </>
         ) : call.body_bytes ? (
           <p>
-            <strong>The body cannot be shown.</strong> You allowed unseen bodies in this key's call policy; approve
+            <strong>The body cannot be shown.</strong> You allowed unseen writes in this key's call policy; approve
             only if you know what this call sends.
           </p>
         ) : null}

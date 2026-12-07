@@ -63,8 +63,8 @@ export const callPolicy = z
     paths: z.array(prefixPath).min(1).max(20),
     max_request_bytes: z.number().int().min(0).max(10 * MiB).default(MiB),
     max_response_bytes: z.number().int().min(1).max(50 * MiB).default(10 * MiB),
-    // With this set the owner may approve a write whose body cannot be shown (binary, not UTF-8 text, or over 16 KiB),
-    // seeing only its size and digest.
+    // With this set the owner may approve a write that cannot be shown in full (a body that is binary or not plain text,
+    // or more than 16 KiB of query, headers and body together), seeing the size and digest of what is not shown.
     opaque_writes: z.boolean().default(false),
   })
   .strict()
@@ -85,7 +85,7 @@ const callArguments = z
   .object({
     method: z.enum(secretCallMethods),
     path: z.string().min(1).max(2048),
-    query: z.record(z.string().min(1).max(100), z.string().max(2000)).optional(),
+    query: z.record(z.string().regex(/^[\x21-\x7e]{1,100}$/), z.string().max(2000)).optional(),
     headers: z.record(z.string().min(1).max(64), headerValue).optional(),
     body: z.string().optional(),
     body_base64: z
@@ -123,27 +123,75 @@ export function checkSecretCall(args: Record<string, unknown>, policy: CallPolic
         : undefined
   if (body && call.method === 'GET') throw Error('A GET call has no body')
   if (body && body.length > policy.max_request_bytes) throw Error('Body too large')
-  return { call, body, text: body ? shownText(body) : '' }
+  return { call, body }
 }
-export const shownBodyMax = 16384
-// The body as text an owner can read, or null when it cannot be shown in full: not UTF-8, holding control characters
-// other than tab and line breaks or ones that reorder text on screen, or over 16 KiB.
-function shownText(body: Buffer): string | null {
-  if (body.length > shownBodyMax) return null
+// What an approval may show of one write, in all: query, headers and body together.
+export const shownMax = 16384
+// Text an owner can read exactly as it is sent: UTF-8 without control characters other than tab and line breaks, and
+// without characters that reorder text on screen. Anything else is not shown.
+const unreadable = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f‪-‮⁦-⁩]/
+function readable(bytes: Buffer): string | null {
   let text: string
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(body)
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
     return null
   }
-  return /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f‪-‮⁦-⁩]/.test(text) ? null : text
+  return unreadable.test(text) ? null : text
 }
-// A body nobody could inspect is sent only where the owner chose to approve such writes unseen.
-export const opaqueWrite = (args: Record<string, unknown>, policy: CallPolicy) =>
-  checkSecretCall(args, policy).text === null && !policy.opaque_writes
+const sha256 = (v: string | Buffer) => createHash('sha256').update(v).digest('hex')
+// A value that is not shown is named by its size and digest.
+export type Unshown = { bytes: number; sha256: string }
+// What the owner sees before a write is approved: every query and header value and the body exactly as they are sent,
+// for as much as fits in 16 KiB together, and the size and sha256 of anything that does not fit or cannot be read. Never
+// the key, which is added only when the request is sent.
+function view(call: SecretCall, body: Buffer | undefined) {
+  let left = shownMax,
+    opaque = false
+  const take = (k: string, v: string): string | Unshown => {
+    const size = Buffer.byteLength(k) + Buffer.byteLength(v)
+    if (size <= left && !unreadable.test(v)) {
+      left -= size
+      return v
+    }
+    opaque = true
+    return { bytes: Buffer.byteLength(v), sha256: sha256(v) }
+  }
+  const values = (r: Record<string, string> | undefined, lower: boolean) =>
+    Object.fromEntries(
+      Object.entries(r ?? {})
+        .map(([k, v]): [string, string] => [lower ? k.toLowerCase() : k, v])
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => [k, take(k, v)]),
+    )
+  const query = values(call.query, false),
+    headers = values(call.headers, true)
+  let text: string | null = null
+  if (body) {
+    const t = body.length <= left ? readable(body) : null
+    if (t === null) opaque = true
+    else text = t
+  }
+  return {
+    query,
+    headers,
+    body_bytes: body?.length ?? 0,
+    body_sha256: body ? sha256(body) : null,
+    body_shown: !body || text !== null,
+    body_text: text,
+    opaque,
+  }
+}
+// A write with anything the owner could not read is sent only where the owner chose to approve such writes unseen. A
+// read is never held for approval, so this does not apply to it.
+export function opaqueWrite(args: Record<string, unknown>, policy: CallPolicy) {
+  const { call, body } = checkSecretCall(args, policy)
+  return call.method !== 'GET' && view(call, body).opaque && !policy.opaque_writes
+}
 export function secretCallRequest(args: Record<string, unknown>, secret: string, policy: CallPolicy) {
-  const { call, body, text } = checkSecretCall(args, policy)
-  if (text === null && !policy.opaque_writes) throw Error('Body cannot be shown for approval')
+  const { call, body } = checkSecretCall(args, policy)
+  if (call.method !== 'GET' && view(call, body).opaque && !policy.opaque_writes)
+    throw Error('Write cannot be shown for approval')
   // The key travels in its one header only; a key that could not be sent as a header value is refused, not sent.
   if (!/^[\x21-\x7e]{1,4096}$/.test(secret)) throw Error('Invalid stored key')
   const url = new URL(call.path, policy.origin)
@@ -164,55 +212,14 @@ export function secretCallRequest(args: Record<string, unknown>, secret: string,
     },
   }
 }
-const valueMax = 500
-// A long value is cut for display, saying so with its full length and the start of its digest, so two values that
-// differ only past the cut still look different.
-function shown(v: string) {
-  return v.length <= valueMax
-    ? v
-    : v.slice(0, valueMax) +
-        ' … [cut: ' +
-        v.length +
-        ' characters, sha256 ' +
-        createHash('sha256').update(v).digest('hex').slice(0, 16) +
-        ']'
-}
-// What the owner sees before a call is approved: every query and header value the agent gave, and the body itself when
-// it is text of at most 16 KiB (JSON laid out to read). Otherwise its size and digest. Never the key, which is added
-// only when the request is sent.
 export function secretCallPreview(args: Record<string, unknown>, policy: CallPolicy) {
-  const { call, body, text } = checkSecretCall(args, policy)
-  const sorted = (r: Record<string, string> | undefined, lower = false) =>
-    Object.fromEntries(
-      Object.entries(r ?? {})
-        .map(([k, v]) => [lower ? k.toLowerCase() : k, shown(v)])
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    )
-  let format: 'json' | 'text' | null = null,
-    content: string | null = null
-  if (body && text !== null) {
-    content = text
-    format = 'text'
-    try {
-      const pretty = JSON.stringify(JSON.parse(text), null, 2)
-      if (Buffer.byteLength(pretty) <= shownBodyMax) {
-        content = pretty
-        format = 'json'
-      }
-    } catch {}
-  }
+  const { call, body } = checkSecretCall(args, policy)
   return {
     schema: 'secret-call/1',
     method: call.method,
     origin: policy.origin,
     path: call.path,
-    query: sorted(call.query),
-    headers: sorted(call.headers, true),
-    body_bytes: body?.length ?? 0,
-    body_sha256: body ? createHash('sha256').update(body).digest('hex') : null,
-    body_shown: !body || text !== null,
-    body_format: format,
-    body_text: content,
+    ...view(call, body),
   }
 }
 // The response headers handed back; everything else, cookies included, is dropped.
