@@ -9,6 +9,8 @@ import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
 import { describeAction } from './action-words'
 import { BundlePage } from './bundle-page'
+import { DepositPage } from './deposit-page'
+import type { DepositView } from '../server/deposits'
 import { budgetMicro, dollars, rateMicro } from './money'
 import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
@@ -96,7 +98,8 @@ type Workspace = {
   connections: Connection[]
   grants: Grant[]
   approvals: Approval[]
-  events: { action: string; subject: string; at: number; actor: string }[]
+  deposits: DepositView[]
+  events:{ action: string; subject: string; at: number; actor: string }[]
 }
 const tabs = [
   ['Team overview', Building2],
@@ -247,6 +250,7 @@ export default function Page() {
   )
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
+  const deposit = pathname.startsWith('/deposits/') ? pathname.slice('/deposits/'.length) : ''
   const tab =
     pathname === '/' ||
     pathname.startsWith('/vault/') ||
@@ -255,7 +259,7 @@ export default function Page() {
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
         (pathname === '/device' || bundle
           ? 'Agent access'
-          : pathname.startsWith('/approvals/')
+          : pathname.startsWith('/approvals/') || deposit
             ? 'Approvals'
             : 'Connections'))
   const [busy, B] = useState(false),
@@ -652,7 +656,9 @@ export default function Page() {
               <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
                 <Icon size={18} />
                 {t}
-                {t === 'Approvals' && w.approvals.length > 0 && <b>{w.approvals.length}</b>}
+                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
+                  <b>{w.approvals.length + (w.deposits?.length ?? 0)}</b>
+                )}
               </a>
             ))}
         </nav>
@@ -703,7 +709,20 @@ export default function Page() {
           </div>
         </header>
         <div className="canvas">
-          {bundle ? (
+          {deposit ? (
+            <>
+              {error && !modal && error}
+              <DepositPage
+                key={w.tenant + '/' + deposit}
+                id={deposit}
+                revision={revision}
+                busy={busy}
+                request={request}
+                work={work}
+                reload={load}
+              />
+            </>
+          ) : bundle ? (
             <>
               {error && !modal && error}
               <BundlePage
@@ -1028,7 +1047,20 @@ export default function Page() {
                     </div>
                   ))}
                 {tab === 'Approvals' &&
-                  (w.approvals.length ? (
+                  (w.deposits ?? []).map((d) => (
+                    <article key={d.id}>
+                      <div className="grow">
+                        <strong>Add a {d.provider_name} key</strong>
+                        <small>
+                          {d.label} · from “{d.host.label || d.host.id}” · fingerprint{' '}
+                          <code>{d.fingerprint}</code>
+                        </small>
+                      </div>
+                      <a href={'/deposits/' + d.id}>Review</a>
+                    </article>
+                  ))}
+                {tab === 'Approvals' &&
+                  (w.approvals.length || w.deposits?.length ? (
                     w.approvals
                       .filter((a) => includes(a.op, a.id))
                       .map((a) => (
