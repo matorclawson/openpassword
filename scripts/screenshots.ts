@@ -174,11 +174,11 @@ try {
           (error, stdout) => (error ? no(Error('setup-code failed')) : ok(stdout.trim())),
         ),
       )
-      await page.getByLabel('Setup code', { exact: true }).fill(code)
-      await page.getByRole('button', { name: 'Continue to account' }).click()
+      await page.getByLabel('Setup code (Required)', { exact: true }).fill(code)
+      await page.getByRole('button', { name: 'Continue', exact: true }).click()
       await page.getByLabel('Username').fill('operator')
-      await page.getByLabel('Choose a password').fill('screenshot-fixture-only')
-      await page.getByRole('button', { name: 'Create administrator' }).click()
+      await page.getByLabel('Choose a password (Required)').fill('screenshot-fixture-only')
+      await page.getByRole('button', { name: 'Create account' }).click()
       await page.getByRole('heading', { name: 'Your team vault' }).waitFor()
       await populate(page)
 

@@ -91,12 +91,12 @@ test('texts are embedded in the OpenAI shape, the budget is reserved first and s
   assert.deepEqual(out.usage, { prompt_tokens: 10, total_tokens: 10 })
   assert.equal(out.data.length, 2)
   assert.deepEqual(out.data.map((d: any) => [d.object, d.index, d.embedding.length]), [['embedding', 0, 3072], ['embedding', 1, 3072]])
-  // One call went to the provider's embeddings route, with the key in its header and a body of the texts alone.
+  // One call went to the provider's embeddings route, with the key in its header and the body as it was sent.
   assert.equal(b.sent.length, 1)
   assert.equal(b.sent[0].url, 'https://api.openai.com/v1/embeddings')
   assert.equal(b.sent[0].init.redirect, 'error')
   assert.equal(new Headers(b.sent[0].init.headers).get('authorization'), 'Bearer ' + key)
-  assert.deepEqual(JSON.parse(String(b.sent[0].init.body)), { model, input: ['hello', 'world'], encoding_format: 'float' })
+  assert.equal(String(b.sent[0].init.body), JSON.stringify({ model, input: ['hello', 'world'] }))
   assert.equal(res.body.includes(key), false)
   // Reserved while the provider worked (10 bytes + 16 each, priced, and the allowance), then settled on 10 tokens.
   assert.equal(b.sent[0].during, b.budget - 11)
@@ -110,7 +110,7 @@ test('texts are embedded in the OpenAI shape, the budget is reserved first and s
 test('a text alone is accepted, and a call uses one of the lease', async (t) => {
   const b = await broker(t, good(1), { calls: 1 })
   assert.equal((await b.embed({ model, input: 'one text' })).statusCode, 200)
-  assert.equal(JSON.parse(String(b.sent[0].init.body)).input[0], 'one text')
+  assert.equal(JSON.parse(String(b.sent[0].init.body)).input, 'one text')
   const second = await b.embed({ model, input: 'again' })
   assert.equal(second.statusCode, 403)
   assert.equal(b.sent.length, 1)
@@ -120,9 +120,9 @@ test('another model, other fields and a wrong tariff are refused before the prov
   const b = await broker(t, good(1))
   assert.equal((await b.embed({ model: 'text-embedding-3-small', input: 'x' })).statusCode, 403)
   assert.equal((await b.embed({ model: 'gpt-4o', input: 'x' })).statusCode, 403)
-  for (const extra of [{ dimensions: 256 }, { dimensions: 3072 }, { encoding_format: 'base64' }, { user: 'someone' }, { stream: true }])
+  for (const extra of [{ dimensions: 256 }, { dimensions: 3072 }, { encoding_format: 'hex' }, { user: 'someone' }, { stream: true }])
     assert.equal((await b.embed({ model, input: 'x', ...extra })).statusCode, 422, JSON.stringify(extra))
-  for (const input of ['', [], [''], [1], { a: 1 }, null])
+  for (const input of ['', [], [''], [[]], [1.5], [-1], ['a', 1], [[1], 'a'], [['a']], { a: 1 }, null])
     assert.equal((await b.embed({ model, input })).statusCode, 422, JSON.stringify(input))
   // The model offered for embeddings is not available for chat, and an embeddings budget does not pay for a chat.
   const chat = await b.post('/v1/chat/completions', { model, max_tokens: 1, messages: [{ role: 'user', content: 'x' }] }, b.auth)
@@ -307,4 +307,34 @@ test('a grant cannot carry an embeddings tariff with a chat usage mapping, and t
     b.h,
   )
   assert.equal(made.statusCode, 422)
+})
+
+test('a budget no route could spend is refused when the grant is made', async (t) => {
+  const b = await broker(t, good(1))
+  const price = { source: 'https://example.com/pricing', as_of: '2026-12-01', budget_micro_usd: 100, input: 1 }
+  const connection = (b.db.prepare('SELECT connection_id FROM grants').get() as any).connection_id
+  const make = (model_lease: object, connection_id = connection, operation = 'openai.chat') =>
+    b.post(
+      '/admin/grants',
+      { label: 'Budget', connection_id, operations: [operation], hours: 1, model_lease },
+      b.h,
+    )
+  const lease = (name: string, tariff: object) => ({ model: name, max_tokens: 1, calls: 1, tariff })
+  const grants = () => Number(b.db.prepare('SELECT count(*) AS n FROM grants').get()!.n)
+  const before = grants()
+  assert.equal((await make(lease('gpt-4o', { ...price, kind: 'embedding' }))).statusCode, 422)
+  assert.equal((await make(lease(model, { ...price, output: 1 }))).statusCode, 422)
+  const other = (
+    await b.post(
+      '/admin/connections',
+      { provider: 'openrouter', label: 'Other', external_identity: 'example', secret: key },
+      b.h,
+    )
+  ).json()
+  assert.equal((await make(lease(model, { ...price, kind: 'embedding' }), other.connection_id, 'openrouter.chat')).statusCode, 422)
+  // Nothing of a refused grant is kept.
+  assert.equal(grants(), before)
+  assert.equal(Number(b.db.prepare('SELECT count(*) AS n FROM model_budgets').get()!.n), 1)
+  assert.equal((await make(lease(model, { ...price, kind: 'embedding' }))).statusCode, 200)
+  assert.equal((await make(lease('gpt-4o', { ...price, output: 1 }))).statusCode, 200)
 })

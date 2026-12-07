@@ -30,6 +30,33 @@ function action(
 function provider(name: string, group: string, origin: string, ...actions: Action[]): Provider {
   return { name, group, origin, actions }
 }
+// One image model for now. The request is built here from the prompt and the aspect ratio alone; the caller supplies
+// no other field of it.
+export const geminiModels = ['gemini-3.1-flash-image']
+export const geminiAspectRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']
+const geminiPromptMax = 4000
+function geminiCheck(args: Record<string, unknown>) {
+  if (typeof args.model !== 'string' || !geminiModels.includes(args.model)) throw Error('Unsupported model')
+  if (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > geminiPromptMax)
+    throw Error('Invalid prompt')
+  if (
+    args.aspect_ratio !== undefined &&
+    (typeof args.aspect_ratio !== 'string' || !geminiAspectRatios.includes(args.aspect_ratio))
+  )
+    throw Error('Unsupported aspect ratio')
+  // The API gives one image for one request of these models, so one is all that is made.
+  if (args.count !== undefined && args.count !== 1) throw Error('One image per request')
+}
+function geminiBody(args: Record<string, unknown>) {
+  geminiCheck(args)
+  return {
+    contents: [{ role: 'user', parts: [{ text: args.prompt }] }],
+    generationConfig: {
+      responseModalities: ['IMAGE'],
+      ...(args.aspect_ratio === undefined ? {} : { imageConfig: { aspectRatio: args.aspect_ratio } }),
+    },
+  }
+}
 export const providers: Record<string, Provider> = {
   google_workspace: provider(
     'Google Workspace',
@@ -115,6 +142,19 @@ export const providers: Record<string, Provider> = {
       'POST',
       'subject content',
       'subject content',
+    ),
+  ),
+  google_gemini: provider(
+    'Google Gemini',
+    'Model providers',
+    'https://generativelanguage.googleapis.com',
+    action(
+      'gemini.image.generate',
+      '/v1beta/models/{model}:generateContent',
+      '',
+      'POST',
+      'prompt aspect_ratio count',
+      'prompt',
     ),
   ),
   hubspot: provider(
@@ -352,6 +392,9 @@ providers.google_sheets = provider(
     'values',
   ),
 )
+// A key for a service OpenPassword does not call. It is kept sealed with its owner and account, so it is no longer
+// left in files, but it offers no operation: no grant can name it and no agent can use or read it.
+providers.stored_secret = provider('Stored secret (kept, not used by agents)', 'Other', '')
 providers.supabase_data = provider(
   'Supabase Database',
   'Developer tools',
@@ -394,6 +437,32 @@ providers.google_workspace.actions.push(
     'POST',
     'video_id size_bytes content_sha256 mime_type name language',
     'video_id size_bytes content_sha256 mime_type language',
+  ),
+  action('youtube.videos.list', '/youtube/v3/videos', 'part id'),
+  action('youtube.playlists.list', '/youtube/v3/playlists', 'part mine maxResults pageToken'),
+  action(
+    'youtube.playlists.create',
+    '/youtube/v3/playlists',
+    'part',
+    'POST',
+    'snippet status',
+    'snippet',
+  ),
+  action(
+    'youtube.playlist_items.insert',
+    '/youtube/v3/playlistItems',
+    'part',
+    'POST',
+    'snippet',
+    'snippet',
+  ),
+  action(
+    'youtube.videos.update',
+    '/youtube/v3/videos',
+    'part',
+    'PUT',
+    'id snippet',
+    'id snippet',
   ),
   action(
     'google.drive.replies.list',
@@ -849,7 +918,11 @@ export function buildRequest(
     path = path.replace('~account', account)
     headers.Authorization = 'Basic ' + Buffer.from(account + ':' + token).toString('base64')
   } else if (providerId === 'kit') headers['X-Kit-Api-Key'] = secret
-  else if (providerId !== 'briefing_sources') headers.Authorization = 'Bearer ' + secret
+  else if (providerId === 'google_gemini') {
+    // The key travels only in this header: never in the address, which is logged, and never as a bearer.
+    if (!/^[\x21-\x7e]{1,300}$/.test(secret)) throw Error('Invalid Gemini credential')
+    headers['x-goog-api-key'] = secret
+  }  else if (providerId !== 'briefing_sources') headers.Authorization = 'Bearer ' + secret
   if (providerId === 'notion') headers['Notion-Version'] = '2022-06-28'
   let origin = p.origin
   if (providerId === 'supabase_data') {
@@ -941,6 +1014,27 @@ export function buildRequest(
       )
         throw Error('Invalid row')
     }
+  }
+  if (operation === 'gemini.image.generate') geminiCheck(args)
+  // Publication is for the operator's own rule: details only, and new playlists stay private.
+  if (operation === 'youtube.videos.update') {
+    const snippet = args.snippet as Record<string, unknown> | undefined
+    if (
+      args.part !== 'snippet' ||
+      !snippet ||
+      typeof snippet !== 'object' ||
+      // The provider replaces everything it is given, so every field is stated, never implied.
+      typeof snippet.title !== 'string' ||
+      typeof snippet.description !== 'string' ||
+      typeof snippet.categoryId !== 'string' ||
+      !Array.isArray(snippet.tags)
+    )
+      throw Error('State title, description, categoryId and tags in full')
+  }
+  if (operation === 'youtube.playlists.create') {
+    const status = args.status as { privacyStatus?: unknown } | undefined
+    if (args.part !== 'snippet,status' || status?.privacyStatus !== 'private')
+      throw Error('New playlists are private')
   }
   if (operation === 'github.repos.search') {
     if (!url.searchParams.has('sort')) url.searchParams.set('sort', 'updated')
@@ -1038,6 +1132,7 @@ export function buildRequest(
     } else data = { source_info }
   }
   if (loopEffects.includes(operation)) data = loopsDraftBody(operation, args)
+  if (operation === 'gemini.image.generate') data = geminiBody(args)
   let body: string | undefined
   if (a.method !== 'GET') {
     const form = providerId === 'twilio'

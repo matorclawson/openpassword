@@ -14,7 +14,7 @@ This walkthrough lets a coding agent read your GitHub profile. You need a GitHub
 
 These commands are for a trial on the machine that runs OpenPassword, from the project root. For a separate or shared agent machine, follow the [host instructions](operations.md#enroll-an-agent-host-and-approve-its-agents), which run the signing bridge as its own service account.
 
-In the web app, open **Workspace → CLI hosts**, name the machine and choose **Issue host enrollment token**. Then:
+In the web app, open **Workspace → Computers**, name the machine and choose **Create connection code**. Then:
 
 **Run as:** your own account · **Where:** the project root, in a second terminal; leave `host serve` running · **sudo:** no
 
@@ -39,11 +39,11 @@ openpassword whoami
 openpassword capabilities
 ```
 
-While `pair` waits, open **Access grants → Issue grant**, name the agent, choose the GitHub connection, select `github.user.get`, set an expiry and pick the waiting request under **Requesting agent and approved host**. Refresh the page if the request is not listed. Keep the bridge running while the agent works, and add `--env OPENPASSWORD_HOST_SOCKET="$OPENPASSWORD_HOST_SOCKET"` to the registration command in step 3 (before the `--`). Agents under one OS account share a trust boundary.
+While `pair` waits, open **Agent access → Give access**, name the agent, choose the GitHub connection, select `github.user.get`, set an expiry and pick the waiting request under **Which agent request**. Refresh the page if the request is not listed. Keep the bridge running while the agent works, and add `--env OPENPASSWORD_HOST_SOCKET="$OPENPASSWORD_HOST_SOCKET"` to the registration command in step 3 (before the `--`). Agents under one OS account share a trust boundary.
 
 ### 2b. Standalone workspace: one-time token
 
-The client machine needs Node.js 24 or newer. Your web server serves a standalone CLI, including its MCP tools. In the web app, open **Access grants → Issue grant**, choose the GitHub connection, select `github.user.get` and set an expiry. Choose **One-time CLI enrollment token**. On the client, run:
+The client machine needs Node.js 24 or newer. Your web server serves a standalone CLI, including its MCP tools. In the web app, open **Agent access → Give access**, choose the GitHub connection, select `github.user.get` and set an expiry. Choose **A one-time code for the command-line client**. On the client, run:
 
 **Run as:** the OS account that runs the agent · **Where:** the client machine, in a verified release checkout · **sudo:** no
 
@@ -99,7 +99,7 @@ claude mcp add --scope user --transport stdio openpassword \
 
 > Use OpenPassword to list my connections and permitted operations. Then use my GitHub connection to tell me my GitHub username.
 
-The agent can discover and invoke the read operation you selected. Open **Consumption** to see the upstream request. To check pairing directly from the terminal, run `openpassword connections`. To end access, revoke the grant in **Access grants**.
+The agent can discover and invoke the read operation you selected. Open **Consumption** to see the upstream request. To check pairing directly from the terminal, run `openpassword connections`. To end access, revoke the grant in **Agent access**.
 
 The MCP connection gives the agent tools. The coding client continues to use its own configured model for inference.
 
@@ -112,8 +112,8 @@ OpenPassword routes each model grant to **one provider connection and one exact 
 **The steps below** use a bearer token with Python and apply only to workspaces that allow standalone grants.
 
 1. Add your provider under **Connections**. For this example, choose OpenAI and enter your provider API key.
-2. In **Access grants → Issue grant**, name the client, select the connection, and enable `openai.chat`. Under **Standing model access**, enter a model ID available to your provider account, permit at least one request, and allow at least 32 output tokens. You can also set a monetary budget using the provider’s rates.
-3. Choose **API access and refresh tokens**, leave the pairing code blank, issue the grant, and copy its **access token**. The following Python 3 example prompts for that token without echoing it, discovers the authorized model, and makes one request.
+2. In **Agent access → Give access**, name the client, select the connection, and enable `openai.chat`. Under **Use a model without asking each time**, enter a model ID available to your provider account, permit at least one request, and allow at least 32 output tokens. You can also set a **Spending limit** in dollars using the provider’s rates.
+3. Choose **API access tokens**, leave the pairing code blank, choose **Give access**, and copy its **access token**. The following Python 3 example prompts for that token without echoing it, discovers the authorized model, and makes one request.
 
 **Run as:** any account · **Where:** the machine running your application · **sudo:** no
 
