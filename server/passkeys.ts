@@ -28,6 +28,9 @@ export const approvalExempt: ReadonlySet<string> = new Set([
   '/profile/vault/upgrade',
   '/profile/vault/upgrade/:id/item',
 ])
+// Changes that need a passkey approval even from a profile that has not enrolled one yet: they are refused until it
+// has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key.
+export const passkeyRequired: ReadonlySet<string> = new Set(['/admin/deposits/:id/approve'])
 // Approval for a page that posts a plain form: the challenge goes out with the page and the assertion comes back in it.
 export type StepUp = {
   offer(profile: string, session: string, binding: string): Promise<{ id: string; options: unknown } | null>
@@ -310,7 +313,13 @@ export function passkeys(
       return
     const s = session(r),
       keys = creds(user(s))
-    if (!keys.length) return
+    if (!keys.length) {
+      if (passkeyRequired.has(path))
+        throw Object.assign(Error('Add a passkey to your profile first, then approve this again'), {
+          statusCode: 403,
+        })
+      return
+    }
     const binding = createHmac('sha256', bindingKey)
       .update(JSON.stringify([s.tenant, r.method, r.url, r.body ?? null]))
       .digest('hex')
