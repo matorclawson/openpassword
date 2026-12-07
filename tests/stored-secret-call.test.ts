@@ -217,9 +217,9 @@ test('a call policy is https only, names plain path prefixes and never puts the 
   // The connector refuses a caller header that is the key's own, in any case.
   const parsed = callPolicy.parse({ ...policy, header: 'xi-api-key', prefix: '' })
   assert.throws(() =>
-    buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices', headers: { 'XI-API-KEY': 'x' } }, key, parsed),
+    buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices', headers: { 'XI-API-KEY': 'x' } }, key, undefined, parsed),
   )
-  const built = buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices' }, key, parsed)
+  const built = buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices' }, key, undefined, parsed)
   assert.equal((built.init.headers as Record<string, string>)['xi-api-key'], key)
   assert.equal(built.url.href.includes(key), false)
   assert.throws(() => buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices' }, key))
@@ -806,12 +806,12 @@ test('a path is matched and sent in the one form the service will see, case-sens
   assert.equal(b.sent.length, 3)
   // The connector agrees.
   const parsed = callPolicy.parse(policy)
-  const built = buildRequest('stored_secret', op, { method: 'GET', path: '/v1/%74oices/x' }, key, {
+  const built = buildRequest('stored_secret', op, { method: 'GET', path: '/v1/%74oices/x' }, key, undefined, {
     ...parsed,
     paths: ['/v1/toices'],
   })
   assert.equal(built.url.pathname, '/v1/toices/x')
-  assert.throws(() => buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices%2Fadmin' }, key, parsed))
+  assert.throws(() => buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices%2Fadmin' }, key, undefined, parsed))
 })
 
 test('a caller sends only the x- headers the policy names', async (t) => {
