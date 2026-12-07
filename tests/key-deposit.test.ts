@@ -158,15 +158,25 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
   }
 
   const waiting = cli('key', 'deposit', 'google_gemini', 'Images', 'project-1', file, 'GEMINI_API_KEY', '--wait')
-  let waited = ''
+  let waited = '',
+    waitError = ''
+  t.after(() => {
+    waiting.kill()
+  })
+  waiting.stderr.on('data', (part) => (waitError += part))
   const finished = once(waiting, 'close')
   // The approval comes only once this run has found the open deposit: sent after it, the key would be a new deposit.
-  const found = new Promise<void>((resolve) =>
+  // A run that ends or fails before saying so fails the test with what it printed.
+  const found = new Promise<void>((resolve, reject) => {
     waiting.stdout.on('data', (part) => {
       waited += part
       if (waited.includes('\n')) resolve()
-    }),
-  )
+    })
+    waiting.once('error', reject)
+    waiting.once('close', (code) =>
+      reject(Error('The waiting run ended with ' + code + ' before finding the deposit: ' + waitError)),
+    )
+  })
   waiting.stdin.end()
   await found
   assert.equal(JSON.parse(waited.split('\n')[0]).deposit_id, made.deposit_id)
