@@ -9,6 +9,7 @@ import { httpContract } from './http-contract.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import { bundles } from './bundles.ts'
+import { deposits } from './deposits.ts'
 import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
@@ -58,6 +59,8 @@ import { store, digest, opaque } from './store.ts'
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
 }
+// A key deposit carries a service's own key. A separate gateway's scoped token is issued to the console instead.
+const depositRefused = new Set(['remote_gateway'])
 // What one workspace may keep in artifacts that have not yet expired, in sealed bytes.
 const ARTIFACT_BYTES_MAX = 256 * 1048576
 class ArtifactFull extends Error {}
@@ -674,6 +677,7 @@ function createService(
         '/v1/vault/deposits',
         '/v1/hosts/enroll',
         '/v1/bundles',
+        '/v1/connections/deposits',
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
@@ -997,6 +1001,7 @@ function createService(
         t,
         now(),
       ),
+      deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       version: releasePackage.version,
       operation_stops: all('SELECT op FROM operation_stops WHERE tenant=? ORDER BY op', t).map(
         (x) => x.op,
@@ -1613,6 +1618,32 @@ function createService(
       .header('Content-Disposition', 'attachment; filename="gmail-page.json"')
       .send(Buffer.from(value))
   })
+  // The one way a connection row is written, from the console and from an approved key deposit alike.
+  function storeConnection(
+    principal: Principal,
+    c: string,
+    b: {
+      provider: string
+      label: string
+      external_identity: string
+      resources?: string[]
+      ownership?: 'organization' | 'personal'
+      expires_at?: number | null
+    },
+    envelope: string,
+  ) {
+    run(
+      'INSERT INTO connections VALUES(?,?,?,?,?,1,?,1)',
+      c,
+      principal.tenant,
+      b.provider,
+      b.label,
+      b.external_identity,
+      envelope,
+    )
+    run('INSERT INTO resources VALUES(?,?)', c, JSON.stringify(b.resources || []))
+    recordOwner(principal, c, b.ownership, b.expires_at)
+  }
   function linkItem(principal: Principal, connection: string, itemId: string) {
     if (principal.role === 'viewer') fail(403, 'Workspace editor required to use a stored value')
     const item =
@@ -1662,17 +1693,7 @@ function createService(
     const c = 'con_' + randomUUID()
     tx(() => {
       if ('vault_item_id' in b) linkItem(principal, c, b.vault_item_id)
-      run(
-        'INSERT INTO connections VALUES(?,?,?,?,?,1,?,1)',
-        c,
-        t,
-        b.provider,
-        b.label,
-        b.external_identity,
-        'secret' in b ? seal(b.secret, c) : '',
-      )
-      run('INSERT INTO resources VALUES(?,?)', c, JSON.stringify(b.resources || []))
-      recordOwner(session(r), c, b.ownership, b.expires_at)
+      storeConnection(session(r), c, b, 'secret' in b ? seal(b.secret, c) : '')
       if (b.provider === 'remote_gateway')
         run('INSERT INTO model_custodians VALUES(?,?)', c, remote!)
       if (privateSource)
@@ -1899,6 +1920,44 @@ function createService(
         .map((c) => ({ id: String(c.id), label: String(c.label), identity: String(c.identity) })),
     createGrant,
     bindHost,
+  })
+  const keyDeposits = deposits(api, db, {
+    origin,
+    host: hostAccess.identity,
+    session,
+    actor,
+    event,
+    tx,
+    seal,
+    open,
+    // A deposit is for a service key: a separate gateway's token and sign-in services are added from the console.
+    providerName: (provider) =>
+      Object.hasOwn(providers, provider) && !depositRefused.has(provider)
+        ? providers[provider].name
+        : undefined,
+    checkSecret: (provider, secret) => {
+      if (/[\x00-\x1f\x7f]/.test(secret) || secret !== secret.trim())
+        fail(422, 'The key holds spaces or control characters: check the file it came from')
+      if (provider === 'google_gemini' && !/^[\x21-\x7e]{1,300}$/.test(secret))
+        fail(422, 'The key does not have the shape Gemini uses')
+      if (provider === 'twilio' && !/^AC[0-9a-f]{32}:[^:]+$/i.test(secret))
+        fail(422, 'Give the Twilio account SID and auth token as SID:token')
+      if (provider === 'supabase_data') {
+        let auth: { project?: unknown; key?: unknown }
+        try {
+          auth = JSON.parse(secret)
+        } catch {
+          fail(422, 'Give the Supabase project and key as JSON')
+        }
+        if (typeof auth?.project !== 'string' || typeof auth?.key !== 'string')
+          fail(422, 'Give the Supabase project and key as JSON')
+      }
+    },
+    createConnection: (s, d) => {
+      const c = 'con_' + randomUUID()
+      storeConnection(s, c, { ...d, ownership: 'organization' }, seal(d.secret, c))
+      return c
+    },
   })
   api.post('/admin/grants', async (r) => {
     const s = session(r),

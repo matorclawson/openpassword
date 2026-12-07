@@ -1,0 +1,33 @@
+# Key deposits
+
+A key deposit moves a service key from a file on an enrolled computer into OpenPassword without anyone pasting it. The computer sends the key; the owner sees only the service, the account name and ID, the computer's name and a fingerprint of the key, and adds it as a connection with a passkey approval. Until then nothing can use the key.
+
+## Deposit a key
+
+On a computer enrolled as a host (`openpassword host connect`) with its signing bridge running (`openpassword host serve`, `OPENPASSWORD_HOST_SOCKET` set):
+
+```sh
+openpassword key deposit google_gemini "Gemini images" example-project ./service.env GEMINI_API_KEY --wait
+```
+
+The arguments are the provider ID, the account name, the account email or ID, the env file and the variable name. The CLI reads that one variable from the file without running it: `NAME=value`, `export NAME=value` and a value in single or double quotes without escapes are accepted, and a variable set more than once is refused. The key is never printed or written anywhere. The CLI prints one line of JSON with `deposit_id`, `state`, `fingerprint`, `url` and `expires_at`. With `--wait` it then waits for the owner and prints the final `state` and `connection_id`; it exits non-zero if the deposit was refused or expired.
+
+`openpassword key fingerprint ./service.env GEMINI_API_KEY` prints only the fingerprint, to compare keys held in several files without sending any of them.
+
+The fingerprint is the first 16 hexadecimal characters of the key's SHA-256. It tells keys apart; it cannot be turned back into the key.
+
+## Approve it
+
+The deposit appears in the console under **Approvals** as "Add a … key", and at the `url` the CLI printed. Compare the fingerprint with the one the computer printed, then press **Add connection** and confirm with your passkey. The key becomes a connection owned by the organization. Agents can use it only through access you give, as for any other connection. **Refuse** discards it.
+
+## Limits
+
+- Only the owner can approve or refuse, and only a key for a service OpenPassword connects to. A separate gateway's scoped token and services that sign in through the browser are added from the console.
+- A deposit lasts 24 hours. The sealed key is discarded when the deposit is approved, refused or expires.
+- The same key for the same service from the same computer is one deposit, however often it is sent.
+- One computer may have at most 20 deposits waiting.
+- A deposit from a computer that has since been removed cannot be approved.
+
+## HTTP
+
+`POST /v1/connections/deposits` with `{"provider","label","external_identity","secret"}`, signed by the enrolled host, answers with `id`, `state`, `fingerprint`, `url` and `expires_at`. `GET /v1/connections/deposits/{id}`, signed by the same host, answers with `state`, `fingerprint` and, once added, `connection_id`. See the [OpenAPI document](http-api.md).

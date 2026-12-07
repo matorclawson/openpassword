@@ -113,6 +113,36 @@ async function collectGrant(client: OpenPassword) {
   }
   throw Error('This request expired. Nothing was collected.')
 }
+// One variable from an env file, read without running the file. The value is never printed or written anywhere.
+function readKey(path: string, variable: string) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(variable)) throw Error('Invalid variable name')
+  const text = readFileSync(path, 'utf8')
+  if (text.length > 1048576) throw Error('The env file is too large')
+  const found = text
+    .split(/\r?\n/)
+    .map((line) => line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/))
+    .filter((m): m is RegExpMatchArray => !!m && m[1] === variable)
+  if (found.length !== 1)
+    throw Error(
+      found.length
+        ? variable + ' is set more than once in that file: keep one line'
+        : variable + ' is not set in that file',
+    )
+  let value = found[0][2].trim()
+  const quote = value[0]
+  if (quote === '"' || quote === "'") {
+    const end = value.indexOf(quote, 1)
+    if (end < 0 || value.slice(1, end).includes('\\'))
+      throw Error(variable + ' has a quoted value this reader does not accept: remove the escapes')
+    const after = value.slice(end + 1).trim()
+    if (after && !after.startsWith('#')) throw Error(variable + ' has text after its closing quote')
+    value = value.slice(1, end)
+  } else value = value.replace(/\s+#.*$/, '').trim()
+  if (!value) throw Error(variable + ' is empty in that file')
+  return value
+}
+const keyFingerprint = (secret: string) =>
+  createHash('sha256').update(secret).digest('hex').slice(0, 16)
 async function main() {
   if (cmd === 'vault-deposit') {
     if (args.length || process.stdin.isTTY) throw Error('Supply only the one-time receipt on stdin')
@@ -216,7 +246,56 @@ async function main() {
     console.log(code)
     return
   }
+  if (cmd === 'key' && args[0] === 'fingerprint' && args.length === 3) {
+    console.log(keyFingerprint(readKey(args[1], args[2])))
+    return
+  }
   const client = agentClient()
+  if (cmd === 'key' && args[0] === 'deposit') {
+    const wait = args.at(-1) === '--wait'
+    const rest = args.slice(1, wait ? -1 : undefined)
+    if (rest.length !== 5)
+      throw Error(
+        'Usage: openpassword key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID ENV_FILE VARIABLE [--wait]',
+      )
+    if (!process.env.OPENPASSWORD_HOST_SOCKET)
+      throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
+    const [provider, label, external_identity, path, variable] = rest
+    const secret = readKey(path, variable),
+      print = keyFingerprint(secret)
+    const deposit = await client.request<{
+      id: string
+      state: string
+      fingerprint: string
+      url: string
+      expires_at: string
+      connection_id: string | null
+    }>('/v1/connections/deposits', { provider, label, external_identity, secret })
+    if (deposit.fingerprint !== print) throw Error('The broker reports a different key fingerprint')
+    console.log(
+      JSON.stringify({
+        deposit_id: deposit.id,
+        state: deposit.state,
+        fingerprint: print,
+        url: deposit.url,
+        expires_at: deposit.expires_at,
+      }),
+    )
+    if (!wait) return
+    console.error('Waiting for the owner to add or refuse it at ' + deposit.url)
+    while (Date.parse(deposit.expires_at) > Date.now()) {
+      await new Promise((done) => setTimeout(done, 5000))
+      const status = await client.request<{ state: string; connection_id: string | null }>(
+        '/v1/connections/deposits/' + encodeURIComponent(deposit.id),
+      )
+      if (status.state !== 'open') {
+        console.log(JSON.stringify({ deposit_id: deposit.id, ...status }))
+        if (status.state !== 'approved') process.exitCode = 1
+        return
+      }
+    }
+    throw Error('The deposit expired. Nothing was added.')
+  }
   if (cmd === 'host' && args.length === 1 && args[0] === 'status') {
     console.log(JSON.stringify(await client.request('/v1/hosts/self')))
     return
@@ -389,7 +468,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID ENV_FILE VARIABLE [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined
