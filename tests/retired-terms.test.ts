@@ -75,12 +75,12 @@ export function retiredInSource(): Hit[] {
   ].map((h) => ({ ...h, file: relative('.', h.file) }))
 }
 
-test('no retired term (grant, grants, Access grants, Agent grant) reaches a user-facing string', () => {
+test('no retired term (grant, grants, Access grants, Agent grant, fingerprint) reaches a user-facing string', () => {
   const hits = retiredInSource()
   assert.deepEqual(
     hits.map((h) => `${h.file}:${h.line}: ${h.text}`),
     [],
-    'Say "agent access" instead; see GLOSSARY.md',
+    'Say "agent access" or "passkey" instead; see GLOSSARY.md',
   )
 })
 
@@ -108,6 +108,11 @@ test('the check finds a retired term in console text, a CLI line and a broker er
     "run('UPDATE grants SET active=0 WHERE id=?', id)",
     '// grants are checked here',
     "const t = 'Read access granted.'",
+    'const k = <dt>Key fingerprint</dt>',
+    "throw Error('Recipient fingerprint does not match.')",
   ]
+  // The sign-in meaning of fingerprint is retired: it is a passkey.
+  assert.equal(scan('app/z.tsx', 'const b = <button>Sign in with fingerprint</button>\n').length, 1)
+  assert.equal(scan('app/z.tsx', "setError('Fingerprint sign-in did not complete.')\n").length, 1)
   for (const q of quiet) assert.deepEqual(scan('app/y.tsx', q + '\n'), [], q)
 })

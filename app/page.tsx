@@ -1052,7 +1052,7 @@ export default function Page() {
                       <div className="grow">
                         <strong>Add a {d.provider_name} key</strong>
                         <small>
-                          {d.label} · from “{d.host.label || d.host.id}” · fingerprint{' '}
+                          {d.label} · from “{d.host.label || d.host.id}” · key fingerprint{' '}
                           <code>{d.fingerprint}</code>
                         </small>
                       </div>
