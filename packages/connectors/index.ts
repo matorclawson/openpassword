@@ -2,6 +2,8 @@ import { telegramRead, twilioReads } from './connector-reads.js'
 import { loopEffects, loopsDraftBody } from './loops-draft.js'
 import { revolutQuery, expenseQuery, labelQuery } from './revolut.js'
 export { checkContactEmail } from './contact-email.js'
+import { hiddenCharacters } from './plain-text.js'
+export { hiddenCharacters } from './plain-text.js'
 import { buildDraft } from './newsletter.js'
 import { googleBatch } from './google-batch.js'
 export { googleBatch, slideObjectId } from './google-batch.js'
@@ -38,7 +40,13 @@ export const geminiAspectRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:
 const geminiPromptMax = 4000
 function geminiCheck(args: Record<string, unknown>) {
   if (typeof args.model !== 'string' || !geminiModels.includes(args.model)) throw Error('Unsupported model')
-  if (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > geminiPromptMax)
+  // The owner approves the prompt as shown, so nothing in it may be hidden from view.
+  if (
+    typeof args.prompt !== 'string' ||
+    !args.prompt.trim() ||
+    args.prompt.length > geminiPromptMax ||
+    hiddenCharacters(args.prompt)
+  )
     throw Error('Invalid prompt')
   if (
     args.aspect_ratio !== undefined &&
@@ -55,6 +63,69 @@ function geminiBody(args: Record<string, unknown>) {
     generationConfig: {
       responseModalities: ['IMAGE'],
       ...(args.aspect_ratio === undefined ? {} : { imageConfig: { aspectRatio: args.aspect_ratio } }),
+    },
+  }
+}
+// An edit names images the agent staged first, in order; the broker reads them and puts them in the
+// request itself.
+export const geminiImageSizes = ['1K', '2K']
+export const geminiReferencesMax = 8
+export const geminiReferenceId = /^gref_[0-9a-f]{32}$/
+export function geminiEditCheck(args: Record<string, unknown>) {
+  const fields = ['model', 'prompt', 'references', 'image_size', 'aspect_ratio']
+  if (Object.keys(args).some((k) => !fields.includes(k))) throw Error('Invalid arguments')
+  geminiCheck(args)
+  if (
+    args.image_size !== undefined &&
+    (typeof args.image_size !== 'string' || !geminiImageSizes.includes(args.image_size))
+  )
+    throw Error('Unsupported image size')
+  const refs = args.references
+  if (!Array.isArray(refs) || refs.length < 1 || refs.length > geminiReferencesMax)
+    throw Error('Invalid references')
+  for (const r of refs)
+    if (
+      !r ||
+      typeof r !== 'object' ||
+      Array.isArray(r) ||
+      Object.keys(r).length !== 2 ||
+      typeof r.reference_id !== 'string' ||
+      !geminiReferenceId.test(r.reference_id) ||
+      typeof r.sha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(r.sha256)
+    )
+      throw Error('Invalid references')
+  if (
+    new Set(refs.map((r) => r.reference_id)).size !== refs.length ||
+    new Set(refs.map((r) => r.sha256)).size !== refs.length
+  )
+    throw Error('Duplicate references')
+  return refs as { reference_id: string; sha256: string }[]
+}
+function geminiEditBody(args: Record<string, unknown>, images: string[] | undefined) {
+  const refs = geminiEditCheck(args)
+  if (
+    !Array.isArray(images) ||
+    images.length !== refs.length ||
+    images.some((x) => typeof x !== 'string' || !x || !/^[A-Za-z0-9+/]+={0,2}$/.test(x))
+  )
+    throw Error('References not resolved')
+  return {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: args.prompt },
+          ...images.map((data) => ({ inlineData: { mimeType: 'image/png', data } })),
+        ],
+      },
+    ],
+    generationConfig: {
+      responseModalities: ['IMAGE'],
+      imageConfig: {
+        imageSize: args.image_size ?? '1K',
+        ...(args.aspect_ratio === undefined ? {} : { aspectRatio: args.aspect_ratio }),
+      },
     },
   }
 }
@@ -156,6 +227,14 @@ export const providers: Record<string, Provider> = {
       'POST',
       'prompt aspect_ratio count',
       'prompt',
+    ),
+    action(
+      'gemini.image.edit',
+      '/v1beta/models/{model}:generateContent',
+      '',
+      'POST',
+      'prompt references image_size aspect_ratio',
+      'prompt references',
     ),
   ),
   hubspot: provider(
@@ -895,6 +974,8 @@ export function buildRequest(
   operation: string,
   args: Record<string, unknown>,
   secret: string,
+  // Only for gemini.image.edit: the staged images, base64, in the order of `references`.
+  images?: string[],
 ) {
   const p = providers[providerId],
     a = p?.actions.find((x) => x.id === operation)
@@ -1027,6 +1108,7 @@ export function buildRequest(
     }
   }
   if (operation === 'gemini.image.generate') geminiCheck(args)
+  if (operation === 'gemini.image.edit') geminiEditCheck(args)
   // Publication is for the operator's own rule: details only, and new playlists stay private.
   if (operation === 'youtube.videos.update') {
     const snippet = args.snippet as Record<string, unknown> | undefined
@@ -1144,6 +1226,7 @@ export function buildRequest(
   }
   if (loopEffects.includes(operation)) data = loopsDraftBody(operation, args)
   if (operation === 'gemini.image.generate') data = geminiBody(args)
+  if (operation === 'gemini.image.edit') data = geminiEditBody(args, images)
   let body: string | undefined
   if (a.method !== 'GET') {
     const form = providerId === 'twilio'
