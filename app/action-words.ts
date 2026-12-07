@@ -49,6 +49,8 @@ export const actionWords: Record<string, string> = {
   'youtube.thumbnail.upload_session.create': 'Upload a video thumbnail',
   'youtube.caption.upload_session.create': 'Upload video captions',
   'gemini.image.generate': 'Make one image with Gemini (each image needs its own approval)',
+  'gemini.image.edit':
+    'Edit one image with Gemini from reference images you approve (each image needs its own approval)',
   'github.user.get': 'Read the GitHub account’s profile',
   'github.users.get': 'Read a GitHub user’s profile',
   'github.repos.list': 'List repositories',
