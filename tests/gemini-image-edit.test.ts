@@ -347,6 +347,27 @@ test('expired references are wiped from the store, on the next staging and when 
   assert.equal((await b.call(gone, 'after-restart')).statusCode, 403)
 })
 
+test('an approved edit is refused, with no provider call, when a reference expired before it was sent', async (t) => {
+  const b = await broker(t)
+  const first = (await b.stage(picture(1))).json(),
+    second = (await b.stage(picture(2))).json()
+  const args = {
+    model,
+    prompt: 'Put the first image on the second',
+    references: [first, second].map((r) => ({ reference_id: r.reference_id, sha256: r.sha256 })),
+  }
+  const asked = (await b.call(args, 'edit-late')).json()
+  assert.equal(asked.status, 'approval_required')
+  assert.equal((await b.approve(asked.execution_id)).statusCode, 200)
+  // The owner approved; the second image expires before the agent sends the approved call.
+  const db = b.db()
+  t.after(() => db.close())
+  db.prepare('UPDATE gemini_references SET expires=? WHERE id=?').run(Date.now() - 1, second.reference_id)
+  const late = await b.call(args, 'edit-late')
+  assert.equal(late.statusCode, 403, late.body)
+  assert.equal(b.calls.length, 0)
+})
+
 test('an edit is refused at once when artifact storage is already full', async (t) => {
   const b = await broker(t, { artifactBytes: 2000 })
   const ref = (await b.stage(picture(1))).json()
