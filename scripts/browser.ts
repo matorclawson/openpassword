@@ -383,6 +383,19 @@ try {
         .locator('section')
         .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
       const hostTicket = await ticketArea.locator('code').last().innerText()
+      // The command and the code each sit on their own line with a Copy button; hiding the code is not final.
+      assert.equal(await ticketArea.locator('code').first().innerText(), 'openpassword host connect')
+      await ticketArea.getByRole('button', { name: 'Copy command' }).waitFor()
+      await ticketArea.getByRole('button', { name: 'Copy code' }).waitFor()
+      await ticketArea.getByText(/cannot be shown again: remove the computer/).waitFor()
+      const codeBox = await ticketArea.locator('code').last().boundingBox(),
+        hideBox = await ticketArea.getByRole('button', { name: 'Hide code' }).boundingBox()
+      assert.ok(codeBox && hideBox && hideBox.y >= codeBox.y + codeBox.height, 'the code does not run into its buttons')
+      await captureBoth(p, 'connection-code', false)
+      await ticketArea.getByRole('button', { name: 'Hide code' }).click()
+      assert.equal(await p.getByText(hostTicket).count(), 0)
+      await p.getByRole('button', { name: 'Show code' }).click()
+      assert.equal(await ticketArea.locator('code').last().innerText(), hostTicket)
       assert.match(await cli('host connect', hostTicket + '\n'), /Host enrolled/)
       await p.reload()
       await p

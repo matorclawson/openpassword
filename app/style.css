@@ -2040,6 +2040,14 @@ html[data-palette='dark'] .recordMark {
   padding: 12px;
   border-radius: 8px;
 }
+.connectionCode .setupCommand {
+  margin: 8px 0;
+  font-size: 1.05em;
+  letter-spacing: 0.02em;
+}
+.connectionCode button {
+  margin: 0 8px 8px 0;
+}
 .fingerprintOffer {
   position: fixed;
   inset: 0;
