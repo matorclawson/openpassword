@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
+- **A request still running is reported as running.** `GET /v1/approvals` no longer labels an in-flight request `executed` and tells it to fetch a result that is not recorded yet.
+- **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined, running or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
 
 ## 0.5.4 · 2026-12-06
 

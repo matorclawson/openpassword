@@ -334,7 +334,8 @@ characters) answers only the request made under that idempotency key; any other 
 | `waiting` | Not decided. `decided_at` is null. |
 | `approved` | Approved and not yet run. Invoke again with the same key. |
 | `declined` | Declined. It will not run. |
-| `executed` | Approved and used, whatever the run's outcome. Invoke again with the same key for the recorded result. |
+| `running` | Approved and running now. No result is recorded yet; invoke again with the same key later. |
+| `executed` | Approved and finished, whatever the outcome. Invoke again with the same key for the recorded result. |
 
 Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
 earlier connection revision (it can no longer run), and a request withdrawn without being declined.
