@@ -1358,17 +1358,6 @@ article {
 .fieldActions button {
   min-height: 38px;
 }
-.dangerMenu summary {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  padding: 0 8px;
-}
-.dangerMenu button {
-  color: var(--error-ink);
-}
 .cards {
   gap: 0;
   padding: 0;

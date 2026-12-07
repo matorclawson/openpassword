@@ -334,9 +334,15 @@ try {
   await p.getByRole('link', { name: 'Codex', exact: true }).waitFor()
   await snap('vault-agent-access')
   await p.getByRole('link', { name: 'Codex', exact: true }).click()
-  await grant.getByRole('button', { name: 'Revoke', exact: true }).click()
+  // The same revoke as on connections and members: named for what it revokes, saying what stops, then confirmed.
+  await grant.getByRole('button', { name: /^Revoke access for / }).click()
+  await dialog.getByText('Its next call is refused; a call already under way may finish.').waitFor()
   await dialog.getByRole('button', { name: 'Revoke access', exact: true }).click()
   await grant.getByText(/Revoked · Expires/).waitFor()
+  await p
+    .getByRole('status')
+    .filter({ hasText: /: access revoked\.$/ })
+    .waitFor()
   await grant.getByRole('link', { name: 'Release registry' }).click()
   await p
     .locator('.agentLinks')
