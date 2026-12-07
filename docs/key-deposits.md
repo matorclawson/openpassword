@@ -22,6 +22,10 @@ The fingerprint is the first 16 hexadecimal characters of the key's SHA-256. It 
 
 The deposit appears in the console under **Approvals** as "Add a … key", and at the `url` the CLI printed. Compare the fingerprint with the one the computer printed, then press **Add connection** and confirm with your passkey. The key becomes a connection owned by the organization. Agents can use it only through access you give, as for any other connection. **Refuse** discards it.
 
+## Keys for services OpenPassword does not call
+
+Use the provider ID `stored_secret` for a key of a service OpenPassword has no operations for. It is kept sealed as a connection with its account name and ID, so it no longer has to sit in files, but no grant can name it and no agent can use or read it. The account name says which service it belongs to.
+
 ## Limits
 
 - Only the owner can approve or refuse, and only a key for a service OpenPassword connects to. A separate gateway's scoped token and services that sign in through the browser are added from the console.

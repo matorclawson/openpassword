@@ -190,6 +190,25 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
     (await run(['key', 'deposit', 'openai', 'Models', 'org-1', '--stdin'], 'one\ntwo\n')).code,
     0,
   )
+  // A key for a service with no operations is kept, and nothing can be granted on it.
+  const kept = await run(
+    ['key', 'deposit', 'stored_secret', 'Speech service', 'speech-1', '--stdin'],
+    'speech-synthetic-key\n',
+  )
+  assert.equal(kept.code, 0, kept.error)
+  const keptId = JSON.parse(kept.out).deposit_id
+  const keptAdded = await post(
+    '/admin/deposits/' + keptId + '/approve',
+    { shown_fingerprint: JSON.parse(kept.out).fingerprint },
+    cookie,
+  )
+  assert.equal(keptAdded.statusCode, 200, keptAdded.body)
+  const grant = await post(
+    '/admin/grants',
+    { label: 'reader', connection_id: keptAdded.json().connection_id, operations: ['stored_secret.read'], hours: 1 },
+    cookie,
+  )
+  assert.notEqual(grant.statusCode, 200)
   const final = (await get('/admin/workspace', cookie)).json()
   assert.equal(final.connections.some((c: { provider: string }) => c.provider === 'kit'), false)
 })
