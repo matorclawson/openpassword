@@ -105,7 +105,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await captureBoth(page, 'workspace-badge-live', false)
     // A write that waits for the owner: the agent's approval link opens that one request, marked and first, and Deny
     // asks before it acts. The connection's key is synthetic; a denied post is never sent.
-    await page.evaluate(async () => {
+    const posts = await page.evaluate(async () => {
       const r = await fetch('/api/admin/connections', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
@@ -117,7 +117,16 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         }),
       })
       if (!r.ok) throw Error('connection: ' + r.status)
+      return ((await r.json()) as { connection_id: string }).connection_id
     })
+    // The return from a provider sign-in (here faked by its address) lands on Connections with a confirmation, and
+    // the marker leaves the address bar.
+    await page.goto(origin + '/connections?connected=' + encodeURIComponent(posts))
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Pinned posts (pinned-example) is connected.' })
+      .waitFor()
+    assert.equal(new URL(page.url()).search, '')
     await page.goto(origin + '/activity')
     const writer = agents.at(-1)!
     const writerPaired = once(writer, 'exit')

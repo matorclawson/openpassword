@@ -363,7 +363,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh|oauth-reconnect))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -1439,6 +1439,51 @@ function createService(
     )
     return { url: authorize(b.client_id, b.scope, state, verifier, callback) }
   })
+  // Reconnect: sign in to Google again for a connection that already exists, with its own client. The callback puts
+  // the new tokens on that same connection, so every agent access built on it keeps working (no new connection ID).
+  api.post('/admin/connections/:id/oauth-reconnect', async (r) => {
+    const s = session(r),
+      c = conn(s.tenant, id(r))
+    own(r, c.id)
+    if (!c.active || c.provider !== 'google_workspace')
+      fail(409, 'Select an active Google connection')
+    const value = storedCredential(c)
+    if (typeof value === 'string' || !value.client_id)
+      fail(409, 'Select an active Google connection')
+    const b = z
+      .object({ scope: oauthConfig.shape.scope.optional() })
+      .strict()
+      .parse(r.body ?? {})
+    // Connections made before the scope was kept do not know it: the owner picks it once.
+    const scope =
+      b.scope ??
+      value.scope ??
+      fail(
+        409,
+        'Choose what Google should allow: this connection was made before OpenPassword kept it',
+      )
+    const state = opaque(),
+      verifier = opaque()
+    run('DELETE FROM oauth_states WHERE expires<=?', now())
+    run(
+      'INSERT INTO oauth_states VALUES(?,?,?,?,?)',
+      digest(state),
+      s.token,
+      s.tenant,
+      now() + 600000,
+      seal(
+        {
+          reconnect: c.id,
+          client_id: value.client_id,
+          client_secret: value.client_secret,
+          scope,
+          verifier,
+        },
+        digest(state),
+      ),
+    )
+    return { url: authorize(value.client_id, scope, state, verifier, callback) }
+  })
   api.get('/oauth/google/callback', async (r, reply) => {
     const s = session(r)
 
@@ -1479,10 +1524,47 @@ function createService(
     const identity = z
       .object({ email: z.email(), email_verified: z.literal(true) })
       .parse(await res.json())
+    if (b.reconnect) {
+      const existing = conn(s.tenant, b.reconnect)
+      // Another Google account changes nothing; the page says which account to pick (a browser lands here).
+      if (existing.identity !== identity.email)
+        return reply.redirect(
+          origin +
+            '/connections?other_account=' +
+            encodeURIComponent(existing.id) +
+            '&signed_in_as=' +
+            encodeURIComponent(identity.email),
+        )
+      const previous = storedCredential(existing)
+      const renewed = {
+        client_id: b.client_id,
+        client_secret: b.client_secret,
+        scope: b.scope,
+        ...token,
+        refresh_token:
+          token.refresh_token ||
+          (typeof previous === 'string' ? undefined : previous.refresh_token),
+        expires: now() + token.expires_in * 1000,
+      }
+      // Same connection, new revision, as for a rotated key: callers that pinned the old revision re-read it.
+      if (
+        !run(
+          'UPDATE connections SET secret=?,revision=revision+1 WHERE id=? AND tenant=? AND active=1',
+          seal(renewed, existing.id),
+          existing.id,
+          s.tenant,
+        ).changes
+      )
+        fail(409, 'Connection changed')
+      event(s.tenant, 'Google account reconnected', existing.id)
+      return reply.redirect(origin + '/connections?reconnected=' + encodeURIComponent(existing.id))
+    }
     const c = 'con_' + randomUUID()
     const bundle = {
       client_id: b.client_id,
       client_secret: b.client_secret,
+      // Kept so Reconnect can ask Google for the same access again.
+      scope: b.scope,
       ...token,
       expires: now() + token.expires_in * 1000,
     }
@@ -1500,7 +1582,8 @@ function createService(
       recordOwner(session(r), c, b.ownership, b.expires_at)
       event(s.tenant, 'Google account connected', c)
     })
-    return reply.redirect(origin + '/')
+    // Back where the connection now is, with a confirmation, not on the landing page without a word.
+    return reply.redirect(origin + '/connections?connected=' + encodeURIComponent(c))
   })
   const refreshes = new Map<string, Promise<string>>()
   function storedCredential(c: Row) {
