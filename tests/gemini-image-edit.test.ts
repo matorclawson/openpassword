@@ -137,7 +137,7 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }, limits: L
   const stage = (
     bytes: Buffer,
     digest = sha(bytes),
-    as = headers,
+    as: Record<string, string> = headers,
     on = connection,
     type = 'image/png',
   ) =>

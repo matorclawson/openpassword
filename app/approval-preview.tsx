@@ -49,7 +49,7 @@ export function ApprovalPreview({ value }: { value: unknown }) {
     'schema' in value &&
     value.schema === 'gemini-image-edit/1'
   ) {
-    const edit = value as {
+    const edit = value as unknown as {
       model: string
       prompt: string
       image_size: string
