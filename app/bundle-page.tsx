@@ -57,6 +57,8 @@ function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
             ? 'Without asking you, within this line’s limits'
             : line.draft_limit && draftOperations.includes(op)
               ? 'Up to ' + line.draft_limit + ' unsent drafts a day without asking you'
+              : line.draft_limit && op === 'stored_secret.call'
+                ? 'Up to ' + line.draft_limit + ' sends a day without asking you'
               : action && asksEachTime(action)
                 ? 'Asks you before each one'
                 : ''

@@ -59,7 +59,7 @@ openpassword whoami
 
 Amounts are whole millionths of a US dollar. `budget_micro_usd` is the line's limit (1500000 is $1.50). `input`, `output` and the other rates are per million tokens (250000 is $0.25 per million). Text may not contain control or formatting characters, line breaks included.
 
-Beyond the schema, the broker checks that `provider` is a service it knows, that every operation belongs to it, that a `model_lease` comes with the service's chat operation (`openai.chat`), that an `embedding` tariff goes with a model offered for embeddings and no other tariff does, and that `draft_limit` comes with an unsent-draft operation.
+Beyond the schema, the broker checks that `provider` is a service it knows, that every operation belongs to it, that a `model_lease` comes with the service's chat operation (`openai.chat`), that an `embedding` tariff goes with a model offered for embeddings and no other tariff does, and that `draft_limit` comes with an unsent-draft operation or `stored_secret.call`. For `stored_secret.call` it is a daily allowance of writes through the stored key that go out without asking, given only by an owner with a passkey.
 
 ### JSON Schema
 

@@ -1931,6 +1931,7 @@ function createService(
           'loops.newsletter.create_campaign',
           'hubspot.newsletter.update_draft',
           'loops.newsletter.update_email_message',
+          secretCallOperation,
         ].includes(x),
       )
     )
@@ -1978,6 +1979,13 @@ function createService(
     run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(s))
     if (b.draft_limit) {
       if (s.role !== 'owner') fail(403, 'Owner and unsent draft operation required')
+      // A daily allowance to send through a stored key unasked is given only by an owner with a passkey: the console
+      // asks for it on this change, so a session alone cannot give one.
+      if (
+        b.operations.includes(secretCallOperation) &&
+        !get('SELECT 1 FROM passkeys WHERE profile=?', profileId(s))
+      )
+        fail(403, 'Add a passkey to your profile first, then approve this again')
       run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
     }
     if (b.model_lease) {
@@ -3088,7 +3096,8 @@ function createService(
       a.id.startsWith('google.gmail.') &&
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
     const ex = old?.id ?? 'exec_' + randomUUID(),
-      // A stored-key call is a read only when it is a GET; any other method waits for the owner each time.
+      // A stored-key call is a read only when it is a GET; any other method waits for the owner each time, unless the
+      // grant's daily allowance covers it.
       effect = secretCall
         ? b.arguments.method !== 'GET'
         : a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
@@ -3230,7 +3239,10 @@ function createService(
       !old &&
       tx(() => {
         const day = iso(now()).slice(0, 10),
+          // A stored-key write reaches here only if the owner could approve it: one that cannot be shown and that the
+          // call policy does not allow unseen was refused above. Reads never wait, so this counts writes only.
           limit =
+            (secretCall && effect) ||
             ['loops.newsletter.create_campaign', 'loops.newsletter.update_email_message'].includes(
               a.id,
             ) ||
@@ -3258,7 +3270,11 @@ function createService(
             g.id,
             day,
           )
-          event(g.tenant, 'Standing draft approval consumed', ex)
+          event(
+            g.tenant,
+            secretCall ? 'Standing approval consumed' : 'Standing draft approval consumed',
+            ex,
+          )
         }
         run(
           'INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,?)',

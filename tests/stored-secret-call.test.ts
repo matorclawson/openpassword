@@ -841,3 +841,57 @@ test('a caller sends only the x- headers the policy names', async (t) => {
   assert.equal(b.sent.at(-1)!.headers.get('x-trace'), 't-2')
   assert.equal((await b.call({ method: 'GET', path: '/v1/voices', headers: { 'x-other': 'o' } }, 'hdr-4')).statusCode, 422)
 })
+
+test('an owner with a passkey may give a grant a daily allowance of writes that go out unasked', async (t) => {
+  const b = await broker(t, '', {}, { passkey: false })
+  const terms = { label: 'Narrator daily', connection_id: b.connection, operations: [op], hours: 1, draft_limit: 2 }
+  // Without a passkey the allowance is refused, so a session alone cannot give one.
+  const refused = await b.send('POST', '/admin/grants', terms, b.h)
+  assert.equal(refused.statusCode, 403, refused.body)
+  assert.match(refused.body, /passkey/)
+  b.enroll()
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  const made = await b.send('POST', '/admin/grants', terms, b.h)
+  assert.equal(made.statusCode, 200, made.body)
+  const agent = { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + made.json().access_token }
+  const call = (args: object, idempotency_key: string) =>
+    b.send(
+      'POST',
+      '/v1/operations/' + op + ':invoke',
+      { connection_id: b.connection, operation_id: op, arguments: args, idempotency_key },
+      agent,
+    )
+  const write = (text: string) => ({ method: 'POST', path: '/v1/speech', body: JSON.stringify({ text }) })
+  // Reads never wait and never count.
+  assert.equal((await call({ method: 'GET', path: '/v1/voices' }, 'read-1')).json().status, 'confirmed')
+  assert.equal((await call(write('one'), 'w-1')).json().status, 'confirmed')
+  assert.equal((await call(write('two'), 'w-2')).json().status, 'confirmed')
+  // The third write of the day waits for the owner, as every write does without an allowance.
+  const third = (await call(write('three'), 'w-3')).json()
+  assert.equal(third.status, 'approval_required')
+  assert.equal(b.sent.length, 3)
+  assert.equal(b.sent.filter((s) => s.method === 'POST').length, 2)
+  // Each use is recorded, and the grant without an allowance still asks every time.
+  const view = await b.workspace()
+  assert.equal(view.events.filter((e: { action: string }) => e.action === 'Standing approval consumed').length, 2)
+  assert.equal((await b.call(write('plain'), 'p-1')).json().status, 'approval_required')
+})
+
+test('an allowance is given only for a stored key the grant may call', async (t) => {
+  const b = await broker(t)
+  const other = (
+    await b.send(
+      'POST',
+      '/admin/connections',
+      { provider: 'openai', label: 'Models', external_identity: 'example', secret: 'synthetic-key' },
+      b.h,
+    )
+  ).json().connection_id
+  const res = await b.send(
+    'POST',
+    '/admin/grants',
+    { label: 'No allowance here', connection_id: other, operations: ['openai.models'], hours: 1, draft_limit: 2 },
+    b.h,
+  )
+  assert.equal(res.statusCode, 403, res.body)
+})

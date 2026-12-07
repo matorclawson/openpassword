@@ -386,7 +386,10 @@ agent never receives the key.
   `request-id`. The body is not kept: a repeat of the call with the same idempotency key answers with the same result
   without `body_base64`.
 - A `GET` is a read and runs at once. Any other method needs the owner's approval for that exact request, like other
-  operations that act on an account. The approval shows the method, origin and path, and then the query and header
+  operations that act on an account, unless the grant has a daily allowance: an owner with an enrolled passkey may
+  create a grant naming `stored_secret.call` with `draft_limit` (1 to 100), and that many writes a day (UTC) then run
+  without asking, each recorded as the event `Standing approval consumed`. Reads do not count. A write identical to
+  one pending or refused is not covered. Without a passkey such a grant is refused (403). The approval shows the method, origin and path, and then the query and header
   values and the body exactly as they are sent, never reformatted, for as much as fits in 16 KiB together (names
   included). A value or body that does not fit, or that is not UTF-8 text free of control characters other than tab and
   line breaks and of characters that reorder text, is shown only as `{"bytes","sha256"}`; the body's size and sha256 are
