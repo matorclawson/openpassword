@@ -5,7 +5,11 @@ import { isAbsolute, join } from 'node:path'
 // for everything a host's tools install and write), that is `$ZEO_ROOT/state/<tool>`. A host that already keeps the
 // state in the earlier place goes on using it, so nothing paired or enrolled there is lost; it is not moved.
 // Without ZEO_ROOT the earlier place stays the default, as documented for people running the CLI on their own machine.
-export function stateDir(tool: string, earlier: string, env: NodeJS.ProcessEnv = process.env): string {
+export function stateDir(
+  tool: string,
+  earlier: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(tool)) throw Error('Invalid tool name')
   const root = env.ZEO_ROOT
   if (!root) return earlier
