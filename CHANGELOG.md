@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Changes
-
-- **Templates for the reverse proxy.** `deploy/edge/` has a Caddy site, a boot-wait drop-in for a late network interface, and an example private-network policy.
-
 ## 0.5.4 · 2026-12-06
 
 ### Before you upgrade from 0.5.3
