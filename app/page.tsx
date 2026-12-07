@@ -253,6 +253,8 @@ export default function Page() {
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const deposit = pathname.startsWith('/deposits/') ? pathname.slice('/deposits/'.length) : ''
+  // The approval an agent's approval_url points at; shown first and marked in the queue.
+  const linked = pathname.startsWith('/approvals/') ? pathname.slice('/approvals/'.length) : ''
   const tab =
     pathname === '/' ||
     pathname.startsWith('/vault/') ||
@@ -275,6 +277,10 @@ export default function Page() {
     [asked, AQ] = useState(''),
     // Said on Activity once an agent's request is approved, so the owner sees it worked.
     [given, GV] = useState(''),
+    // The approval whose Deny was pressed once and now asks to be confirmed.
+    [denying, DN] = useState(''),
+    // The linked approval is scrolled to once, not again on every live refresh.
+    scrolled = useRef(''),
     [checked, C] = useState<string[]>([]),
     [copied, CP] = useState(false)
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
@@ -652,42 +658,71 @@ export default function Page() {
     </article>
   )
   // A provider write waiting for approval, approved or denied in place wherever it is shown.
-  const approvalCard = (a: Approval) => (
-    <article key={a.id}>
-      <div className="grow">
-        <strong>{a.op}</strong>
-        <small>
-          {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
-          {w.connections.find((c) => c.id === a.conn)?.label}
-        </small>
-        <ApprovalPreview value={a.preview} />
-        <div className="actions">
-          {[true, false].map((approve) => (
-            <button
-              key={String(approve)}
-              disabled={busy}
-              onClick={() =>
-                work(async () => {
-                  await request('admin/approvals/' + a.id, {
-                    approve,
-                    ...(a.op === 'loops.contacts.import_chunk'
-                      ? {
-                          shown_manifest_sha256: (a.preview as { manifest_sha256: string })
-                            .manifest_sha256,
-                        }
-                      : {}),
-                  })
-                  await load()
-                })
-              }
-            >
-              {approve ? 'Approve request' : 'Deny'}
-            </button>
-          ))}
+  const approvalCard = (a: Approval) => {
+    const agent = w.grants.find((g) => g.id === a.actor)?.label,
+      decide = (approve: boolean) =>
+        work(async () => {
+          await request('admin/approvals/' + a.id, {
+            approve,
+            ...(a.op === 'loops.contacts.import_chunk'
+              ? {
+                  shown_manifest_sha256: (a.preview as { manifest_sha256: string }).manifest_sha256,
+                }
+              : {}),
+          })
+          DN('')
+          GV(
+            (approve ? 'Approved: ' : 'Denied: ') +
+              describeAction(a.op) +
+              (agent ? ' for ' + agent : '') +
+              '.',
+          )
+          await load()
+        })
+    return (
+      <article
+        key={a.id}
+        className={a.id === linked ? 'linked' : undefined}
+        aria-current={a.id === linked ? 'true' : undefined}
+        ref={(e) => {
+          if (e && a.id === linked && scrolled.current !== a.id) {
+            scrolled.current = a.id
+            e.scrollIntoView({ block: 'center' })
+          }
+        }}
+      >
+        <div className="grow">
+          <strong>{describeAction(a.op)}</strong>
+          <small>
+            {agent} → {w.connections.find((c) => c.id === a.conn)?.label} · {a.op}
+          </small>
+          <ApprovalPreview value={a.preview} />
+          <div className="actions">
+            {denying === a.id ? (
+              <>
+                <span>Deny this request? It is not carried out, and the agent is told no.</span>
+                <button disabled={busy} onClick={() => decide(false)}>
+                  Yes, deny
+                </button>
+                <button disabled={busy} onClick={() => DN('')}>
+                  Keep it
+                </button>
+              </>
+            ) : (
+              <>
+                <button disabled={busy} onClick={() => decide(true)}>
+                  Approve request
+                </button>
+                <button disabled={busy} onClick={() => DN(a.id)}>
+                  Deny
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </article>
-  )
+      </article>
+    )
+  }
   const btn = (text: string, fn: () => void) => (
     <button type="button" onClick={fn}>
       {text}
@@ -1175,10 +1210,23 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
+                {tab === 'Approvals' && given && <p role="status">{given}</p>}
+                {tab === 'Approvals' &&
+                  linked &&
+                  !given &&
+                  !w.approvals.some((a) => a.id === linked) && (
+                    <p role="status">
+                      That request is no longer waiting: it was decided or expired. Anything still
+                      waiting is below.
+                    </p>
+                  )}
                 {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
                 {tab === 'Approvals' &&
                   (w.approvals.length || w.deposits?.length ? (
-                    w.approvals.filter((a) => includes(a.op, a.id)).map(approvalCard)
+                    w.approvals
+                      .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
+                      .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
+                      .map(approvalCard)
                   ) : (
                     <div className="empty">
                       <ShieldCheck />

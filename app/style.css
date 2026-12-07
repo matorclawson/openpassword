@@ -2151,3 +2151,9 @@ html[data-palette='dark'] .recordMark {
 .pinned {
   border-bottom: 1px solid var(--line);
 }
+/* The approval a link opened (/approvals/<id>) stands out from the rest of the queue. */
+article.linked {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

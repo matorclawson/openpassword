@@ -103,6 +103,65 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await ask('Pinned writer', 'pinned-writer')
     await badge.filter({ hasText: '1' }).waitFor({ timeout: 5000 })
     await captureBoth(page, 'workspace-badge-live', false)
+    // A write that waits for the owner: the agent's approval link opens that one request, marked and first, and Deny
+    // asks before it acts. The connection's key is synthetic; a denied post is never sent.
+    await page.evaluate(async () => {
+      const r = await fetch('/api/admin/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({
+          provider: 'x',
+          label: 'Pinned posts',
+          external_identity: 'pinned-example',
+          secret: 'synthetic-pinned-check-only',
+        }),
+      })
+      if (!r.ok) throw Error('connection: ' + r.status)
+    })
+    await page.goto(origin + '/activity')
+    const writer = agents.at(-1)!
+    const writerPaired = once(writer, 'exit')
+    await pinned.getByRole('button', { name: 'Give Pinned writer access' }).click()
+    await dialog
+      .getByLabel('Service account')
+      .selectOption(
+        (await dialog.locator('option', { hasText: 'Pinned posts' }).getAttribute('value'))!,
+      )
+    await dialog.locator('input[value="x.publish"]').check()
+    await dialog.getByRole('button', { name: 'Give access' }).click()
+    await writerPaired
+    const asked = await new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        ['public/openpassword-cli.cjs', 'operation', 'x.publish', 'pinned-post-1'],
+        { env: { ...env, OPENPASSWORD_AGENT: 'pinned-writer' }, timeout: 30000 },
+        (error, stdout) => (error ? reject(Error('Test CLI failed: operation')) : resolve(stdout)),
+      )
+      child.stdin!.end(JSON.stringify({ text: 'Synthetic pinned check' }))
+    })
+    const waiting = JSON.parse(asked) as { status: string; approval_url: string }
+    assert.equal(waiting.status, 'approval_required')
+    await page.goto(waiting.approval_url)
+    const linked = page.locator('article[aria-current="true"]')
+    await linked.getByText('Post on X', { exact: true }).waitFor()
+    assert.equal(
+      await page
+        .locator('article')
+        .filter({ hasText: 'Pinned writer →' })
+        .first()
+        .getAttribute('aria-current'),
+      'true',
+    )
+    await captureBoth(page, 'approval-linked', false)
+    await linked.getByRole('button', { name: 'Deny' }).click()
+    await linked.getByText('Deny this request?').waitFor()
+    await captureBoth(page, 'approval-deny-confirm', false)
+    await linked.getByRole('button', { name: 'Yes, deny' }).click()
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Denied: Post on X for Pinned writer.' })
+      .waitFor()
+    assert.equal(await page.locator('article[aria-current="true"]').count(), 0)
     // A deposited key waits in the same list.
     await new Promise<void>((resolve, reject) => {
       const child = execFile(
