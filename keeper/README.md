@@ -1,4 +1,4 @@
-# Lease keeper (first part)
+# Lease keeper
 
 A program for a host that takes short-lived leases (see "Leased SSH access" in `contracts/v1/README.md`): it reads the
 broker's signed list, makes a fresh user for each lease, removes it when the lease ends or leaves the list, enforces each
@@ -6,7 +6,7 @@ end with a timer that needs no keeper, and reports what it did. It only calls ou
 
 ## What is here
 
-Only the platform-neutral rules, in TypeScript, with every action on the host behind one interface:
+The rules, the same on every platform, with every action on the host behind one interface, and one driver per platform:
 
 | file | holds |
 | --- | --- |
@@ -14,16 +14,31 @@ Only the platform-neutral rules, in TypeScript, with every action on the host be
 | `driver.ts` | the interface to the host: accounts, timers, principal files, processes, quota, listener readiness |
 | `records.ts` | what is kept on disk: the adopted list and its work, the identity counter, one record for each lease |
 | `keeper.ts` | adoption, creation, shortening, removal (`remove` / `removeLocked`), restart and boot, limits, reports |
+| `run.ts` | the running keeper: signs each call with the host's enrolled key, polls, applies, ends what is due, reports |
+| `posix.ts` | what both drivers share: records with whole-file replacement, the per-lease lock, principal files, the sshd probe |
+| `linux.ts` | the Linux driver: shadow-utils accounts, systemd boot-clock timers and user-manager masks, user quotas |
+| `macos.ts` | the macOS driver: Directory Services accounts, launchd timer jobs loaded from `/var/run`, the continuous clock |
+| `main.ts` | the entry: `run`, `remove LEASE` (Linux timers), `timer LEASE UNTIL` (macOS timers), `check` |
 
-`tests/keeper.test.ts` drives these over a pretend host (`tests/fixtures/keeper-host.ts`) and stops the keeper before each
-change in turn.
+The host files are in `deploy/keeper/` (sshd `Match User op-*` block, systemd unit, launchd daemon) with the packet an
+administrator runs as root (`deploy/keeper/README.md`). The agent's side is `openpassword ssh run` (`packages/cli/ssh.ts`).
 
-## What is not here
+`tests/keeper.test.ts` drives the rules over a pretend host (`tests/fixtures/keeper-host.ts`) and stops the keeper before
+each change in turn; `tests/keeper-run.test.ts` runs the keeper against the real broker and host-proof check;
+`tests/keeper-drivers.test.ts` checks the drivers' commands, recorded instead of run.
 
-None of this runs on a host yet. There is **no** real driver (no accounts, timers, quota or process scan), no systemd
-units or listener, no admission program for a connection, no network client for the broker's `poll` and `report`, no
-installation checks (the whole identity range empty before first use; no other place a lease user can write), no client
-command and no console. A driver must provide every method of `driver.ts` with the guarantees written there.
+## Where macOS differs (rule changes)
+
+- **No per-lease quota.** macOS has no per-user quota on APFS. The driver says so (`quotas: false`); the keeper then
+  makes no quota and skips the lease-volume check, and admission rests on the root volume's free space floor (4 GiB).
+- **No user service manager to block.** An SSH login starts no per-user manager that outlives its sessions; the driver
+  says so (`userManager: false`). At removal the user's launchd domain is booted out with its processes.
+- **Searched places, not whole volumes.** Both drivers search the homes and the listed writable places (Linux: on the
+  lease volume; macOS: temporary, per-user and shared directories, plus any the packet lists) so that a removal stays
+  well inside the broker's 60-second poll window. A place a lease user can write that is not listed is not searched;
+  the packet lists every world-writable directory on the host.
+- **The clock.** Node does not read macOS's continuous clock, so it is read through the system perl
+  (`CLOCK_MONOTONIC`, which keeps counting through sleep); timer jobs wait on the same clock in steps of 30 seconds.
 
 ## Rules the code keeps
 
@@ -64,4 +79,6 @@ command and no console. A driver must provide every method of `driver.ts` with t
 
 - With records lost, what a lost lease left cannot be told from what any other lost lease left, so every such lease stays
   unclean until the owner has cleared the range by hand.
-- Nothing here has run against a real host.
+- The drivers are tested against recorded commands and the sshd block against a real sshd; neither has yet made a user
+  on a real host. The canary in the packet is the first.
+- The per-lease quota (1 GiB, Linux) is far below what a build writes; it needs a decision before builds move to leases.
