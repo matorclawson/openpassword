@@ -63,6 +63,11 @@ export async function checkBundles(page: Page, origin: string, home: string) {
     await page.goto(await cli(['bundle', 'submit', file, codes]))
     await page.getByRole('button', { name: 'Add your OpenAI key' }).waitFor()
     assert.ok(await page.getByRole('button', { name: 'Approve all' }).isDisabled())
+    // The disabled button says why, naming the fix.
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Approve all is off until you add your OpenAI key.' })
+      .waitFor()
     await page.getByText('total spending limit $3.00').waitFor()
     await checkBundle(page, 'bundle-needs-key')
     await page.getByRole('button', { name: 'Add your OpenAI key' }).click()

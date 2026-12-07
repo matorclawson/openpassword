@@ -34,6 +34,17 @@ export function DepositPage({
 }) {
   const [view, setView] = useState<DepositView>()
   const [problem, setProblem] = useState('')
+  // Adding a deposited key needs a passkey (server/passkeys.ts passkeyRequired): known before the click, not after.
+  const [passkeys, setPasskeys] = useState<number>()
+  useEffect(() => {
+    let live = true
+    request('profile/passkeys')
+      .then((keys: unknown[]) => live && setPasskeys(keys.length))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [request, revision])
   useEffect(() => {
     let live = true
     request('admin/deposits/' + encodeURIComponent(id))
@@ -115,9 +126,21 @@ export function DepositPage({
                 The computer that sent it has been removed. This key cannot be added.
               </p>
             )}
-            <button className="primary" disabled={busy || view.host_removed}>
+            {passkeys === 0 && !view.host_removed && (
+              <p role="status" id="deposit-needs-passkey">
+                Adding a key needs your passkey, and this account has none yet.{' '}
+                <a href="/workspace">Add a passkey</a> under Sign-in options, then come back to this
+                page.
+              </p>
+            )}
+            <button
+              className="primary"
+              disabled={busy || view.host_removed || passkeys === 0}
+              aria-describedby={passkeys === 0 ? 'deposit-needs-passkey' : undefined}
+            >
               Add connection
             </button>
+            {!!passkeys && <small>Your passkey confirms it.</small>}
             <small>
               The key becomes a connection owned by the organization. Agents can use it only through
               access you give. Nothing happens if you leave it: the deposit ends{' '}

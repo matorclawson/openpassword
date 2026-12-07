@@ -187,6 +187,21 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await captureBoth(page, 'activity-pinned-deposit', false)
     // The tab's title carries the count of what waits, so it shows from another tab.
     assert.match(await page.title(), /^\([1-9]\d*\) OpenPassword/)
+    // Adding a deposited key needs a passkey: the page says so before the click, and never leaves Add connection off
+    // without a reason. Whether this owner has a passkey here depends on the steps before, so either text is right.
+    await deposit.getByRole('link', { name: 'Review' }).click()
+    const add = page.getByRole('button', { name: 'Add connection' })
+    await page
+      .getByText('Adding a key needs your passkey')
+      .or(page.getByText('Your passkey confirms it.'))
+      .waitFor()
+    if (await add.isDisabled())
+      await page
+        .getByRole('status')
+        .filter({ hasText: 'Adding a key needs your passkey' })
+        .getByRole('link', { name: 'Add a passkey' })
+        .waitFor()
+    await captureBoth(page, 'deposit-passkey-reason', false)
   } finally {
     for (const agent of agents) agent.kill()
     bridge.kill()

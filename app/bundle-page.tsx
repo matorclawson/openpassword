@@ -238,7 +238,14 @@ export function BundlePage({
       : p.accounts.length === 1
         ? p.accounts[0].id
         : ''
-  const keyMissing = view.providers.some((p) => !p.accounts.length)
+  // What stops Approve all, in words, so the disabled button says why: a key to add or an account to choose.
+  const blocking = view.providers.flatMap((p) =>
+    !p.accounts.length
+      ? ['you add your ' + p.name + ' key']
+      : !account(p)
+        ? ['you choose a ' + p.name + ' account']
+        : [],
+  )
   const active = view.grants.filter((g) => g.active).length,
     collected = view.grants.filter((g) => g.collected).length
   const collecting = Date.parse(manifest.expires_at) > Date.now()
@@ -369,13 +376,18 @@ export function BundlePage({
                 </div>
               ),
             )}
+            {!view.host_removed && blocking.length > 0 && (
+              <p role="status" id="bundle-blocked">
+                Approve all is off until {blocking.join(' and ')}.
+              </p>
+            )}
             <button
               className="primary"
-              disabled={busy || view.host_removed || view.providers.some((p) => !account(p))}
+              disabled={busy || view.host_removed || blocking.length > 0}
+              aria-describedby={blocking.length ? 'bundle-blocked' : undefined}
             >
               Approve all
             </button>
-            {keyMissing && <small>Add the key first.</small>}
             <small>
               Approval creates every grant or none. Nothing happens if you leave it: the request
               ends {when(manifest.expires_at)}.

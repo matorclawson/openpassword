@@ -127,7 +127,10 @@ try {
       await checkDialog(p, 'Give access', 'give-access')
       await p.getByRole('button', { name: 'Give access' }).click()
       await p.getByLabel('Agent name').fill('Test device')
+      // Nothing ticked yet: the disabled submit says what it waits for.
+      await p.getByText('Tick at least one thing it may do above to give access.').waitFor()
       await p.locator('input[value="github.user.get"]').check()
+      assert.equal(await p.getByText('Tick at least one thing it may do above').count(), 0)
       await p.getByRole('dialog').getByRole('button', { name: 'Give access' }).click()
       await p.getByText('Agent credentials', { exact: true }).waitFor()
       const ticket = await p.getByRole('dialog').locator('pre').last().innerText()

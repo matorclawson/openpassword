@@ -636,6 +636,10 @@ export default function Page() {
   const active = w.connections.filter(
       (c) => c.active && (!c.access_expires_at || c.access_expires_at > Date.now()),
     ),
+    // Services that still exist but whose sharing deadline has passed: extendable, not missing.
+    expired = w.connections.filter(
+      (c) => c.active && c.access_expires_at && c.access_expires_at <= Date.now(),
+    ),
     name = w.workspaces.find((x) => x.id === w.tenant)?.label,
     selectedConnection = w.connections.find((x) => x.id === grantId)
   // What a request from an agent starts with: the operations that only read and so never ask the owner each time.
@@ -980,11 +984,25 @@ export default function Page() {
                 )}
               </div>
               {error && !modal && error}
-              {tab === 'Agent access' && !active.length && (
-                <p>
-                  To give access, first <a href="/connections">add a service account</a>.
-                </p>
-              )}
+              {tab === 'Agent access' &&
+                !active.length &&
+                (expired.length ? (
+                  // A service that only ran out is not missing: say so and offer the fix in place.
+                  <div role="status">
+                    {expired.map((c) => (
+                      <p key={c.id}>
+                        Give access is off because {c.label} expired on{' '}
+                        {stamp(c.access_expires_at!)}.{' '}
+                        {btn('Extend ' + c.label, () => show('sharing', c.id))}
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p role="status">
+                    Give access is off until there is a service to share:{' '}
+                    <a href="/connections">add a service account</a>.
+                  </p>
+                ))}
               {pathname === '/device' && w.managed_hosts && (
                 <p role="status">
                   This workspace takes no pairing codes: agents ask through a connected computer.
@@ -2027,7 +2045,16 @@ export default function Page() {
               </>
             )}
             {error}
-            <button className="primary" disabled={busy || (modal === 'grant' && !checked.length)}>
+            {modal === 'grant' && !checked.length && (
+              <p id="grant-blocked">
+                <small>Tick at least one thing it may do above to give access.</small>
+              </p>
+            )}
+            <button
+              className="primary"
+              disabled={busy || (modal === 'grant' && !checked.length)}
+              aria-describedby={modal === 'grant' && !checked.length ? 'grant-blocked' : undefined}
+            >
               {
                 (
                   {
