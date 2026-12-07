@@ -7,7 +7,8 @@ import { captureBoth } from './first-run-check.ts'
 
 // `home` holds the identity of a host that is already enrolled at `origin`, and `page` is signed in as its owner.
 // An agent on that computer asks for access while /activity is open: the request appears pinned at the top within
-// five seconds without a reload, the Activity tab counts it, and Give access opens with that request chosen.
+// five seconds without a reload, the Activity tab counts it, and Give access opens with that request chosen. A
+// second agent asks while another page is open: the Activity badge there counts it within five seconds.
 export async function checkPinnedRequests(page: Page, origin: string, home: string) {
   const env = {
     ...process.env,
@@ -21,27 +22,33 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     env,
     stdio: ['ignore', 'ignore', 'pipe'],
   })
-  let agent: ReturnType<typeof spawn> | undefined
-  try {
-    await once(bridge.stderr!, 'data')
-    agent = spawn(process.execPath, ['public/openpassword-cli.cjs', 'pair', 'Pinned reviewer'], {
-      env: { ...env, OPENPASSWORD_AGENT: 'pinned-reviewer' },
+  const agents: ReturnType<typeof spawn>[] = []
+  // An agent on the enrolled computer asks for access; returns what it was told.
+  const ask = async (name: string, profile: string) => {
+    const agent = spawn(process.execPath, ['public/openpassword-cli.cjs', 'pair', name], {
+      env: { ...env, OPENPASSWORD_AGENT: profile },
       stdio: ['ignore', 'pipe', 'ignore'],
     })
+    agents.push(agent)
     let said = ''
     for await (const chunk of agent.stdout!) {
       said += chunk
       if (said.includes('\n')) break
     }
+    return said
+  }
+  const badge = page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByLabel(/agent requests? waiting/)
+  try {
+    await once(bridge.stderr!, 'data')
+    const said = await ask('Pinned reviewer', 'pinned-reviewer')
     const id = /Give access to request (\S+) at (\S+)/.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
     assert.equal(id[2], origin + '/activity')
     const pinned = page.locator('section.pinned')
     await pinned.getByText('Pinned reviewer asks for access').waitFor({ timeout: 5000 })
-    await page
-      .getByRole('navigation', { name: 'Workspace navigation' })
-      .getByLabel(/agent requests? waiting/)
-      .waitFor()
+    await badge.waitFor()
     await captureBoth(page, 'activity-pinned-request', false)
     await pinned.getByRole('button', { name: 'Give Pinned reviewer access' }).click()
     assert.equal(
@@ -50,8 +57,14 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     )
     await captureBoth(page, 'activity-pinned-give-access', false)
     await page.getByRole('button', { name: 'Close dialog' }).click()
+    // Off the Activity page the badge still follows: a second request is counted without a reload.
+    await page.goto(origin + '/workspace')
+    await badge.filter({ hasText: '1' }).waitFor()
+    await ask('Pinned writer', 'pinned-writer')
+    await badge.filter({ hasText: '2' }).waitFor({ timeout: 5000 })
+    await captureBoth(page, 'workspace-badge-live', false)
   } finally {
-    agent?.kill()
+    for (const agent of agents) agent.kill()
     bridge.kill()
   }
 }
