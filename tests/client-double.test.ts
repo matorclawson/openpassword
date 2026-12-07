@@ -206,3 +206,40 @@ test('each pairing has its own runs, and a refresh keeps them', async (t) => {
   assert.equal(fresh.status, 'approval_required')
   assert.notEqual(fresh.execution_id, waiting.execution_id)
 })
+
+test('an asynchronous fixture is awaited, and its rejection is an uncertain outcome', async (t) => {
+  let release = () => {}
+  let started = () => {}
+  const running = new Promise<void>((resolve) => (started = resolve))
+  const double = await startDouble({
+    operations: {
+      'example.items.later': {
+        run: () => {
+          started()
+          return new Promise((resolve) => (release = () => resolve({ id: 'later' })))
+        },
+      },
+      'example.items.fail': { approval: true, run: async () => Promise.reject(Error('lost')) },
+    },
+  })
+  t.after(() => double.close())
+  const open = new OpenPassword(double.origin)
+  const pair = await open.pair('async device')
+  double.approvePairing(pair.user_code)
+  const client = new OpenPassword(double.origin, (await open.redeem(pair.device_code)).access_token)
+  const later = client.invoke('con_example', 'example.items.later', {}, 'key-later') as Promise<Outcome>
+  // While the fixture is pending, the same key reports the run as in flight.
+  await running
+  const inFlight = (await client.invoke('con_example', 'example.items.later', {}, 'key-later')) as Outcome
+  assert.equal(inFlight.status, 'ambiguous')
+  release()
+  const done = await later
+  assert.equal(done.status, 'confirmed')
+  assert.deepEqual(done.result, { id: 'later' })
+  const failing = (await client.invoke('con_example', 'example.items.fail', {}, 'key-fail')) as Outcome
+  double.approve(failing.execution_id)
+  assert.equal(
+    ((await client.invoke('con_example', 'example.items.fail', {}, 'key-fail')) as Outcome).status,
+    'ambiguous',
+  )
+})

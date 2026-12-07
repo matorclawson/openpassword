@@ -10,7 +10,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 export type DoubleOperation = {
   /** Wait for `approve` before running, as a broker does for a write. */
   approval?: boolean
-  /** The result of one run. Throwing records an uncertain outcome for a write and a safe failure for a read. */
+  /** The result of one run, or a promise of it, which is awaited. Throwing or rejecting records an uncertain outcome
+   * for a write and a safe failure for a read. While it is pending, the same key answers `ambiguous`. */
   run: (args: Record<string, unknown>) => unknown
 }
 export type DoubleOptions = {
@@ -135,7 +136,7 @@ export async function startDouble(options: DoubleOptions) {
       .split(',')
       .some((value) => value.trim() === 'expected-binding')
 
-  function invoke(
+  async function invoke(
     request: IncomingMessage,
     path: string,
     body: Record<string, unknown>,
@@ -191,7 +192,7 @@ export async function startDouble(options: DoubleOptions) {
       }
     run.state = 'running'
     try {
-      const result = known.run(structuredClone(args))
+      const result = await known.run(structuredClone(args))
       run.outcome = {
         status: 'confirmed',
         execution_id: run.id,
@@ -285,7 +286,7 @@ export async function startDouble(options: DoubleOptions) {
     }
     if (path.startsWith('/v1/operations/')) {
       bearer(request)
-      const outcome = invoke(request, path, body, seen)
+      const outcome = await invoke(request, path, body, seen)
       seen.outcome = String((outcome as { status?: unknown }).status)
       return { status: 200, body: outcome }
     }
