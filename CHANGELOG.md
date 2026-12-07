@@ -4,6 +4,17 @@
 
 - **A request body with a number too large to hold is refused.** A JSON number beyond what a double can represent (`1e400`) anywhere in a request now gets 400 instead of being read as `null`. Valid requests are unchanged. See [the contract](contracts/v1/README.md#request-digest).
 - **The request digest is defined.** How `receipt.request_digest` is computed is written down byte for byte, with language-neutral cases. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#request-digest).
+
+## 0.5.4 · 2026-12-06
+
+### Before you upgrade from 0.5.3
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.3.
+- **Stored artifacts now share one limit:** each workspace may keep at most 256 MiB of unexpired artifacts, whichever operation made them.
+
+### Changes
+
 - **A Gemini image route.** A Gemini connection can make images with one allow-listed model, each paid call needing its own approval. The key is sent only in a fixed request header, redirects are refused, and the image is kept as a stored artifact; every kind of stored artifact is now bounded to 256 MiB for each workspace. See [the contract](contracts/v1/README.md#gemini-image-generation).
 - **YouTube playlists and video details.** The Google connection can read videos, list playlists, create private playlists, add a video to a playlist the owner listed on the connection while it reads as private, and edit a video's details. Making a video or playlist public is not offered. See [the contract](contracts/v1/README.md#youtube-playlists-and-video-details).
 - Workspace owners can expand a registered identity application to see its status, ID, audience, callback URL, and expiry.
