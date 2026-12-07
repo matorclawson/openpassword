@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { invocation, name } from '../packages/schemas/index.ts'
 import { chat, embeddings } from './models.ts'
 import { bundleRequest } from './bundles.ts'
+import { depositRequest, depositState } from './deposits.ts'
 
 const json = (schema: object) => ({ 'application/json': { schema } })
 const schema = (value: z.ZodType) => {
@@ -144,6 +145,37 @@ export const httpContract = {
             lines: z.array(
               z.object({ line: z.number().int(), label: text, pairing_id: text, device_code: text }),
             ),
+          }),
+        ),
+      }),
+    },
+    '/v1/connections/deposits': {
+      post: endpoint('depositKey', 'Hand one service key to the owner, who approves it as a connection', {
+        security: [{ hostProof: [] }],
+        body: schema(depositRequest),
+        result: schema(
+          z.object({
+            id: text,
+            state: depositState,
+            provider: text,
+            fingerprint: text,
+            url: text,
+            expires_at: text,
+            connection_id: text.nullable(),
+          }),
+        ),
+      }),
+    },
+    '/v1/connections/deposits/{id}': {
+      get: endpoint('depositStatus', 'Read where a key deposit from this host stands', {
+        security: [{ hostProof: [] }],
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        result: schema(
+          z.object({
+            id: text,
+            state: depositState,
+            fingerprint: text,
+            connection_id: text.nullable(),
           }),
         ),
       }),
