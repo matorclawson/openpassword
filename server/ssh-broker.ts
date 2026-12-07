@@ -71,6 +71,19 @@ const SNAPSHOT = 'OpenPassword.ssh.snapshot.1\n'
 // When a lease ends, in milliseconds: its end at approval, or an earlier one the owner asked for since.
 const ENDS = 'MIN(lease_end,COALESCE(desired_end,lease_end))'
 const ends = (q: Record<string, any>) => Math.min(Number(q.lease_end), Number(q.desired_end ?? q.lease_end))
+// Gate targets: a gate host runs a whole `npm ci` and `make
+// acceptance` per lease, so its leases may last three hours and get a gate's disk quota; any other target keeps one hour
+// and the keeper's former quota. Only a gate target can carry a standing daily allowance.
+const LEASE_CAP = { gate: 3 * 3600, other: 3600 }
+const GiB = 1024 ** 3
+const QUOTA = { gate: { bytes: 12 * GiB, files: 1_500_000 }, other: { bytes: GiB, files: 100_000 } }
+// The bounds a target's quota may be set within; the keeper refuses a list that asks for more.
+const QUOTA_BYTES = { min: GiB / 4, max: 64 * GiB }
+const QUOTA_FILES = { min: 10_000, max: 10_000_000 }
+const ALLOWANCE_MAX = 50
+const leaseCap = (t: { gate?: unknown }) => (t.gate ? LEASE_CAP.gate : LEASE_CAP.other)
+// The quota fixed in a request's intent; a request made before quotas were per target has the former one.
+const quotaOf = (intent: { quota?: { bytes: number; files: number } }) => intent.quota ?? QUOTA.other
 
 const canon = (v: unknown): string =>
   JSON.stringify(v, (_k, x) =>
@@ -101,10 +114,29 @@ const targetFields = {
   sources: z.array(z.string().max(64)).min(1).max(4),
   grants: z.array(z.string().uuid()).max(100).default([]),
   login_max: z.number().int().min(60).max(3600).default(3600),
-  lease_max: z.number().int().min(LEASE_MIN).max(14400).default(14400),
+  // Unset: the cap for the kind of target. A gate target may lease for at most three hours, any other for one.
+  lease_max: z.number().int().min(LEASE_MIN).max(LEASE_CAP.gate).optional(),
   capacity: z.number().int().min(1).max(8).default(8),
+  gate: z.boolean().default(false),
+  // Unset: the quota for the kind of target. The canary of a real gate sets the final numbers.
+  quota_bytes: z.number().int().min(QUOTA_BYTES.min).max(QUOTA_BYTES.max).optional(),
+  quota_files: z.number().int().min(QUOTA_FILES.min).max(QUOTA_FILES.max).optional(),
 }
-const targetInput = z.object(targetFields).strict()
+const targetInput = z
+  .object(targetFields)
+  .strict()
+  .transform((b) => {
+    const kind = b.gate ? 'gate' : 'other'
+    return {
+      ...b,
+      lease_max: b.lease_max ?? LEASE_CAP[kind],
+      quota_bytes: b.quota_bytes ?? QUOTA[kind].bytes,
+      quota_files: b.quota_files ?? QUOTA[kind].files,
+    }
+  })
+const allowanceInput = z
+  .object({ grant_id: z.string().uuid(), daily: z.number().int().min(1).max(ALLOWANCE_MAX) })
+  .strict()
 const requestInput = z
   .object({
     target_id: z.string().uuid(),
@@ -168,7 +200,11 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       created INTEGER NOT NULL,decide_by INTEGER NOT NULL,approved_at INTEGER,ready_by INTEGER,lease_end INTEGER,
       serial INTEGER,certificate TEXT,issued_at INTEGER,ended_at INTEGER,removed_at INTEGER,counts TEXT,cleanup_verified INTEGER NOT NULL DEFAULT 0,announced INTEGER NOT NULL DEFAULT 0,desired_end INTEGER,acked_end INTEGER,boot_id TEXT,
       UNIQUE(grant_id,idem));
-    CREATE INDEX IF NOT EXISTS ssh_requests_target ON ssh_requests(target,state);`)
+    CREATE INDEX IF NOT EXISTS ssh_requests_target ON ssh_requests(target,state);
+    CREATE TABLE IF NOT EXISTS ssh_allowances(target TEXT NOT NULL,grant_id TEXT NOT NULL,tenant TEXT NOT NULL,
+      daily INTEGER NOT NULL,set_at INTEGER NOT NULL,PRIMARY KEY(target,grant_id));
+    CREATE TABLE IF NOT EXISTS ssh_allowance_usage(target TEXT NOT NULL,grant_id TEXT NOT NULL,day TEXT NOT NULL,
+      used INTEGER NOT NULL,PRIMARY KEY(target,grant_id,day));`)
   if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'cleanup_verified'))
     db.exec('ALTER TABLE ssh_requests ADD COLUMN cleanup_verified INTEGER NOT NULL DEFAULT 0')
   // This broker is unreleased, so the columns above are added only to a database made by an earlier build of it. Such a
@@ -178,9 +214,19 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     db.exec('ALTER TABLE ssh_requests ADD COLUMN announced INTEGER NOT NULL DEFAULT 0')
     db.exec('UPDATE ssh_requests SET announced=1 WHERE approved_at IS NOT NULL')
   }
-  for (const [column, kind] of [['desired_end', 'INTEGER'], ['acked_end', 'INTEGER'], ['boot_id', 'TEXT']])
+  // `standing`: approved by a standing allowance rather than by a tap.
+  for (const [column, kind] of [['desired_end', 'INTEGER'], ['acked_end', 'INTEGER'], ['boot_id', 'TEXT'], ['standing', 'INTEGER NOT NULL DEFAULT 0']])
     if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === column))
       db.exec('ALTER TABLE ssh_requests ADD COLUMN ' + column + ' ' + kind)
+  // A target made before gate targets existed is an ordinary one with the former quota. Its lease_max stays as set, and
+  // its requests are held to the one-hour cap all the same (see the request route).
+  for (const [column, kind] of [
+    ['gate', 'INTEGER NOT NULL DEFAULT 0'],
+    ['quota_bytes', 'INTEGER NOT NULL DEFAULT ' + QUOTA.other.bytes],
+    ['quota_files', 'INTEGER NOT NULL DEFAULT ' + QUOTA.other.files],
+  ])
+    if (!(db.prepare('PRAGMA table_info(ssh_targets)').all() as Row[]).some((c) => c.name === column))
+      db.exec('ALTER TABLE ssh_targets ADD COLUMN ' + column + ' ' + kind)
   const get = (sql: string, ...p: (string | number)[]) => db.prepare(sql).get(...p) as Row | undefined
   const all = (sql: string, ...p: (string | number)[]) => db.prepare(sql).all(...p) as Row[]
   const run = (sql: string, ...p: (string | number | null)[]) => db.prepare(sql).run(...p)
@@ -215,6 +261,15 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       login_max: t.login_max,
       lease_max: t.lease_max,
       capacity: t.capacity,
+      gate: !!t.gate,
+      quota_bytes: t.quota_bytes,
+      quota_files: t.quota_files,
+      // Standing allowances, each with what it has used today (UTC).
+      allowances: all('SELECT grant_id,daily FROM ssh_allowances WHERE target=? ORDER BY grant_id', t.id).map((a) => ({
+        grant_id: a.grant_id,
+        daily: a.daily,
+        used_today: usedToday(String(t.id), String(a.grant_id)),
+      })),
       revision: t.revision,
       active: !!t.active,
       authority: authorityLine(certificate),
@@ -223,6 +278,9 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       keeper_polled_at: t.polled ? iso(t.polled) : null,
     }
   }
+  const today = () => iso(now()).slice(0, 10)
+  const usedToday = (target: string, grantId: string) =>
+    Number(get('SELECT used FROM ssh_allowance_usage WHERE target=? AND grant_id=? AND day=?', target, grantId, today())?.used ?? 0)
   function ownerOnly(r: FastifyRequest) {
     const s = session(r)
     if (s.role !== 'owner') throw new Refusal(403, 'Owner required')
@@ -302,14 +360,15 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
   }
 
   // ---- Owner: targets -------------------------------------------------------------------------------------------
-  function checkTarget(s: Principal, b: z.infer<typeof targetInput>, own?: string) {
+  function checkTarget(s: Principal, b: z.output<typeof targetInput>, own?: string) {
     const keeper = get(
       'SELECT id FROM cli_hosts WHERE id=? AND tenant=? AND revoked=0 AND pub IS NOT NULL',
       b.keeper_host,
       s.tenant,
     )
     const taken = get('SELECT id FROM ssh_targets WHERE keeper=?', b.keeper_host)
-    if (!keeper || (taken && taken.id !== own) || b.login_max > b.lease_max) refuse('ssh_target_invalid')
+    if (!keeper || (taken && taken.id !== own) || b.login_max > b.lease_max || b.lease_max > leaseCap(b))
+      refuse('ssh_target_invalid')
     convert(() => checkSources(b.sources))
     const clash = get('SELECT id FROM ssh_targets WHERE tenant=? AND name=?', s.tenant, b.name)
     if (clash && clash.id !== own) refuse('ssh_target_invalid')
@@ -328,7 +387,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       snapshot: pkcs8(generateKeyPairSync('ed25519').privateKey),
     }
     run(
-      'INSERT INTO ssh_targets VALUES(?,?,?,?,?,?,?,?,?,1,1,0,0,0,?)',
+      `INSERT INTO ssh_targets(id,tenant,name,keeper,sources,grants,login_max,lease_max,capacity,revision,active,serial,seq,
+        polled,keys,gate,quota_bytes,quota_files) VALUES(?,?,?,?,?,?,?,?,?,1,1,0,0,0,?,?,?,?)`,
       id,
       s.tenant,
       b.name,
@@ -339,6 +399,9 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       b.lease_max,
       b.capacity,
       seal(keys, 'ssh-target/' + id),
+      b.gate ? 1 : 0,
+      b.quota_bytes,
+      b.quota_files,
     )
     event(s.tenant, 'SSH target created', id)
     return publicView(get('SELECT * FROM ssh_targets WHERE id=?', id)!)
@@ -364,7 +427,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       )
         refuse('ssh_target_changed')
       run(
-        'UPDATE ssh_targets SET name=?,keeper=?,sources=?,grants=?,login_max=?,lease_max=?,capacity=?,revision=revision+1,active=1 WHERE id=?',
+        'UPDATE ssh_targets SET name=?,keeper=?,sources=?,grants=?,login_max=?,lease_max=?,capacity=?,gate=?,quota_bytes=?,quota_files=?,revision=revision+1,active=1 WHERE id=?',
         b.name,
         b.keeper_host,
         JSON.stringify(b.sources),
@@ -372,8 +435,15 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         b.login_max,
         b.lease_max,
         b.capacity,
+        b.gate ? 1 : 0,
+        b.quota_bytes,
+        b.quota_files,
         id,
       )
+      // An allowance lives only on a gate target, and only for a grant the target still lists.
+      for (const a of all('SELECT grant_id FROM ssh_allowances WHERE target=?', id))
+        if (!b.gate || !b.grants.includes(String(a.grant_id)))
+          run('DELETE FROM ssh_allowances WHERE target=? AND grant_id=?', id, a.grant_id)
       run("UPDATE ssh_requests SET state='denied',ended_at=? WHERE target=? AND state='requested'", now(), id)
       // Whatever was approved against the old terms and not yet announced is closed at once, not carried into the new.
       closeStale(id)
@@ -401,12 +471,87 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     get('SELECT id FROM ssh_targets WHERE id=? AND tenant=?', id, s.tenant) ?? missing()
     tx(() => {
       run('UPDATE ssh_targets SET active=0,revision=revision+1 WHERE id=?', id)
+      run('DELETE FROM ssh_allowances WHERE target=?', id)
       run("UPDATE ssh_requests SET state='denied',ended_at=? WHERE target=? AND state='requested'", now(), id)
       endAll('target=?', id)
     })
     event(s.tenant, 'SSH target retired', id)
     return { ok: true }
   })
+  // A standing daily allowance for one agent access on one gate target: up to `daily` leases a day (UTC) are approved
+  // without a tap, each logged as consumed; past it, every lease needs a tap again. Setting or raising it needs a passkey,
+  // and the console's approval step asks for it as for every owner change.
+  api.post('/admin/ssh/targets/:id/allowances', async (r) => {
+    const s = ownerOnly(r),
+      id = uuid.parse((r.params as { id: string }).id),
+      b = allowanceInput.parse(r.body)
+    if (!hasPasskey()) refuse('ssh_passkey_required')
+    return tx(() => {
+      const t = get('SELECT * FROM ssh_targets WHERE id=? AND tenant=?', id, s.tenant) ?? missing()
+      if (!t.active || !t.gate || !JSON.parse(t.grants).includes(b.grant_id)) refuse('ssh_target_invalid')
+      run(
+        'INSERT INTO ssh_allowances VALUES(?,?,?,?,?) ON CONFLICT(target,grant_id) DO UPDATE SET daily=excluded.daily,set_at=excluded.set_at',
+        id,
+        b.grant_id,
+        s.tenant,
+        b.daily,
+        now(),
+      )
+      event(s.tenant, 'SSH standing allowance set', id)
+      return publicView(get('SELECT * FROM ssh_targets WHERE id=?', id)!)
+    })
+  })
+  api.delete('/admin/ssh/targets/:id/allowances/:grant', async (r) => {
+    const s = ownerOnly(r),
+      p = r.params as { id: string; grant: string },
+      id = uuid.parse(p.id),
+      grantId = uuid.parse(p.grant)
+    return tx(() => {
+      get('SELECT id FROM ssh_targets WHERE id=? AND tenant=?', id, s.tenant) ?? missing()
+      if (!run('DELETE FROM ssh_allowances WHERE target=? AND grant_id=?', id, grantId).changes) missing()
+      event(s.tenant, 'SSH standing allowance removed', id)
+      return publicView(get('SELECT * FROM ssh_targets WHERE id=?', id)!)
+    })
+  })
+
+  // ---- Approval -------------------------------------------------------------------------------------------------
+  // The owner's tap and a standing allowance approve the same way. The caller holds the transaction.
+  function approve(q: Row, t: Row | undefined, standing: boolean) {
+    if (!t || !t.active || t.revision !== q.revision || !JSON.parse(t.grants).includes(q.grant_id))
+      refuse('ssh_target_changed')
+    // Who asked is checked again as well, and the pause: the grant may have been revoked or moved to another host while
+    // the owner decided, and nothing is scheduled for a requester who no longer holds access.
+    authorized(q)
+    // The same limits as when the request was made, checked again now that the lease would begin: the host may have
+    // stopped polling, filled up or become unclean while the owner decided.
+    admit(t)
+    const t0 = now(),
+      intent = JSON.parse(q.intent)
+    run(
+      "UPDATE ssh_requests SET state='approved',approved_at=?,ready_by=?,lease_end=?,standing=? WHERE id=?",
+      t0,
+      t0 + READY,
+      t0 + intent.lease_seconds * 1000,
+      standing ? 1 : 0,
+      q.id,
+    )
+    event(String(q.tenant), standing ? 'SSH standing approval consumed' : 'SSH request approved', String(q.id))
+    return { id: String(q.id), state: 'approved', lease_end: iso(t0 + intent.lease_seconds * 1000) }
+  }
+  // Within the day's allowance, a request on a gate target is approved at once and the allowance used; past it, or with
+  // no allowance, it waits for a tap.
+  function standingApproval(q: Row, t: Row) {
+    if (!t.gate) return
+    const a = get('SELECT daily FROM ssh_allowances WHERE target=? AND grant_id=?', t.id, q.grant_id)
+    if (!a || usedToday(String(t.id), String(q.grant_id)) >= Number(a.daily)) return
+    run(
+      'INSERT INTO ssh_allowance_usage VALUES(?,?,?,1) ON CONFLICT(target,grant_id,day) DO UPDATE SET used=used+1',
+      t.id,
+      q.grant_id,
+      today(),
+    )
+    approve(q, t, true)
+  }
 
   // ---- Owner: requests ------------------------------------------------------------------------------------------
   const view = (q: Row) => ({
@@ -425,6 +570,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     // The boot the keeper reported when it removed the lease early.
     restart_boot: q.boot_id ?? null,
     counts: q.counts ? JSON.parse(q.counts) : null,
+    approved_by: q.approved_at ? (q.standing ? 'standing_allowance' : 'owner') : null,
   })
   api.get('/admin/ssh/requests', async (r) => {
     const s = ownerOnly(r)
@@ -461,25 +607,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         event(s.tenant, 'SSH request denied', id)
         return { id, state: 'denied' }
       }
-      if (!t || !t.active || t.revision !== q.revision || !JSON.parse(t.grants).includes(q.grant_id))
-        refuse('ssh_target_changed')
-      // Who asked is checked again as well, and the pause: the grant may have been revoked or moved to another host while
-      // the owner decided, and nothing is scheduled for a requester who no longer holds access.
-      authorized(q)
-      // The same limits as when the request was made, checked again now that the lease would begin: the host may have
-      // stopped polling, filled up or become unclean while the owner decided.
-      admit(t)
-      const t0 = now(),
-        intent = JSON.parse(q.intent)
-      run(
-        "UPDATE ssh_requests SET state='approved',approved_at=?,ready_by=?,lease_end=? WHERE id=?",
-        t0,
-        t0 + READY,
-        t0 + intent.lease_seconds * 1000,
-        id,
-      )
-      event(s.tenant, 'SSH request approved', id)
-      return { id, state: 'approved', lease_end: iso(t0 + intent.lease_seconds * 1000) }
+      return approve(q, t, false)
     })
   })
   api.post('/admin/ssh/requests/:id/end', async (r) => {
@@ -571,6 +699,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       b.login_seconds > t!.login_max ||
       b.lease_seconds < LEASE_MIN ||
       b.lease_seconds > t!.lease_max ||
+      // A target set up before the caps came may still name a longer lease_max; the cap holds all the same.
+      b.lease_seconds > leaseCap(t!) ||
       b.login_seconds > b.lease_seconds
     )
       refuse('ssh_lifetime_invalid')
@@ -582,33 +712,37 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     }
     if (paused(g.tenant)) throw new Refusal(403, 'Access is paused')
     if (!t!.polled || t!.polled < now() - POLL) refuse('ssh_host_unavailable')
-    const open_ = get(
-      `SELECT count(*) AS n FROM ssh_requests WHERE grant_id=? AND state IN (${OPEN.map(() => '?').join(',')})`,
-      g.id,
-      ...OPEN,
-    )!
-    if (Number(open_.n) >= OPEN_LIMIT) refuse('ssh_requests_open_limit')
-    admit(t!)
-    const id = randomUUID(),
-      t0 = now(),
-      principalName = leaseUser()
-    const intent = canon({
-      action: 'ssh.certificate.issue',
-      schema: 1,
-      workspace: g.tenant,
-      request: id,
-      grant: g.id,
-      host,
-      public_key: b.public_key,
-      reason: b.purpose,
-      target: { id: t!.id, name: t!.name, revision: t!.revision },
-      keeper_host: t!.keeper,
-      principal: principalName,
-      sources: JSON.parse(t!.sources),
-      lease_seconds: b.lease_seconds,
-      login_seconds: b.login_seconds,
-      requested_at: t0,
-      approve_by: t0 + DECIDE,
+    // The request and, within a standing allowance, its approval are one write.
+    return tx(() => {
+      const open_ = get(
+        `SELECT count(*) AS n FROM ssh_requests WHERE grant_id=? AND state IN (${OPEN.map(() => '?').join(',')})`,
+        g.id,
+        ...OPEN,
+      )!
+      if (Number(open_.n) >= OPEN_LIMIT) refuse('ssh_requests_open_limit')
+      admit(t!)
+      const id = randomUUID(),
+        t0 = now(),
+        principalName = leaseUser()
+      const intent = canon({
+        action: 'ssh.certificate.issue',
+        schema: 1,
+        workspace: g.tenant,
+        request: id,
+        grant: g.id,
+        host,
+        public_key: b.public_key,
+        reason: b.purpose,
+        target: { id: t!.id, name: t!.name, revision: t!.revision },
+        keeper_host: t!.keeper,
+        principal: principalName,
+        sources: JSON.parse(t!.sources),
+        lease_seconds: b.lease_seconds,
+        login_seconds: b.login_seconds,
+        // The lease user's disk quota, fixed now: the target's, as the owner set it.
+        quota: { bytes: Number(t!.quota_bytes), files: Number(t!.quota_files) },
+        requested_at: t0,
+        approve_by: t0 + DECIDE,
     })
     run(
       "INSERT INTO ssh_requests(id,tenant,grant_id,host,target,revision,idem,idem_hash,intent,digest,state,user_name,created,decide_by) VALUES(?,?,?,?,?,?,?,?,?,?,'requested',?,?,?)",
@@ -627,7 +761,9 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       t0 + DECIDE,
     )
     event(g.tenant, 'SSH request made', id)
+    standingApproval(get('SELECT * FROM ssh_requests WHERE id=?', id)!, t!)
     return reveal(get('SELECT * FROM ssh_requests WHERE id=?', id)!, t, g)
+    })
   })
   api.get('/v1/ssh/requests/:id', async (r) => {
     const { g, host } = bound(r),
@@ -740,10 +876,14 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       run('UPDATE ssh_targets SET seq=?,polled=? WHERE id=?', seq, now(), t.id)
       // A draining target wants nothing: the complete, signed, empty list tells its keeper to remove every lease.
       const wanted = (t.draining ? [] : all(
-        `SELECT id,user_name,${ENDS} AS ends FROM ssh_requests WHERE target=? AND state IN ('creating','ready','issued') AND ${ENDS}>? ORDER BY id`,
+        `SELECT id,user_name,intent,${ENDS} AS ends FROM ssh_requests WHERE target=? AND state IN ('creating','ready','issued') AND ${ENDS}>? ORDER BY id`,
         t.id,
         now(),
-      )).map((q) => ({ end: Math.floor(q.ends / 1000), lease: q.id, user: q.user_name }))
+      )).map((q) => {
+        // Each lease's quota, as fixed in its intent.
+        const quota = quotaOf(JSON.parse(q.intent))
+        return { bytes: quota.bytes, end: Math.floor(q.ends / 1000), files: quota.files, lease: q.id, user: q.user_name }
+      })
       // Leases that may be on the host and are no longer wanted: the keeper verifies each gone and reports it, whether
       // or not it ever recorded it. A lost answer therefore leaves nothing the keeper cannot report.
       const cleanup = all(
@@ -752,7 +892,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       ).map((q) => ({ lease: q.id, user: q.user_name }))
       // Once a lease is in a list the keeper has fetched, the host may have its user.
       for (const w of wanted) run('UPDATE ssh_requests SET announced=1 WHERE id=?', w.lease)
-      const snapshot = canon({ cleanup, host: t.keeper, issued: Math.floor(now() / 1000), sequence: seq, v: 2, wanted })
+      const snapshot = canon({ cleanup, host: t.keeper, issued: Math.floor(now() / 1000), sequence: seq, v: 3, wanted })
       const signature = sign(null, Buffer.from(SNAPSHOT + snapshot), keyOf(t, 'snapshot')).toString('base64url')
       return { sequence: seq, snapshot, signature }
     })

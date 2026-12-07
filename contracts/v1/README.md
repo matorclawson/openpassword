@@ -402,13 +402,13 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 | `ssh_lease_ended` | 410 | The lease has ended, or is ending. |
 | `ssh_request_changed_under_key` | 409 | The idempotency key was used for a different request. |
 | `ssh_requests_open_limit` | 429 | The grant already has three open requests. |
-| `ssh_passkey_required` | 403 | The owner has no passkey enrolled, so nothing can be approved. |
+| `ssh_passkey_required` | 403 | The owner has no passkey enrolled, so nothing can be approved and no standing allowance set. |
 | `ssh_request_changed` | 409 | The digest shown to the owner is not the digest of the stored request. |
 | `ssh_request_denied` | 403 | The owner denied the request. |
 | `ssh_request_expired` | 410 | Nobody decided within 600 seconds. |
 | `ssh_request_not_approved` | 409 | The request is still waiting for the owner. |
 | `ssh_target_changed` | 409 | The target was edited or retired after the request was made, or an edit would move leases that are still on the host. |
-| `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable. |
+| `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable, its `lease_max` is past its kind's cap, or an allowance is asked for on a target that is not a gate target or for a grant it does not list. |
 | `ssh_public_key_invalid` | 422 | Expected exactly one `ssh-ed25519` public key. |
 | `ssh_sequence_exhausted` | 409 | The target's list numbers are used up until the owner replaces its list key. |
 | `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. A lease is at least 300 seconds, so that it outlasts the host's two minutes to make the user and leaves room to issue; a login window is at least 60 seconds and no longer than the lease. |
@@ -416,8 +416,9 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 
 ### Lifecycle rules the cases rely on
 
-- **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 2: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
-  holds the leases the host should hold, each `{lease, user, end}`. `cleanup` names, as `{lease, user}`, every lease the
+- **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 3: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
+  holds the leases the host should hold, each `{lease, user, end, bytes, files}`: `bytes` and `files` are the lease
+  user's disk quota, fixed when the lease was asked for (see Gate targets). `cleanup` names, as `{lease, user}`, every lease the
   host may still hold and no longer should (announced, not verified gone: ending, failed, expired or unclean), so that a
   keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
   `cleanup`. The sequence only rises: it is more than the last the broker gave, more than `seen`, and at least the
@@ -464,6 +465,20 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 - **Unclean leases.** An `unclean` lease counts against its host's budget of three. When the keeper reports it `removed`
   verified (as above), the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
   `cleared`, no longer counts, and the audit trail records `SSH unclean lease cleared by owner`.
+- **Gate targets.** A target is a gate target when the owner sets `gate: true`. A gate target's leases may last up to
+  three hours (`lease_max` at most 10800, its default) and get a gate's quota by default (12 GiB and 1,500,000 files);
+  any other target's leases last at most one hour (`lease_max` at most 3600, its default) with 1 GiB and 100,000 files.
+  The owner may set `quota_bytes` (256 MiB to 64 GiB) and `quota_files` (10,000 to 10,000,000) on either kind; a real
+  gate's measured peak sets the numbers. The quota is copied into the request's intent when it is asked for, so the owner
+  approves it and a later edit applies only to new leases. A target set up before gate targets existed is an ordinary
+  one: its requests are held to one hour whatever its stored `lease_max`.
+- **Standing allowances.** On a gate target the owner may `POST /admin/ssh/targets/{id}/allowances`
+  `{grant_id, daily}` (1 to 50; a passkey is required, `ssh_passkey_required`) for a grant the target lists. Up to
+  `daily` requests a day (UTC) from that grant are approved as they are made, with every check an owner's approval makes,
+  in the same transaction; each is logged `SSH standing approval consumed` and shows `approved_by: "standing_allowance"`.
+  Past the number, each request waits for a tap again. A request repeated under its idempotency key uses nothing more.
+  `DELETE /admin/ssh/targets/{id}/allowances/{grant_id}` removes one; turning the target into an ordinary one, dropping
+  the grant from it, or retiring it removes them too. The target's view lists each with `used_today`.
 - **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
   request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against
   `SSH request expired undecided`.

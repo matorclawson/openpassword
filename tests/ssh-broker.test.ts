@@ -737,3 +737,106 @@ test('a keeper says which list it last took, and a restored broker numbers past 
   assert.ok((await f.poll()).body.sequence > next)
   assert.equal((await f.call('POST', '/v1/ssh/keeper/poll', { seen: -1 }, f.asKeeper)).status, 422)
 })
+
+// Gate targets: three-hour leases and a gate's quota, and a standing daily allowance.
+const GiB = 1024 ** 3
+const asGateKeeper = { 'x-host': otherHost }
+
+test('a gate target leases for up to three hours with a gate quota; any other target one hour with the former one', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const plain = await f.target()
+  assert.deepEqual([plain.gate, plain.lease_max, plain.quota_bytes, plain.quota_files], [false, 3600, GiB, 100000])
+  const gateBody = { name: 'gate-1', keeper_host: otherHost, sources, grants: [grantId], gate: true }
+  // Longer than the kind of target allows, or than the gate cap, is refused.
+  assert.equal(code(await f.call('POST', '/admin/ssh/targets', { ...gateBody, name: 'x', keeper_host: otherHost, gate: false, lease_max: 7200 }, f.owner)), 'ssh_target_invalid')
+  assert.equal((await f.call('POST', '/admin/ssh/targets', { ...gateBody, lease_max: 10801 }, f.owner)).status, 422)
+  assert.equal((await f.call('POST', '/admin/ssh/targets', { ...gateBody, quota_bytes: 65 * GiB }, f.owner)).status, 422)
+  const gate = (await f.call('POST', '/admin/ssh/targets', gateBody, f.owner)).body
+  assert.deepEqual([gate.gate, gate.lease_max, gate.quota_bytes, gate.quota_files], [true, 10800, 12 * GiB, 1_500_000])
+  await f.poll()
+  await f.poll(asGateKeeper)
+  assert.equal(code(await f.ask(plain.id, { lease_seconds: 3601 }, 'p'.repeat(16))), 'ssh_lifetime_invalid')
+  assert.equal(code(await f.ask(gate.id, { lease_seconds: 10801 }, 'q'.repeat(16))), 'ssh_lifetime_invalid')
+  const long = (await f.ask(gate.id, { lease_seconds: 10800 }, 'r'.repeat(16))).body
+  assert.equal(long.state, 'requested')
+  const owned = (await f.call('GET', '/admin/ssh/requests/' + long.id, undefined, f.owner)).body
+  assert.deepEqual(owned.intent.quota, { bytes: 12 * GiB, files: 1_500_000 })
+  assert.equal((await f.decide(long.id, long.intent_sha256)).status, 200)
+  const short = await f.approved(plain.id)
+  const list = async (headers?: { 'x-host': string }) => JSON.parse((await f.poll(headers)).body.snapshot)
+  const gateList = await list(asGateKeeper)
+  assert.equal(gateList.v, 3)
+  assert.deepEqual(gateList.wanted.map((x: any) => [x.lease, x.bytes, x.files]), [[long.id, 12 * GiB, 1_500_000]])
+  assert.deepEqual((await list()).wanted.map((x: any) => [x.lease, x.bytes, x.files]), [[short.id, GiB, 100000]])
+  // The quota is fixed when the lease is asked for: a later change applies to new leases only.
+  const changed = await f.call('POST', '/admin/ssh/targets/' + gate.id, { ...gateBody, quota_bytes: 8 * GiB }, f.owner)
+  assert.equal(changed.body.quota_bytes, 8 * GiB)
+  await f.poll(asGateKeeper)
+  const next = await f.approved(gate.id)
+  assert.deepEqual(
+    (await list(asGateKeeper)).wanted.map((x: any) => [x.lease, x.bytes]).sort(),
+    [[long.id, 12 * GiB], [next.id, 8 * GiB]].sort(),
+  )
+})
+
+test('a target made before the caps keeps its lease_max, and its requests are held to one hour', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const plain = await f.target()
+  f.db.prepare('UPDATE ssh_targets SET lease_max=14400 WHERE id=?').run(plain.id)
+  await f.poll()
+  assert.equal(code(await f.ask(plain.id, { lease_seconds: 7200 })), 'ssh_lifetime_invalid')
+  assert.equal((await f.ask(plain.id, { lease_seconds: 3600 }, 'b'.repeat(16))).body.state, 'requested')
+})
+
+test('a standing allowance approves up to its number of leases a day on a gate target, and then a tap is needed again', async (t) => {
+  const f = await fixture(t)
+  const plain = await f.target()
+  const gateBody = { name: 'gate-1', keeper_host: otherHost, sources, grants: [grantId], gate: true, capacity: 8 }
+  const gate = (await f.call('POST', '/admin/ssh/targets', gateBody, f.owner)).body
+  const allow = (id: string, body: object) => f.call('POST', '/admin/ssh/targets/' + id + '/allowances', body, f.owner)
+  // Setting one needs a passkey; only a gate target takes one, and only for a grant it lists.
+  assert.equal(code(await allow(gate.id, { grant_id: grantId, daily: 2 })), 'ssh_passkey_required')
+  f.enroll()
+  assert.equal(code(await allow(plain.id, { grant_id: grantId, daily: 2 })), 'ssh_target_invalid')
+  assert.equal(code(await allow(gate.id, { grant_id: strangerGrant, daily: 2 })), 'ssh_target_invalid')
+  assert.equal((await allow(gate.id, { grant_id: grantId, daily: 51 })).status, 422)
+  const set = await allow(gate.id, { grant_id: grantId, daily: 2 })
+  assert.deepEqual(set.body.allowances, [{ grant_id: grantId, daily: 2, used_today: 0 }])
+  assert.ok(f.events.includes('SSH standing allowance set'))
+  await f.poll(asGateKeeper)
+  // Two leases are approved at once, each logged as consumed; the third waits for the owner.
+  const one = (await f.ask(gate.id, {}, 'a'.repeat(16))).body
+  const two = (await f.ask(gate.id, {}, 'b'.repeat(16))).body
+  const three = (await f.ask(gate.id, {}, 'c'.repeat(16))).body
+  assert.deepEqual([one.state, two.state, three.state], ['approved', 'approved', 'requested'])
+  assert.equal(f.events.filter((e) => e === 'SSH standing approval consumed').length, 2)
+  // Asking again under the same key returns the same lease and uses nothing more.
+  assert.equal((await f.ask(gate.id, {}, 'a'.repeat(16))).body.id, one.id)
+  const view = async (id: string) => (await f.call('GET', '/admin/ssh/requests/' + id, undefined, f.owner)).body
+  assert.equal((await view(one.id)).approved_by, 'standing_allowance')
+  assert.equal((await view(three.id)).approved_by, null)
+  assert.equal((await f.decide(three.id, three.intent_sha256)).status, 200)
+  assert.equal((await view(three.id)).approved_by, 'owner')
+  const targetView = async () => (await f.call('GET', '/admin/ssh/targets', undefined, f.owner)).body.targets.find((x: any) => x.id === gate.id)
+  assert.deepEqual((await targetView()).allowances, [{ grant_id: grantId, daily: 2, used_today: 2 }])
+  // The next day (UTC) the allowance is whole again. The earlier leases, never made, have failed and closed by then.
+  f.tick(24 * 3600 * 1000)
+  for (const q of [one, two, three]) await f.report(q.id, 'removed', gone())
+  await f.poll(asGateKeeper)
+  assert.equal((await f.ask(gate.id, {}, 'e'.repeat(16))).body.state, 'approved')
+  assert.equal((await targetView()).allowances[0].used_today, 1)
+  // A plain target never approves without a tap, whatever the grant has elsewhere.
+  await f.poll()
+  assert.equal((await f.ask(plain.id, {}, 'd'.repeat(16))).body.state, 'requested')
+  // Turning the target into an ordinary one drops its allowances; so does removing one by hand.
+  const plainAgain = await f.call('POST', '/admin/ssh/targets/' + gate.id, { ...gateBody, gate: false }, f.owner)
+  assert.equal(plainAgain.status, 200, JSON.stringify(plainAgain.body))
+  assert.deepEqual(plainAgain.body.allowances, [])
+  await f.call('POST', '/admin/ssh/targets/' + gate.id, gateBody, f.owner)
+  await allow(gate.id, { grant_id: grantId, daily: 1 })
+  const removed = await f.call('DELETE', '/admin/ssh/targets/' + gate.id + '/allowances/' + grantId, undefined, f.owner)
+  assert.deepEqual(removed.body.allowances, [])
+  assert.equal((await f.call('DELETE', '/admin/ssh/targets/' + gate.id + '/allowances/' + grantId, undefined, f.owner)).status, 404)
+})
