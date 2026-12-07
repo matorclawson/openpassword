@@ -270,6 +270,13 @@ try {
       await p.goto(origin + '/private-vault')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
       const janeKey = await copyableAfter(p, 'Save this private vault key')
+      // A value converted to the copy box, captured in both color schemes.
+      await captureElement(
+        p
+          .locator('p', { hasText: 'Save this private vault key' })
+          .locator('xpath=following-sibling::div[@class="copyable"][1]'),
+        'copyable-vault-key',
+      )
       const unlock = async (key: string, creating = false) => {
         await p
           .getByLabel(creating ? 'Confirm your saved key' : 'Private vault key', { exact: true })
