@@ -90,7 +90,8 @@ export type CallPolicy = z.output<typeof callPolicy>
 // encoding (a space, a byte of a UTF-8 character) is kept, in upper case. Then no dot segment, no doubled slash and
 // nothing outside a path. Null when refused. Matching is case-sensitive.
 export function normalPath(path: string): string | null {
-  if (!/^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*$/.test(path) || /%(?![0-9A-Fa-f]{2})/.test(path)) return null
+  // No literal ';': servlet-style services read '/..;/' as '/../', so path parameters could step out of a prefix.
+  if (!/^\/[A-Za-z0-9\-._~!$&'()*+,=:@/%]*$/.test(path) || /%(?![0-9A-Fa-f]{2})/.test(path)) return null
   let refused = false
   const out = path.replace(/%([0-9A-Fa-f]{2})/g, (encoded, hex: string) => {
     const code = parseInt(hex, 16),
@@ -100,7 +101,8 @@ export function normalPath(path: string): string | null {
     return encoded.toUpperCase()
   })
   if (refused || out.includes('//') || out.includes('\\')) return null
-  return out.split('/').some((segment) => segment === '.' || segment === '..') ? null : out
+  // A dot segment is refused however it is dressed: '.', '..', or either followed by a parameter.
+  return out.split('/').some((segment) => /^\.\.?(?:[;,=].*)?$/.test(segment)) ? null : out
 }
 // A prefix matches at a segment boundary, so /v1/text never admits /v1/text-admin.
 const within = (path: string, prefix: string) =>

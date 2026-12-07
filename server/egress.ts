@@ -67,7 +67,16 @@ function groups(address: string): number[] | null {
   )
   return all.length === 8 && all.every((x) => x >= 0) ? all : null
 }
-const normal = (address: string) => address.replace(/^\[|\]$/g, '').toLowerCase()
+// Brackets and an IPv6 zone ('%eth0') are dropped first: the zone names an interface, not a different address.
+const normal = (address: string) =>
+  address
+    .replace(/^\[|\]$/g, '')
+    .replace(/%.*$/, '')
+    .toLowerCase()
+// The IPv6 forms that carry an IPv4 address: mapped ::ffff:a.b.c.d, translated ::ffff:0:a.b.c.d, compatible ::a.b.c.d.
+const carriesIpv4 = (g: number[]) =>
+  g.slice(0, 4).every((x) => x === 0) &&
+  ((g[4] === 0 && (g[5] === 0xffff || (g[5] === 0 && g[6] !== 0))) || (g[4] === 0xffff && g[5] === 0))
 // True when an address is not a public one: loopback, private, shared, link-local, unspecified, multicast or reserved,
 // in IPv4, IPv6 or an IPv6 form that carries an IPv4 address (mapped or compatible).
 export function privateAddress(raw: string): boolean {
@@ -77,7 +86,7 @@ export function privateAddress(raw: string): boolean {
   if (family !== 6) return true
   const g = groups(address)
   if (!g) return true
-  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || (g[5] === 0 && g[6] !== 0))) {
+  if (carriesIpv4(g)) {
     const inner = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.')
     return v4.check(inner, 'ipv4')
   }
@@ -104,7 +113,7 @@ function plain(raw: string) {
   if (isIP(address) !== 6) return address
   const g = groups(address)
   if (!g) return address
-  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff)
+  if (carriesIpv4(g))
     return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.')
   return g.every((x) => x === 0) ? '::' : g.join(':') === '0:0:0:0:0:0:0:1' ? '::1' : g.map((x) => x.toString(16)).join(':')
 }

@@ -583,9 +583,12 @@ test('private, shared, link-local and embedded IPv4 forms are told from public a
   for (const a of ['127.0.0.1', '10.9.9.9', '172.31.0.1', '192.168.0.1', '100.127.0.1', '169.254.0.1', '0.0.0.0', '224.0.0.1',
     '255.255.255.255', '::', '::1', 'fe80::1', 'fc00::1', 'fd12:3456::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:7f00:1',
     '::ffff:10.0.0.1', '::10.0.0.1', '64:ff9b::a00:1', 'not-an-address', '192.0.2.1', '198.51.100.7', '203.0.113.10',
-    '2001:db8::1', '2001::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2002:c000:201::1', '100::1', '2001:2::1'])
+    '2001:db8::1', '2001::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2002:c000:201::1', '100::1', '2001:2::1',
+    // Translated forms carry an IPv4 address too, and a zone names an interface, not another address.
+    '::ffff:0:127.0.0.1', '::ffff:0:a00:1', '::ffff:0:10.0.0.1', 'fe80::1%eth0', '[fe80::1%25en0]', '::1%lo0'])
     assert.equal(privateAddress(a), true, a)
-  for (const a of [publicAddress, '8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700::1', '::ffff:8.8.8.8'])
+  for (const a of [publicAddress, '8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700::1', '::ffff:8.8.8.8', '::ffff:0:8.8.8.8',
+    '2606:4700::1%eth0'])
     assert.equal(privateAddress(a), false, a)
 })
 
@@ -789,6 +792,11 @@ test('a path is matched and sent in the one form the service will see, case-sens
     '/V1/voices/calm',
     '/v1/Voices/calm',
     '/v1/%56oices/calm',
+    // Path parameters: servlet-style services read '..;' as '..', so a literal ';' never passes.
+    '/v1/voices/..;/admin/users',
+    '/v1/voices/.;/admin',
+    '/v1/voices/calm;jsessionid=1',
+    '/v1/voices/..,x/admin',
   ]) {
     const res = await b.call({ method: 'GET', path: bad }, 'abnormal-' + n++)
     assert.equal(res.statusCode, 422, bad + ' ' + res.body)
