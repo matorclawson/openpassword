@@ -84,7 +84,7 @@ function endpoint(
     ...(options.body ? { requestBody: { required: true, content: json(options.body) } } : {}),
     responses: {
       ...(options.empty
-        ? { '204': { description: 'Grant revoked' } }
+        ? { '204': { description: 'Agent access revoked' } }
         : {
             '200': {
               description: 'Success',
@@ -107,7 +107,7 @@ export const httpContract = {
     title: 'OpenPassword agent HTTP API',
     version: '1',
     description:
-      'Core grant, credential operation and model routes. Host-bound grants require bearer AND host proof. Bearer alone is available only where standalone grants are authorized. All paths are relative to the broker origin.',
+      'Core agent access, credential operation and model routes. Host-bound agent access requires bearer AND host proof. Bearer alone is available only where standalone agent access is authorized. All paths are relative to the broker origin.',
   },
   components: {
     securitySchemes: {
@@ -132,7 +132,7 @@ export const httpContract = {
       })
     },
     '/v1/bundles': {
-      post: endpoint('requestBundle', 'Ask the owner to approve many exact grants at once', {
+      post: endpoint('requestBundle', 'Ask the owner to approve agent access for many exact lines at once', {
         security: [{ hostProof: [] }],
         body: schema(bundleRequest),
         result: schema(
@@ -212,7 +212,7 @@ export const httpContract = {
       }),
     },
     '/v1/device/revoke': {
-      post: endpoint('revoke', 'Revoke the authenticated grant', { empty: true }),
+      post: endpoint('revoke', 'Revoke the authenticated agent access', { empty: true }),
     },
     '/v1/whoami': {
       get: endpoint('whoami', 'Identify the authenticated agent', {
@@ -229,12 +229,12 @@ export const httpContract = {
       }),
     },
     '/v1/session': {
-      get: endpoint('session', 'Read token and grant expiry', {
+      get: endpoint('session', 'Read token and agent access expiry', {
         result: strings('device_id', 'access_expires_at', 'grant_expires_at', 'connection_id'),
       }),
     },
     '/v1/connections': {
-      get: endpoint('connections', 'List connections visible to the grant', {
+      get: endpoint('connections', 'List connections visible to this agent access', {
         result: schema(z.array(visibleConnection)),
       }),
     },
@@ -272,7 +272,7 @@ export const httpContract = {
       post: {
         ...endpoint(
           'stageGeminiReference',
-          'Stage one PNG reference image for gemini.image.edit. It is kept sealed for this grant ' +
+          'Stage one PNG reference image for gemini.image.edit. It is kept sealed for this agent access ' +
             'for one hour; the same image staged again returns the same reference.',
           {
             parameters: [
@@ -311,7 +311,7 @@ export const httpContract = {
       },
     },
     '/v1/models': {
-      get: endpoint('models', 'List models available under the grant', {
+      get: endpoint('models', 'List models available under this agent access', {
         compatible: true,
         result: schema(
           z.object({
