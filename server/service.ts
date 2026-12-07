@@ -1420,7 +1420,8 @@ function createService(
       recordOwner(session(r), c, b.ownership, b.expires_at)
       event(s.tenant, 'Notion workspace connected', c)
     })
-    return reply.redirect(origin + '/')
+    // As for Google: back on Connections, which names the new connection, not on the landing page.
+    return reply.redirect(origin + '/connections?connected=' + encodeURIComponent(c))
   })
   const callback = origin + '/api/oauth/google/callback'
   api.post('/admin/oauth/google', async (r) => {
