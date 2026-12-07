@@ -118,8 +118,17 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
   assert.equal(made.state, 'open')
   assert.equal(made.fingerprint, print)
   assert.equal(made.url, origin + '/deposits/' + made.deposit_id)
-  // The same key sent again is the same deposit.
+  // The same key sent again is the same deposit; under another name or account ID it is refused, not merged.
   assert.equal(JSON.parse((await deposit('GEMINI_API_KEY')).out).deposit_id, made.deposit_id)
+  for (const [label, identity] of [
+    ['Other images', 'project-1'],
+    ['Images', 'project-2'],
+  ]) {
+    const renamed = await run(['key', 'deposit', 'google_gemini', label, identity, file, 'GEMINI_API_KEY'])
+    assert.notEqual(renamed.code, 0)
+    assert.match(renamed.error, /another account name or ID/)
+  }
+  assert.equal((await get('/admin/deposits/' + made.deposit_id, cookie)).json().label, 'Images')
 
   const shown = await get('/admin/deposits/' + made.deposit_id, cookie)
   assert.equal(shown.statusCode, 200)

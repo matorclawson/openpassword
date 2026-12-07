@@ -173,7 +173,12 @@ export function deposits<S extends Principal>(
           "SELECT * FROM connection_deposits WHERE tenant=? AND host=? AND provider=? AND fingerprint=? AND state='open' AND expires>?",
         )
         .get(tenant, hostId, d.provider, print, created)
-      if (same) return { ...view(same), url: broker.origin + '/deposits/' + String(same.id) }
+      if (same) {
+        // A different name for the same key would be dropped silently if the waiting deposit were answered.
+        if (same.label !== d.label || same.identity !== d.external_identity)
+          fail(409, 'This key is already waiting under another account name or ID: refuse that deposit first')
+        return { ...view(same), url: broker.origin + '/deposits/' + String(same.id) }
+      }
       const waiting = db
         .prepare("SELECT count(*) AS n FROM connection_deposits WHERE host=? AND state='open' AND expires>?")
         .get(hostId, created)
