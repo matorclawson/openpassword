@@ -291,7 +291,7 @@ try {
       await p.getByRole('button', { name: 'Private synthetic credential' }).click()
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByLabel('Verified recipient card', { exact: true }).fill(card)
-      await p.getByRole('button', { name: 'Grant read access' }).click()
+      await p.getByRole('button', { name: 'Give read access' }).click()
       await p.getByText('Read access granted.').waitFor()
       await p.context().addCookies(memberCookies)
       await p.reload()
