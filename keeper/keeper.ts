@@ -14,6 +14,7 @@ export const limits = {
   longest: 4 * 3600,
   firstId: 45000,
   lastId: 49999,
+  // The quota of a lease recorded before each lease carried its own (the list now gives it).
   quotaBytes: 1024 ** 3,
   quotaInodes: 100000,
   volumeReserve: 2 * 1024 ** 3,
@@ -49,6 +50,8 @@ export type Applied =
 const ACTIVE: Lease['step'][] = ['creating', 'ready']
 const HOLDING: Lease['step'][] = ['creating', 'ready', 'removing', 'unclean']
 const deadline = (l: Lease) => Math.min(l.until, l.requestedUntil ?? l.until)
+const bytesOf = (l: { bytes?: number }) => l.bytes ?? limits.quotaBytes
+const filesOf = (l: { files?: number }) => l.files ?? limits.quotaInodes
 const zero: Remaining = { accounts: 0, processes: 0, files: 0, groups: 0, ids: 0 }
 const verified = (r: Record<string, number>) => Object.keys(r).length > 0 && Object.values(r).every((n) => n === 0)
 
@@ -173,17 +176,20 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
   }
 
   // ---- Creation ----------------------------------------------------------------------------------------------------
-  async function admission(user: string): Promise<string | null> {
+  async function admission(w: Work): Promise<string | null> {
     const all = await store.leases(),
-      holding = all.filter((l) => HOLDING.includes(l.step))
+      holding = all.filter((l) => HOLDING.includes(l.step)),
+      bytes = bytesOf(w)
     if (all.filter((l) => l.step === 'unclean').length >= limits.unclean) return 'unclean leases'
     if (holding.length >= limits.concurrent) return 'too many leases'
     if (all.filter((l) => l.step === 'creating').length >= limits.pending) return 'too many pending'
     if (!(await host.storageBoundaryReady())) return 'no storage boundary'
-    if (host.quotas !== false && (holding.length + 1) * limits.quotaBytes > (await host.leaseVolumeBytes()) - limits.volumeReserve)
-      return 'lease volume full'
-    if ((await host.rootFreeBytes()) < limits.rootFloor) return 'root volume low'
-    if (await host.accountExists(user)) return 'name collision'
+    // With quotas, every lease held keeps its quota's room on the lease volume. Without them (macOS), nothing bounds what
+    // a lease writes, so the root volume must keep its floor with this lease's quota on top.
+    const sum = holding.reduce((n, l) => n + bytesOf(l), bytes)
+    if (host.quotas !== false && sum > (await host.leaseVolumeBytes()) - limits.volumeReserve) return 'lease volume full'
+    if ((await host.rootFreeBytes()) < limits.rootFloor + (host.quotas === false ? bytes : 0)) return 'root volume low'
+    if (await host.accountExists(w.user)) return 'name collision'
     return null
   }
   // A refused lease is recorded without making anything. That nothing of it is on the host is measured, not assumed: if
@@ -196,6 +202,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       uid: null,
       until: w.until,
       requestedUntil: null,
+      ...quotaOf(w),
       brokerEnd: w.end,
       toldEnd: w.end,
       restarted: false,
@@ -217,7 +224,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       await oneTimer(record.lease, record.until)
       if (host.userManager !== false && !(await host.maskUserManager(uid))) throw Error('user manager not blocked')
       await host.createAccount(record.user, uid)
-      if (host.quotas !== false && !(await host.setQuota(uid, limits.quotaBytes, limits.quotaInodes)))
+      if (host.quotas !== false && !(await host.setQuota(uid, bytesOf(record), filesOf(record))))
         throw Error('quota not active')
       if (passed(record.until)) throw Error('ended while being made')
       record.step = 'ready'
@@ -241,7 +248,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         return
       }
       if (passed(w.until)) return refuse(w, 'ended before it was made')
-      const why = await admission(w.user)
+      const why = await admission(w)
       if (why) return refuse(w, why)
       const uid = await store.nextId(limits.firstId)
       if (uid > limits.lastId) return refuse(w, 'identities exhausted')
@@ -254,6 +261,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
         uid,
         until: w.until,
         requestedUntil: null,
+        ...quotaOf(w),
         brokerEnd: w.end,
         toldEnd: w.end,
         restarted: false,
@@ -430,7 +438,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     for (const entry of snapshot.wanted) {
       const known = byId.get(entry.lease)
       if (known) {
-        if (known.user !== entry.user || entry.end > known.brokerEnd) held.push(entry.lease)
+        // The quota is fixed for a lease's life, like its user.
+        const requota = known.bytes !== undefined && (known.bytes !== entry.bytes || known.files !== entry.files)
+        if (known.user !== entry.user || entry.end > known.brokerEnd || requota) held.push(entry.lease)
         continue
       }
       // The longest end is measured from the broker's own issue time, which is what the broker measured it from.
@@ -445,8 +455,14 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     const byId = new Map(all.map((l) => [l.lease, l])),
       listed = new Set(snapshot.wanted.map((w) => w.lease)),
       out: Work[] = []
-    const item = (action: Work['action'], lease: string, user: string, end: number, until: number) =>
-      out.push({ action, lease, user, end, until, done: false })
+    const item = (
+      action: Work['action'],
+      lease: string,
+      user: string,
+      end: number,
+      until: number,
+      quota: { bytes?: number; files?: number } = {},
+    ) => out.push({ action, lease, user, end, until, ...quotaOf(quota), done: false })
     // Removals first: they free places for what is to be made.
     for (const l of all)
       if (l.step === 'removing' || (ACTIVE.includes(l.step) && !listed.has(l.lease)))
@@ -455,9 +471,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       const known = byId.get(w.lease),
         until = deadlineFor(w.end, snapshot.issued, askedAt)
       // A lease already removed or refused is never made again, whatever the list says.
-      if (!known) item('create', w.lease, w.user, w.end, until)
+      if (!known) item('create', w.lease, w.user, w.end, until, w)
       else if (ACTIVE.includes(known.step) && known.user === w.user) {
-        if (known.step === 'creating') item('create', w.lease, w.user, known.brokerEnd, known.until)
+        if (known.step === 'creating') item('create', w.lease, w.user, known.brokerEnd, known.until, known)
         if (w.end < known.brokerEnd) item('shorten', w.lease, w.user, w.end, until)
         else if (known.requestedUntil !== null) item('shorten', w.lease, w.user, known.brokerEnd, known.requestedUntil)
       }
@@ -635,3 +651,11 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
 // A driver may throw this to say that the process is going away: nothing is cleaned up on the way out (the fault tests
 // stop the keeper with it).
 export class Interrupted extends Error {}
+
+// The quota fields of a list entry, work item or record, only where present (records are strict).
+function quotaOf(x: { bytes?: number; files?: number }) {
+  return {
+    ...(x.bytes === undefined ? {} : { bytes: x.bytes }),
+    ...(x.files === undefined ? {} : { files: x.files }),
+  }
+}

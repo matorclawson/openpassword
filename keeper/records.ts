@@ -19,6 +19,10 @@ export const lease = z
     // clock of the boot the lease was made in (milliseconds). Nothing here depends on how the wall clock is set.
     until: count,
     requestedUntil: count.nullable(),
+    // The quota the broker fixed for the lease. A record made before quotas came with each lease has none, and the
+    // keeper's former constants stand in for it (`limits.quotaBytes`, `limits.quotaInodes`).
+    bytes: count.optional(),
+    files: count.optional(),
     // The broker's end as adopted (its clock), and the one it has been told is enforced.
     brokerEnd: count,
     toldEnd: count.nullable(),
@@ -48,6 +52,9 @@ const work = z
     // The end the broker states (seconds), and the deadline to enforce on this host's monotonic clock (milliseconds).
     end: count,
     until: count,
+    // For `create`: the quota from the list.
+    bytes: count.optional(),
+    files: count.optional(),
     done: z.boolean(),
   })
   .strict()
@@ -61,7 +68,9 @@ export const adoption = z
     // The boot the work was planned in. Its deadlines are values of that boot's monotonic clock and mean nothing in
     // another.
     boot: z.string(),
-    wanted: z.array(z.object({ lease: uuid, user: z.string(), end: count }).strict()),
+    wanted: z.array(
+      z.object({ lease: uuid, user: z.string(), end: count, bytes: count.optional(), files: count.optional() }).strict(),
+    ),
     work: z.array(work),
   })
   .strict()

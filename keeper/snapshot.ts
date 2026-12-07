@@ -10,8 +10,13 @@ export const SKEW_SECONDS = 300
 export const SEQUENCE_MAX = 4503599627370496
 const MAX_TEXT = 65536
 const MAX_ENTRIES = 64
+// A lease's disk quota, as the broker fixed it when the lease was asked for. The broker's bounds, repeated here so that a
+// list cannot ask the host for more than any target may have.
+export const QUOTA_BYTES_MAX = 64 * 1024 ** 3
+export const QUOTA_FILES_MAX = 10_000_000
 
-export type Wanted = { lease: string; user: string; end: number }
+// `bytes` and `files`: the lease user's quota on the lease volume (Linux), and what admission sets aside for it.
+export type Wanted = { lease: string; user: string; end: number; bytes: number; files: number }
 // A lease the broker still counts as possibly on the host and no longer wants: verify it gone and report it.
 export type Cleanup = { lease: string; user: string }
 export type Snapshot = { host: string; sequence: number; issued: number; wanted: Wanted[]; cleanup: Cleanup[] }
@@ -69,7 +74,7 @@ export function readSnapshot(
   }
   // Exact encoding: the canonical form of what was read is the text that was signed, so no duplicate key, extra
   // space or second spelling can mean something else to another reader.
-  if (!exactly(body, ['cleanup', 'host', 'issued', 'sequence', 'v', 'wanted']) || body.v !== 2 || canonical(body) !== text)
+  if (!exactly(body, ['cleanup', 'host', 'issued', 'sequence', 'v', 'wanted']) || body.v !== 3 || canonical(body) !== text)
     return no('encoding')
   if (body.host !== expect.host) return no('host')
   if (!positive(body.sequence) || body.sequence > SEQUENCE_MAX || body.sequence !== sequence || body.sequence <= expect.lastSequence)
@@ -82,8 +87,12 @@ export function readSnapshot(
   let previous = ''
   for (const entry of body.wanted as unknown[]) {
     if (
-      !exactly(entry, ['end', 'lease', 'user']) ||
+      !exactly(entry, ['bytes', 'end', 'files', 'lease', 'user']) ||
       !positive(entry.end) ||
+      !positive(entry.bytes) ||
+      entry.bytes > QUOTA_BYTES_MAX ||
+      !positive(entry.files) ||
+      entry.files > QUOTA_FILES_MAX ||
       typeof entry.lease !== 'string' ||
       !leasePattern.test(entry.lease) ||
       typeof entry.user !== 'string' ||
@@ -95,7 +104,7 @@ export function readSnapshot(
       return no('entry')
     previous = entry.lease
     users.add(entry.user)
-    wanted.push({ lease: entry.lease, user: entry.user, end: entry.end })
+    wanted.push({ lease: entry.lease, user: entry.user, end: entry.end, bytes: entry.bytes, files: entry.files })
   }
   const cleanup: Cleanup[] = [],
     listed = new Set(wanted.map((w) => w.lease))

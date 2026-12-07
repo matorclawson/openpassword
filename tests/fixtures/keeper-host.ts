@@ -23,7 +23,8 @@ export function world() {
   const accounts = new Map<string, number>()
   const principals = new Set<string>()
   const masked = new Set<number>()
-  const quotas = new Set<number>()
+  // Each lease user's quota as set: bytes and files.
+  const quotas = new Map<number, { bytes: number; files: number }>()
   const processes = new Map<number, number>()
   const owned = new Map<number, number>()
   const used = new Set<number>()
@@ -101,9 +102,9 @@ export function world() {
       processes.set(uid, 2)
       owned.set(uid, 3)
     },
-    setQuota: async (uid) => {
+    setQuota: async (uid, bytes, files) => {
       change('setQuota')
-      if (state.quota) quotas.add(uid)
+      if (state.quota) quotas.set(uid, { bytes, files })
       return state.quota
     },
     writePrincipal: async (user) => {
@@ -181,7 +182,7 @@ export function world() {
       host: options.host ?? hostId,
       issued: options.issued ?? seconds(),
       sequence,
-      v: 2,
+      v: 3,
       wanted: sorted,
     })
     return {
@@ -190,7 +191,14 @@ export function world() {
       signature: sign(null, Buffer.from(SNAPSHOT_CONTEXT + snapshot), pair.privateKey).toString('base64url'),
     }
   }
-  const want = (n: number, end = seconds() + 3600): Wanted => ({ lease: leaseId(n), user: userName(n), end })
+  // A lease of the quota the keeper used for every lease before the broker gave one per lease.
+  const want = (n: number, end = seconds() + 3600, bytes = 1024 ** 3, files = 100000): Wanted => ({
+    lease: leaseId(n),
+    user: userName(n),
+    end,
+    bytes,
+    files,
+  })
   // A keeper whose lists, unless a test says when they were asked for, arrive at once.
   const make = () => {
     const k = keeper(host, { hostId, key })

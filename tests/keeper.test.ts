@@ -66,7 +66,7 @@ test('only a signed list for this host, newer than the last, on time and exactly
   assert.equal(why(expect({ ...good, snapshot: good.snapshot + ' ' })), 'signature')
   // A signed text that is not the canonical form, has another key, or a wrong entry.
   const signed = (text: string, sequence = 5) => ({ sequence, snapshot: text, signature: w.sign(text) })
-  const body = { cleanup: [] as unknown[], host: hostId, issued: w.seconds(), sequence: 5, v: 2, wanted: [] as unknown[] }
+  const body = { cleanup: [] as unknown[], host: hostId, issued: w.seconds(), sequence: 5, v: 3, wanted: [] as unknown[] }
   assert.equal(why(expect(signed(JSON.stringify(body, null, 1)))), 'encoding')
   assert.equal(why(expect(signed(JSON.stringify({ ...body, other: 1 })))), 'encoding')
   const entries = (wanted: unknown[]) => signed(w.canonical({ ...body, wanted }))
@@ -756,4 +756,97 @@ test('a record of an earlier boot is ended wherever it is met, whatever its dead
   await k.tick()
   gone(w, 1)
   assert.equal(w.record(1).endedBoot, 'boot-2')
+})
+
+// Gate leases: each lease carries the quota the broker fixed for it.
+const GiB = 1024 ** 3
+
+test('each lease gets the quota its list entry gives, and a list asking for none or too much is not read', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  await k.apply(w.list([w.want(1, w.seconds() + 3600, 12 * GiB, 1_500_000)]))
+  const record = w.record(1)
+  assert.equal(record.step, 'ready')
+  assert.deepEqual([record.bytes, record.files], [12 * GiB, 1_500_000])
+  assert.deepEqual(w.quotas.get(record.uid), { bytes: 12 * GiB, files: 1_500_000 })
+  const key = w.key
+  const read = (entry: object) => {
+    const r = readSnapshot(w.list([entry as ReturnType<typeof w.want>]), { key, host: hostId, lastSequence: 0, now: w.state.clock })
+    return r.ok ? 'ok' : r.reason
+  }
+  const entry = w.want(2)
+  assert.equal(read(entry), 'ok')
+  for (const wrong of [
+    { ...entry, bytes: 0 },
+    { ...entry, files: 0 },
+    { ...entry, bytes: 64 * GiB + 1 },
+    { ...entry, files: 10_000_001 },
+    { lease: entry.lease, user: entry.user, end: entry.end },
+  ])
+    assert.equal(read(wrong), 'entry', JSON.stringify(wrong))
+})
+
+test('a changed quota for a known lease is held as recorded, like a later end', async () => {
+  const { w, k, wanted } = await running()
+  const applied = await k.apply(w.list([{ ...wanted[0], bytes: 2 * GiB }]))
+  assert.equal(applied.accepted, true)
+  assert.deepEqual(applied.accepted && applied.held, [leaseId(1)])
+  assert.equal(w.record(1).bytes, GiB)
+  assert.deepEqual(w.quotas.get(w.record(1).uid), { bytes: GiB, files: 100000 })
+})
+
+test('with quotas, the leases held keep their quotas on the lease volume; without them, the root floor rises by the quota', async () => {
+  // 16 GiB volume less the 2 GiB reserve: one gate lease of 12 GiB fits, and a second of 4 GiB does not.
+  const w = world(),
+    k = w.make()
+  await k.start()
+  await k.apply(w.list([w.want(1, w.seconds() + 3600, 12 * GiB, 1_500_000)]))
+  assert.equal(w.record(1).step, 'ready')
+  await k.apply(w.list([w.want(1, w.seconds() + 3600, 12 * GiB, 1_500_000), w.want(2, w.seconds() + 3600, 4 * GiB, 100000)]))
+  assert.deepEqual([w.record(2).step, w.record(2).why], ['refused', 'lease volume full'])
+  // A host without per-user quotas (macOS): the 4 GiB floor plus this lease's quota must be free on the root volume.
+  const m = world()
+  Object.assign(m.host, { quotas: false })
+  m.state.rootFree = 15 * GiB
+  const mk = m.make()
+  await mk.start()
+  await mk.apply(m.list([m.want(1, m.seconds() + 3600, 12 * GiB, 1_500_000)]))
+  assert.deepEqual([m.record(1).step, m.record(1).why], ['refused', 'root volume low'])
+  await mk.apply(m.list([m.want(2, m.seconds() + 3600, 8 * GiB, 1_500_000)]))
+  assert.equal(m.record(2).step, 'ready')
+  assert.equal(m.quotas.size, 0)
+})
+
+test('a lease recorded before quotas came with each lease keeps the former quota', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  // A record as an earlier keeper wrote it: creating, with no quota fields; the list, also as before, names none.
+  w.files.set('identity.json', JSON.stringify({ next: limits.firstId + 1 }))
+  w.files.set(
+    'leases/' + leaseId(1) + '.json',
+    JSON.stringify({
+      lease: leaseId(1),
+      user: userName(1),
+      uid: limits.firstId,
+      until: w.state.mono + 3_000_000,
+      requestedUntil: null,
+      brokerEnd: w.seconds() + 3600,
+      toldEnd: w.seconds() + 3600,
+      restarted: false,
+      endedBoot: null,
+      firstSeen: w.seconds(),
+      boot: 'boot-1',
+      step: 'creating',
+      why: null,
+      failed: false,
+      counts: null,
+      told: [],
+    }),
+  )
+  const again = w.make()
+  await again.start()
+  assert.equal(w.record(1).step, 'ready')
+  assert.deepEqual(w.quotas.get(limits.firstId), { bytes: limits.quotaBytes, files: limits.quotaInodes })
 })

@@ -30,7 +30,8 @@ each change in turn; `tests/keeper-run.test.ts` runs the keeper against the real
 ## Where macOS differs (rule changes)
 
 - **No per-lease quota.** macOS has no per-user quota on APFS. The driver says so (`quotas: false`); the keeper then
-  makes no quota and skips the lease-volume check, and admission rests on the root volume's free space floor (4 GiB).
+  makes no quota and skips the lease-volume check, and admission rests on the root volume's free space: the 4 GiB floor
+  plus the new lease's quota from the list.
 - **No user service manager to block.** An SSH login starts no per-user manager that outlives its sessions; the driver
   says so (`userManager: false`). At removal the user's launchd domain is booted out with its processes.
 - **Searched places, not whole volumes.** Both drivers search the homes and the listed writable places (Linux: on the
@@ -72,8 +73,11 @@ each change in turn; `tests/keeper-run.test.ts` runs the keeper against the real
   unclean for the owner, and nothing is deleted. A missing record is never taken as proof.
 - Removal is verified: only every count zero is reported `removed`. Otherwise the lease is `unclean`; the keeper looks
   again and reports `removed` once nothing remains.
-- Limits: 8 leases at once, 4 being made, no new one with 3 unclean; identities 45000 to 49999, never reused; a 1 GiB hard
-  quota for each lease, caps summing to no more than the lease volume less 2 GiB; 4 GiB free on the root volume.
+- Limits: 8 leases at once, 4 being made, no new one with 3 unclean; identities 45000 to 49999, never reused; each
+  lease's hard quota as its list entry gives it (`bytes`, `files`; a gate target's default is 12 GiB and 1,500,000 files,
+  any other 1 GiB and 100,000), the quotas of the leases held summing to no more than the lease volume less 2 GiB; 4 GiB
+  free on the root volume (on macOS, plus the new lease's quota). A lease's quota is fixed: a list that changes it for a
+  known lease is held for that lease, as a later end is. A record from before per-lease quotas keeps 1 GiB and 100,000.
 
 ## Still open
 
@@ -81,4 +85,5 @@ each change in turn; `tests/keeper-run.test.ts` runs the keeper against the real
   unclean until the owner has cleared the range by hand.
 - The drivers are tested against recorded commands and the sshd block against a real sshd; neither has yet made a user
   on a real host. The canary in the packet is the first.
-- The per-lease quota (1 GiB, Linux) is far below what a build writes; it needs a decision before builds move to leases.
+- The gate quota (12 GiB, 1,500,000 files) is an estimate; the canary's measured peak of a
+  real gate sets the final numbers on the target.
