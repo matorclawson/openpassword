@@ -40,9 +40,15 @@ export const actionWords: Record<string, string> = {
   'google.youtube.playlists.list': 'List YouTube playlists',
   'google.youtube.playlist_items.list': 'List videos in a playlist',
   'google.youtube.playlist_items.insert': 'Add a video to a playlist',
+  'youtube.videos.list': 'Read videos by their IDs',
+  'youtube.playlists.list': 'Read the channel’s playlists or named ones',
+  'youtube.playlists.create': 'Create a private playlist',
+  'youtube.playlist_items.insert': 'Add a video to a listed private playlist',
+  'youtube.videos.update': 'Replace a video’s title, description, category and tags',
   'youtube.video.upload_session.create': 'Upload a video to YouTube',
   'youtube.thumbnail.upload_session.create': 'Upload a video thumbnail',
   'youtube.caption.upload_session.create': 'Upload video captions',
+  'gemini.image.generate': 'Make one image with Gemini (each image needs its own approval)',
   'github.user.get': 'Read the GitHub account’s profile',
   'github.users.get': 'Read a GitHub user’s profile',
   'github.repos.list': 'List repositories',
@@ -182,3 +188,6 @@ export const describeAction = (id: string) =>
       : id.endsWith('.models')
         ? 'List the models on offer'
         : id)
+// Anything that changes something at the service waits for a person; these two only read.
+export const asksEachTime = (a: { id: string; method: string }) =>
+  a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)

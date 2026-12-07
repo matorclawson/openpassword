@@ -2,8 +2,50 @@
 
 ## Unreleased
 
-- **Optional address filter for the broker.** `deploy/egress/` has a systemd drop-in, not enabled by anything, that denies link-local addresses.
+### Changes
+
 - **Templates for the reverse proxy.** `deploy/edge/` has a Caddy site, a boot-wait drop-in for a late network interface, and an example private-network policy.
+- **Optional address filter for the broker.** `deploy/egress/` has a systemd drop-in, not enabled by anything, that denies link-local addresses.
+
+## 0.5.4 · 2026-12-06
+
+### Before you upgrade from 0.5.3
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.3.
+- **Stored artifacts now share one limit:** each workspace may keep at most 256 MiB of unexpired artifacts, whichever operation made them.
+
+### Changes
+
+- **A Gemini image route.** A Gemini connection can make images with one allow-listed model, each paid call needing its own approval. The key is sent only in a fixed request header, redirects are refused, and the image is kept as a stored artifact; every kind of stored artifact is now bounded to 256 MiB for each workspace. See [the contract](contracts/v1/README.md#gemini-image-generation).
+- **YouTube playlists and video details.** The Google connection can read videos, list playlists, create private playlists, add a video to a playlist the owner listed on the connection while it reads as private, and edit a video's details. Making a video or playlist public is not offered. See [the contract](contracts/v1/README.md#youtube-playlists-and-video-details).
+- Workspace owners can expand a registered identity application to see its status, ID, audience, callback URL, and expiry.
+
+## 0.5.3 · 2026-12-05
+
+### Before you upgrade from 0.5.2
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.2.
+- **Sessions from before the upgrade count as old,** so adding your first passkey from one asks you to confirm with your connected account or to sign in again.
+- **A script that starts `openpassword host proxy` must read the key file the proxy prints** and give that key to its SDK. Requests without it are refused.
+- **Building a release now needs `flock`** (util-linux) on the build host.
+- **If you go back to 0.5.2 and keep the live vault,** grants approved as a bundle stay active but **Stop all** is gone: stop the bundle before you go back, or revoke its grants one by one afterwards. A grant's setting that supplies a missing length limit stops working too, so a request without one is refused again. The documented return procedure instead restores the copy of the vault taken before the upgrade.
+
+### Changes
+
+- **Two release builds on one host can no longer both start.** `make package` now takes a `flock` lock instead of relying on only one caller managing to create the build directory, which not every `mkdir` guarantees.
+- **A second proxy start no longer overwrites a running proxy's key.** The key file is written once the proxy listens, is named for the profile and the port, and is removed when the proxy is stopped.
+- A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
+- **The host proxy asks its callers for a key.** Each run writes a new one to a private file, to be given to the SDK as its API key.
+- **Streaming clients that ask for usage, and turns with no content.** Chat completions accept `stream_options` (`include_usage`) on streamed requests and an assistant message with tool calls and no `content`. A request that asks for usage, and every embeddings request, now reaches the provider byte for byte; embeddings no longer have `encoding_format` added. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
+- **A loopback signing proxy for stock SDKs.** `openpassword host proxy` serves one host-bound grant profile on 127.0.0.1 to an unmodified OpenAI SDK, adding the access token and a host proof and passing chat completions, embeddings and the model list through. See [the instructions](docs/operations.md#use-an-openai-sdk-with-a-host-bound-grant).
+- **Larger agent requests, and embeddings from token ids.** A chat request takes up to 128 tools, 128 tool calls in one turn, 512 messages and 1 MiB. `/v1/embeddings` also takes token arrays and `encoding_format` `float` or `base64`, reserving token ids at their exact count and checking every vector's width. See [the contract](contracts/v1/README.md#embeddings).
+- **Some chat requests reach the provider byte for byte.** On a grant with the length-limit setting, or when the request has `response_format`, a reply that is not streamed is requested in the caller's own bytes, with at most the added limit inserted; duplicate names, invalid UTF-8 and a byte order mark are refused there. Other requests are forwarded as before. See [the contract](contracts/v1/README.md#what-bytes-reach-the-provider).
+- **Chat messages accept an optional `name`,** and a `tool` message's content may be a list of text parts. See [the contract](contracts/v1/README.md#chat-messages-names-and-tool-text-parts).
+- **Chat completions accept `response_format`** (`text`, `json_object` or `json_schema`) on `openai` connections; its size counts toward the budget reservation. See [the contract](contracts/v1/README.md#chat-settings-response_format).
+- **A model grant can supply a missing length limit.** With **If a request sets no length limit, use this grant's limit** on, a chat request that names no bound gets the grant's per-request limit instead of being refused, and that is what is reserved against the budget; its records say `limit added by OpenPassword: N`. It is on by default in bundle lines, an unchecked option when giving access by hand, and off for existing grants. Requests that name a bound are unchanged. See [the contract](contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).
+- **Grant bundles: one approval for many exact grants.** An enrolled host sends a file of grant requests with `openpassword bundle submit`; the owner opens one page that shows every line in plain words and dollars, adds a missing service account there, and approves all of them or none. Agents collect with `openpassword bundle collect`. A bundle waits 24 hours, and **Stop all** revokes its grants. See [grant bundles](docs/grant-bundles.md).
 - **Sign in with your fingerprint.** After a sign-in, an owner or member without a passkey is offered one click to set it up: no name, no password. The first passkey rests on a sign-in at most five minutes old (an older session confirms with its connected account), later ones are approved with a passkey already held. The sign-in page offers the fingerprint first, **How you sign in** replaces the passkey and password forms, and a password is optional everywhere. Sessions from before the upgrade count as old.
 - **First-run setup asks nothing about the server.** The page no longer asks where OpenPassword runs or how it was installed; it shows the one command that prints a setup code for this installation, on the code screen only. With a Google owner configured it offers **Continue with Google**, names the expected account in masked form while no owner exists, and keeps the setup code behind **Other ways to set up**. Setup and sign-in fields say whether they are required.
 - **Giving an agent access, and adding a service account, read in plain words.** Every action is described and says when it will ask you first, prices and limits are typed in dollars, each service names what it can be limited to, and every field says whether it is required. The **Access grants** page is now **Agent access**.

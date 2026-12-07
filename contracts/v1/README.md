@@ -35,6 +35,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
 | `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
+| `foreign_socket` | | hands a broker a socket away from the loopback address while a caller waits on it. `refused`: the broker's error code. `answered`: the caller received anything. `exit`: the exit status |
 
 A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; the second always fails the case.
 
@@ -42,6 +43,8 @@ A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; th
 
 `cases/NAME.json` holds `steps`. A step is a driver request with, optionally, `expect` (fields of the result, compared
 with their JSON type), `counts` (lengths of lists in the result) and `save` (name a field, used later as `"$name"`).
+A string that is `"$name"` becomes the saved value; `${name}` inside a longer string inserts it. A numeric part of a field
+name picks from a list.
 `{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
 
 ## Refusal codes
@@ -109,6 +112,11 @@ checked afresh, and the report is removed when the stage moves on.
 | `listen_socket_invalid` | The count is not exactly one, or the descriptor cannot be listened on. |
 | `listen_socket_foreign` | The socket is not on 127.0.0.1 at the configured port. |
 
+A wrong count is refused before the broker touches its store. The socket itself is checked when the broker starts to
+listen, so a descriptor that cannot be listened on, or a foreign socket, is refused after the store has been opened: a
+first start refused for either reason leaves a new store behind, which a corrected start then uses. Nothing is accepted
+from a foreign socket: a caller waiting on it gets no answer.
+
 ## Stopping
 
 SIGTERM or SIGINT stops the broker: it accepts no new connection, finishes the requests it has and exits with status 0.
@@ -165,6 +173,37 @@ included, because a route can use up a one-time ticket before it refuses; a corr
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
 
+## Gemini image generation
+
+A Google Gemini connection (`google_gemini`) holds one API key, pasted by the owner. The operation
+`gemini.image.generate` calls `POST /v1beta/models/{model}:generateContent` on `generativelanguage.googleapis.com`, and
+the key travels only in the `x-goog-api-key` header, never in the address.
+
+- `model` is required and must be `gemini-3.1-flash-image`, the only model for now.
+- `prompt` is required text of at most 4000 characters. `aspect_ratio` is optional: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`,
+  `4:5`, `5:4`, `9:16`, `16:9` or `21:9`. `count` is optional and may only be `1`: the broker returns one image for one request. That limits what the broker hands back; it is not a promise about how the provider bills a request.
+- The connector builds the whole request from these fields (the prompt, an image-only response and the ratio). An agent
+  supplies no other field of it; any other argument is refused as invalid arguments (422) before the provider is called.
+- The answer is returned as a sealed artifact, not inline: `artifact.artifact_id`, `content_sha256`, `size_bytes`,
+  `media_type` (`image/png`, `image/jpeg` or `image/webp`) and `filename` (`image.png`, `image.jpg` or `image.webp`).
+  The agent fetches the bytes from `GET /v1/artifacts/{id}` within 15 minutes, with the grant that made the call. The
+  provider's answer is read under a 24 MiB cap and the image must be at most 10 MiB. The image returned is the final
+  inline part of one of those three types, matched exactly (a name such as `constructor` is no type); its data must be
+  plain base64 that decodes to bytes beginning as that type does (PNG signature for `image/png`, JPEG start of image for
+  `image/jpeg`, RIFF with WEBP for `image/webp`). An answer without such an image makes no artifact.
+- Making an image costs money, so each call needs the owner's approval, bound to the request, like any other operation
+  that acts on the owner's account: the first call answers `approval_required` and the provider is not asked until it is
+  approved. A call refused for its arguments (422) or because artifact storage is full (409) never reaches approval.
+- Artifacts that have expired are removed from the store by any broker request that handles artifacts, and by a timer, not
+  only by a mail operation. A workspace may keep at most 256 MiB (sealed size) in artifacts that have not expired, whichever
+  operation made them: every artifact, mail pages and receipts included, is stored through one routine that enforces
+  this. A new image call is refused with 409 when the limit is already reached. Any artifact that would not fit is not
+  stored, and the outcome carries the code `ARTIFACT_STORAGE_FULL`.
+- After the provider answers, and before the image is stored, the connection is checked again. If it has been retired, or
+  changed in any way that raises its revision (a new key included), nothing is stored and the call is refused with 409
+  `Connection changed`; the record of the call is kept, and a repeat of it is refused with the same 409.
+- An artifact stored without a media type or filename (an earlier shape) is still downloaded as
+  `application/octet-stream` with the attachment filename `receipt`.
 ## Chat settings: `reasoning_effort` and `max_completion_tokens`
 
 `POST /v1/chat/completions` takes two more fields beside the ones it had, both passed to the provider unchanged and only
@@ -184,6 +223,69 @@ on a connection to a provider that takes them (`openai`); on any other provider 
 - The model name is passed exactly as given and must be exactly the lease's model: there is no aliasing.
 - A request without the new fields is as it was.
 
+### A grant that supplies a missing length limit
+
+A model lease may set `"add_missing_limit": true` (off unless asked for; grants made before the setting stay off). On such
+a grant, a chat request with neither `max_tokens` nor `max_completion_tokens` is not refused: the broker adds the lease's
+`max_tokens` as `max_completion_tokens` on `openai` and `moonshot`, and as `max_tokens` on every other provider, and
+changes nothing else. A request that states a bound is read and reserved as on any other grant. What bytes reach the
+provider is described [below](#what-bytes-reach-the-provider).
+
+- The added bound is what is reserved against the budget and held to the lease, as if the caller had sent that field. On
+  `openai`, `max_completion_tokens` is reserved as it is; elsewhere, `moonshot` included, the tariff's allowance for
+  reasoning is reserved on top.
+- The idempotency key works as before: a key that was claimed is refused (409), whatever the second request holds. The
+  digest stored with the call is of the caller's request, without the added bound.
+- The call's activity events, its line in the consumption report and a held charge say
+  `limit added by OpenPassword: N`.
+- An embeddings lease takes no such setting (422).
+
+## Chat settings: `response_format`
+
+On a connection to a provider that takes it (`openai`; on any other it is refused with 422), `POST /v1/chat/completions`
+takes `response_format` as exactly one of `{"type":"text"}`, `{"type":"json_object"}` or
+`{"type":"json_schema","json_schema":{"name":...,"description":...,"schema":{...},"strict":...}}`, where `name` is 1 to
+64 letters, digits, `_` or `-`, `description` (optional) is at most 4,000 characters, `schema` is an object passed on as
+it is and `strict` (optional) is true or false. Any other key or value is refused with 422. The whole field counts toward
+the size the budget reserves from, and the request as a whole stays within the 64 KiB limit.
+
+## Chat messages: names and tool text parts
+
+An `assistant` message that calls tools may leave `content` out, as well as make it null.
+
+A `system`, `developer`, `user` or `assistant` message may carry `name`, 1 to 64 letters, digits, `_` or `-`. A `tool`
+message's `content` is a string, as before, or a list of 1 to 128 parts, each exactly `{"type":"text","text":...}`, with
+at most 64,000 characters in all. Other part types and other keys are refused with 422. Both are passed to the provider
+as given, on every provider, and count toward the size the budget reserves from.
+
+## Chat size limits
+
+A chat request holds at most 512 messages, 128 tools, 128 tool calls in one assistant message and 1 MiB in all (413
+beyond that size). The limits on single strings are unchanged.
+
+## What bytes reach the provider
+
+By default the broker sends the provider its own JSON serialization of the request it validated: members may be in
+another order than the caller wrote them, numbers and spaces are rewritten, and `"stream":false` is added where `stream`
+was left out.
+
+Embeddings requests, and chat requests in three cases, are instead sent in **the caller's exact bytes**: when the grant
+has the length-limit setting, when the request has `response_format`, or when it asks for
+`"stream_options":{"include_usage":true}`; never on a `remote_gateway` connection. The broker inserts only what is
+missing, before the final `}`, changing no other byte: the grant's limit, where it adds one, and on a streamed request
+without `stream_options`, `"stream_options":{"include_usage":true}`. Before sending bytes it
+did not write, the broker refuses with 422: a name given twice in any object, invalid UTF-8, a byte order mark, a
+`max_tokens` or `max_completion_tokens` not written as a plain whole number, and anything that validation would read
+differently from the bytes. A `__proto__` member is refused on every request, as before.
+
+A chat budget reserves from the larger of the size of the broker's serialization and of the bytes sent, so spaces in a
+request sent as written count too. Other streamed requests are the broker's serialization with
+`stream_options.include_usage` added, as before.
+
+`stream_options` is exactly `{"include_usage": true or false}` and only goes with `"stream": true` (422 otherwise). A
+grant with a spending limit is settled from the reported usage, so `false` is refused there (422) rather than changed.
+Without a spending limit it is passed on as given.
+
 ## Embeddings
 
 `POST /v1/embeddings` has the shape of the OpenAI route and is budgeted like `/v1/chat/completions`: the same grant and
@@ -192,14 +294,21 @@ reserved before the provider is asked and settled on what the provider reports. 
 is offered (3072 numbers a vector); `OPENPASSWORD_EMBEDDING_MODELS` (`id:length,id:length`) names the models offered
 instead. The provider key never leaves the broker, and a redirect from the provider is refused.
 
-- The request is `{"model": ..., "input": text or a list of texts}` and nothing else: any other field, `dimensions` and
-  `encoding_format` included, is refused as invalid (422). The broker asks the provider for floats of the model's own length.
-- At most 64 texts, 32,000 characters in each and 200,000 in all; more is refused with 413.
+- The request is `{"model": ..., "input": ..., "encoding_format": ...}`. `input` is a text, a list of texts, a list of
+  token ids (one input) or a list of such lists. `encoding_format` (optional) is `float` or `base64`. Any other field,
+  `dimensions` and `user` included, is refused as invalid (422).
+- The request is sent to the provider in the caller's exact bytes, under the conditions in
+  [what bytes reach the provider](#what-bytes-reach-the-provider). With no `encoding_format`, the answer is in floats.
+  (Earlier releases wrote the body again and added `"encoding_format":"float"`.)
+- At most 64 inputs; 32,000 characters in each text and 200,000 in all; 8,192 tokens in each token array and 100,000 in
+  all; and a body of 1 MiB. More is refused with 413.
 - The answer is `{"object":"list","data":[{"object":"embedding","index":n,"embedding":[...]}],"model":...,"usage":
-  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each text, each exactly
-  the model's length; otherwise nothing is returned (502). What the provider says it used is charged; without a usable
+  {"prompt_tokens":n,"total_tokens":n}}`. The broker returns it only if there is one vector for each input, each exactly
+  the model's width in the format asked for (that many numbers, or the base64 of four bytes for each: 12,288 bytes for
+  3,072); otherwise nothing is returned (502). What the provider says it used is charged; without a usable
   count the spend is unknown and the reservation stays held.
-- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text).
+- The budget is reserved from the size of the input (at most a token for each byte, with a small allowance per text;
+  token ids are counted exactly).
   Only an answer that turns the request away unprocessed (400, 401, 403, 404, 422 or 429), or a request that was never
   sent, returns the whole reservation; any other outcome after the request went out holds it: any other status (other
   4xx answers included, as 408, 409, 410 or 413, and every 5xx), an unreadable answer, a timeout. A broker that has
@@ -211,3 +320,12 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   provider reports at the input rate. A grant with an embeddings tariff is refused (422) unless its connection's provider has embeddings and its model is one offered for them, and such a model there takes no other tariff. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
+
+## YouTube playlists and video details
+
+Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.create`, `youtube.playlist_items.insert` and `youtube.videos.update` run through the Google connection like other fixed operations, with the connection's grant and the request-bound approval.
+
+- `youtube.videos.update` edits details only: `part` is `snippet`, and the snippet states `title`, `description`, `categoryId` and `tags` in full. The provider replaces what it is given, so read the video first (`youtube.videos.list`) and send back every field you mean to keep; a partial snippet is refused. The snippet also replaces `defaultLanguage`, which is not among the required fields: if the video has one, send it back with the others, or the update clears it. It cannot change visibility.
+- `youtube.playlists.create` makes a private playlist (`part` is `snippet,status`, `privacyStatus` is `private`).
+- `youtube.playlist_items.insert` adds only to playlists the owner listed on the connection as `playlist:<id>`; any other playlist is refused as outside the connection. A listed playlist must also be private when the video is added: the broker reads the playlist's status with the connection's credential just before the insert, and nothing is sent to a public or unlisted one (a video in a public playlist is discoverable whatever its own setting). The privacy it acts on is the value observed at that read; the grant, dispatch policy and connection revision are checked again right after it and before the write, but the playlist can still change in between, so keep listed playlists private.
+- Making a video or playlist public is not offered here.

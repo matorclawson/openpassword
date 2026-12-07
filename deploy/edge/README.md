@@ -29,6 +29,9 @@ the line.
 
 Keep the proxy's response timeout above 20 seconds.
 
+With `caddy-wait-for-interface.conf` installed, systemd stops retrying after 20 failed starts within an hour. When you
+have fixed the cause, run `systemctl reset-failed caddy` and then `systemctl start caddy`.
+
 ## Private network policy
 
 Adding `network-policy.example.hujson` to an existing Tailscale policy restricts nothing by itself. Tailscale starts a
