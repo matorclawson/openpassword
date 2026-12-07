@@ -28,7 +28,8 @@ const root = mkdtempSync(join(tmpdir(), 'ssh-client-')),
 writeFileSync(
   bin,
   `#!/bin/sh
-mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+# GNU stat first: on Linux, stat -f means file system status and succeeds, so the BSD form first never falls back.
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 printf '%s\\n' "$@" > "$RECORD/argv"
 key=$2
 cert=\${4#CertificateFile=}
