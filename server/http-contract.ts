@@ -315,6 +315,48 @@ export const httpContract = {
         ],
       }),
     },
+    '/v1/gemini/references': {
+      post: {
+        ...endpoint(
+          'stageGeminiReference',
+          'Stage one PNG reference image for gemini.image.edit. It is kept sealed for this grant ' +
+            'for one hour; the same image staged again returns the same reference.',
+          {
+            parameters: [
+              { in: 'query', name: 'connection_id', required: true, schema: { type: 'string' } },
+              {
+                in: 'query',
+                name: 'sha256',
+                required: true,
+                schema: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+              },
+            ],
+          },
+        ),
+        requestBody: {
+          required: true,
+          content: {
+            'image/png': { schema: { type: 'string', format: 'binary', maxLength: 524288 } },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Staged',
+            content: json(
+              schema(
+                z.object({
+                  reference_id: text,
+                  sha256: text,
+                  bytes: z.number().int(),
+                  expires_at: text,
+                }),
+              ),
+            ),
+          },
+          default: { description: 'Request refused or failed. See HTTP status and response body.' },
+        },
+      },
+    },
     '/v1/models': {
       get: endpoint('models', 'List models available under the grant', {
         compatible: true,
