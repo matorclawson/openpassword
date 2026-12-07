@@ -525,6 +525,9 @@ textarea {
   max-width: 540px;
   padding: 12px 0;
 }
+.signinRow strong {
+  min-width: 6.5em;
+}
 .authentication details > button {
   margin: 4px 8px 4px 0;
 }
@@ -1451,6 +1454,23 @@ article {
 .authentication article {
   padding-inline: 0;
 }
+.application-details-fields {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 0;
+}
+.application-details-fields > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.application-details-fields dt {
+  font-weight: 600;
+}
+.application-details-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .panel pre,
 dialog pre,
 pre {
@@ -2020,19 +2040,110 @@ html[data-palette='dark'] .recordMark {
   padding: 12px;
   border-radius: 8px;
 }
-.setupChoice {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+.fingerprintOffer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-content: center;
+  padding: 24px;
+  overflow: auto;
+  background: var(--paper);
 }
-.setupChoice button[aria-pressed='true'] {
-  border-color: var(--focus);
-  box-shadow: inset 0 -2px var(--focus);
+.signinRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 0;
+}
+.quietLink {
+  background: none;
+  border: 0;
+  padding: 8px 0;
+  align-self: flex-start;
+  font-size: 0.85em;
+  text-decoration: underline;
+  cursor: pointer;
 }
 @media (max-width: 600px) {
   .teamJourney button,
   .teamJourney a,
-  .setupChoice button {
+  .quietLink {
     min-height: 48px;
   }
+}
+
+/* The one page for a grant bundle. */
+.bundle {
+  padding: 20px 22px;
+}
+.bundle blockquote {
+  margin: 0 0 14px;
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.bundle details {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.bundle summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.bundle code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.bundle .tableScroll {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+.bundle table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 900px;
+  font-size: 13px;
+}
+.bundle th,
+.bundle td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bundle form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 540px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.bundle form label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.bundle select {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+}
+.bundleKey {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.bundle form .quietLink {
+  justify-self: start;
+}
+.bundle .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
 }
