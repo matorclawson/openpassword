@@ -337,13 +337,15 @@ operation `stored_secret.call` lets an agent call that service through the broke
 agent never receives the key.
 
 - The connection's owner (or the member who manages it) first sets a call policy with
-  `PUT /admin/connections/{id}/call-policy` and removes it with `DELETE` on the same path. The body is
-  `{"origin","header","prefix","methods","paths","max_request_bytes","max_response_bytes","opaque_writes"}`: `origin` is
+  `PUT /admin/connections/{id}/call-policy` and removes it with `DELETE` on the same path. Both need a passkey
+  approval, and are refused (403) for a profile that has not enrolled a passkey. The body is
+  `{"origin","header","prefix","methods","paths","headers","max_request_bytes","max_response_bytes","opaque_writes"}`: `origin` is
   `https://host` (or `https://host:port`) with no path, user or password, and an address written as the host must be
   public (422 otherwise); `header` is the header the key goes in, such as
   `Authorization` or `xi-api-key` (not a content, transport or cookie header); `prefix` is optional text put before the
   key, such as `Bearer `; `methods` is a subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; `paths` is 1 to 20 path
-  prefixes starting with `/`; `max_request_bytes` defaults to 1 MiB (at most 10 MiB) and `max_response_bytes` to
+  prefixes starting with `/`, kept in the normal form described below; `headers` is up to 20 lower-case `x-` header names
+  a caller may send (none by default), never the key's header or one that names a method, an override or forwarding; `max_request_bytes` defaults to 1 MiB (at most 10 MiB) and `max_response_bytes` to
   10 MiB (at most 50 MiB); `opaque_writes` (default `false`) is described below. Any other field is refused (422). Setting or removing a policy raises the connection's
   revision, so a call prepared or approved under the earlier policy is refused as `connection_binding_changed` (400).
 - Without a policy, `stored_secret.call` is refused with 409 before anything is recorded.
@@ -356,11 +358,15 @@ agent never receives the key.
   binding, sends at most 64 KiB here. Every other operation keeps the 64 KiB limit. The grant is then checked in full,
   host proof included, as for any call.
 - `arguments` is `{"method","path","query","headers","body"}` or with `body_base64` in place of `body` (one body at
-  most, none for `GET`). `method` must be in the policy. `path` must start with one of the policy's prefixes at a segment
-  boundary (`/v1/text` admits `/v1/text/abc`, not `/v1/text-admin`) and may hold no `..` or `.` segment, no `//`, no
-  backslash, no encoded dot, slash, backslash or percent, and no query or fragment; the query goes in `query`, a map of
-  strings. `headers` may name only `content-type`, `accept`, `accept-language` and `x-` headers; the key's header, and
-  `x-` headers that name a method, an override or forwarding, are refused. The body must fit `max_request_bytes`.
+  most, none for `GET`). `method` must be in the policy. `path` is first put in one normal form: an encoded letter,
+  digit, `-`, `_` or `~` is decoded (`/v1/%74ext/x` becomes `/v1/text/x`); an encoded dot, slash, backslash, percent,
+  control character or other reserved character (`%2E`, `%2F`, `%5C`, `%25`, `%00`–`%1F`, `%3A`, …) is refused; any
+  other encoding is kept, in upper case. The normal form may hold no `..` or `.` segment, no `//`, no backslash and no
+  query or fragment, and must start with one of the policy's prefixes at a segment boundary, compared case-sensitively
+  (`/v1/text` admits `/v1/text/abc`, not `/v1/text-admin` or `/V1/text/abc`). That normal form is what the approval
+  shows and what is sent. The query goes in `query`, a map of strings with printable ASCII names. `headers` may name
+  only `content-type`, `accept`, `accept-language` and the `x-` headers the policy lists; the key's header is always
+  refused. The body must fit `max_request_bytes`.
   Anything else is refused as invalid arguments (422) before the service is called.
 - At the moment of sending, the broker resolves the origin's host itself and refuses the call if any address it gives is
   not public: loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7), shared (100.64/10), link-local (169.254/16,
@@ -373,7 +379,8 @@ agent never receives the key.
   operation), dispatch stops, the connection (still active, same revision) and the call policy are read again. A change
   refuses the call unsent: `failed_safe` with `GRANT_CHANGED`, `DISPATCH_PAUSED` or `CONNECTION_CHANGED`.
 - The broker sends to `origin` + `path` and never follows a redirect: a 3xx answer is refused. The answer is read under
-  `max_response_bytes` and refused whole if larger. An answer that contains the key is refused.
+  `max_response_bytes` and refused whole if larger. An answer that contains the key literally is refused; an echo that is
+  encoded, split or otherwise transformed cannot be detected, so the service must be trusted with the key.
 - A confirmed call answers `result: {"status","headers","body_base64","body_bytes","body_sha256"}`, whatever the
   service's status; `headers` holds only `content-type`, `content-length`, `retry-after`, `x-request-id` and
   `request-id`. The body is not kept: a repeat of the call with the same idempotency key answers with the same result

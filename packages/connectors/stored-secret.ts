@@ -29,7 +29,13 @@ const prefixPath = z
   .string()
   .min(1)
   .max(200)
-  .refine((p) => p.startsWith('/') && safePath(p), 'Give each path as a plain prefix starting with /')
+  .refine((p) => normalPath(p) !== null, 'Give each path as a plain prefix starting with /')
+// The x- headers a caller may name, in lower case. Never one that asks the service to treat the call as another method
+// or that claims to have been forwarded, which could turn an unapproved read into a write or stand in for the caller.
+const callerHeaderName = z
+  .string()
+  .regex(/^x-[a-z0-9-]{1,62}$/, 'Name each caller header in lower case, starting with x-')
+  .refine((h) => !/method|override|forwarded/.test(h), 'That header cannot be sent by a caller')
 export const callPolicy = z
   .object({
     origin: z
@@ -61,6 +67,8 @@ export const callPolicy = z
       .default(''),
     methods: z.array(z.enum(secretCallMethods)).min(1).max(5),
     paths: z.array(prefixPath).min(1).max(20),
+    // The x- headers a caller may send besides content-type, accept and accept-language. None unless named here.
+    headers: z.array(callerHeaderName).max(20).default([]),
     max_request_bytes: z.number().int().min(0).max(10 * MiB).default(MiB),
     max_response_bytes: z.number().int().min(1).max(50 * MiB).default(10 * MiB),
     // With this set the owner may approve a write that cannot be shown in full (a body that is binary or not plain text,
@@ -68,14 +76,31 @@ export const callPolicy = z
     opaque_writes: z.boolean().default(false),
   })
   .strict()
-  .transform((p) => ({ ...p, methods: [...new Set(p.methods)], paths: [...new Set(p.paths)] }))
+  .refine((p) => !p.headers.includes(p.header.toLowerCase()), 'A caller may never send the key header')
+  .transform((p) => ({
+    ...p,
+    methods: [...new Set(p.methods)],
+    paths: [...new Set(p.paths.map((x) => normalPath(x) ?? x))],
+    headers: [...new Set(p.headers)],
+  }))
 export type CallPolicy = z.output<typeof callPolicy>
-// No dot segments, no doubled or backslashes, no encoded slash, dot, backslash or percent, nothing outside a path.
-function safePath(path: string) {
-  if (!/^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*$/.test(path)) return false
-  if (path.includes('//') || path.includes('\\')) return false
-  if (/%(?![0-9A-Fa-f]{2})/.test(path) || /%(2e|2f|5c|25|00)/i.test(path)) return false
-  return !path.split('/').some((segment) => segment === '.' || segment === '..')
+// A path in the one form it is matched and sent in, so the policy is checked against what the service will see: an
+// encoded letter, digit, '-', '_' or '~' is decoded; an encoded dot, slash, backslash, percent, control character or
+// other reserved character is refused, since a service may decode it into a separator or a dot segment; any other
+// encoding (a space, a byte of a UTF-8 character) is kept, in upper case. Then no dot segment, no doubled slash and
+// nothing outside a path. Null when refused. Matching is case-sensitive.
+export function normalPath(path: string): string | null {
+  if (!/^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*$/.test(path) || /%(?![0-9A-Fa-f]{2})/.test(path)) return null
+  let refused = false
+  const out = path.replace(/%([0-9A-Fa-f]{2})/g, (encoded, hex: string) => {
+    const code = parseInt(hex, 16),
+      ch = String.fromCharCode(code)
+    if (/^[A-Za-z0-9_~-]$/.test(ch)) return ch
+    if (code < 0x20 || code === 0x7f || /^[.%\\:/?#[\]@!$&'()*+,;=]$/.test(ch)) refused = true
+    return encoded.toUpperCase()
+  })
+  if (refused || out.includes('//') || out.includes('\\')) return null
+  return out.split('/').some((segment) => segment === '.' || segment === '..') ? null : out
 }
 // A prefix matches at a segment boundary, so /v1/text never admits /v1/text-admin.
 const within = (path: string, prefix: string) =>
@@ -97,20 +122,23 @@ const callArguments = z
 export type SecretCall = z.output<typeof callArguments>
 // A header the caller may send: a few content headers and its own x- headers. Never the key's header, and never one
 // that asks the service to treat the call as another method, which would turn an unapproved read into a write.
-function callerHeader(name: string, keyHeader: string) {
+function callerHeader(name: string, policy: CallPolicy) {
   const n = name.toLowerCase()
-  if (n === keyHeader.toLowerCase()) return false
+  if (n === policy.header.toLowerCase()) return false
   if (['content-type', 'accept', 'accept-language'].includes(n)) return true
-  return /^x-[a-z0-9-]+$/.test(n) && !/method|override|forwarded/.test(n)
+  return policy.headers.includes(n) && !/method|override|forwarded/.test(n)
 }
 export function checkSecretCall(args: Record<string, unknown>, policy: CallPolicy) {
-  const call = callArguments.parse(args)
-  if (!policy.methods.includes(call.method)) throw Error('Method outside the call policy')
-  if (!call.path.startsWith('/') || !safePath(call.path)) throw Error('Invalid path')
+  const given = callArguments.parse(args)
+  if (!policy.methods.includes(given.method)) throw Error('Method outside the call policy')
+  const path = normalPath(given.path)
+  if (path === null) throw Error('Invalid path')
+  // The normal form is what is matched, shown for approval and sent.
+  const call = { ...given, path }
   if (!policy.paths.some((p) => within(call.path, p))) throw Error('Path outside the call policy')
   if (Object.keys(call.query ?? {}).length > 50) throw Error('Too many query fields')
   const headers = Object.keys(call.headers ?? {})
-  if (headers.length > 20 || !headers.every((h) => callerHeader(h, policy.header)))
+  if (headers.length > 20 || !headers.every((h) => callerHeader(h, policy)))
     throw Error('Header not allowed')
   if (new Set(headers.map((h) => h.toLowerCase())).size !== headers.length)
     throw Error('Header given twice')

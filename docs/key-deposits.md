@@ -38,17 +38,19 @@ An agent can use a stored key without ever receiving it: it calls the service th
      -d '{"origin":"https://api.example.com","header":"Authorization","prefix":"Bearer ","methods":["GET","POST"],"paths":["/v1/voices","/v1/speech"]}'
    ```
 
-   The origin is `https://` and a host, nothing more. The key goes in `header` after `prefix`. Only the listed methods and the paths under the listed prefixes can be called. Requests are capped at `max_request_bytes` (1 MiB unless set, at most 10 MiB) and answers at `max_response_bytes` (10 MiB unless set, at most 50 MiB). `DELETE` on the same path removes the policy. Either change stops calls approved under the earlier policy.
+   Setting or removing a policy always needs a passkey approval: enroll a passkey on your profile first.
+
+   The origin is `https://` and a host, nothing more. Paths are compared case-sensitively, after OpenPassword decodes encoded letters, digits, `-`, `_` and `~` (an encoded dot, slash or other reserved character is refused), and the call is sent in that same form. To let the agent send its own `x-` headers, list them in `"headers"`, for example `"headers":["x-request-id"]`; without it the agent may send only `content-type`, `accept` and `accept-language`. The key goes in `header` after `prefix`. Only the listed methods and the paths under the listed prefixes can be called. Requests are capped at `max_request_bytes` (1 MiB unless set, at most 10 MiB) and answers at `max_response_bytes` (10 MiB unless set, at most 50 MiB). `DELETE` on the same path removes the policy. Either change stops calls approved under the earlier policy.
 2. Give the agent a grant with the operation `stored_secret.call`.
 3. The agent invokes `POST /v1/operations/stored_secret.call:invoke` with `arguments` such as `{"method":"GET","path":"/v1/voices","query":{"page":"1"}}`. A `GET` runs at once. Any other method waits for your approval of that exact request, which shows the method, the address, the query and header names and the body's size, never the key.
 
-The service at the origin receives the key with every call: set a policy only for a service you trust with that key. OpenPassword sends only to public addresses, checked each time the host is resolved, unless the operator lists the host in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` (see [operations](operations.md#request-limits)).
+The service at the origin receives the key with every call: set a policy only for a service you trust with that key. OpenPassword refuses an answer that repeats the key as it is, but it cannot recognise the key in an answer that encodes, splits or hashes it, so that check does not make an untrusted service safe; the trust you place in the service, and where the key may be sent, are what protect it. OpenPassword sends only to public addresses, checked each time the host is resolved, unless the operator lists the host in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` (see [operations](operations.md#request-limits)).
 
 The approval shows the query and header values and the body exactly as they are sent, up to 16 KiB together, with the body's size and sha256. A write with anything that cannot be shown that way (a binary or non-text body, or more than 16 KiB in all) is refused unless the policy sets `"opaque_writes": true`; with it you approve such writes seeing only the size and digest of what is not shown, not what it says.
 
 A body over 64 KiB is accepted only from an agent whose grant is not bound to an enrolled host: a host-bound agent sends at most 64 KiB in one stored-key call.
 
-The agent may send `content-type`, `accept`, `accept-language` and its own `x-` headers, never the key's header. OpenPassword never follows a redirect, refuses an answer larger than the cap or one that echoes the key, and hands back the status, a few headers (`content-type`, `content-length`, `retry-after`, `x-request-id`, `request-id`) and the body as base64. The exact rules are in the [contract](../contracts/v1/README.md#calls-with-a-stored-key).
+The agent may send `content-type`, `accept`, `accept-language` and the `x-` headers the policy lists, never the key's header. OpenPassword never follows a redirect, refuses an answer larger than the cap or one that echoes the key, and hands back the status, a few headers (`content-type`, `content-length`, `retry-after`, `x-request-id`, `request-id`) and the body as base64. The exact rules are in the [contract](../contracts/v1/README.md#calls-with-a-stored-key).
 
 ## Limits
 

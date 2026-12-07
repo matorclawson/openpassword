@@ -9,6 +9,7 @@ import { connect } from 'node:net'
 import { buildRequest, callPolicy } from '../packages/connectors/index.ts'
 import { service } from '../server/service.ts'
 import { privateAddress } from '../server/egress.ts'
+import { authenticator } from './authenticator.ts'
 
 // Synthetic key and service only.
 const key = 'example-stored-key-0123456789abcdef'
@@ -20,7 +21,10 @@ const policy = {
   prefix: 'Bearer ',
   methods: ['GET', 'POST'],
   paths: ['/v1/voices', '/v1/speech'],
+  headers: ['x-trace', 'x-note'],
 }
+// A public address, given only as the fake resolver's answer: the transport is a fake, so nothing is ever sent to it.
+const publicAddress = '93.184.215.14'
 const tokenFile = (dir: string) => join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!)
 type Sent = { url: string; method: string; headers: Headers; body: Buffer; redirect: string }
 
@@ -28,12 +32,13 @@ async function broker(
   t: { after: (fn: () => Promise<void>) => void },
   privateHosts = '',
   limits: { grantPerMinute?: number } = {},
+  options: { passkey?: boolean } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'op-stored-secret-'))
   const sent: Sent[] = []
   let answer: () => Response = () => Response.json({ ok: true })
-  // Names are answered here, never by DNS: by default with a public documentation address.
-  let resolved: { address: string; family: number }[] = [{ address: '203.0.113.10', family: 4 }]
+  // Names are answered here, never by DNS: by default with a public address that is never contacted.
+  let resolved: { address: string; family: number }[] = [{ address: publicAddress, family: 4 }]
   const looked: string[] = []
   // A test may hold the next lookup open, to change things while the call is resolving.
   let pause: { reached: () => void; wait: Promise<void> } | undefined
@@ -73,10 +78,40 @@ async function broker(
   })
   // Every answer the broker gives is kept, to show the key is in none of them.
   const answers: string[] = []
-  const send = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = {}) => {
-    const res = await api.inject({ method, url, payload, headers })
+  // Once a passkey is enrolled every console change asks for it: the answer is given and the change sent again.
+  let passkey: ReturnType<typeof authenticator> | undefined
+  const send = async (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    payload?: object,
+    headers: Record<string, string> = {},
+  ) => {
+    let res = await api.inject({ method, url, payload, headers })
+    if (res.statusCode === 428 && passkey) {
+      const { id, options } = res.json().approval
+      const proof = await api.inject({
+        method: 'POST',
+        url: '/profile/passkeys/approve',
+        payload: { id, response: passkey.assert(options.challenge) },
+        headers: { cookie: headers.cookie ?? '' },
+      })
+      assert.equal(proof.statusCode, 200, proof.body)
+      res = await api.inject({
+        method,
+        url,
+        payload,
+        headers: { ...headers, 'openpassword-approval': String(proof.json().proof) },
+      })
+    }
     answers.push(res.body)
     return res
+  }
+  const enroll = () => {
+    const made = authenticator('example-credential')
+    const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+    db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(made.id, 'owner', 'handle', made.cose, 0, 'fixture')
+    db.close()
+    passkey = made
   }
   const login = await send('POST', '/admin/login', { token: readFileSync(tokenFile(dir), 'utf8') })
   const h = { cookie: String(login.headers['set-cookie']).split(';')[0] }
@@ -92,6 +127,7 @@ async function broker(
     await send('POST', '/admin/grants', { label: 'Narrator', connection_id: connection, operations: [op], hours: 1 }, h)
   ).json()
   assert.equal(typeof g.access_token, 'string')
+  if (options.passkey !== false) enroll()
   const agent = { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + g.access_token }
   const call = (args: object, idempotency_key: string, connection_id = connection, operation_id = op) =>
     send(
@@ -106,6 +142,7 @@ async function broker(
     (await workspace()).connections.find((c: { id: string }) => c.id === connection).revision as number
   return {
     api,
+    enroll,
     dir,
     sent,
     looked,
@@ -501,7 +538,7 @@ test('a stored key goes only to public addresses, checked when the call is sent'
   for (const host of ['127.0.0.1', '10.0.0.5', '172.16.4.4', '192.168.1.1', '100.64.0.1', '169.254.169.254', '0.0.0.0',
     '[::1]', '[fe80::1]', '[fd00::1]'])
     assert.equal((await b.setPolicy({ ...policy, origin: 'https://' + host })).statusCode, 422, host)
-  assert.equal((await b.setPolicy({ ...policy, origin: 'https://203.0.113.10' })).statusCode, 200)
+  assert.equal((await b.setPolicy({ ...policy, origin: 'https://' + publicAddress })).statusCode, 200)
   assert.equal((await b.setPolicy(policy)).statusCode, 200)
   let n = 0
   for (const to of [
@@ -511,7 +548,7 @@ test('a stored key goes only to public addresses, checked when the call is sent'
     [{ address: '::ffff:127.0.0.1', family: 6 }],
     [{ address: '::ffff:a01:203', family: 6 }],
     [
-      { address: '203.0.113.10', family: 4 },
+      { address: publicAddress, family: 4 },
       { address: '192.168.0.9', family: 4 },
     ],
     [],
@@ -528,7 +565,7 @@ test('a stored key goes only to public addresses, checked when the call is sent'
   assert.equal(b.sent.length, 0)
   assert.ok(b.looked.every((h) => h === 'api.example.com'))
   // A public answer goes out.
-  b.resolve([{ address: '203.0.113.10', family: 4 }])
+  b.resolve([{ address: publicAddress, family: 4 }])
   assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'public-1')).json().status, 'confirmed')
   assert.equal(b.sent.length, 1)
 })
@@ -545,9 +582,10 @@ test('a host the operator listed may resolve to a private address', async (t) =>
 test('private, shared, link-local and embedded IPv4 forms are told from public addresses', () => {
   for (const a of ['127.0.0.1', '10.9.9.9', '172.31.0.1', '192.168.0.1', '100.127.0.1', '169.254.0.1', '0.0.0.0', '224.0.0.1',
     '255.255.255.255', '::', '::1', 'fe80::1', 'fc00::1', 'fd12:3456::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:7f00:1',
-    '::ffff:10.0.0.1', '::10.0.0.1', '64:ff9b::a00:1', 'not-an-address'])
+    '::ffff:10.0.0.1', '::10.0.0.1', '64:ff9b::a00:1', 'not-an-address', '192.0.2.1', '198.51.100.7', '203.0.113.10',
+    '2001:db8::1', '2001::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2002:c000:201::1', '100::1', '2001:2::1'])
     assert.equal(privateAddress(a), true, a)
-  for (const a of ['203.0.113.10', '8.8.8.8', '172.32.0.1', '100.128.0.1', '2001:db8::1', '2606:4700::1', '::ffff:8.8.8.8'])
+  for (const a of [publicAddress, '8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700::1', '::ffff:8.8.8.8'])
     assert.equal(privateAddress(a), false, a)
 })
 
@@ -703,4 +741,93 @@ test('a host the operator listed still may not resolve to the broker itself', as
   // Another private address is still allowed for the listed host.
   b.resolve([{ address: '10.1.2.3', family: 4 }])
   assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'self-ok')).json().status, 'confirmed')
+})
+
+test('setting or removing a call policy needs an enrolled passkey', async (t) => {
+  const b = await broker(t, '', {}, { passkey: false })
+  const url = '/admin/connections/' + b.connection + '/call-policy'
+  const set = await b.setPolicy(policy)
+  assert.equal(set.statusCode, 403, set.body)
+  assert.match(set.body, /passkey/)
+  const removed = await b.send('DELETE', url, undefined, b.h)
+  assert.equal(removed.statusCode, 403, removed.body)
+  assert.match(removed.body, /passkey/)
+  // With a passkey, each change is asked for and approved with it.
+  b.enroll()
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  assert.equal((await b.send('DELETE', url, undefined, b.h)).statusCode, 200)
+})
+
+test('a path is matched and sent in the one form the service will see, case-sensitively', async (t) => {
+  const b = await broker(t)
+  // A prefix written with an encoded letter is kept in its decoded form.
+  const set = await b.setPolicy({ ...policy, paths: ['/v1/%76oices', '/v1/speech'] })
+  assert.equal(set.statusCode, 200, set.body)
+  assert.deepEqual(set.json().policy.paths, ['/v1/voices', '/v1/speech'])
+  b.answer(() => Response.json({ ok: true }))
+  for (const [given, sent] of [
+    ['/v1/%76oices/calm', '/v1/voices/calm'],
+    ['/v1/voices/%63alm%7e', '/v1/voices/calm~'],
+    ['/v1/voices/a%20b%c3%a9', '/v1/voices/a%20b%C3%A9'],
+  ]) {
+    const before = b.sent.length
+    const out = (await b.call({ method: 'GET', path: given }, 'normal-' + given)).json()
+    assert.equal(out.status, 'confirmed', given + ' ' + JSON.stringify(out))
+    assert.equal(b.sent.length, before + 1)
+    assert.equal(new URL(b.sent.at(-1)!.url).pathname, sent)
+  }
+  let n = 0
+  for (const bad of [
+    '/v1/voices%2Fadmin',
+    '/v1/voices%2fadmin',
+    '/v1/voices/%2E%2E/admin',
+    '/v1/voices/%5Cadmin',
+    '/v1/voices/%25',
+    '/v1/voices/%3Badmin',
+    '/v1/voices/%0a',
+    '/v1/voices/%7F',
+    '/V1/voices/calm',
+    '/v1/Voices/calm',
+    '/v1/%56oices/calm',
+  ]) {
+    const res = await b.call({ method: 'GET', path: bad }, 'abnormal-' + n++)
+    assert.equal(res.statusCode, 422, bad + ' ' + res.body)
+  }
+  assert.equal(b.sent.length, 3)
+  // The connector agrees.
+  const parsed = callPolicy.parse(policy)
+  const built = buildRequest('stored_secret', op, { method: 'GET', path: '/v1/%74oices/x' }, key, {
+    ...parsed,
+    paths: ['/v1/toices'],
+  })
+  assert.equal(built.url.pathname, '/v1/toices/x')
+  assert.throws(() => buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices%2Fadmin' }, key, parsed))
+})
+
+test('a caller sends only the x- headers the policy names', async (t) => {
+  const b = await broker(t)
+  for (const bad of [
+    { ...policy, headers: ['x-http-method-override'] },
+    { ...policy, headers: ['x-forwarded-for'] },
+    { ...policy, headers: ['X-Trace'] },
+    { ...policy, headers: ['authorization'] },
+    { ...policy, header: 'x-api-key', headers: ['x-api-key'] },
+    { ...policy, headers: Array.from({ length: 21 }, (_, i) => 'x-h' + i) },
+  ])
+    assert.equal((await b.setPolicy(bad)).statusCode, 422, JSON.stringify(bad))
+  // Without a list, no x- header is sent at all.
+  const { headers: _named, ...bare } = policy
+  assert.equal((await b.setPolicy(bare)).statusCode, 200)
+  const refused = await b.call({ method: 'GET', path: '/v1/voices', headers: { 'x-trace': 't' } }, 'hdr-1')
+  assert.equal(refused.statusCode, 422)
+  assert.equal(
+    (await b.call({ method: 'GET', path: '/v1/voices', headers: { accept: 'application/json' } }, 'hdr-2')).json().status,
+    'confirmed',
+  )
+  // With one, those headers go out, and others are still refused.
+  assert.equal((await b.setPolicy({ ...policy, headers: ['x-trace'] })).statusCode, 200)
+  const named = await b.call({ method: 'GET', path: '/v1/voices', headers: { 'X-Trace': 't-2' } }, 'hdr-3')
+  assert.equal(named.json().status, 'confirmed')
+  assert.equal(b.sent.at(-1)!.headers.get('x-trace'), 't-2')
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices', headers: { 'x-other': 'o' } }, 'hdr-4')).statusCode, 422)
 })

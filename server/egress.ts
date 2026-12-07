@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto'
 // that resolves inside the broker's network is refused, whatever the owner's policy says, unless the operator listed
 // that exact host when the broker started.
 export type Lookup = (hostname: string) => Promise<{ address: string; family: number }[]>
+// Ranges from the IANA IPv4 and IPv6 Special-Purpose Address Registries (and multicast), none of which a stored key is
+// sent to. Kept in step with those registries; IPv4-mapped and IPv4-compatible forms are checked as IPv4 below.
 const v4 = new BlockList(),
   v6 = new BlockList()
 for (const [net, bits] of [
@@ -17,8 +19,12 @@ for (const [net, bits] of [
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
   ['224.0.0.0', 4],
   ['240.0.0.0', 4],
 ] as const)
@@ -28,6 +34,14 @@ for (const [net, bits] of [
   ['::1', 128],
   ['64:ff9b::', 96],
   ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 32],
+  ['2001:2::', 48],
+  ['2001:10::', 28],
+  ['2001:20::', 28],
+  ['2001:db8::', 32],
+  // 6to4 carries an IPv4 address that could be any of the above, so the whole range is refused.
+  ['2002::', 16],
   ['fc00::', 7],
   ['fe80::', 10],
   ['fec0::', 10],
