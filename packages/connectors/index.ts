@@ -403,6 +403,9 @@ providers.google_sheets = provider(
     'values',
   ),
 )
+// A key for a service OpenPassword does not call. It is kept sealed with its owner and account, so it is no longer
+// left in files, but it offers no operation: no grant can name it and no agent can use or read it.
+providers.stored_secret = provider('Stored secret (kept, not used by agents)', 'Other', '')
 providers.supabase_data = provider(
   'Supabase Database',
   'Developer tools',
