@@ -383,15 +383,40 @@ try {
         .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
       const hostTicket = await ticketArea.locator('code.setupCommand').innerText()
       // The commands and the code each sit in their own box with a Copy button; hiding the code is not final. The
-      // commands run as they stand: this broker filled in, the bridge socket set, and the bridge started (SOW 01, 3).
+      // commands run as they stand: the command installed pinned to the served digest, this broker filled in, the
+      // bridge socket set, and the bridge started (SOW 01, 3; install option C).
+      const brokerOrigin = new URL(p.url()).origin
+      const servedDigest = (
+        await (await p.request.get(brokerOrigin + '/openpassword-cli.sha256')).text()
+      ).trim()
+      assert.match(servedDigest, /^[0-9a-f]{64}$/)
       assert.equal(
         await ticketArea.locator('pre.setupCommand').innerText(),
         [
-          'export OPENPASSWORD_BROKER=' + new URL(p.url()).origin,
-          'export OPENPASSWORD_HOST_SOCKET="$HOME/.config/openpassword/hosts/bridge.sock"',
+          'installer=$(mktemp) &&',
+          'curl -fsS ' + brokerOrigin + '/update-client.sh -o "$installer" &&',
+          'OPENPASSWORD_BROKER=' +
+            brokerOrigin +
+            ' OPENPASSWORD_CLI_SHA256=' +
+            servedDigest +
+            ' sh "$installer" &&',
+          'rm -f "$installer" &&',
+          'export PATH="$HOME/.local/bin:$PATH" &&',
+          'export OPENPASSWORD_BROKER=' + brokerOrigin + ' &&',
+          'export OPENPASSWORD_HOST_SOCKET="$HOME/.config/openpassword/hosts/bridge.sock" &&',
           'openpassword host connect && openpassword host serve',
         ].join('\n'),
       )
+      // The same digest is shown beside a link to the release whose notes carry it.
+      const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
+      assert.equal(await ticketArea.locator('.cliDigest code').innerText(), servedDigest)
+      assert.equal(
+        await ticketArea
+          .getByRole('link', { name: 'v' + version + ' release page' })
+          .getAttribute('href'),
+        'https://github.com/rodriveracom/openpassword/releases/tag/v' + version,
+      )
+      assert.equal((await p.request.get(brokerOrigin + '/update-client.sh')).status(), 200)
       await ticketArea.getByRole('button', { name: 'Copy commands' }).waitFor()
       await ticketArea.getByRole('button', { name: 'Copy code' }).waitFor()
       await ticketArea.getByText(/cannot be shown again: remove the computer/).waitFor()

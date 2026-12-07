@@ -243,6 +243,10 @@ Existing backup and restore scripts carry the opaque master.key file. Future sna
 
 For client updates, on each workstation as the account that uses the CLI (no sudo), run the installer from a verified release and set OPENPASSWORD_CLI_SHA256 to the CLI bundle digest from an independently authenticated release manifest. The installer checks this digest before executing the downloaded JavaScript. A checksum downloaded alongside a bundle from the same server only detects mismatched downloads.
 
+To first install the CLI on a computer, the owner copies one block from Workspace → Computers. It downloads this installer and runs it with OPENPASSWORD_CLI_SHA256 set to the console's CLI digest, then connects the computer. That pin is the console's claim, so the panel shows the digest and links the GitHub release for the version. The owner can compare it once there. The installer still refuses any other bundle.
+
+**Releasing:** the GitHub release notes for each version carry the CLI digest: the contents of the release's `public/openpassword-cli.sha256`, which is the sha256 of `public/openpassword-cli.cjs` in the packaged archive. Write it as `CLI digest (sha256): <64 hex>` so that it matches what the Computers panel shows.
+
 ## Enroll an agent host and approve its agents
 
 Workspace → Computers issues a ten-minute, single-use enrollment ticket for a named machine. Enrollment registers a fresh Ed25519 public key. It authorizes the host to request grants. It grants no provider operations. New workspaces in the deployed service require host-bound grants from the outset. On upgrade, workspaces with existing grant history transition on first successful host enrollment. These rules include token refresh. Existing standalone clients must re-pair. Other workspaces retain their existing policy. Revoking the final host keeps this policy enabled.

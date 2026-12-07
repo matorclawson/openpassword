@@ -1143,6 +1143,7 @@ export default function Page() {
                         key={w.tenant}
                         hosts={w.hosts}
                         managed={w.managed_hosts}
+                        version={w.version}
                         request={request}
                         reload={load}
                       />
