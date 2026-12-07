@@ -171,6 +171,8 @@ export const actionWords: Record<string, string> = {
   'briefing.weather': 'Read a weather report',
   'briefing.aircraft': 'Read aircraft positions',
   'briefing.rates': 'Read currency rates',
+  'stored_secret.call':
+    'Call this service through OpenPassword with the stored key (the agent never sees the key)',
 }
 // Names the catalog no longer offers but older grants still carry.
 const earlierWords: Record<string, string> = {

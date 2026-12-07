@@ -24,12 +24,30 @@ The deposit appears in the console under **Approvals** as "Add a … key", and a
 
 ## Keys for services OpenPassword does not call
 
-Use the provider ID `stored_secret` for a key of a service OpenPassword has no operations for. It is kept sealed as a connection with its account name and ID, so it no longer has to sit in files, but no grant can name it and no agent can use or read it. The account name says which service it belongs to.
+Use the provider ID `stored_secret` for a key of a service OpenPassword has no operations for. It is kept sealed as a connection with its account name and ID, so it no longer has to sit in files, and no agent can read it. The account name says which service it belongs to. Until its owner sets a call policy (below), nothing can use it.
+
+## Using a stored key
+
+An agent can use a stored key without ever receiving it: it calls the service through OpenPassword, which adds the key to one header.
+
+1. Set a call policy on the connection, as its owner, with a passkey approval:
+
+   ```sh
+   curl -X PUT https://vault.example.com/admin/connections/con_example/call-policy \
+     -H 'Content-Type: application/json' --cookie "$SESSION" \
+     -d '{"origin":"https://api.example.com","header":"Authorization","prefix":"Bearer ","methods":["GET","POST"],"paths":["/v1/voices","/v1/speech"]}'
+   ```
+
+   The origin is `https://` and a host, nothing more. The key goes in `header` after `prefix`. Only the listed methods and the paths under the listed prefixes can be called. Requests are capped at `max_request_bytes` (1 MiB unless set, at most 10 MiB) and answers at `max_response_bytes` (10 MiB unless set, at most 50 MiB). `DELETE` on the same path removes the policy. Either change stops calls approved under the earlier policy.
+2. Give the agent a grant with the operation `stored_secret.call`.
+3. The agent invokes `POST /v1/operations/stored_secret.call:invoke` with `arguments` such as `{"method":"GET","path":"/v1/voices","query":{"page":"1"}}`. A `GET` runs at once. Any other method waits for your approval of that exact request, which shows the method, the address, the query and header names and the body's size, never the key.
+
+The agent may send `content-type`, `accept`, `accept-language` and its own `x-` headers, never the key's header. OpenPassword never follows a redirect, refuses an answer larger than the cap or one that echoes the key, and hands back the status, a few headers (`content-type`, `content-length`, `retry-after`, `x-request-id`, `request-id`) and the body as base64. The exact rules are in the [contract](../contracts/v1/README.md#calls-with-a-stored-key).
 
 ## Limits
 
 - Only the owner can approve or refuse. Adding a key always needs a passkey approval: an owner who has not added a passkey is refused until they do. Refusing needs the same approval as any other console change: a passkey approval once the owner has a passkey.
-- A deposit is accepted for these provider IDs: `google_gemini`, `openai`, `openrouter`, `moonshot`, `kit`, `loops`, `hubspot`, `telegram`, `twilio`, `github_read`, `supabase`, `supabase_data`, and `stored_secret`, the custody-only exception above. Services that sign in through the browser, such as `google_workspace`, `notion` and the social networks, and a separate gateway's scoped token (`remote_gateway`) are refused and added from the console.
+- A deposit is accepted for these provider IDs: `google_gemini`, `openai`, `openrouter`, `moonshot`, `kit`, `loops`, `hubspot`, `telegram`, `twilio`, `github_read`, `supabase`, `supabase_data`, and `stored_secret`, the key for a service OpenPassword has no fixed operations for, described above. Services that sign in through the browser, such as `google_workspace`, `notion` and the social networks, and a separate gateway's scoped token (`remote_gateway`) are refused and added from the console.
 - A deposit lasts 24 hours. The sealed key is discarded when the deposit is approved or refused. After expiry it is discarded within a minute while the broker runs, at the next start if the broker was stopped, and whenever the deposit is read. A broker handing over to a new release leaves this to the new one.
 - The same key for the same service from the same computer is one deposit, however often it is sent with the same account name and ID. Sent under another name or ID while the first is waiting, it is refused: refuse the waiting one first.
 - One computer may have at most 20 deposits waiting.

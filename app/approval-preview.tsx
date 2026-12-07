@@ -43,6 +43,30 @@ export function ApprovalPreview({ value }: { value: unknown }) {
       </section>
     )
   }
+  if (value && typeof value === 'object' && 'schema' in value && value.schema === 'secret-call/1') {
+    const call = value as unknown as {
+      method: string
+      origin: string
+      path: string
+      query_keys: string[]
+      header_names: string[]
+      body_bytes: number
+      body_text?: string
+    }
+    return (
+      <section>
+        <strong>
+          {call.method} {call.origin}
+          {call.path}
+        </strong>
+        <p>Sent with the stored key, which the agent never sees.</p>
+        {call.query_keys.length ? <p>Query: {call.query_keys.join(', ')}</p> : null}
+        {call.header_names.length ? <p>Headers: {call.header_names.join(', ')}</p> : null}
+        <p>Body: {call.body_bytes.toLocaleString()} bytes</p>
+        {call.body_text !== undefined ? <pre>{call.body_text}</pre> : null}
+      </section>
+    )
+  }
   const s = object?.snapshot
   if (s?.schema !== 'approval-snapshot/1' || typeof s.render?.html !== 'string')
     return <pre>{JSON.stringify(value, null, 2)}</pre>

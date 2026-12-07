@@ -35,7 +35,7 @@ import { sourceOperation, readSource, ReadFailure } from './read-source.ts'
 import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import {
   modelLease,
   chat,
@@ -52,7 +52,16 @@ import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from '
 import Fastify, { type FastifyRequest } from 'fastify'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { buildRequest, providers as builtins, sheetsResult } from '../packages/connectors/index.ts'
+import {
+  buildRequest,
+  providers as builtins,
+  sheetsResult,
+  callPolicy,
+  secretCallOperation,
+  secretCallPreview,
+  secretCallResponseHeaders,
+  type CallPolicy,
+} from '../packages/connectors/index.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 
@@ -349,7 +358,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh|call-policy))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -1075,6 +1084,8 @@ function createService(
               : undefined,
             identity: manage ? c.identity : '',
             manage,
+            call_policy:
+              manage && c.provider === 'stored_secret' ? (secretPolicy(c.id) ?? null) : undefined,
             visibility: a.visibility,
             source:
               a.owner === 'org'
@@ -1275,7 +1286,9 @@ function createService(
         .map((a) => ({
           ...a,
           connector_revision: connectorRevision(c.provider, a.id),
-          approval: a.method === 'GET' ? 'none' : 'exact',
+          approval:
+            a.id === secretCallOperation ? 'exact_unless_get' : a.method === 'GET' ? 'none' : 'exact',
+          ...(a.id === secretCallOperation ? { call_policy: secretPolicy(c.id) ?? null } : {}),
         })),
       resources: JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]'),
       model_lease:
@@ -1747,6 +1760,47 @@ function createService(
       event(t, 'Connection revoked', c.id)
     })
     return { ok: true }
+  })
+  // What an agent may call with a stored key. A change raises the connection's revision, so a call approved or
+  // prepared under the earlier policy is refused rather than sent under the new one.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS secret_call_policies(conn TEXT PRIMARY KEY,policy TEXT NOT NULL)',
+  )
+  function secretPolicy(c: string): CallPolicy | undefined {
+    const row = get('SELECT policy FROM secret_call_policies WHERE conn=?', c)
+    return row ? callPolicy.parse(JSON.parse(String(row.policy))) : undefined
+  }
+  function policyTarget(r: FastifyRequest) {
+    const t = session(r).tenant,
+      c = conn(t, id(r))
+    own(r, c.id)
+    if (c.provider !== 'stored_secret') fail(422, 'Only a stored secret takes a call policy')
+    if (!c.active) fail(409, 'Connection revoked')
+    return { t, c }
+  }
+  api.put('/admin/connections/:id/call-policy', async (r) => {
+    const { t, c } = policyTarget(r),
+      policy = callPolicy.parse(r.body)
+    tx(() => {
+      run(
+        'INSERT INTO secret_call_policies VALUES(?,?) ON CONFLICT(conn) DO UPDATE SET policy=excluded.policy',
+        c.id,
+        JSON.stringify(policy),
+      )
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Call policy set', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision), policy }
+  })
+  api.delete('/admin/connections/:id/call-policy', async (r) => {
+    const { t, c } = policyTarget(r)
+    tx(() => {
+      if (!run('DELETE FROM secret_call_policies WHERE conn=?', c.id).changes)
+        fail(404, 'No call policy')
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Call policy removed', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision) }
   })
   function issue(g: Row) {
     const access = opaque(),
@@ -2831,7 +2885,28 @@ function createService(
     const q = z.object({ connection_id: name }).strict().parse(r.query)
     return issues.inspect(issueScope(r, q.connection_id), id(r))
   })
-  api.post('/v1/operations/:operation', async (r) => {
+  const operationBody = 65536
+  // A stored-key call may carry a body of up to 10 MiB, sent as base64. Every other operation keeps the usual limit,
+  // checked before its body is read.
+  async function operationLimit(r: FastifyRequest, _reply: unknown, payload: Readable) {
+    const operation = (r.params as { operation?: string }).operation
+    if (operation === secretCallOperation + ':invoke') return payload
+    if (r.headers['content-length'] !== undefined) {
+      if (Number(r.headers['content-length']) > operationBody)
+        fail(413, 'Request body is too large')
+      return payload
+    }
+    let seen = 0
+    return payload.pipe(
+      new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          seen += chunk.length
+          done(seen > operationBody ? new Refusal(413, 'Request body is too large') : null, chunk)
+        },
+      }),
+    )
+  }
+  api.post('/v1/operations/:operation', { bodyLimit: 15 * 1048576, preParsing: operationLimit }, async (r) => {
     const g = grant(r),
       b = invocation.parse(r.body),
       operation = (r.params as { operation: string }).operation
@@ -2916,6 +2991,10 @@ function createService(
     }
     if (old?.state === 'running') return { status: 'ambiguous', execution_id: old.id }
     checkDispatch(g.tenant, c.provider, a.id)
+    const secretCall = a.id === secretCallOperation,
+      policy = secretCall ? secretPolicy(c.id) : undefined
+    if (secretCall && !policy)
+      fail(409, 'This stored key has no call policy: its owner sets one in the console first')
     if (
       !c.active ||
       (old && old.revision !== c.revision) ||
@@ -2929,7 +3008,10 @@ function createService(
       a.id.startsWith('google.gmail.') &&
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
     const ex = old?.id ?? 'exec_' + randomUUID(),
-      effect = a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
+      // A stored-key call is a read only when it is a GET; any other method waits for the owner each time.
+      effect = secretCall
+        ? b.arguments.method !== 'GET'
+        : a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
@@ -2940,6 +3022,7 @@ function createService(
         a.id,
         a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
         secret,
+        policy,
       )
     } catch {
       return fail(422, 'Invalid operation arguments')
@@ -3110,6 +3193,9 @@ function createService(
           effect && !reserve ? 'pending' : 'running',
           seal(
             (() => {
+              // The owner sees the method, the origin, the path, the query and header names and the body's size;
+              // never the key.
+              if (secretCall && policy) return secretCallPreview(b.arguments, policy)
               if (scope && bundle)
                 return {
                   schema: 'hubspot-issue/1',
@@ -3156,6 +3242,7 @@ function createService(
           a.id,
           a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
           secret,
+          policy,
         )
       }
       if (inspect || structure) request.url.pathname += '/' + boundId
@@ -3303,6 +3390,57 @@ function createService(
             connector_revision: revision,
             request_digest: 'sha256:' + hash,
             result_digest: 'sha256:' + digest(canonical(result)),
+          },
+        }
+      } else if (secretCall && policy) {
+        const limit = policy.max_response_bytes,
+          res = await send(request.url, request.init)
+        // A redirect is never followed, and where it would have led is not handed back.
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel()
+          throw new ReadFailure('REQUEST_REFUSED', 'redirect refused')
+        }
+        if (Number(res.headers.get('content-length') ?? 0) > limit) {
+          await res.body?.cancel()
+          throw new ReadFailure('REQUEST_REFUSED', 'answer exceeds size cap')
+        }
+        const reader = res.body?.getReader(),
+          chunks: Buffer[] = []
+        let size = 0
+        if (reader)
+          for (;;) {
+            const v = await reader.read()
+            if (v.done) break
+            size += v.value.length
+            if (size > limit) {
+              await reader.cancel()
+              throw new ReadFailure('REQUEST_REFUSED', 'answer exceeds size cap')
+            }
+            chunks.push(Buffer.from(v.value))
+          }
+        const bytes = Buffer.concat(chunks)
+        // A service that echoes the key back does not get it to the agent.
+        if (bytes.includes(secret)) throw new ReadFailure('REQUEST_REFUSED', 'sensitive response')
+        const headers: Record<string, string> = {}
+        for (const n of secretCallResponseHeaders) {
+          const v = res.headers.get(n)
+          if (v !== null && !v.includes(secret)) headers[n] = v
+        }
+        const sha = digest(bytes)
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result: {
+            status: res.status,
+            headers,
+            body_base64: bytes.toString('base64'),
+            body_bytes: bytes.length,
+            body_sha256: sha,
+          },
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + sha,
           },
         }
       } else if (sourceOperation(a.id)) {
@@ -3808,8 +3946,9 @@ function createService(
               : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
       }
     }
+    // A body handed back is not kept: a repeat of the call answers with its status, headers and digest.
     const storedOutcome =
-      sourceOperation(a.id) && outcome.result
+      (sourceOperation(a.id) || secretCall) && outcome.result
         ? {
             ...outcome,
             result: Object.fromEntries(

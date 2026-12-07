@@ -1,0 +1,372 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildRequest, callPolicy } from '../packages/connectors/index.ts'
+import { service } from '../server/service.ts'
+
+// Synthetic key and service only.
+const key = 'example-stored-key-0123456789abcdef'
+const op = 'stored_secret.call'
+const origin = 'https://api.example.com'
+const policy = {
+  origin,
+  header: 'Authorization',
+  prefix: 'Bearer ',
+  methods: ['GET', 'POST'],
+  paths: ['/v1/voices', '/v1/speech'],
+}
+const tokenFile = (dir: string) => join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!)
+type Sent = { url: string; method: string; headers: Headers; body: Buffer; redirect: string }
+
+async function broker(t: { after: (fn: () => Promise<void>) => void }) {
+  const dir = mkdtempSync(join(tmpdir(), 'op-stored-secret-'))
+  const sent: Sent[] = []
+  let answer: () => Response = () => Response.json({ ok: true })
+  const api = service(dir, undefined, async (u, init) => {
+    sent.push({
+      url: String(u),
+      method: String(init?.method ?? 'GET'),
+      headers: new Headers(init?.headers),
+      body: init?.body ? Buffer.from(init.body as unknown as Uint8Array) : Buffer.alloc(0),
+      redirect: String(init?.redirect),
+    })
+    return answer()
+  })
+  t.after(async () => {
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  // Every answer the broker gives is kept, to show the key is in none of them.
+  const answers: string[] = []
+  const send = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = {}) => {
+    const res = await api.inject({ method, url, payload, headers })
+    answers.push(res.body)
+    return res
+  }
+  const login = await send('POST', '/admin/login', { token: readFileSync(tokenFile(dir), 'utf8') })
+  const h = { cookie: String(login.headers['set-cookie']).split(';')[0] }
+  const connection = (
+    await send(
+      'POST',
+      '/admin/connections',
+      { provider: 'stored_secret', label: 'Speech service', external_identity: 'speech-1', secret: key },
+      h,
+    )
+  ).json().connection_id as string
+  const g = (
+    await send('POST', '/admin/grants', { label: 'Narrator', connection_id: connection, operations: [op], hours: 1 }, h)
+  ).json()
+  assert.equal(typeof g.access_token, 'string')
+  const agent = { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + g.access_token }
+  const call = (args: object, idempotency_key: string, connection_id = connection, operation_id = op) =>
+    send(
+      'POST',
+      '/v1/operations/' + operation_id + ':invoke',
+      { connection_id, operation_id, arguments: args, idempotency_key },
+      agent,
+    )
+  const setPolicy = (value: object) => send('PUT', '/admin/connections/' + connection + '/call-policy', value, h)
+  const workspace = async () => (await send('GET', '/admin/workspace', undefined, h)).json()
+  const revision = async () =>
+    (await workspace()).connections.find((c: { id: string }) => c.id === connection).revision as number
+  return {
+    dir,
+    sent,
+    answers,
+    h,
+    agent,
+    connection,
+    send,
+    call,
+    setPolicy,
+    workspace,
+    revision,
+    answer: (fn: () => Response) => {
+      answer = fn
+    },
+  }
+}
+
+test('a call policy is https only, names plain path prefixes and never puts the key in a caller header', async (t) => {
+  const b = await broker(t)
+  for (const bad of [
+    { ...policy, origin: 'http://api.example.com' },
+    { ...policy, origin: 'https://api.example.com/v1' },
+    { ...policy, origin: 'https://user:pass@api.example.com' },
+    { ...policy, origin: 'https://api.example.com/' },
+    { ...policy, paths: ['/v1/../admin'] },
+    { ...policy, paths: ['/v1//voices'] },
+    { ...policy, paths: ['/v1/%2e%2e/admin'] },
+    { ...policy, paths: ['v1/voices'] },
+    { ...policy, paths: [] },
+    { ...policy, paths: Array.from({ length: 21 }, (_, i) => '/p' + i) },
+    { ...policy, header: 'Content-Type' },
+    { ...policy, header: 'Host' },
+    { ...policy, header: 'Bad Header' },
+    { ...policy, methods: ['HEAD'] },
+    { ...policy, max_request_bytes: 10 * 1048576 + 1 },
+    { ...policy, max_response_bytes: 50 * 1048576 + 1 },
+    { ...policy, url: 'https://elsewhere.example.com' },
+  ])
+    assert.equal((await b.setPolicy(bad)).statusCode, 422, JSON.stringify(bad))
+  const set = await b.setPolicy(policy)
+  assert.equal(set.statusCode, 200, set.body)
+  assert.equal(set.json().policy.max_request_bytes, 1048576)
+  assert.equal(set.json().policy.max_response_bytes, 10 * 1048576)
+  // A policy belongs only to a stored secret.
+  const other = (
+    await b.send(
+      'POST',
+      '/admin/connections',
+      { provider: 'github_read', label: 'Code', external_identity: 'octo', secret: 'example-token' },
+      b.h,
+    )
+  ).json().connection_id
+  assert.equal((await b.send('PUT', '/admin/connections/' + other + '/call-policy', policy, b.h)).statusCode, 422)
+  // The connector refuses a caller header that is the key's own, in any case.
+  const parsed = callPolicy.parse({ ...policy, header: 'xi-api-key', prefix: '' })
+  assert.throws(() =>
+    buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices', headers: { 'XI-API-KEY': 'x' } }, key, parsed),
+  )
+  const built = buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices' }, key, parsed)
+  assert.equal((built.init.headers as Record<string, string>)['xi-api-key'], key)
+  assert.equal(built.url.href.includes(key), false)
+  assert.throws(() => buildRequest('stored_secret', op, { method: 'GET', path: '/v1/voices' }, key))
+})
+
+test('without a policy the call is refused, and a grant without the operation cannot make it', async (t) => {
+  const b = await broker(t)
+  const none = await b.call({ method: 'GET', path: '/v1/voices' }, 'no-policy-1')
+  assert.equal(none.statusCode, 409)
+  assert.match(none.json().detail, /call policy/)
+  assert.equal(b.sent.length, 0)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  // A grant for another connection cannot name this operation or this connection.
+  const other = (
+    await b.send(
+      'POST',
+      '/admin/connections',
+      { provider: 'github_read', label: 'Code', external_identity: 'octo', secret: 'example-token' },
+      b.h,
+    )
+  ).json().connection_id
+  const g = (
+    await b.send(
+      'POST',
+      '/admin/grants',
+      { label: 'Reader', connection_id: other, operations: ['github.user.get'], hours: 1 },
+      b.h,
+    )
+  ).json()
+  const outside = await b.send(
+    'POST',
+    '/v1/operations/' + op + ':invoke',
+    { connection_id: other, operation_id: op, arguments: { method: 'GET', path: '/v1/voices' }, idempotency_key: 'outside-1' },
+    { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + g.access_token },
+  )
+  assert.equal(outside.statusCode, 403)
+  const crossed = await b.send(
+    'POST',
+    '/v1/operations/' + op + ':invoke',
+    { connection_id: b.connection, operation_id: op, arguments: { method: 'GET', path: '/v1/voices' }, idempotency_key: 'outside-2' },
+    { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + g.access_token },
+  )
+  assert.equal(crossed.statusCode, 403)
+  assert.equal(b.sent.length, 0)
+})
+
+test('a GET goes out at once with the key only in its header, and the answer comes back', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  b.answer(
+    () =>
+      new Response('{"voices":["calm"]}', {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'x-request-id': 'req-1', 'set-cookie': 'session=example' },
+      }),
+  )
+  const res = await b.call(
+    { method: 'GET', path: '/v1/voices/calm', query: { page: '1' }, headers: { accept: 'application/json', 'x-trace': 't-1' } },
+    'get-1',
+  )
+  assert.equal(res.statusCode, 200, res.body)
+  const out = res.json()
+  assert.equal(out.status, 'confirmed')
+  assert.equal(out.result.status, 200)
+  assert.equal(Buffer.from(out.result.body_base64, 'base64').toString(), '{"voices":["calm"]}')
+  assert.deepEqual(out.result.headers, { 'content-type': 'application/json', 'x-request-id': 'req-1' })
+  assert.equal(b.sent.length, 1)
+  const s = b.sent[0]
+  assert.equal(s.url, origin + '/v1/voices/calm?page=1')
+  assert.equal(s.method, 'GET')
+  assert.equal(s.redirect, 'error')
+  assert.equal(s.headers.get('authorization'), 'Bearer ' + key)
+  assert.equal(s.headers.get('x-trace'), 't-1')
+  for (const [name, value] of s.headers) if (name !== 'authorization') assert.equal(value.includes(key), false)
+  assert.equal(s.url.includes(key), false)
+  // The operation says how it is approved and what the policy allows.
+  const caps = (await b.send('GET', '/v1/capabilities', undefined, b.agent)).json()
+  const entry = caps.operations.find((x: { id: string }) => x.id === op)
+  assert.equal(entry.approval, 'exact_unless_get')
+  assert.equal(entry.call_policy.origin, origin)
+  // A repeat answers the same call without sending it again or keeping the body.
+  const again = (await b.call(
+    { method: 'GET', path: '/v1/voices/calm', query: { page: '1' }, headers: { accept: 'application/json', 'x-trace': 't-1' } },
+    'get-1',
+  )).json()
+  assert.equal(again.receipt.replayed, true)
+  assert.equal(again.result.body_sha256, out.result.body_sha256)
+  assert.equal(b.sent.length, 1)
+})
+
+test('a path, method or header outside the policy is refused before anything is sent', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  let n = 0
+  for (const bad of [
+    { method: 'GET', path: '/v1/voices/../../admin' },
+    { method: 'GET', path: '/v1/voices/%2e%2e/admin' },
+    { method: 'GET', path: '/v1/voices/%2E%2E%2Fadmin' },
+    { method: 'GET', path: '/v1/voices//x' },
+    { method: 'GET', path: '/v1/voices\\x' },
+    { method: 'GET', path: 'https://elsewhere.example.com/v1/voices' },
+    { method: 'GET', path: '//elsewhere.example.com/v1/voices' },
+    { method: 'GET', path: '/v1/voices?admin=1' },
+    { method: 'GET', path: '/v1/voices-admin' },
+    { method: 'GET', path: '/v2/voices' },
+    { method: 'DELETE', path: '/v1/voices/calm' },
+    { method: 'GET', path: '/v1/voices', headers: { Authorization: 'Bearer other' } },
+    { method: 'GET', path: '/v1/voices', headers: { cookie: 'a=b' } },
+    { method: 'GET', path: '/v1/voices', headers: { 'X-HTTP-Method-Override': 'DELETE' } },
+    { method: 'GET', path: '/v1/voices', headers: { 'x-trace': 'a\r\nb' } },
+    { method: 'GET', path: '/v1/voices', body: 'x' },
+    { method: 'POST', path: '/v1/speech', body: 'x', body_base64: 'eA==' },
+    { method: 'POST', path: '/v1/speech', body_base64: 'not base64!' },
+    { method: 'GET', path: '/v1/voices', url: 'https://elsewhere.example.com' },
+  ]) {
+    const res = await b.call(bad, 'bad-' + n++)
+    assert.equal(res.statusCode, 422, JSON.stringify(bad) + ' ' + res.body)
+  }
+  // A body larger than the policy allows is refused too.
+  assert.equal((await b.setPolicy({ ...policy, max_request_bytes: 16 })).statusCode, 200)
+  assert.equal((await b.call({ method: 'POST', path: '/v1/speech', body: 'x'.repeat(17) }, 'big-1')).statusCode, 422)
+  assert.equal(b.sent.length, 0)
+})
+
+test('a POST waits for the owner, shows no key, and goes out only once approved', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  b.answer(() => new Response(new Uint8Array([1, 2, 3]), { status: 201, headers: { 'content-type': 'audio/mpeg' } }))
+  const args = {
+    method: 'POST',
+    path: '/v1/speech',
+    query: { format: 'mp3' },
+    headers: { 'content-type': 'application/json' },
+    body: '{"text":"Hello"}',
+  }
+  const first = (await b.call(args, 'post-1')).json()
+  assert.equal(first.status, 'approval_required')
+  assert.equal(b.sent.length, 0)
+  const pending = (await b.workspace()).approvals.find((x: { id: string }) => x.id === first.execution_id)
+  assert.deepEqual(pending.preview, {
+    schema: 'secret-call/1',
+    method: 'POST',
+    origin,
+    path: '/v1/speech',
+    query_keys: ['format'],
+    header_names: ['content-type'],
+    body_bytes: 16,
+    body_text: '{"text":"Hello"}',
+  })
+  // Asking again before the decision sends nothing.
+  assert.equal((await b.call(args, 'post-1')).json().status, 'approval_required')
+  assert.equal(b.sent.length, 0)
+  assert.equal(
+    (await b.send('POST', '/admin/approvals/' + first.execution_id, { approve: true }, b.h)).statusCode,
+    200,
+  )
+  const done = (await b.call(args, 'post-1')).json()
+  assert.equal(done.status, 'confirmed')
+  assert.equal(done.result.status, 201)
+  assert.deepEqual(Buffer.from(done.result.body_base64, 'base64'), Buffer.from([1, 2, 3]))
+  assert.equal(b.sent.length, 1)
+  assert.equal(b.sent[0].method, 'POST')
+  assert.equal(b.sent[0].url, origin + '/v1/speech?format=mp3')
+  assert.equal(b.sent[0].body.toString(), '{"text":"Hello"}')
+  assert.equal(b.sent[0].headers.get('authorization'), 'Bearer ' + key)
+  // A binary body is sent as given.
+  const binary = (await b.call({ method: 'POST', path: '/v1/speech', body_base64: Buffer.from([0, 255]).toString('base64') }, 'post-2')).json()
+  assert.equal(binary.status, 'approval_required')
+  const preview = (await b.workspace()).approvals.find((x: { id: string }) => x.id === binary.execution_id).preview
+  assert.equal(preview.body_bytes, 2)
+  assert.equal(preview.body_text, undefined)
+  await b.send('POST', '/admin/approvals/' + binary.execution_id, { approve: true }, b.h)
+  await b.call({ method: 'POST', path: '/v1/speech', body_base64: Buffer.from([0, 255]).toString('base64') }, 'post-2')
+  assert.deepEqual(b.sent[1].body, Buffer.from([0, 255]))
+})
+
+test('a redirect is not followed and an answer over the cap or echoing the key is refused', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy({ ...policy, max_response_bytes: 1024 })).statusCode, 200)
+  b.answer(() => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example.com/' } }))
+  const moved = (await b.call({ method: 'GET', path: '/v1/voices' }, 'redirect-1')).json()
+  assert.equal(moved.status, 'failed_safe')
+  assert.equal(moved.normalized_error.code, 'REQUEST_REFUSED')
+  assert.equal(JSON.stringify(moved).includes('elsewhere'), false)
+  assert.equal(b.sent.length, 1)
+  assert.equal(b.sent[0].redirect, 'error')
+  b.answer(() => new Response('x'.repeat(2000), { status: 200 }))
+  const large = (await b.call({ method: 'GET', path: '/v1/voices' }, 'large-1')).json()
+  assert.equal(large.status, 'failed_safe')
+  assert.equal(large.result, undefined)
+  b.answer(() => new Response('x'.repeat(100), { status: 200, headers: { 'content-length': '5000' } }))
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'large-2')).json().status, 'failed_safe')
+  b.answer(() => Response.json({ echoed: 'Bearer ' + key }))
+  const echoed = (await b.call({ method: 'GET', path: '/v1/voices' }, 'echo-1')).json()
+  assert.equal(echoed.status, 'failed_safe')
+  assert.equal(JSON.stringify(echoed).includes(key), false)
+})
+
+test('a policy change raises the revision and stops a call approved under the earlier one', async (t) => {
+  const b = await broker(t)
+  const before = await b.revision()
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  const set = await b.revision()
+  assert.equal(set, before + 1)
+  const args = { method: 'POST', path: '/v1/speech', body: 'hi' }
+  const first = (await b.call(args, 'change-1')).json()
+  assert.equal(first.status, 'approval_required')
+  await b.send('POST', '/admin/approvals/' + first.execution_id, { approve: true }, b.h)
+  assert.equal((await b.setPolicy({ ...policy, origin: 'https://other.example.com' })).statusCode, 200)
+  assert.equal(await b.revision(), set + 1)
+  assert.equal((await b.call(args, 'change-1')).statusCode, 400)
+  assert.equal(b.sent.length, 0)
+  const removed = await b.send('DELETE', '/admin/connections/' + b.connection + '/call-policy', undefined, b.h)
+  assert.equal(removed.statusCode, 200)
+  assert.equal(await b.revision(), set + 2)
+  assert.equal((await b.send('DELETE', '/admin/connections/' + b.connection + '/call-policy', undefined, b.h)).statusCode, 404)
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'after-removal')).statusCode, 409)
+})
+
+test('the key appears in no answer, event, approval or workspace view, and not in the vault files in clear', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  b.answer(() => Response.json({ ok: true }, { headers: { 'x-request-id': 'req-2' } }))
+  await b.call({ method: 'GET', path: '/v1/voices' }, 'leak-1')
+  const pending = (await b.call({ method: 'POST', path: '/v1/speech', body: 'hi' }, 'leak-2')).json()
+  await b.call({ method: 'GET', path: '/v1/voices/../x' }, 'leak-3')
+  const view = await b.workspace()
+  assert.ok(view.approvals.some((x: { id: string }) => x.id === pending.execution_id))
+  assert.ok(view.events.some((e: { action: string }) => e.action === 'Call policy set'))
+  assert.equal(view.connections.find((c: { id: string }) => c.id === b.connection).call_policy.origin, origin)
+  await b.send('POST', '/admin/approvals/' + pending.execution_id, { approve: true }, b.h)
+  await b.call({ method: 'POST', path: '/v1/speech', body: 'hi' }, 'leak-2')
+  await b.workspace()
+  await b.send('GET', '/v1/capabilities', undefined, b.agent)
+  assert.ok(b.answers.length > 5)
+  for (const body of b.answers) assert.equal(body.includes(key), false)
+  for (const file of readdirSync(b.dir).filter((f) => f.startsWith('vault.sqlite')))
+    assert.equal(readFileSync(join(b.dir, file)).includes(key), false)
+})
