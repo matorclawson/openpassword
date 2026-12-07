@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changes
+
+- **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 
 ## 0.5.5 · 2026-12-07
