@@ -24,11 +24,16 @@ export function geminiReferences(
   db: DatabaseSync,
   seal: (v: unknown, a: string) => string,
   open: (v: string, a: string) => any,
+  clock: () => number = Date.now,
 ) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS gemini_references(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,actor TEXT NOT NULL,conn TEXT NOT NULL,sha256 TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,content TEXT NOT NULL);CREATE UNIQUE INDEX IF NOT EXISTS gemini_references_by_grant ON gemini_references(actor,sha256);CREATE INDEX IF NOT EXISTS gemini_references_expiry ON gemini_references(expires)',
   )
-  const sweep = () => db.prepare('DELETE FROM gemini_references WHERE expires<=?').run(Date.now()).changes
+  // One boundary everywhere: a reference whose expiry is at or before the moment a request is
+  // handled has expired, and that moment is read once per request, so the sweep and the lookups
+  // that follow it agree.
+  const sweep = (at = clock()) =>
+    Number(db.prepare('DELETE FROM gemini_references WHERE expires<=?').run(at).changes)
   const view = (row: Record<string, any>) => ({
     reference_id: String(row.id),
     sha256: String(row.sha256),
@@ -42,20 +47,22 @@ export function geminiReferences(
     if (body.length <= pngSignature.length || !body.subarray(0, 8).equals(pngSignature))
       refuse(422, 'Not a PNG image')
     if (digest(body) !== sha256) refuse(422, 'Digest mismatch')
-    sweep()
+    const at = clock()
+    sweep(at)
+    // A repeat is answered with the reference as it was staged: its expiry is not extended.
     const same = db
       .prepare('SELECT * FROM gemini_references WHERE actor=? AND sha256=? AND expires>?')
-      .get(s.actor, sha256, Date.now())
+      .get(s.actor, sha256, at)
     if (same) {
       if (same.tenant !== s.tenant || same.conn !== s.conn) refuse(409, 'Reference staged elsewhere')
       return { created: false, reference: view(same) }
     }
     const held = db
       .prepare('SELECT count(*) AS n FROM gemini_references WHERE actor=? AND expires>?')
-      .get(s.actor, Date.now())!
+      .get(s.actor, at)!
     if (Number(held.n) >= referencesPerGrant) refuse(409, 'Too many staged references')
     const id = 'gref_' + randomBytes(16).toString('hex'),
-      created = Date.now(),
+      created = at,
       expires = created + referenceLifetime
     db.prepare('INSERT INTO gemini_references VALUES(?,?,?,?,?,?,?,?,?)').run(
       id,
@@ -75,14 +82,15 @@ export function geminiReferences(
   }
   // Each named image must be this grant's, on this connection, unexpired and still the bytes the agent named.
   function resolve(s: Scope, refs: { reference_id: string; sha256: string }[]): ResolvedReference[] {
-    sweep()
+    const at = clock()
+    sweep(at)
     return refs.map((ref, i) => {
       const row =
         db
           .prepare(
             'SELECT * FROM gemini_references WHERE id=? AND tenant=? AND actor=? AND conn=? AND expires>?',
           )
-          .get(ref.reference_id, s.tenant, s.actor, s.conn, Date.now()) ??
+          .get(ref.reference_id, s.tenant, s.actor, s.conn, at) ??
         refuse(403, 'Reference unavailable')
       if (row.sha256 !== ref.sha256) refuse(422, 'Reference digest mismatch')
       const base64 = String(open(String(row.content), 'gemini-reference/' + row.id))

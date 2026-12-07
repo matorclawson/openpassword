@@ -1,6 +1,8 @@
 import { loopEffects, loopsDraftBody } from './loops-draft.js'
 import { revolutQuery, expenseQuery, labelQuery } from './revolut.js'
 export { checkContactEmail } from './contact-email.js'
+import { hiddenCharacters } from './plain-text.js'
+export { hiddenCharacters } from './plain-text.js'
 import { buildDraft } from './newsletter.js'
 import { googleBatch } from './google-batch.js'
 export { googleBatch, slideObjectId } from './google-batch.js'
@@ -37,7 +39,13 @@ export const geminiAspectRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:
 const geminiPromptMax = 4000
 function geminiCheck(args: Record<string, unknown>) {
   if (typeof args.model !== 'string' || !geminiModels.includes(args.model)) throw Error('Unsupported model')
-  if (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > geminiPromptMax)
+  // The owner approves the prompt as shown, so nothing in it may be hidden from view.
+  if (
+    typeof args.prompt !== 'string' ||
+    !args.prompt.trim() ||
+    args.prompt.length > geminiPromptMax ||
+    hiddenCharacters(args.prompt)
+  )
     throw Error('Invalid prompt')
   if (
     args.aspect_ratio !== undefined &&

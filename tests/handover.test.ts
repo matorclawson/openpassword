@@ -211,6 +211,29 @@ test('a released broker writes nothing to the vault and refuses what arrives', a
   assert.deepEqual(b.calls(), [])
 })
 
+test('a released broker stops sweeping staged reference images on its timer and leaves that to its successor', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const prepare = DatabaseSync.prototype.prepare
+  let sweeps = 0,
+    writes = 0
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith('DELETE FROM gemini_references')) sweeps++
+    if (/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b[^;]*\bgemini_references\b/i.test(sql)) writes++
+    return prepare.call(this, sql)
+  })
+  const b = await setup(t)
+  // The sweep made when the broker started is not the timer's.
+  sweeps = 0
+  t.mock.timers.tick(60000)
+  assert.ok(sweeps > 0, 'the serving broker sweeps on its timer')
+  const released = await b.release(b.old)
+  writes = 0
+  t.mock.timers.tick(180000)
+  await released.finished
+  t.mock.timers.tick(180000)
+  assert.equal(writes, 0)
+})
+
 test('the released database connection itself refuses a write', async (t) => {
   const exec = DatabaseSync.prototype.exec
   const locked: DatabaseSync[] = []

@@ -1,12 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+import { connect } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildRequest } from '../packages/connectors/index.ts'
 import { service, type Limits } from '../server/service.ts'
+import { geminiReferences } from '../server/gemini-references.ts'
+import { Refusal } from '../server/refusal.ts'
 
 // Synthetic key and images only.
 const key = 'example-gemini-key-0000000000000000'
@@ -67,6 +70,9 @@ test('the edit arguments are checked, and nothing else is accepted', () => {
     { ...ok, model: 'gemini-3.1-pro' },
     { ...ok, prompt: '   ' },
     { ...ok, prompt: 'x'.repeat(4001) },
+    { ...ok, prompt: 'Caption \u202Eright to left' },
+    { ...ok, prompt: 'zero\u200Bwidth' },
+    { ...ok, prompt: 'bell\u0007' },
     { ...ok, references: [] },
     { ...ok, references: nine },
     { ...ok, references: [reference(1), reference(1)] },
@@ -95,6 +101,12 @@ test('the edit arguments are checked, and nothing else is accepted', () => {
     )
   const eight = Array.from({ length: 8 }, (_, i) => reference(i + 1))
   assert.ok(buildRequest('google_gemini', op, { ...ok, references: eight }, key, eight.map(() => 'iVBORw0KGgo=')))
+  // Line breaks and tabs are ordinary text.
+  const lines = { ...ok, prompt: 'First line\nSecond line\r\n\tindented' }
+  assert.ok(buildRequest('google_gemini', op, lines, key, ['iVBORw0KGgo=']))
+  for (const prompt of ['\u202E', 'a\u200Bb'])
+    assert.throws(() => buildRequest('google_gemini', 'gemini.image.generate', { model, prompt }, key))
+  assert.ok(buildRequest('google_gemini', 'gemini.image.generate', { model, prompt: lines.prompt }, key))
 })
 
 const tokenFile = (dir: string) => join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!)
@@ -147,12 +159,20 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }, limits: L
       payload: bytes,
       headers: { ...as, 'content-type': type },
     })
-  const call = (args: object, idempotency_key: string, as = headers) =>
+  const invoke = (
+    operation: string,
+    args: object,
+    idempotency_key: string,
+    as: Record<string, string> = headers,
+  ) =>
     post(
-      '/v1/operations/' + op + ':invoke',
-      { connection_id: connection, operation_id: op, arguments: args, idempotency_key },
+      '/v1/operations/' + operation + ':invoke',
+      { connection_id: connection, operation_id: operation, arguments: args, idempotency_key },
       as,
     )
+  const call = (args: object, idempotency_key: string, as: Record<string, string> = headers) =>
+    invoke(op, args, idempotency_key, as)
+  const listen = (): Promise<string> => api.listen({ host: '127.0.0.1', port: 0 })
   const approve = (execution: string) => post('/admin/approvals/' + execution, { approve: true }, h)
   const workspace = async () => (await api.inject({ method: 'GET', url: '/admin/workspace', headers: h })).json()
   const artifact = (id: string) => api.inject({ method: 'GET', url: '/v1/artifacts/' + id, headers })
@@ -164,7 +184,23 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }, limits: L
     api = service(dir, undefined, fake, undefined, undefined, limits)
     closed = false
   }
-  return { calls, stage, call, approve, workspace, artifact, db, agent, connect, restart, connection, headers }
+  return {
+    calls,
+    stage,
+    call,
+    invoke,
+    listen,
+    approve,
+    workspace,
+    artifact,
+    db,
+    agent,
+    connect,
+    restart,
+    connection,
+    headers,
+    dir,
+  }
 }
 
 test('a reference is staged only as a PNG with its own digest, within the size limit, under the edit grant', async (t) => {
@@ -213,6 +249,15 @@ test('the same image staged again by the same grant is the same reference, and a
   const again = await b.stage(picture(1))
   assert.equal(again.statusCode, 201)
   assert.deepEqual(again.json(), first)
+  // Restaging does not extend the hour: the reference keeps the expiry it was given, whatever it is now.
+  const db = b.db()
+  t.after(() => db.close())
+  const sooner = Date.now() + 600000
+  db.prepare('UPDATE gemini_references SET expires=? WHERE id=?').run(sooner, first.reference_id)
+  const later = await b.stage(picture(1))
+  assert.equal(later.statusCode, 201)
+  assert.deepEqual(later.json(), { ...first, expires_at: new Date(sooner).toISOString() })
+  assert.equal(db.prepare('SELECT expires FROM gemini_references WHERE id=?').get(first.reference_id)!.expires, sooner)
   // Another grant staging the same bytes has its own reference.
   const second = await b.agent([op])
   const theirs = (await b.stage(picture(1), undefined, second)).json()
@@ -378,4 +423,133 @@ test('an edit is refused at once when artifact storage is already full', async (
   const res = await b.call({ model, prompt: 'x', references: [{ reference_id: ref.reference_id, sha256: ref.sha256 }] }, 'full')
   assert.equal(res.statusCode, 409)
   assert.equal(b.calls.length, 0)
+})
+
+test('a prompt with hidden characters is refused for generate and for edit, before approval and the provider', async (t) => {
+  const b = await broker(t)
+  const both = await b.agent([op, 'gemini.image.generate'])
+  const ref = (await b.stage(picture(1), undefined, both)).json()
+  const references = [{ reference_id: ref.reference_id, sha256: ref.sha256 }]
+  const argsFor = (operation: string, prompt: string): Record<string, unknown> =>
+    operation === op ? { model, prompt, references } : { model, prompt }
+  const db = b.db()
+  t.after(() => db.close())
+  let n = 0
+  for (const operation of [op, 'gemini.image.generate'])
+    for (const prompt of ['Caption: \u202Edesrever', 'zero\u200Bwidth']) {
+      const res = await b.invoke(operation, argsFor(operation, prompt), 'hidden-' + n++, both)
+      assert.equal(res.statusCode, 422, operation + ' ' + JSON.stringify(prompt) + ': ' + res.body)
+    }
+  assert.equal(db.prepare('SELECT count(*) AS n FROM runs').get()!.n, 0)
+  assert.equal(b.calls.length, 0)
+  // An ordinary prompt over several lines still goes to the owner.
+  for (const operation of [op, 'gemini.image.generate']) {
+    const res = await b.invoke(operation, argsFor(operation, 'First line\nSecond line\r\n\tindented'), 'plain-' + operation, both)
+    assert.equal(res.json().status, 'approval_required', res.body)
+  }
+})
+
+test('an upload over the limit, of unknown length or without a bearer is refused before its body is read', async (t) => {
+  const b = await broker(t)
+  const port = Number(new URL(await b.listen()).port)
+  // Only the request head is sent. An answer that waited for the body would never come, and the socket times out.
+  const head = (extra: string[]) =>
+    new Promise<string>((resolve) => {
+      const socket = connect(port, '127.0.0.1')
+      let text = ''
+      socket.setTimeout(5000, () => socket.destroy())
+      socket.on('data', (d: Buffer) => {
+        text += d.toString('latin1')
+        if (text.includes('\r\n\r\n')) socket.destroy()
+      })
+      socket.on('error', () => {})
+      socket.on('close', () => resolve(text))
+      socket.write(
+        [
+          'POST /v1/gemini/references?connection_id=' + b.connection + '&sha256=' + 'a'.repeat(64) + ' HTTP/1.1',
+          'Host: 127.0.0.1',
+          'Content-Type: image/png',
+          'OpenPassword-Protocol-Version: 1',
+          ...extra,
+        ].join('\r\n') + '\r\n\r\n',
+      )
+    })
+  const bearer = 'Authorization: ' + b.headers.authorization
+  assert.match(await head([bearer, 'Content-Length: 3000000']), /^HTTP\/1\.1 413 /)
+  assert.match(await head([bearer, 'Content-Length: 524289']), /^HTTP\/1\.1 413 /)
+  assert.match(await head([bearer, 'Transfer-Encoding: chunked']), /^HTTP\/1\.1 413 /)
+  assert.match(await head(['Content-Length: 3000000']), /^HTTP\/1\.1 401 /)
+  assert.match(await head(['Authorization: Bearer not-a-grant', 'Content-Length: 2000']), /^HTTP\/1\.1 401 /)
+  // With the body sent as well, the answers are the same.
+  assert.equal((await b.stage(picture(1, 600000))).statusCode, 413)
+  assert.equal((await b.stage(picture(1), undefined, { 'openpassword-protocol-version': '1' })).statusCode, 401)
+  const db = b.db()
+  t.after(() => db.close())
+  assert.equal(db.prepare('SELECT count(*) AS n FROM gemini_references').get()!.n, 0)
+})
+
+test('a staged image is stored only sealed: neither its bytes nor their base64 are in the vault files', async (t) => {
+  const b = await broker(t)
+  // Random bytes, so that no run of them could appear in the store by chance.
+  const image = Buffer.concat([signature, randomBytes(4000)])
+  const staged = await b.stage(image)
+  assert.equal(staged.statusCode, 201)
+  const db = b.db()
+  t.after(() => db.close())
+  const row = db.prepare('SELECT * FROM gemini_references WHERE id=?').get(staged.json().reference_id)!
+  const text = JSON.stringify(row),
+    encoded = image.toString('base64')
+  assert.equal(text.includes(encoded.slice(16, 80)), false)
+  assert.equal(Buffer.from(String(row.content)).includes(image.subarray(8, 72)), false)
+  for (const file of ['vault.sqlite', 'vault.sqlite-wal'].map((f) => join(b.dir, f)).filter((f) => existsSync(f))) {
+    const bytes = readFileSync(file)
+    assert.equal(bytes.includes(image.subarray(8, 72)), false, file)
+    assert.equal(bytes.includes(Buffer.from(encoded.slice(16, 80))), false, file)
+  }
+})
+
+test('a reference whose expiry is the present moment has expired, for reuse and for use alike', () => {
+  const sealed = (v: unknown) => JSON.stringify(v)
+  const opened = (v: string): unknown => JSON.parse(v)
+  const scope = { tenant: 'default', actor: 'grant-1', conn: 'conn-1' }
+  const image = picture(1)
+  const refused = (status: number) => (e: unknown) => e instanceof Refusal && e.statusCode === status
+  // Each case has its own store, so that the first request at the boundary is the one that decides.
+  const start = () => {
+    const db = new DatabaseSync(':memory:')
+    let now = 1_000_000
+    const refs = geminiReferences(db, sealed, opened, () => now)
+    const first = refs.stage(scope, image, sha(image)).reference
+    assert.equal(Date.parse(first.expires_at), now + 3600000)
+    const named = [{ reference_id: first.reference_id, sha256: first.sha256 }]
+    const at = (t: number) => {
+      now = t
+    }
+    return { db, refs, first, named, at, expiry: Date.parse(first.expires_at) }
+  }
+  // One moment before: reuse and use both find it.
+  const before = start()
+  before.at(before.expiry - 1)
+  assert.deepEqual(before.refs.stage(scope, image, sha(image)).reference, before.first)
+  assert.equal(before.refs.resolve(scope, before.named)[0].reference_id, before.first.reference_id)
+  before.db.close()
+  // At the moment itself, restaging makes a new reference ...
+  const reuse = start()
+  reuse.at(reuse.expiry)
+  const fresh = reuse.refs.stage(scope, image, sha(image)).reference
+  assert.notEqual(fresh.reference_id, reuse.first.reference_id)
+  assert.equal(Date.parse(fresh.expires_at), reuse.expiry + 3600000)
+  assert.throws(() => reuse.refs.resolve(scope, reuse.named), refused(403))
+  reuse.db.close()
+  // ... and an edit naming it is refused.
+  const use = start()
+  use.at(use.expiry)
+  assert.throws(() => use.refs.resolve(scope, use.named), refused(403))
+  assert.equal(Number(use.db.prepare('SELECT count(*) AS n FROM gemini_references').get()!.n), 0)
+  use.db.close()
+  // The sweep keeps the same boundary.
+  const swept = start()
+  assert.equal(swept.refs.sweep(swept.expiry - 1), 0)
+  assert.equal(swept.refs.sweep(swept.expiry), 1)
+  swept.db.close()
 })

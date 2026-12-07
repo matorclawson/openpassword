@@ -180,7 +180,10 @@ A Google Gemini connection (`google_gemini`) holds one API key, pasted by the ow
 the key travels only in the `x-goog-api-key` header, never in the address.
 
 - `model` is required and must be `gemini-3.1-flash-image`, the only model for now.
-- `prompt` is required text of at most 4000 characters. `aspect_ratio` is optional: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`,
+- `prompt` is required text of at most 4000 characters, with no hidden characters: the owner approves the prompt as
+  shown, so format, surrogate and private-use characters (bidirectional overrides and zero-width marks among them) and
+  control characters other than line breaks and tabs are refused (422), the same rule as for approved Threads and
+  Bluesky text. `aspect_ratio` is optional: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`,
   `4:5`, `5:4`, `9:16`, `16:9` or `21:9`. `count` is optional and may only be `1`: the broker returns one image for one request. That limits what the broker hands back; it is not a promise about how the provider bills a request.
 - The connector builds the whole request from these fields (the prompt, an image-only response and the ratio). An agent
   supplies no other field of it; any other argument is refused as invalid arguments (422) before the provider is called.
@@ -218,18 +221,26 @@ body and `Content-Type: image/png`, authenticated as any agent call, under a gra
 - The bytes must begin with the PNG signature (`89504e470d0a1a0a`), their SHA-256 must equal `sha256`, and they may be
   at most 524,288 bytes. Otherwise: 413 when too large, 415 for another content type, 422 for anything else; a grant
   without the operation or on another connection is refused with 403.
+- The request must declare its length in `Content-Length`. Before the body is read, a request without a valid bearer is
+  refused with 401, and one without `Content-Length` (a chunked upload) or declaring more than 524,288 bytes with 413.
 - The answer is 201 `{reference_id, sha256, bytes, expires_at}`. The image is kept sealed, for this grant and connection
-  only, for one hour. The same grant staging the same bytes again while that reference has not expired receives the
-  same reference (same `reference_id` and `expires_at`), not a new one.
+  only, for one hour. The same grant staging the same bytes again while that reference has not expired is answered
+  201 with the existing reference, unchanged: the same `reference_id` and its original `expires_at`. Restaging does not
+  extend the hour; once it is over, staging the bytes again makes a new reference.
 - A grant may hold at most 32 unexpired references; one more is refused with 409. References count toward no other
   limit (not the artifact limit).
-- Expired references are deleted from the store when a broker starts, on a one-minute timer while it runs, and when a
-  reference is staged or an edit call is checked. An expired reference cannot be used even before it is deleted.
+- A reference has expired from the moment its `expires_at` is reached (an expiry equal to the time a request is handled
+  counts as expired). That time is read once per request, and the same boundary decides deletion, reuse on restaging
+  and use in an edit.
+- Expired references are deleted from the store when a broker starts, on a one-minute timer while it serves, and when a
+  reference is staged or an edit call is checked. An expired reference cannot be used even before it is deleted. A
+  broker that hands the vault over stops its timer; its successor deletes what has expired when it starts.
 
 **Invoking.** `POST /v1/operations/gemini.image.edit:invoke` with these arguments and no others:
 
 - `model`: required, `gemini-3.1-flash-image`.
-- `prompt`: required text, not blank, of at most 4000 characters.
+- `prompt`: required text, not blank, of at most 4000 characters, with no hidden characters (as for
+  `gemini.image.generate`).
 - `references`: required, 1 to 8 entries `{reference_id, sha256}`, each naming a different reference and a different
   image. Their order is the order the images are given to the model.
 - `image_size`: optional, `1K` (the default) or `2K`.

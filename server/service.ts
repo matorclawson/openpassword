@@ -16,7 +16,11 @@ import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
 import { googleOwner, type GoogleOwnerSettings } from './google-owner.ts'
 import { issueFiles, uploadFolder, bundleOperation } from './issue-files.ts'
-import { geminiReferences, type ResolvedReference } from './gemini-references.ts'
+import {
+  geminiReferences,
+  referenceBytesMax,
+  type ResolvedReference,
+} from './gemini-references.ts'
 import { templatePlan, writeTemplate } from './template.ts'
 import { templateOps } from './template-preview.ts'
 import { approvalSnapshot, snapshotDigest } from './snapshot.ts'
@@ -55,6 +59,7 @@ import { z } from 'zod'
 import {
   buildRequest,
   geminiEditCheck,
+  hiddenCharacters,
   providers as builtins,
   sheetsResult,
 } from '../packages/connectors/index.ts'
@@ -543,16 +548,22 @@ function createService(
     if (!row || row.until <= now()) grantWindows.set(id, { count: 1, until: now() + 60000 })
     else if (++row.count > grantPerMinute) fail(429, 'Try again in one minute')
   }
-  function grant(r: FastifyRequest) {
+  // The bearer alone, before any body is read: the host proof covers the body, so it is checked
+  // by grant().
+  function bearer(r: FastifyRequest) {
     if (!/^Bearer [A-Za-z0-9_-]+$/.test(r.headers.authorization || ''))
       fail(401, 'Device bearer required')
-    const g =
+    return (
       get(
         'SELECT * FROM grants WHERE access=? AND active=1 AND access_until>? AND expires>?',
         digest((r.headers.authorization || '').replace(/^Bearer /, '')),
         now(),
         now(),
       ) ?? fail(401, 'Device access expired')
+    )
+  }
+  function grant(r: FastifyRequest) {
+    const g = bearer(r)
     hostAccess.bound(r, g.id, g.tenant)
     checkIssuer(g)
     countGrant(r, g.id)
@@ -2793,27 +2804,45 @@ function createService(
     )
     return reply.code(201).send(file)
   })
-  api.post('/v1/gemini/references', { bodyLimit: 4194304 }, async (r, reply) => {
-    const q = z
-      .object({ connection_id: name, sha256: z.string().regex(/^[0-9a-f]{64}$/) })
-      .strict()
-      .parse(r.query)
-    const g = grant(r)
-    if (q.connection_id !== g.connection_id) fail(403, 'Outside grant')
-    const c = conn(g.tenant, q.connection_id)
-    if (
-      c.provider !== 'google_gemini' ||
-      !c.active ||
-      !JSON.parse(g.ops).includes('gemini.image.edit')
-    )
-      fail(403, 'Outside grant')
-    checkDispatch(g.tenant, c.provider, 'gemini.image.edit')
-    if (String(r.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'image/png')
-      fail(415, 'Send the image as image/png')
-    // The same image staged again by the same grant is the same reference, answered the same way.
-    const staged = references.stage({ tenant: g.tenant, actor: g.id, conn: c.id }, r.body, q.sha256)
-    return reply.code(201).send(staged.reference)
-  })
+  api.post(
+    '/v1/gemini/references',
+    {
+      bodyLimit: 4194304,
+      // The image parser would otherwise read up to 4 MiB before anything is checked. An upload
+      // without a valid bearer, or without a declared length within the limit, is refused before
+      // its body is read.
+      onRequest: async (r) => {
+        const g = bearer(r)
+        countGrant(r, g.id)
+        const length = String(r.headers['content-length'] ?? '')
+        if (!/^\d{1,9}$/.test(length) || Number(length) > referenceBytesMax)
+          fail(413, 'Reference image too large')
+      },
+    },
+    async (r, reply) => {
+      const q = z
+        .object({ connection_id: name, sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+        .strict()
+        .parse(r.query)
+      const g = grant(r)
+      if (q.connection_id !== g.connection_id) fail(403, 'Outside grant')
+      const c = conn(g.tenant, q.connection_id)
+      if (
+        c.provider !== 'google_gemini' ||
+        !c.active ||
+        !JSON.parse(g.ops).includes('gemini.image.edit')
+      )
+        fail(403, 'Outside grant')
+      checkDispatch(g.tenant, c.provider, 'gemini.image.edit')
+      const type = String(r.headers['content-type'] ?? '')
+      if (type.split(';')[0].trim().toLowerCase() !== 'image/png')
+        fail(415, 'Send the image as image/png')
+      // The same image staged again by the same grant is the same reference, answered the same way.
+      const scope = { tenant: g.tenant, actor: g.id, conn: c.id }
+      const staged = references.stage(scope, r.body, q.sha256)
+      return reply.code(201).send(staged.reference)
+    },
+  )
   api.get('/v1/hubspot/issues/:id', async (r) => {
     const q = z.object({ connection_id: name }).strict().parse(r.query)
     return issues.inspect(issueScope(r, q.connection_id), id(r))
@@ -3052,8 +3081,7 @@ function createService(
     if (['threads.container.create', 'bluesky.post.create'].includes(a.id)) {
       const text = z.string().min(1).parse(b.arguments.text)
       if (
-        /[\p{Cf}\p{Cs}\p{Co}]/u.test(text) ||
-        text.replace(/[\r\n\t]/g, '').match(/\p{Cc}/u) ||
+        hiddenCharacters(text) ||
         (a.id.startsWith('threads')
           ? Array.from(text).length > 500
           : Buffer.byteLength(text) > 3000)
