@@ -1804,13 +1804,19 @@ function createService(
     const label = z.object({ device_name: name }).parse(r.body).device_name,
       code = opaque(),
       u = randomBytes(5).toString('hex').toUpperCase(),
-      p = randomUUID(),
-      exp = now() + 600000
+      p = randomUUID()
     const host = hostAccess.identity(r)
+    // A request from an enrolled computer waits for its workspace owner, who may not be looking: it lasts a day and is
+    // logged in that workspace's activity, which wakes an open /activity page. A bare device code belongs to no
+    // workspace yet, so it stays short.
+    const exp = now() + (host ? 24 * 3600000 : 600000)
     tx(() => {
       run('DELETE FROM pairs WHERE expires<=?', now())
       run('INSERT INTO pairs VALUES(?,?,?,?,?,NULL)', p, digest(code), digest(u), label, exp)
-      if (host) run('INSERT INTO host_pairs VALUES(?,?)', p, String(host.id))
+      if (host) {
+        run('INSERT INTO host_pairs VALUES(?,?)', p, String(host.id))
+        event(String(host.tenant), 'Agent access requested', p)
+      }
     })
     return {
       pairing_id: p,

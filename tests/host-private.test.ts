@@ -144,7 +144,19 @@ test('two hosts, distinct agent approvals, host and agent revocation, private ow
   assert.equal((await a.call('/v1/hosts/self')).json().host_id, a.id)
   assert.equal((await a.call('/v1/whoami')).statusCode, 401)
   const enrollAgent = async (host: typeof a, label: string) => {
+    const before = (await send('/admin/activity?wait=0', undefined, owner)).json().cursor
     const pair = (await host.call('/v1/device/authorizations', { device_name: label })).json()
+    // A request from an enrolled computer lasts a day and shows in the owner's activity.
+    const left = Date.parse(pair.expires_at) - Date.now()
+    assert.ok(left > 23.9 * 3600000 && left <= 24 * 3600000, pair.expires_at)
+    const seen = (await send('/admin/activity?wait=0&after=' + before, undefined, owner)).json()
+    assert.ok(
+      seen.events.some(
+        (e: { action: string; subject: string }) =>
+          e.action === 'Agent access requested' && e.subject === pair.pairing_id,
+      ),
+      JSON.stringify(seen.events),
+    )
     const body = { device_code: pair.device_code }
     assert.equal((await host.call('/v1/device/token', body)).statusCode, 428)
     assert.equal(
