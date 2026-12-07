@@ -473,11 +473,7 @@ function BootstrapSocial({
         </select>
       </label>
       <p>In the provider’s developer settings, set this as the callback address.</p>
-      <input
-        aria-label="Callback address to copy"
-        value={origin + '/api/auth/' + provider + '/callback'}
-        readOnly
-      />
+      <CopyableValue value={origin + '/api/auth/' + provider + '/callback'} what="address" />
       <label>
         {provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
         <input name="client" required />

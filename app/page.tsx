@@ -42,8 +42,6 @@ import {
   Layers,
   Command,
   X,
-  Copy,
-  Check,
   RefreshCw,
 } from 'lucide-react'
 import type { Provider } from '../packages/connectors'
@@ -277,8 +275,7 @@ export default function Page() {
     [selected, S] = useState(''),
     [grantId, G] = useState(''),
     [tokens, K] = useState(''),
-    [checked, C] = useState<string[]>([]),
-    [copied, CP] = useState(false)
+    [checked, C] = useState<string[]>([])
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -339,7 +336,6 @@ export default function Page() {
     M('')
     K('')
     E('')
-    CP(false)
   }
   async function work(f: () => Promise<void>) {
     if (busy) return
@@ -1382,25 +1378,12 @@ export default function Page() {
               <>
                 <p>Member sign-in address</p>
                 <CopyableValue value={location.origin + '/?member=1'} what="address" />
-                <label>
-                  Member access token
-                  <input readOnly type="password" value={tokens} autoComplete="off" />
-                </label>
+                <p>Member access token</p>
+                <CopyableValue value={tokens} what="member token" masked="Member access token" />
               </>
             ) : (
-              <pre>{tokens}</pre>
+              <CopyableValue value={tokens} what="credentials" multiline />
             )}
-            <button
-              onClick={() =>
-                work(async () => {
-                  await navigator.clipboard.writeText(tokens)
-                  CP(true)
-                })
-              }
-            >
-              {copied ? <Check size={16} /> : <Copy size={16} />}{' '}
-              {copied ? 'Copied' : modal === 'member' ? 'Copy member token' : 'Copy credentials'}
-            </button>
           </>
         ) : (
           <form onSubmit={submit}>

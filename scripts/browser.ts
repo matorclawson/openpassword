@@ -407,6 +407,25 @@ try {
         )
       }
       await p.setViewportSize({ width: 1280, height: 900 })
+      // Copy confirms; without the Clipboard API the button says so, and the code can still be selected by keyboard.
+      await p
+        .context()
+        .grantPermissions(['clipboard-read', 'clipboard-write'], {
+          origin: new URL(p.url()).origin,
+        })
+      await ticketArea.getByRole('button', { name: 'Copy code' }).click()
+      await ticketArea.getByRole('button', { name: 'Copied' }).waitFor()
+      assert.equal(await p.evaluate(() => navigator.clipboard.readText()), hostTicket)
+      await p.evaluate(() =>
+        Object.defineProperty(Navigator.prototype, 'clipboard', {
+          get: () => undefined,
+          configurable: true,
+        }),
+      )
+      await ticketArea.getByRole('button', { name: 'Copy command' }).click()
+      await ticketArea.getByRole('button', { name: 'Copy did not work: select it' }).waitFor()
+      await ticketArea.locator('code').last().focus()
+      assert.equal(await p.evaluate(() => String(window.getSelection())), hostTicket)
       await ticketArea.getByRole('button', { name: 'Hide code' }).click()
       assert.equal(await p.getByText(hostTicket).count(), 0)
       await p.getByRole('button', { name: 'Show code' }).click()
