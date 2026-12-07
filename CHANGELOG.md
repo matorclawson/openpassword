@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Changes
-
-- **Each broker response names its release.** The `OpenPassword-Release` header carries the version, plus the commit for an installed release, so you can check from outside the host which release is answering.
-
 ## 0.5.4 · 2026-12-06
 
 ### Before you upgrade from 0.5.3
