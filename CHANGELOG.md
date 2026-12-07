@@ -5,6 +5,7 @@
 ### Changes
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- **Workspaces in the owner's order.** The owner can rename a workspace (`POST /admin/workspaces/{id}` `{label}`) and set the order of all of them at once (`POST /admin/workspaces/order` `{ids}`); the workspace list and the switcher follow it, and workspaces without a place come after, by name.
 
 ## 0.5.5 · 2026-12-07
 

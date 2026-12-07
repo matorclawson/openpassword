@@ -871,8 +871,37 @@ function createService(
     if (session(r).role !== 'owner') fail(403, 'Owner required')
     const { label } = z.object({ label: name }).parse(r.body)
     const w = randomUUID()
-    run('INSERT INTO workspaces VALUES(?,?)', w, label)
+    run('INSERT INTO workspaces(id,label) VALUES(?,?)', w, label)
     return { id: w }
+  })
+  // Workspaces are listed in the owner's order, then by name: one workspace per team, named and ordered as the team
+  // list has them. A workspace with no place yet comes after those that have one.
+  if (!all('PRAGMA table_info(workspaces)').some((c) => c.name === 'position'))
+    db.exec('ALTER TABLE workspaces ADD COLUMN position INTEGER')
+  const workspaceOrder = 'ORDER BY position IS NULL, position, label COLLATE NOCASE, id'
+  api.post('/admin/workspaces/order', async (r) => {
+    if (session(r).role !== 'owner') fail(403, 'Owner required')
+    // The whole list, first to last; each workspace named once. Workspaces left out keep no place.
+    const { ids } = z
+      .object({ ids: z.array(name).min(1).max(1000) })
+      .strict()
+      .parse(r.body)
+    if (new Set(ids).size !== ids.length) fail(422, 'Name each workspace once')
+    return tx(() => {
+      for (const id of ids)
+        if (!get('SELECT id FROM workspaces WHERE id=?', id)) fail(404, 'Unknown workspace')
+      run('UPDATE workspaces SET position=NULL')
+      ids.forEach((id, i) => run('UPDATE workspaces SET position=? WHERE id=?', i + 1, id))
+      return { workspaces: all('SELECT id,label FROM workspaces ' + workspaceOrder) }
+    })
+  })
+  api.post('/admin/workspaces/:id', async (r) => {
+    if (session(r).role !== 'owner') fail(403, 'Owner required')
+    const id = name.parse((r.params as { id: string }).id)
+    const { label } = z.object({ label: name }).strict().parse(r.body)
+    if (!get('SELECT id FROM workspaces WHERE id=?', id)) fail(404, 'Unknown workspace')
+    run('UPDATE workspaces SET label=? WHERE id=?', label, id)
+    return { id, label }
   })
   api.post('/admin/switch', async (r) => {
     const s = session(r),
@@ -1051,8 +1080,8 @@ function createService(
         s.role === 'owner' ? all('SELECT id,label,role,active FROM members WHERE tenant=?', t) : [],
       workspaces:
         s.role === 'owner'
-          ? all('SELECT * FROM workspaces ORDER BY label')
-          : all('SELECT * FROM workspaces WHERE id=?', t),
+          ? all('SELECT id,label FROM workspaces ' + workspaceOrder)
+          : all('SELECT id,label FROM workspaces WHERE id=?', t),
       providers,
       connections: all(
         'SELECT id,provider,label,identity,revision,active FROM connections WHERE tenant=? ORDER BY label',
