@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { enroll, serveHost, proof } from './host.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
+import type { Invocation, SecretPolicy } from './secret-proxy.js'
 import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -374,6 +375,91 @@ async function main() {
     })
     return
   }
+  if (cmd === 'host' && args[0] === 'secret-proxy' && (args.length === 2 || args.length === 3)) {
+    const port = Number(args[2] ?? 0)
+    if ((args[2] !== undefined && !/^\d{1,5}$/.test(args[2])) || port > 65535)
+      throw Error('Usage: openpassword host secret-proxy CONNECTION [PORT]')
+    if (!process.env.OPENPASSWORD_HOST_SOCKET)
+      throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
+    const waitSeconds = Number(process.env.OPENPASSWORD_SECRET_PROXY_WAIT ?? 600)
+    if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 3600)
+      throw Error('OPENPASSWORD_SECRET_PROXY_WAIT is a whole number of seconds up to 3600')
+    const { serveSecretProxy, secretGrant } = await import('./secret-proxy.js')
+    // Refused here, before anything listens, unless this profile's grant is for this one stored secret only.
+    const caps = await agentClient((await tokens()).access_token).request<{
+      connection_id: string
+      connection_revision: string
+      external_identity: string
+      label?: string
+      operations: { id: string; call_policy?: SecretPolicy | null }[]
+    }>('/v1/capabilities')
+    const policy = secretGrant(caps, args[1])
+    const expect = {
+      external_identity: caps.external_identity,
+      connection_revision: caps.connection_revision,
+    }
+    let pending: Promise<DeviceTokens> | undefined
+    const current = () => {
+      pending ??= tokens().finally(() => {
+        pending = undefined
+      })
+      return pending
+    }
+    const key = 'opx_' + randomBytes(32).toString('base64url')
+    const named = createHash('sha256')
+      .update(
+        JSON.stringify([client.origin, process.env.OPENPASSWORD_AGENT?.trim() ?? '', caps.connection_id]),
+      )
+      .digest('hex')
+      .slice(0, 16)
+    const { server, ready } = serveSecretProxy({
+      port,
+      key,
+      policy,
+      waitMs: waitSeconds * 1000,
+      invoke: async (callArgs, idempotencyKey) =>
+        (await agentClient((await current()).access_token).invoke(
+          caps.connection_id,
+          'stored_secret.call',
+          callArgs,
+          idempotencyKey,
+          expect,
+        )) as Invocation,
+      // One line per request on stderr: never a body, a query value, a key or this proxy's key.
+      log: (line) => console.error(JSON.stringify(line)),
+    })
+    let bound: number
+    try {
+      bound = await ready
+    } catch {
+      throw Error('The proxy could not listen on that port')
+    }
+    // A new key each run, in a file only this account can read, written once the port is held.
+    const keyFile =
+      process.env.OPENPASSWORD_PROXY_KEY_FILE ||
+      join(dir, 'secret-proxy-' + named + '-' + bound + '.key')
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      rmSync(keyFile, { force: true })
+      writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+    } catch {
+      server.close()
+      throw Error('The proxy could not write its key file')
+    }
+    console.error('API key for this proxy is in ' + keyFile)
+    console.log('http://127.0.0.1:' + bound)
+    for (const signal of ['SIGINT', 'SIGTERM'] as const)
+      process.once(signal, () => {
+        try {
+          if (readFileSync(keyFile, 'utf8') === key + '\n') rmSync(keyFile)
+        } catch {
+          // Already gone, or no longer readable: there is nothing of this run's to remove.
+        }
+        server.close()
+        server.closeAllConnections()
+      })
+    return
+  }
   if (cmd === 'bundle') {
     if (args[0] === 'submit' && (args.length === 2 || args.length === 3)) {
       const { submitBundle } = await import('./bundle.js')
@@ -491,7 +577,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | host secret-proxy CONNECTION [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

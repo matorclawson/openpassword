@@ -299,6 +299,25 @@ Without a port it takes a free one and prints it. It listens on 127.0.0.1 only a
 
 **Whoever holds the proxy's key and can reach its port can use the grant,** within its limits. A request without the key is refused before anything is sent. Where workers must not share grants, give each only its own proxy's key, in a sandbox that cannot read the others. An SDK that retries by itself makes a new call, and a new charge, unless it sends an `Idempotency-Key`; turn automatic retries off for model calls where that matters.
 
+## Use a vendor SDK with a stored secret
+
+`openpassword host secret-proxy CONNECTION [PORT]` lets an app that calls a vendor's HTTP API use a key held as a `stored_secret` connection, without the key ever reaching the app: point the app's base address at the printed loopback address and give it, as its API key, the key in the file the proxy writes (same rules as `host proxy`; the file is named `secret-proxy-…`). The profile named by `OPENPASSWORD_AGENT` must hold a grant for `stored_secret.call` and nothing else, on that connection (given by ID or label) with a call policy set; otherwise the proxy does not start. Start one process for each app and each key, each with its own grant: apps never share a proxy, a grant or a proxy key.
+
+**Run as:** the app's OS account, with access to the signing socket · **Where:** the app host · **sudo:** no
+
+```sh
+export OPENPASSWORD_BROKER=https://your-console.example
+export OPENPASSWORD_HOST_SOCKET=/run/openpassword-host/bridge.sock
+export OPENPASSWORD_AGENT=studio-rime
+openpassword host secret-proxy Rime 4190   # prints http://127.0.0.1:4190 and keeps running
+```
+
+The app sends the proxy's key where the vendor's key would go, in the call policy's header and form (for `Authorization` with the prefix `Bearer `, `Authorization: Bearer <proxy key>`). Each request whose method and path the call policy allows goes on as one `stored_secret.call`, signed by the host, with a fresh idempotency key: two identical requests are two calls. The body goes as text when it is plain UTF-8 and as base64 otherwise, up to the policy's request limit; the query, `Content-Type`, `Accept`, `Accept-Language` and the policy's own `x-` headers go with it, nothing else. The vendor's status, the headers the broker returns and the body come back once the whole answer has arrived; nothing is streamed.
+
+A write the owner must approve is held: the proxy asks again every 2 seconds until it runs, is refused (403) or `OPENPASSWORD_SECRET_PROXY_WAIT` seconds pass (default 600, at most 3600; then 504). An approval that comes after the 504 sends nothing, because the proxy has dropped that request; the app's own retry is a new call. For an app that makes many calls, give its grant standing approval with a daily limit instead. Refusals from OpenPassword are 400, 401, 403, 404, 405, 413, 502 or 504 with an `openpassword_proxy` error body, never the vendor's status.
+
+Each request, refused ones included, prints one JSON line to stderr: time, method, path, outcome, status, execution ID, and the size and SHA-256 of the request and response bodies. No body, query value, vendor key or proxy key is printed. The broker records each call under the app's grant as well.
+
 ## Personal private vault
 
 Open Private vault, generate a private vault key, confirm the saved copy and choose a separate vault passphrase. New vaults require both factors. To upgrade a legacy vault, the owner unlocks it in the browser and selects **Upgrade vault protection**. Save the new key and passphrase separately. After the vault locks, reopen it with both and check an item. Keep the old key for historical backups. A concurrent edit requires a fresh attempt. If the connection drops near commit, reopen the page. A passphrase prompt identifies the upgraded vault. Pending CLI deposit receipts must be reissued after migration. Upgrade every broker before enabling this flow. The updated root installer refuses an older broker without generation checks once a vault has migrated. Run the updated installer for both installation and rollback. A downgrade requires a separately rehearsed restore of compatible state and accounting for writes since backup. This recovery key is independent of social or password sign-in. Each human profile has a separately scoped encrypted directory in each workspace. Item names and values are encrypted in the browser using Web Crypto AES-GCM with independent random 96-bit IVs, and workspace, human profile, field and item identifiers as authenticated context. The service stores ciphertext, opaque IDs, revisions and delegation relationships. The browser unlocks directory entries and decrypts secret fields for reveal, edit or confirmed delegation. The private vault locks on page hide, navigation and after five minutes without keyboard or pointer interaction. There is no persistent device unlock or server recovery for a lost key.
