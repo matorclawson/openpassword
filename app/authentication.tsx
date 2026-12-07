@@ -372,10 +372,8 @@ export function Authentication({ request }: { request: Request }) {
                 </a>{' '}
                 and create a web sign-in app.
               </p>
-              <label>
-                2. Copy this into its callback address box
-                <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
-              </label>
+              <p>2. Copy this into its callback address box</p>
+              <CopyableValue value={p.callback} what="address" />
               <p>3. Paste what {labels[p.provider]} gives you.</p>
               <label>
                 {p.provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}

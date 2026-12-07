@@ -1451,9 +1451,10 @@ export default function Page() {
             {modal === 'oauth' && (
               <>
                 <p>Register this redirect URI in your OAuth client settings.</p>
-                <code>
-                  {location.origin}/api/oauth/{selected === 'notion' ? 'notion' : 'google'}/callback
-                </code>
+                <CopyableValue
+                  value={`${location.origin}/api/oauth/${selected === 'notion' ? 'notion' : 'google'}/callback`}
+                  what="address"
+                />
                 <label>
                   Account name (Required)
                   <input name="label" required />

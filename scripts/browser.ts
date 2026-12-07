@@ -2,13 +2,14 @@ import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
 import {
   captureBoth,
+  captureElement,
   checkDialog,
   checkGoogleSetup,
   checkScreen,
   checkWorkspace,
 } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
-import { chromium } from 'playwright-core'
+import { chromium, type Page } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
 import { createHash } from 'node:crypto'
 import { spawn, execFile, execFileSync } from 'node:child_process'
@@ -26,6 +27,12 @@ const probe = createServer()
 probe.listen(0, '127.0.0.1')
 await once(probe, 'listening')
 const port = (probe.address() as { port: number }).port
+// The value shown in the CopyableValue box right after the paragraph that introduces it.
+const copyableAfter = (p: Page, text: string) =>
+  p
+    .locator('p', { hasText: text })
+    .locator('xpath=following-sibling::div[@class="copyable"][1]/code')
+    .innerText()
 await new Promise<void>((ok) => probe.close(() => ok()))
 const origin = 'http://localhost:' + port
 const broker = service(dir, origin)
@@ -213,11 +220,7 @@ try {
         await p.getByLabel('Private vault key', { exact: true }).fill(recovery)
       } else {
         await p.getByRole('button', { name: 'Create my private vault' }).click()
-        recovery = await p
-          .locator('label')
-          .filter({ hasText: 'Save this private vault key' })
-          .locator('code')
-          .innerText()
+        recovery = await copyableAfter(p, 'Save this private vault key')
         await p.getByLabel('Confirm your saved key').fill(recovery)
         await p.getByLabel('Vault passphrase').fill('synthetic browser passphrase')
       }
@@ -238,11 +241,7 @@ try {
       await p.getByText(/Gateway copy created/).waitFor()
       if (legacy) {
         await p.getByRole('button', { name: 'Upgrade vault protection' }).click()
-        recovery = await p
-          .locator('label')
-          .filter({ hasText: 'New private vault key' })
-          .locator('code')
-          .innerText()
+        recovery = await copyableAfter(p, 'New private vault key')
         await p.getByLabel('Confirm saved new key').fill(recovery)
         await p.getByLabel('New vault passphrase').fill('synthetic browser passphrase')
         await p.getByLabel('Confirm new passphrase').fill('synthetic browser passphrase')
@@ -270,11 +269,7 @@ try {
       const memberCookies = await p.context().cookies()
       await p.goto(origin + '/private-vault')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
-      const janeKey = await p
-        .locator('label')
-        .filter({ hasText: 'Save this private vault key' })
-        .locator('code')
-        .innerText()
+      const janeKey = await copyableAfter(p, 'Save this private vault key')
       const unlock = async (key: string, creating = false) => {
         await p
           .getByLabel(creating ? 'Confirm your saved key' : 'Private vault key', { exact: true })
@@ -285,11 +280,7 @@ try {
       await unlock(janeKey, true)
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByRole('button', { name: 'Show my recipient card' }).click()
-      const card = await p
-        .locator('p')
-        .filter({ hasText: 'Give this card to the owner' })
-        .locator('code')
-        .innerText()
+      const card = await copyableAfter(p, 'Give this card to the owner')
       await p.context().addCookies(ownerCookies)
       await p.reload()
       await unlock(recovery)
@@ -333,11 +324,7 @@ try {
       await p.getByRole('button', { name: 'Download recovery file' }).click()
       const kit = join(dir, 'synthetic-recovery.json')
       await (await download).saveAs(kit)
-      const code = await p
-        .locator('p')
-        .filter({ hasText: 'Save this recovery code separately' })
-        .locator('code')
-        .innerText()
+      const code = await copyableAfter(p, 'Save this recovery code separately')
       await p.getByRole('button', { name: 'Lock private vault' }).click()
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByLabel('Recovery file', { exact: true }).setInputFiles(kit)
@@ -406,7 +393,11 @@ try {
           'the code runs into its buttons at ' + width,
         )
         assert.ok(codeBox.x + codeBox.width <= width, 'the code is cut off at ' + width)
-        await captureBoth(p, 'connection-code-' + width, false)
+        // The whole Computers panel, down past the code, not only what fits in the window.
+        await captureElement(
+          p.getByRole('heading', { name: 'Computers', exact: true }).locator('xpath=..'),
+          'connection-code-' + width,
+        )
       }
       await p.setViewportSize({ width: 1280, height: 900 })
       await ticketArea.getByRole('button', { name: 'Hide code' }).click()
