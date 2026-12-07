@@ -141,6 +141,18 @@ function readKey(path: string, variable: string) {
   if (!value) throw Error(variable + ' is empty in that file')
   return value
 }
+// The key alone on stdin, from a pipe and never from a terminal, so it is not echoed or kept in shell history.
+async function readPipedKey() {
+  if (process.stdin.isTTY) throw Error('Pipe the key on stdin; it is not read from a terminal')
+  let text = ''
+  for await (const part of process.stdin) {
+    text += part.toString('utf8')
+    if (text.length > 32769) throw Error('The key on stdin is too long')
+  }
+  const value = text.replace(/\r?\n$/, '')
+  if (!value || /[\r\n]/.test(value)) throw Error('Give exactly one key on one line on stdin')
+  return value
+}
 const keyFingerprint = (secret: string) =>
   createHash('sha256').update(secret).digest('hex').slice(0, 16)
 async function main() {
@@ -254,14 +266,15 @@ async function main() {
   if (cmd === 'key' && args[0] === 'deposit') {
     const wait = args.at(-1) === '--wait'
     const rest = args.slice(1, wait ? -1 : undefined)
-    if (rest.length !== 5)
+    const piped = rest.length === 4 && rest[3] === '--stdin'
+    if (rest.length !== 5 && !piped)
       throw Error(
-        'Usage: openpassword key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID ENV_FILE VARIABLE [--wait]',
+        'Usage: openpassword key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait]',
       )
     if (!process.env.OPENPASSWORD_HOST_SOCKET)
       throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
     const [provider, label, external_identity, path, variable] = rest
-    const secret = readKey(path, variable),
+    const secret = piped ? await readPipedKey() : readKey(path, variable),
       print = keyFingerprint(secret)
     const deposit = await client.request<{
       id: string
@@ -468,7 +481,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID ENV_FILE VARIABLE [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

@@ -179,6 +179,17 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
   assert.equal(second.code, 0, second.error)
   const refused = await post('/admin/deposits/' + JSON.parse(second.out).deposit_id + '/refuse', {}, cookie)
   assert.equal(refused.statusCode, 200, refused.body)
+  // The key can come alone on stdin instead.
+  const piped = await run(['key', 'deposit', 'openai', 'Models', 'org-1', '--stdin'], 'sk-synthetic-piped\n')
+  assert.equal(piped.code, 0, piped.error)
+  assert.equal(
+    JSON.parse(piped.out).fingerprint,
+    createHash('sha256').update('sk-synthetic-piped').digest('hex').slice(0, 16),
+  )
+  assert.notEqual(
+    (await run(['key', 'deposit', 'openai', 'Models', 'org-1', '--stdin'], 'one\ntwo\n')).code,
+    0,
+  )
   const final = (await get('/admin/workspace', cookie)).json()
   assert.equal(final.connections.some((c: { provider: string }) => c.provider === 'kit'), false)
 })

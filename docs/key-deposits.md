@@ -12,6 +12,8 @@ openpassword key deposit google_gemini "Gemini images" example-project ./service
 
 The arguments are the provider ID, the account name, the account email or ID, the env file and the variable name. The CLI reads that one variable from the file without running it: `NAME=value`, `export NAME=value` and a value in single or double quotes without escapes are accepted, and a variable set more than once is refused. The key is never printed or written anywhere. The CLI prints one line of JSON with `deposit_id`, `state`, `fingerprint`, `url` and `expires_at`. With `--wait` it then waits for the owner and prints the final `state` and `connection_id`; it exits non-zero if the deposit was refused or expired.
 
+To pipe the key instead of naming a file, put `--stdin` in place of the file and variable: `printf '%s\n' "$KEY" | openpassword key deposit openai "Models" example-org --stdin`. The key must be the only line, and a terminal is not read.
+
 `openpassword key fingerprint ./service.env GEMINI_API_KEY` prints only the fingerprint, to compare keys held in several files without sending any of them.
 
 The fingerprint is the first 16 hexadecimal characters of the key's SHA-256. It tells keys apart; it cannot be turned back into the key.
