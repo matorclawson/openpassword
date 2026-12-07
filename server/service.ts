@@ -754,6 +754,7 @@ function createService(
       settleMs: limits.handover?.settleMs ?? 10000,
       stopAccepting: () => {
         clearInterval(recording)
+        clearInterval(referenceSweep)
         feed.close()
         closer.begin()
       },
@@ -1597,6 +1598,8 @@ function createService(
   const references = geminiReferences(db, seal, open)
   references.sweep()
   const referenceSweep = setInterval(() => {
+    // A broker handing the vault over writes nothing more; its successor sweeps at start.
+    if (update.phase() !== 'serving' || draining) return
     try {
       references.sweep()
     } catch (e) {
