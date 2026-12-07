@@ -159,9 +159,17 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
 
   const waiting = cli('key', 'deposit', 'google_gemini', 'Images', 'project-1', file, 'GEMINI_API_KEY', '--wait')
   let waited = ''
-  waiting.stdout.on('data', (part) => (waited += part))
   const finished = once(waiting, 'close')
+  // The approval comes only once this run has found the open deposit: sent after it, the key would be a new deposit.
+  const found = new Promise<void>((resolve) =>
+    waiting.stdout.on('data', (part) => {
+      waited += part
+      if (waited.includes('\n')) resolve()
+    }),
+  )
   waiting.stdin.end()
+  await found
+  assert.equal(JSON.parse(waited.split('\n')[0]).deposit_id, made.deposit_id)
 
   const wrong = await admin('/admin/deposits/' + made.deposit_id + '/approve', { shown_fingerprint: '0000000000000000' })
   assert.equal(wrong.statusCode, 409)
