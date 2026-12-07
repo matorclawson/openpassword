@@ -104,7 +104,7 @@ export async function removeLocked(host: HostDriver, store: Records, held: Held,
   // 4. and 5. What the user left behind, then the user. An account that still has processes stays, locked.
   if (quiet >= 2) {
     await host.removeScheduledAndIpc(record.user, uid)
-    await host.unmaskUserManager(uid)
+    if (host.userManager !== false) await host.unmaskUserManager(uid)
     await host.deleteOwnedFiles(record.user, uid)
     await host.removeAccount(record.user, uid)
   }
@@ -180,7 +180,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     if (holding.length >= limits.concurrent) return 'too many leases'
     if (all.filter((l) => l.step === 'creating').length >= limits.pending) return 'too many pending'
     if (!(await host.storageBoundaryReady())) return 'no storage boundary'
-    if ((holding.length + 1) * limits.quotaBytes > (await host.leaseVolumeBytes()) - limits.volumeReserve)
+    if (host.quotas !== false && (holding.length + 1) * limits.quotaBytes > (await host.leaseVolumeBytes()) - limits.volumeReserve)
       return 'lease volume full'
     if ((await host.rootFreeBytes()) < limits.rootFloor) return 'root volume low'
     if (await host.accountExists(user)) return 'name collision'
@@ -215,9 +215,10 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     try {
       // The timer first: from here the end is enforced even if nothing else follows.
       await oneTimer(record.lease, record.until)
-      if (!(await host.maskUserManager(uid))) throw Error('user manager not blocked')
+      if (host.userManager !== false && !(await host.maskUserManager(uid))) throw Error('user manager not blocked')
       await host.createAccount(record.user, uid)
-      if (!(await host.setQuota(uid, limits.quotaBytes, limits.quotaInodes))) throw Error('quota not active')
+      if (host.quotas !== false && !(await host.setQuota(uid, limits.quotaBytes, limits.quotaInodes)))
+        throw Error('quota not active')
       if (passed(record.until)) throw Error('ended while being made')
       record.step = 'ready'
       await store.saveLease(record)

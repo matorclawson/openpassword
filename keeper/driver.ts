@@ -17,6 +17,11 @@ export interface HostFiles {
 }
 
 export interface HostDriver {
+  // A platform without a facility says so here, and the keeper skips that step; a driver that has it never says false.
+  // macOS has neither: no per-user quota (admission then rests on the free space floor of the root volume) and no
+  // per-user service manager that outlives a session.
+  readonly quotas?: false
+  readonly userManager?: false
   files: HostFiles
   // Milliseconds since 1970; milliseconds that only ever rise within a boot, whatever the clock is set to, and keep
   // counting while the host is suspended; and the identity of the running boot (it changes at every boot, and is 1 to 64
