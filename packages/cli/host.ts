@@ -11,10 +11,12 @@ import { mkdirSync, readFileSync, writeFileSync, chmodSync, statSync } from 'nod
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { OpenPassword } from '@openpassword/client'
+import { stateDir } from '@openpassword/client/paths'
 
 const hash = (x: string | Uint8Array) => createHash('sha256').update(x).digest('hex')
 type Identity = { origin: string; id: string; key: string }
-const home = process.env.OPENPASSWORD_HOST_HOME || join(homedir(), '.config/openpassword/hosts')
+const home =
+  process.env.OPENPASSWORD_HOST_HOME || stateDir('openpassword-host', join(homedir(), '.config/openpassword/hosts'))
 const file = (origin: string) => join(home, hash(origin) + '.json')
 export async function enroll(origin: string, ticket: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 })

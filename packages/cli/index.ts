@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { enroll, serveHost, proof } from './host.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
+import { stateDir } from '@openpassword/client/paths'
 import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -12,7 +13,7 @@ import { join } from 'node:path'
 
 const [cmd, ...args] = process.argv.slice(2)
 const origin = process.env.OPENPASSWORD_BROKER || 'http://127.0.0.1:4141'
-const dir = join(homedir(), '.config/openpassword'),
+const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword')),
   file = join(dir, Buffer.from(new URL(origin).origin).toString('base64url') + '.json')
 process.umask(0o077)
 const agentClient = (token?: string) => new OpenPassword(origin, token, proof)
@@ -237,7 +238,7 @@ async function main() {
     const token = readFileSync(
       args.length
         ? 0
-        : join(process.env.OPENPASSWORD_HOME || join(homedir(), '.openpassword'), 'operator.token'),
+        : join(process.env.OPENPASSWORD_HOME || stateDir('openpassword', join(homedir(), '.openpassword')), 'operator.token'),
       'utf8',
     ).trim()
     if (!token) throw Error('Host authorization unavailable')

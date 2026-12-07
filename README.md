@@ -103,7 +103,7 @@ For a private trial over SSH, on your laptop as your own account (no sudo), forw
 
 ## Operate and contribute
 
-OpenPassword stores encrypted provider credentials, grants, and usage history in SQLite. The encryption key lives in a separate file on the server. For a restorable offline backup, stop the service and copy the **entire data directory**, including `master.key`, preserving permissions. The default location is `~/.openpassword`; use `OPENPASSWORD_HOME` to choose another.
+OpenPassword stores encrypted provider credentials, grants, and usage history in SQLite. The encryption key lives in a separate file on the server. For a restorable offline backup, stop the service and copy the **entire data directory**, including `master.key`, preserving permissions. The default location is `~/.openpassword`, or `$ZEO_ROOT/state/openpassword` on a host that sets `ZEO_ROOT` (an existing `~/.openpassword` keeps being used); use `OPENPASSWORD_HOME` to choose another. The CLI's own state follows the same rule: `~/.config/openpassword`, or `$ZEO_ROOT/state/openpassword-cli` and `$ZEO_ROOT/state/openpassword-host`.
 
 - [Provider and deployment reference](docs/operations.md) — OAuth callbacks, connector setup, backups, service configuration, and integration workflows.
 - [Contributing](CONTRIBUTING.md) — contribution terms and how to verify a change. In the project root, as your own account (no sudo), run `make verify` to build the packages, check types, run tests, and build the console.
