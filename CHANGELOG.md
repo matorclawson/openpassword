@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Changes
-
-- **Check an installation.** `deploy/verify-install.sh` checks a systemd deployment from the host or from outside it, and changes nothing.
-
 ## 0.5.4 · 2026-12-06
 
 ### Before you upgrade from 0.5.3
