@@ -347,6 +347,37 @@ export default function Page() {
     })
     return () => controller.abort()
   }, [following, w?.tenant])
+  // What waits for this person: agent requests, writes to approve and deposited keys.
+  const waiting =
+    w && w.role !== 'viewer'
+      ? w.requests.length + w.approvals.length + (w.deposits?.length ?? 0)
+      : 0
+  const seen = useRef<number | null>(null)
+  const [notifying, NP] = useState(() =>
+    typeof Notification === 'undefined' ? 'denied' : Notification.permission,
+  )
+  // The tab's title carries the count, so it shows from another tab; when the count grows while the page is hidden,
+  // a browser notification says so, once the person has turned notifications on here.
+  useEffect(() => {
+    const base = 'OpenPassword · Workspace'
+    document.title = waiting ? '(' + waiting + ') ' + base : base
+    const before = seen.current
+    seen.current = waiting
+    if (
+      before !== null &&
+      waiting > before &&
+      document.hidden &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+    )
+      new Notification('OpenPassword', {
+        body:
+          waiting - before === 1
+            ? 'Something new waits for you'
+            : waiting - before + ' new items wait for you',
+        tag: 'openpassword-waiting',
+      })
+  }, [waiting])
   function close() {
     M('')
     AQ('')
@@ -1300,6 +1331,11 @@ export default function Page() {
                   w.requests.length + w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
                     <section className="authentication pinned" aria-labelledby="waiting-heading">
                       <h2 id="waiting-heading">Waiting for you</h2>
+                      {notifying === 'default' &&
+                        btn(
+                          'Notify me when something new waits',
+                          () => void Notification.requestPermission().then(NP),
+                        )}
                       {w.requests.map((r) => (
                         <article key={r.id}>
                           <div className="grow">

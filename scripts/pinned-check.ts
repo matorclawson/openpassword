@@ -87,6 +87,8 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await deposit.getByText(/^Add a .+ key$/).waitFor()
     await deposit.getByRole('link', { name: 'Review' }).waitFor()
     await captureBoth(page, 'activity-pinned-deposit', false)
+    // The tab's title carries the count of what waits, so it shows from another tab.
+    assert.match(await page.title(), /^\([1-9]\d*\) OpenPassword/)
   } finally {
     for (const agent of agents) agent.kill()
     bridge.kill()
