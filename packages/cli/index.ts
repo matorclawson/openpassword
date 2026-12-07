@@ -144,12 +144,22 @@ function readKey(path: string, variable: string) {
 // The key alone on stdin, from a pipe and never from a terminal, so it is not echoed or kept in shell history.
 async function readPipedKey() {
   if (process.stdin.isTTY) throw Error('Pipe the key on stdin; it is not read from a terminal')
-  let text = ''
+  // Bytes first, decoded once, so a character split between two reads stays whole.
+  const parts: Buffer[] = []
+  let bytes = 0
   for await (const part of process.stdin) {
-    text += part.toString('utf8')
-    if (text.length > 32769) throw Error('The key on stdin is too long')
+    bytes += part.length
+    if (bytes > 131074) throw Error('The key on stdin is too long')
+    parts.push(Buffer.from(part))
+  }
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts))
+  } catch {
+    throw Error('The key on stdin is not valid UTF-8')
   }
   const value = text.replace(/\r?\n$/, '')
+  if (value.length > 32768) throw Error('The key on stdin is too long')
   if (!value || /[\r\n]/.test(value)) throw Error('Give exactly one key on one line on stdin')
   return value
 }

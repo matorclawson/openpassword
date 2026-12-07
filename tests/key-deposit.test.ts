@@ -9,7 +9,9 @@ import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
+import { authenticator } from './authenticator.ts'
 
 const key = 'AIza-synthetic-test-key-0123456789'
 const print = createHash('sha256').update(key).digest('hex').slice(0, 16)
@@ -103,10 +105,11 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
 
   const deposit = (variable: string, provider = 'google_gemini') =>
     run(['key', 'deposit', provider, 'Images', 'project-1', file, variable])
-  // A key with spaces, an unknown service and a gateway token are refused before anything is stored.
+  // A key with spaces, an unknown service, a gateway token and browser sign-in services are refused before anything
+  // is stored.
   assert.notEqual((await deposit('SPACED')).code, 0)
-  assert.notEqual((await deposit('GEMINI_API_KEY', 'no_such_service')).code, 0)
-  assert.notEqual((await deposit('GEMINI_API_KEY', 'remote_gateway')).code, 0)
+  for (const provider of ['no_such_service', 'remote_gateway', 'google_workspace', 'notion', 'linkedin'])
+    assert.notEqual((await deposit('GEMINI_API_KEY', provider)).code, 0, provider)
 
   const sent = await deposit('GEMINI_API_KEY')
   assert.equal(sent.code, 0, sent.error)
@@ -130,23 +133,39 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
   )
   assert.equal(JSON.stringify(workspace).includes(key), false)
 
+  // An owner with no passkey cannot add a deposited key at all.
+  const bare = await post('/admin/deposits/' + made.deposit_id + '/approve', { shown_fingerprint: print }, cookie)
+  assert.equal(bare.statusCode, 403, bare.body)
+  assert.match(bare.body, /passkey/)
+
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  t.after(() => db.close())
+  const passkey = authenticator('example-credential', origin)
+  db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(passkey.id, 'owner', 'handle', passkey.cose, 0, 'fixture')
+  // Every console change now asks for the passkey; this answers once and sends the change again with the proof.
+  async function admin(url: string, payload: object) {
+    const asked = await post(url, payload, cookie)
+    if (asked.statusCode !== 428) return asked
+    const { id, options } = asked.json().approval
+    const proof = await post('/profile/passkeys/approve', { id, response: passkey.assert(options.challenge) }, cookie)
+    assert.equal(proof.statusCode, 200, proof.body)
+    return api.inject({
+      method: 'POST',
+      url,
+      payload,
+      headers: { cookie, 'openpassword-approval': String(proof.json().proof) },
+    })
+  }
+
   const waiting = cli('key', 'deposit', 'google_gemini', 'Images', 'project-1', file, 'GEMINI_API_KEY', '--wait')
   let waited = ''
   waiting.stdout.on('data', (part) => (waited += part))
   const finished = once(waiting, 'close')
   waiting.stdin.end()
 
-  const wrong = await post(
-    '/admin/deposits/' + made.deposit_id + '/approve',
-    { shown_fingerprint: '0000000000000000' },
-    cookie,
-  )
+  const wrong = await admin('/admin/deposits/' + made.deposit_id + '/approve', { shown_fingerprint: '0000000000000000' })
   assert.equal(wrong.statusCode, 409)
-  const approved = await post(
-    '/admin/deposits/' + made.deposit_id + '/approve',
-    { shown_fingerprint: print },
-    cookie,
-  )
+  const approved = await admin('/admin/deposits/' + made.deposit_id + '/approve', { shown_fingerprint: print })
   assert.equal(approved.statusCode, 200, approved.body)
   const connection = approved.json().connection_id
   assert.match(connection, /^con_/)
@@ -154,6 +173,9 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
   const last = JSON.parse(waited.trim().split('\n').at(-1)!)
   assert.equal(last.state, 'approved')
   assert.equal(last.connection_id, connection)
+  const stored = (id: string) =>
+    String(db.prepare('SELECT value FROM connection_deposits WHERE id=?').get(id)?.value)
+  assert.equal(stored(made.deposit_id), '')
 
   const after = (await get('/admin/workspace', cookie)).json()
   const added = after.connections.find((c: { id: string }) => c.id === connection)
@@ -163,51 +185,58 @@ test('a host deposits a key from an env file and the owner adds it by fingerprin
   assert.deepEqual(after.deposits, [])
   // Decided once.
   assert.equal(
-    (
-      await post(
-        '/admin/deposits/' + made.deposit_id + '/approve',
-        { shown_fingerprint: print },
-        cookie,
-      )
-    ).statusCode,
+    (await admin('/admin/deposits/' + made.deposit_id + '/approve', { shown_fingerprint: print })).statusCode,
     409,
   )
 
-  // A refused deposit adds nothing.
+  // A refused deposit adds nothing, and its sealed key is gone.
   writeFileSync(join(dir, 'second.env'), 'KIT_KEY=kit-synthetic-key\n')
   const second = await run(['key', 'deposit', 'kit', 'Newsletter', 'kit-1', join(dir, 'second.env'), 'KIT_KEY'])
   assert.equal(second.code, 0, second.error)
-  const refused = await post('/admin/deposits/' + JSON.parse(second.out).deposit_id + '/refuse', {}, cookie)
+  const secondId = JSON.parse(second.out).deposit_id
+  assert.notEqual(stored(secondId), '')
+  const refused = await admin('/admin/deposits/' + secondId + '/refuse', {})
   assert.equal(refused.statusCode, 200, refused.body)
-  // The key can come alone on stdin instead.
-  const piped = await run(['key', 'deposit', 'openai', 'Models', 'org-1', '--stdin'], 'sk-synthetic-piped\n')
+  assert.equal(stored(secondId), '')
+
+  // The key can come alone on stdin instead, whole even when it is not plain ASCII.
+  const unicode = 'sk-synth\u00e9tique-\u00fc-\u{1F511}'
+  const piped = await run(['key', 'deposit', 'openai', 'Models', 'org-1', '--stdin'], unicode + '\n')
   assert.equal(piped.code, 0, piped.error)
+  const pipedId = JSON.parse(piped.out).deposit_id
   assert.equal(
     JSON.parse(piped.out).fingerprint,
-    createHash('sha256').update('sk-synthetic-piped').digest('hex').slice(0, 16),
+    createHash('sha256').update(unicode).digest('hex').slice(0, 16),
   )
   assert.notEqual(
     (await run(['key', 'deposit', 'openai', 'Models', 'org-1', '--stdin'], 'one\ntwo\n')).code,
     0,
   )
+  // An expired deposit loses its sealed key without anyone acting on it, and cannot be added.
+  db.prepare('UPDATE connection_deposits SET expires=? WHERE id=?').run(Date.now() - 1, pipedId)
+  assert.equal((await get('/admin/deposits/' + pipedId, cookie)).json().state, 'expired')
+  assert.equal(stored(pipedId), '')
+  const late = await admin('/admin/deposits/' + pipedId + '/approve', {
+    shown_fingerprint: JSON.parse(piped.out).fingerprint,
+  })
+  assert.equal(late.statusCode, 409)
+
   // A key for a service with no operations is kept, and nothing can be granted on it.
   const kept = await run(
     ['key', 'deposit', 'stored_secret', 'Speech service', 'speech-1', '--stdin'],
     'speech-synthetic-key\n',
   )
   assert.equal(kept.code, 0, kept.error)
-  const keptId = JSON.parse(kept.out).deposit_id
-  const keptAdded = await post(
-    '/admin/deposits/' + keptId + '/approve',
-    { shown_fingerprint: JSON.parse(kept.out).fingerprint },
-    cookie,
-  )
+  const keptAdded = await admin('/admin/deposits/' + JSON.parse(kept.out).deposit_id + '/approve', {
+    shown_fingerprint: JSON.parse(kept.out).fingerprint,
+  })
   assert.equal(keptAdded.statusCode, 200, keptAdded.body)
-  const grant = await post(
-    '/admin/grants',
-    { label: 'reader', connection_id: keptAdded.json().connection_id, operations: ['stored_secret.read'], hours: 1 },
-    cookie,
-  )
+  const grant = await admin('/admin/grants', {
+    label: 'reader',
+    connection_id: keptAdded.json().connection_id,
+    operations: ['stored_secret.read'],
+    hours: 1,
+  })
   assert.notEqual(grant.statusCode, 200)
   const final = (await get('/admin/workspace', cookie)).json()
   assert.equal(final.connections.some((c: { provider: string }) => c.provider === 'kit'), false)

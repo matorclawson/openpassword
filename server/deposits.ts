@@ -8,6 +8,23 @@ import { Refusal } from './refusal.ts'
 import { connectionInput } from '../packages/schemas/index.ts'
 
 export const depositLimits = { open: 20, lifetimeMs: 86400000, bytes: 65536 } as const
+// The services whose credential is one key a computer can hold in a file. Services that sign in through the browser
+// (their credential is a token bundle the broker makes) and a separate gateway's scoped token are added in the console.
+export const depositProviders: ReadonlySet<string> = new Set([
+  'google_gemini',
+  'openai',
+  'openrouter',
+  'moonshot',
+  'kit',
+  'loops',
+  'hubspot',
+  'telegram',
+  'twilio',
+  'github_read',
+  'supabase',
+  'supabase_data',
+  'stored_secret',
+])
 export const depositRequest = connectionInput
   .pick({ provider: true, label: true, external_identity: true, secret: true })
   .strict()
@@ -67,11 +84,16 @@ export function deposits<S extends Principal>(
       : row.state) as DepositView['state']
   const hostRow = (tenant: string, host: string) =>
     db.prepare('SELECT label FROM cli_hosts WHERE id=? AND tenant=? AND revoked=0').get(host, tenant)
-  // A sealed key is kept no longer than its deposit is open.
+  // A sealed key is kept no longer than its deposit is open. The sweep runs on its own every minute and on every read,
+  // outside any request's transaction, so a refused or failed request cannot undo it.
   const sweep = () =>
     db
       .prepare("UPDATE connection_deposits SET value='' WHERE value<>'' AND (state<>'open' OR expires<=?)")
       .run(Date.now())
+  sweep()
+  const sweeper = setInterval(sweep, 60000)
+  sweeper.unref()
+  api.addHook('onClose', async () => clearInterval(sweeper))
   const id = z.object({ id: z.string().uuid() })
   function owner(r: FastifyRequest) {
     const s = broker.session(r)
@@ -119,6 +141,8 @@ export function deposits<S extends Principal>(
     if (!parsed.success) fail(422, 'Invalid deposit: ' + parsed.error.issues[0].path.join('.'))
     const d = parsed.data
     if (broker.providerName(d.provider) === undefined) fail(422, 'Unknown provider')
+    if (!depositProviders.has(d.provider))
+      fail(422, 'This service is not added by deposit: add it from the console')
     try {
       broker.checkSecret(d.provider, d.secret)
     } catch (e) {
@@ -129,8 +153,8 @@ export function deposits<S extends Principal>(
       hostId = String(host.id),
       print = fingerprint(d.secret)
     broker.actor(hostId)
+    sweep()
     return tx(() => {
-      sweep()
       const created = Date.now()
       // The same key for the same service from the same host is one deposit, however often it is sent.
       const same = db
@@ -168,6 +192,7 @@ export function deposits<S extends Principal>(
   // The depositing host reads where its deposit stands, and nothing else.
   api.get('/v1/connections/deposits/:id', async (r) => {
     const host = broker.host(r) ?? fail(403, 'Approved host required')
+    sweep()
     const row =
       db
         .prepare('SELECT * FROM connection_deposits WHERE id=? AND host=?')
@@ -178,14 +203,15 @@ export function deposits<S extends Principal>(
 
   api.get('/admin/deposits/:id', async (r) => {
     const s = owner(r)
+    sweep()
     return view(find(r, s.tenant))
   })
 
   api.post('/admin/deposits/:id/approve', async (r) => {
     const s = owner(r),
       b = z.object({ shown_fingerprint: z.string().regex(/^[0-9a-f]{16}$/) }).strict().parse(r.body)
+    sweep()
     return tx(() => {
-      sweep()
       const row = find(r, s.tenant)
       open(row)
       if (row.fingerprint !== b.shown_fingerprint)
@@ -220,12 +246,14 @@ export function deposits<S extends Principal>(
 
   return {
     // The deposits waiting for this owner, newest last, for the Approvals list.
-    waiting: (tenant: string) =>
-      db
+    waiting: (tenant: string) => {
+      sweep()
+      return db
         .prepare(
           "SELECT * FROM connection_deposits WHERE tenant=? AND state='open' AND expires>? ORDER BY created",
         )
         .all(tenant, Date.now())
-        .map(view),
+        .map(view)
+    },
   }
 }

@@ -59,8 +59,6 @@ import { store, digest, opaque } from './store.ts'
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
 }
-// A key deposit carries a service's own key. A separate gateway's scoped token is issued to the console instead.
-const depositRefused = new Set(['remote_gateway'])
 // What one workspace may keep in artifacts that have not yet expired, in sealed bytes.
 const ARTIFACT_BYTES_MAX = 256 * 1048576
 class ArtifactFull extends Error {}
@@ -1930,11 +1928,8 @@ function createService(
     tx,
     seal,
     open,
-    // A deposit is for a service key: a separate gateway's token and sign-in services are added from the console.
     providerName: (provider) =>
-      Object.hasOwn(providers, provider) && !depositRefused.has(provider)
-        ? providers[provider].name
-        : undefined,
+      Object.hasOwn(providers, provider) ? providers[provider].name : undefined,
     checkSecret: (provider, secret) => {
       if (/[\x00-\x1f\x7f]/.test(secret) || secret !== secret.trim())
         fail(422, 'The key holds spaces or control characters: check the file it came from')
