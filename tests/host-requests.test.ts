@@ -64,11 +64,11 @@ test('a computer asks to connect and the owner approves it from the link with a 
   assert.equal((await status(req.request_id, link)).statusCode, 403)
 
   // Seeing the request needs the owner's session and the link's secret; nothing about it is listed anywhere else.
-  const view = (headers: Record<string, string>) =>
-    send('/admin/host-requests/' + req.request_id, undefined, headers)
-  assert.equal((await view({ cookie, 'openpassword-link': req.poll_token })).statusCode, 404)
-  assert.equal((await view({ cookie: member, 'openpassword-link': link })).statusCode, 403)
-  const shown = await view({ cookie, 'openpassword-link': link })
+  const view = (c: string, secret: string) =>
+    send('/admin/host-requests/' + req.request_id + '/view', { link: secret }, { cookie: c })
+  assert.equal((await view(cookie, req.poll_token)).statusCode, 404)
+  assert.equal((await view(member, link)).statusCode, 403)
+  const shown = await view(cookie, link)
   assert.equal(shown.statusCode, 200, shown.body)
   assert.equal(shown.json().code, req.code)
   assert.equal(shown.json().key_fingerprint, req.key_fingerprint)
@@ -237,11 +237,11 @@ test(
     assert.match(pendingFiles[0], /\.json\.pending$/)
     assert.equal(statSync(join(hostHome, pendingFiles[0])).mode & 0o077, 0)
 
-    const view = await api.inject({
-      method: 'GET',
-      url: '/admin/host-requests/' + url[2],
-      headers: { cookie, 'openpassword-link': url[3] },
-    })
+    const view = await post(
+      '/admin/host-requests/' + url[2] + '/view',
+      { link: url[3] },
+      { cookie },
+    )
     assert.equal(view.json().label, 'Synthetic runner')
     assert.equal(view.json().code, code)
     const approved = await admin('/admin/host-requests/' + url[2] + '/approve', {

@@ -176,13 +176,16 @@ export function hosts(
       row.state === 'waiting' && Number(row.expires) <= Date.now() ? 'expired' : String(row.state)
     return state === 'approved' ? { state, host_id: row.host } : { state }
   })
-  // The page the link opens: what the owner compares with the terminal. Seeing it changes nothing.
-  api.get('/admin/host-requests/:id', async (r) => {
+  // The page the link opens: what the owner compares with the terminal. Seeing it changes nothing. A POST only so the
+  // link's secret travels in the body, never in a URL or a header a proxy might log or drop.
+  api.post('/admin/host-requests/:id/view', async (r) => {
     const s = session(r)
     if (s.role !== 'owner') deny()
     const { id } = requestId.parse(r.params)
-    const link = r.headers['openpassword-link']
-    if (typeof link !== 'string') deny()
+    const { link } = z
+      .object({ link: z.string().regex(/^[\w-]{43}$/) })
+      .strict()
+      .parse(r.body)
     const row = waitingRequest(id, link)
     return {
       id,

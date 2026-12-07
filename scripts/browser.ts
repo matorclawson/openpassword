@@ -572,6 +572,38 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
       // The host connected above asks for several grants; one page, and the fingerprint set up above approves them.
       await checkBundles(p, origin, dir)
+      // A computer connects with nothing typed (release-056): it prints a link, code and key fingerprint; the owner
+      // opens the link, sees the same code, and approves with the passkey set up above. The CLI then says so.
+      const asking = spawn(process.execPath, ['public/openpassword-cli.cjs', 'host', 'connect'], {
+        env: {
+          ...process.env,
+          HOME: dir,
+          OPENPASSWORD_BROKER: origin,
+          OPENPASSWORD_HOST_HOME: join(dir, 'asking-host'),
+          OPENPASSWORD_HOST_LABEL: 'Synthetic asking host',
+        },
+      })
+      let asked = '',
+        askedOut = ''
+      asking.stderr!.on('data', (part) => (asked += part))
+      asking.stdout!.on('data', (part) => (askedOut += part))
+      const askingDone = once(asking, 'close')
+      asking.stdin!.end('\n')
+      for (let i = 0; i < 100 && !/Key fingerprint: .+\n/.test(asked); i++) await delay(100)
+      const approveLink = asked.match(/(https?:\/\/\S+\/computers\/approve\/\S+)/)?.[1]
+      const askedCode = asked.match(/Code: (\S+)/)?.[1]
+      assert.ok(approveLink && askedCode, 'host connect printed no link: ' + asked)
+      await p.goto(approveLink)
+      await p.getByRole('heading', { name: 'Connect a computer' }).waitFor()
+      assert.equal(await p.locator('dd code').first().innerText(), askedCode)
+      await captureBoth(p, 'connect-computer-approve')
+      await p.getByRole('button', { name: 'Connect Synthetic asking host' }).click()
+      await p
+        .getByRole('status')
+        .filter({ hasText: 'Synthetic asking host is connected.' })
+        .waitFor()
+      assert.equal((await askingDone)[0], 0, asked)
+      assert.match(askedOut, /Computer connected: /)
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),
         state = 's'.repeat(43)

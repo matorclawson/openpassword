@@ -11,6 +11,7 @@ import { FingerprintOffer, laterKey } from './fingerprint'
 import { describeAction } from './action-words'
 import { BundlePage } from './bundle-page'
 import { DepositPage } from './deposit-page'
+import { HostRequestPage } from './host-request-page'
 import type { DepositView } from '../server/deposits'
 import { budgetMicro, dollars, rateMicro } from './money'
 import { resourceFields } from './resource-words'
@@ -257,17 +258,22 @@ export default function Page() {
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const deposit = pathname.startsWith('/deposits/') ? pathname.slice('/deposits/'.length) : ''
+  const hostRequest = pathname.startsWith('/computers/approve/')
+    ? pathname.slice('/computers/approve/'.length)
+    : ''
   const tab =
     pathname === '/' ||
     pathname.startsWith('/vault/') ||
     (pathname === '/team' && w && w.role !== 'owner')
       ? 'Vault items'
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
-        (pathname === '/device' || bundle
-          ? 'Agent access'
-          : pathname.startsWith('/approvals/') || deposit
-            ? 'Approvals'
-            : 'Connections'))
+        (hostRequest
+          ? 'Workspace'
+          : pathname === '/device' || bundle
+            ? 'Agent access'
+            : pathname.startsWith('/approvals/') || deposit
+              ? 'Approvals'
+              : 'Connections'))
   const [busy, B] = useState(false),
     [err, E] = useState(''),
     [q, Q] = useState(''),
@@ -713,7 +719,18 @@ export default function Page() {
           </div>
         </header>
         <div className="canvas">
-          {deposit ? (
+          {hostRequest ? (
+            <>
+              {error && !modal && error}
+              <HostRequestPage
+                key={w.tenant + '/' + hostRequest}
+                id={hostRequest}
+                busy={busy}
+                request={request}
+                work={work}
+              />
+            </>
+          ) : deposit ? (
             <>
               {error && !modal && error}
               <DepositPage

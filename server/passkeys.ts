@@ -27,6 +27,8 @@ export const approvalExempt: ReadonlySet<string> = new Set([
   '/profile/vault/deposits',
   '/profile/vault/upgrade',
   '/profile/vault/upgrade/:id/item',
+  // Reads a waiting computer's request for the page its link opens; it changes nothing. Approving it needs a passkey.
+  '/admin/host-requests/:id/view',
 ])
 // Changes that need a passkey approval even from a profile that has not enrolled one yet: they are refused until it
 // has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key.
