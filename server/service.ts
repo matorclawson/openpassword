@@ -750,6 +750,7 @@ function createService(
       settleMs: limits.handover?.settleMs ?? 10000,
       stopAccepting: () => {
         clearInterval(recording)
+        keyDeposits.stop()
         feed.close()
         closer.begin()
       },
@@ -1928,6 +1929,7 @@ function createService(
     tx,
     seal,
     open,
+    writable: () => update.phase() === 'serving' && !draining,
     providerName: (provider) =>
       Object.hasOwn(providers, provider) ? providers[provider].name : undefined,
     checkSecret: (provider, secret) => {

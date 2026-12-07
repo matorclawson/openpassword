@@ -63,6 +63,8 @@ export function deposits<S extends Principal>(
     tx: <T>(fn: () => T) => T
     seal: (value: string, id: string) => string
     open: (envelope: string, id: string) => unknown
+    // False once this broker has begun handing the vault over: its timer then writes nothing.
+    writable: () => boolean
     providerName: (provider: string) => string | undefined
     // The provider's own check of a key's shape, before anything is stored.
     checkSecret: (provider: string, secret: string) => void
@@ -84,16 +86,25 @@ export function deposits<S extends Principal>(
       : row.state) as DepositView['state']
   const hostRow = (tenant: string, host: string) =>
     db.prepare('SELECT label FROM cli_hosts WHERE id=? AND tenant=? AND revoked=0').get(host, tenant)
-  // A sealed key is kept no longer than its deposit is open. The sweep runs on its own every minute and on every read,
-  // outside any request's transaction, so a refused or failed request cannot undo it.
+  // A sealed key is kept no longer than its deposit is open. The sweep runs at start, every minute while this broker
+  // is the one writing, and on every read, outside any request's transaction, so a refused or failed request cannot
+  // undo it. A broker handing the vault to its successor stops the timer before the vault turns read-only; the
+  // successor sweeps at its own start.
   const sweep = () =>
     db
       .prepare("UPDATE connection_deposits SET value='' WHERE value<>'' AND (state<>'open' OR expires<=?)")
       .run(Date.now())
   sweep()
-  const sweeper = setInterval(sweep, 60000)
+  const sweeper = setInterval(() => {
+    if (!broker.writable()) return
+    try {
+      sweep()
+    } catch (e) {
+      console.warn('Expired key deposits were not cleared: ' + (e as Error).message)
+    }
+  }, 60000)
   sweeper.unref()
-  api.addHook('onClose', async () => clearInterval(sweeper))
+  api.addHook('preClose', async () => clearInterval(sweeper))
   const id = z.object({ id: z.string().uuid() })
   function owner(r: FastifyRequest) {
     const s = broker.session(r)
@@ -245,6 +256,8 @@ export function deposits<S extends Principal>(
   })
 
   return {
+    // Ends the timer, with the other writers, when this broker stops accepting work for a handover.
+    stop: () => clearInterval(sweeper),
     // The deposits waiting for this owner, newest last, for the Approvals list.
     waiting: (tenant: string) => {
       sweep()
