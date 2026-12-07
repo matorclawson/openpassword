@@ -1938,11 +1938,11 @@ function createService(
       if (provider === 'twilio' && !/^AC[0-9a-f]{32}:[^:]+$/i.test(secret))
         fail(422, 'Give the Twilio account SID and auth token as SID:token')
       if (provider === 'supabase_data') {
-        let auth: { project?: unknown; key?: unknown }
+        let auth: { project?: unknown; key?: unknown } | undefined
         try {
           auth = JSON.parse(secret)
         } catch {
-          fail(422, 'Give the Supabase project and key as JSON')
+          auth = undefined
         }
         if (typeof auth?.project !== 'string' || typeof auth?.key !== 'string')
           fail(422, 'Give the Supabase project and key as JSON')
