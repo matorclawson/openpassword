@@ -685,7 +685,9 @@ test('a large body is refused before it is read for an ineligible issuer, a spen
   hostDb.prepare('INSERT INTO host_grants VALUES(?,?)').run(bound.grantId, 'host-example')
   hostDb.close()
   assert.equal(await large(bound, boundPort), 413)
-  assert.equal(expired.sent.length + limited.sent.length + bound.sent.length, 0)
+  // Only the two reads that spent the rate were sent; none of the large bodies reached the service.
+  assert.equal(limited.sent.length, 2)
+  assert.equal(expired.sent.length + bound.sent.length, 0)
 })
 
 test('a change while the host is being resolved stops the call before it is sent', async (t) => {

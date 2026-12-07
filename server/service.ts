@@ -1796,7 +1796,8 @@ function createService(
   // The addresses this broker listens on, which a stored-key call may never reach.
   function ownAddresses() {
     try {
-      return api.addresses().map((a) => a.address)
+      // A Unix socket path names no address a call could reach.
+      return api.addresses().flatMap((a) => (typeof a === 'string' ? [] : [a.address]))
     } catch {
       return []
     }
