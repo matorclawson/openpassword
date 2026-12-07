@@ -160,7 +160,9 @@ export async function sshCommand(
       if (caught) throw STOP
       return v as T
     })
-  const dir = mkdtempSync(join(process.env.OPENPASSWORD_SSH_DIR || tmpdir(), 'openpassword-ssh-'))
+  // Scratch goes under the host's ZEO_ROOT when it has one (tmp/), never elsewhere.
+  const base = process.env.OPENPASSWORD_SSH_DIR || (process.env.ZEO_ROOT ? join(process.env.ZEO_ROOT, 'tmp') : tmpdir())
+  const dir = mkdtempSync(join(base, 'openpassword-ssh-'))
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
   let id: string | undefined

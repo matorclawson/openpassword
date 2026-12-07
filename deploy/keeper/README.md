@@ -5,6 +5,12 @@ What an administrator runs, as root, to let a host take OpenPassword leases. Age
 
 Nothing here is run by an agent. Every step names what it changes; each can be run again.
 
+Everything the keeper installs or writes is under the host's `ZEO_ROOT` (`/Users/Shared/zeo` on Macs, `/srv/zeo` on
+Linux): the release in `bin/openpassword/`, settings in `config/openpassword-keeper/`, records and the host identity in
+`state/openpassword-keeper/`, logs in `logs/openpassword-keeper/`, lease homes in `jobs/leases/`. Only sshd's own files
+sit outside it: the CA key in `/etc/ssh` and the principal files in `/var/run` (emptied at boot, as they must be).
+Below, `$ZEO_ROOT` stands for the host's root.
+
 ## Before you start (owner, in the console)
 
 1. **Enroll the keeper's host.** Workspace → CLI hosts → add a host named for the machine (`build-1-keeper`). Keep the
@@ -15,17 +21,19 @@ Nothing here is run by an agent. Every step names what it changes; each can be r
 
 ## On the host
 
-1. **Release tree.** Install an OpenPassword release at `/opt/openpassword/current`, including its `node/` runtime and
+1. **Release tree.** Install an OpenPassword release at `$ZEO_ROOT/bin/openpassword/<version>`, with
+   `$ZEO_ROOT/bin/openpassword/current` pointing at it, including its `node/` runtime and
    `node_modules` (`tsx`, `zod`), owned by root and not writable by anyone else.
 2. **Directories.**
    ```sh
-   install -d -m 0700 -o root /etc/openpassword /var/lib/openpassword-keeper /var/lib/openpassword-keeper/host
-   install -d -m 0755 -o root /var/lib/openpassword-leases     # macOS: lease homes; Linux: on the lease volume
+   install -d -m 0700 -o root $ZEO_ROOT/config/openpassword-keeper $ZEO_ROOT/state/openpassword-keeper \
+     $ZEO_ROOT/state/openpassword-keeper/host $ZEO_ROOT/logs/openpassword-keeper
+   install -d -m 0755 -o root $ZEO_ROOT/jobs/leases     # lease homes; on Linux this must be on the lease volume
    ```
 3. **Enroll** (paste the token at the prompt):
    ```sh
-   OPENPASSWORD_BROKER=https://BROKER OPENPASSWORD_HOST_HOME=/var/lib/openpassword-keeper/host \
-     /opt/openpassword/current/node/bin/node /opt/openpassword/current/packages/cli/dist/index.js host connect
+   cd $ZEO_ROOT/bin/openpassword/current && OPENPASSWORD_BROKER=https://BROKER \
+     OPENPASSWORD_HOST_HOME=$ZEO_ROOT/state/openpassword-keeper/host node/bin/node packages/cli/dist/index.js host connect
    ```
 4. **User CA.** Write the target's `authority` line to `/etc/ssh/openpassword_user_ca.pub` (mode 0644, root).
 5. **sshd.** Copy `sshd-openpassword.conf` to `/etc/ssh/sshd_config.d/openpassword.conf` (mode 0644, root) and make
@@ -36,25 +44,26 @@ Nothing here is run by an agent. Every step names what it changes; each can be r
    # macOS: launchctl kickstart -k system/com.openssh.sshd    Linux: systemctl reload ssh
    ```
    macOS: if Remote Login is limited to listed users, set `ssh_group` to `com.apple.access_ssh` below.
-6. **Settings**, `/etc/openpassword/keeper.json` (mode 0600, root):
+6. **Settings**, `$ZEO_ROOT/config/openpassword-keeper/keeper.json` (mode 0600, root; paths written out in full):
    ```json
    {
      "origin": "https://BROKER",
-     "host_home": "/var/lib/openpassword-keeper/host",
+     "host_home": "ZEO_ROOT/state/openpassword-keeper/host",
      "list_key": "SNAPSHOT_KEY",
      "ca": "/etc/ssh/openpassword_user_ca.pub",
      "principals": "/var/run/openpassword/principals",
-     "homes": "/var/lib/openpassword-leases"
+     "homes": "ZEO_ROOT/jobs/leases"
    }
    ```
-   - **macOS:** add `"searched"`: the homes and every world-writable directory (`find / -xdev -type d -perm -0002
-     2>/dev/null` on each volume a lease user can reach, e.g. `/private/tmp`, `/private/var/tmp`, `/private/var/folders`,
-     `/Users/Shared`, and any shared work volume). Optional `"ssh_group"`.
+   - **macOS:** optionally `"searched"` (default: the homes, `$ZEO_ROOT/tmp`, `/private/tmp`, `/private/var/tmp`,
+     `/private/var/folders`, `/Users/Shared` without `$ZEO_ROOT` in it). Set it if the host has other world-writable
+     directories: `find / -xdev -type d -perm -0002 2>/dev/null` on each volume a lease user can reach. Optional
+     `"ssh_group"`.
    - **Linux:** add `"volume"` (the lease volume, mounted with `usrquota`, quotas on) and `"writable"` (every other
      place a user can write, each on that volume: `/tmp`, `/var/tmp`, `/dev/shm` bound or mounted there).
 7. **Check** (changes nothing; every line must read `ok`):
    ```sh
-   cd /opt/openpassword/current && node/bin/node --import tsx keeper/main.ts check
+   cd $ZEO_ROOT/bin/openpassword/current && ZEO_ROOT=$ZEO_ROOT node/bin/node --import tsx keeper/main.ts check
    ```
 8. **Start the keeper.**
    - macOS: copy `org.openpassword.keeper.plist` to `/Library/LaunchDaemons/` (0644, root), then

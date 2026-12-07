@@ -191,3 +191,19 @@ test('records are replaced whole and are private', async () => {
   assert.deepEqual(readdirSync(join(root, 'leases')), ['x.json'])
   await assert.rejects(files.write('../escape', 'x'))
 })
+
+test('macOS: a skipped tree inside a searched place is pruned from the searches', async () => {
+  const root = dir()
+  const { calls, runner } = recorder()
+  const host = macDriver(
+    { ...posix(root), waiter: ['/k', 'timer'], searched: ['/Users/Shared', '/z/tmp'], skipped: ['/Users/Shared/zeo'] },
+    runner,
+    () => 1000,
+  )
+  await host.remaining('op-aaaaaaaaaaab', 45001)
+  const finds = calls.filter((c) => c.startsWith('find '))
+  assert.deepEqual(finds, [
+    'find -x /Users/Shared -path /Users/Shared/zeo -prune -o ( -user 45001 -o -group 45001 ) -print0',
+    'find -x /z/tmp ( -user 45001 -o -group 45001 ) -print0',
+  ])
+})

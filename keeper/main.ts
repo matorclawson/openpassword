@@ -3,7 +3,9 @@
 //   node --import tsx keeper/main.ts remove LEASE     what a Linux timer runs at a lease's end
 //   node --import tsx keeper/main.ts timer LEASE UNTIL  what a macOS timer job runs: wait for the deadline, then remove
 //   node --import tsx keeper/main.ts check            whether this host is ready to take leases, without changing it
-// Settings are read from OPENPASSWORD_KEEPER_CONFIG (default /etc/openpassword/keeper.json), which only root may write.
+// Everything lives under the host's ZEO_ROOT (/Users/Shared/zeo on Macs, /srv/zeo on Linux): settings in
+// config/openpassword-keeper/keeper.json (or OPENPASSWORD_KEEPER_CONFIG), which only root may write, records in
+// state/openpassword-keeper. Only sshd's own files sit outside it: the CA key in /etc/ssh, principal files in /var/run.
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -24,7 +26,7 @@ const config = z
     list_key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     // The OpenPassword user CA public key file sshd trusts for lease users.
     ca: z.string().startsWith('/'),
-    state: z.string().startsWith('/').default('/var/lib/openpassword-keeper'),
+    state: z.string().startsWith('/').optional(),
     principals: z.string().startsWith('/'),
     homes: z.string().startsWith('/'),
     // Linux: the lease volume with user quotas, and the other writable places on it.
@@ -37,9 +39,14 @@ const config = z
   })
   .strict()
 type Config = z.infer<typeof config>
+function root() {
+  const r = process.env.ZEO_ROOT
+  if (!r || !r.startsWith('/')) throw Error('Set ZEO_ROOT')
+  return r
+}
 
 function load(): Config {
-  const path = process.env.OPENPASSWORD_KEEPER_CONFIG || '/etc/openpassword/keeper.json'
+  const path = process.env.OPENPASSWORD_KEEPER_CONFIG || join(root(), 'config/openpassword-keeper/keeper.json')
   const s = statSync(path)
   if (s.uid !== 0 || (s.mode & 0o022) !== 0) throw Error('The keeper settings must be owned by root and writable by root alone')
   return config.parse(JSON.parse(readFileSync(path, 'utf8')))
@@ -55,9 +62,16 @@ function identity(c: Config) {
 function driver(c: Config): HostDriver {
   // The keeper runs itself again for timers: the same node, the same loader, this same file.
   const self = [process.execPath, ...process.execArgv, resolve(process.argv[1])]
-  const common = { state: c.state, principals: c.principals, homes: c.homes, remover: [...self, 'remove'], ca: c.ca }
+  const state = c.state ?? join(root(), 'state/openpassword-keeper')
+  const common = { state, principals: c.principals, homes: c.homes, remover: [...self, 'remove'], ca: c.ca }
   if (process.platform === 'darwin')
-    return macDriver({ ...common, waiter: [...self, 'timer'], searched: c.searched, sshGroup: c.ssh_group })
+    return macDriver({
+      ...common,
+      waiter: [...self, 'timer'],
+      searched: c.searched ?? [c.homes, join(root(), 'tmp'), '/private/tmp', '/private/var/tmp', '/private/var/folders', '/Users/Shared'],
+      skipped: [root()],
+      sshGroup: c.ssh_group,
+    })
   if (process.platform === 'linux') {
     if (!c.volume) throw Error('Set the lease volume')
     return linuxDriver({ ...common, volume: c.volume, writable: c.writable })

@@ -17,6 +17,9 @@ export type MacSettings = PosixSettings & {
   // Every place a lease user can write, searched for what a lease left: the homes and each world-writable directory on
   // the host (the host packet lists them). Default: the homes and the system's temporary and shared directories.
   searched?: string[]
+  // Trees inside a searched place that are not searched through it (ZEO_ROOT inside /Users/Shared: its tmp/ is listed on
+  // its own, and the rest is not writable by lease users).
+  skipped?: string[]
   // The group sshd admits when Remote Login is limited to listed users; lease users are added to it if it exists.
   sshGroup?: string
   sshd?: string
@@ -67,11 +70,16 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       .out.split('\n')
       .map((l) => l.trim().split(/\s+/).map(Number))
       .filter((r) => r.length === 3 && r.every(Number.isFinite))
+  // find arguments for one place: the skipped trees inside it are pruned.
+  const within = (place: string, test: string[], action: string[]) => {
+    const prune = (settings.skipped ?? []).filter((s) => s.startsWith(place + '/'))
+    return ['-x', place, ...prune.flatMap((s) => ['-path', s, '-prune', '-o']), ...test, ...action]
+  }
   // Files owned by the given identities in the places a user can write to, by owner.
   async function owners(test: string[]) {
     const out: number[] = []
     for (const place of searched) {
-      const r = await runner('/usr/bin/find', ['-x', place, ...test, '-print0'])
+      const r = await runner('/usr/bin/find', within(place, test, ['-print0']))
       for (const path of r.out.split('\0').filter(Boolean))
         try {
           out.push(statSync(path).uid)
@@ -182,7 +190,7 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
     },
     deleteOwnedFiles: async (user, uid) => {
       await rm(join(settings.homes, user), { recursive: true, force: true })
-      for (const place of searched) await runner('/usr/bin/find', ['-x', place, '-depth', ...ownedBy(uid), '-delete'])
+      for (const place of searched) await runner('/usr/bin/find', within(place, ['-depth', ...ownedBy(uid)], ['-delete']))
     },
     removeAccount: async (user) => {
       if (settings.sshGroup) await runner('/usr/sbin/dseditgroup', ['-o', 'edit', '-d', user, '-t', 'user', settings.sshGroup])
@@ -206,7 +214,7 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       // owned by nobody; an account in the range that still exists is counted under `accounts` already.
       const range: number[] = []
       for (const place of searched) {
-        const r = await runner('/usr/bin/find', ['-x', place, '(', '-nouser', '-o', '-nogroup', ')', '-print0'])
+        const r = await runner('/usr/bin/find', within(place, ['(', '-nouser', '-o', '-nogroup', ')'], ['-print0']))
         for (const path of r.out.split('\0').filter(Boolean))
           try {
             const s = statSync(path)
