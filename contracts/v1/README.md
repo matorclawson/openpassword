@@ -335,7 +335,7 @@ characters) answers only the request made under that idempotency key; any other 
 | `approved` | Approved and not yet run. Invoke again with the same key. |
 | `declined` | Declined. It will not run. |
 | `running` | Approved and running now. No result is recorded yet; invoke again with the same key later. |
-| `executed` | Approved and finished, whatever the outcome. Invoke again with the same key for the recorded result. |
+| `executed` | Approved and finished, whatever the outcome. Invoke again with the same key for the recorded result. When the provider did not confirm the effect, that result has status `ambiguous`. |
 
 Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
 earlier connection revision (it can no longer run), and a request withdrawn without being declined.
