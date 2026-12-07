@@ -587,9 +587,9 @@ export default function Page() {
       : g.expires <= Date.now()
         ? 'Expired'
         : g.host_revoked
-          ? 'Host revoked'
+          ? 'Computer removed'
           : w.managed_hosts && !g.host
-            ? 'Host enrollment required'
+            ? 'Needs a connected computer'
             : 'Active'
   const agentLinks = (c: Connection) => {
     const grants = w.grants.filter((g) => g.connection_id === c.id)
@@ -1142,6 +1142,7 @@ export default function Page() {
                       <HostDirectory
                         key={w.tenant}
                         hosts={w.hosts}
+                        managed={w.managed_hosts}
                         request={request}
                         reload={load}
                       />

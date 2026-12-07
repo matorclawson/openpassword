@@ -1,14 +1,26 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CopyableValue } from './copyable'
 type Host = { id: string; label: string; revoked: number; enrolled: number; expires: number }
-const hostCommand = 'openpassword host connect'
+// The bridge socket sits in the CLI's own host folder, which `host connect` creates private to this account, so the
+// command runs as it stands on a fresh computer. Agents on the computer need these same two settings.
+const socket = '"$HOME/.config/openpassword/hosts/bridge.sock"'
+const hostCommands = (origin: string) =>
+  [
+    'export OPENPASSWORD_BROKER=' + origin,
+    'export OPENPASSWORD_HOST_SOCKET=' + socket,
+    'openpassword host connect && openpassword host serve',
+  ].join('\n')
+// While a code waits, the panel looks again this often, so the computer shows as connected without a reload.
+const waitPoll = 3000
 export function HostDirectory({
   hosts,
+  managed,
   request,
   reload,
 }: {
   hosts: Host[]
+  managed: boolean
   request: (path: string, body?: unknown, method?: string) => Promise<any>
   reload: () => Promise<unknown>
 }) {
@@ -24,6 +36,15 @@ export function HostDirectory({
     ticket && waiting && !waiting.revoked && !waiting.enrolled && waiting.expires > Date.now()
       ? waiting
       : undefined
+  const joined = ticket && waiting && !waiting.revoked && waiting.enrolled ? waiting : undefined
+  const pendingId = pending?.id
+  useEffect(() => {
+    if (!pendingId) return
+    const timer = setInterval(() => {
+      if (!document.hidden) void reload().catch(() => {})
+    }, waitPoll)
+    return () => clearInterval(timer)
+  }, [pendingId, reload])
   async function act(fn: () => Promise<void>) {
     B(true)
     E('')
@@ -40,9 +61,10 @@ export function HostDirectory({
     <section className="authentication">
       <h2>Computers</h2>
       <p>
-        Connect each computer that runs agents; each agent on it then asks for its own access. Once
-        the first computer is connected, agents set up without one stop working until they are
-        connected through a computer.
+        Connect each computer that runs agents; each agent on it then asks for its own agent access.
+        {managed
+          ? ' In this workspace agents always ask through a connected computer.'
+          : ' Once the first computer is connected, agents set up without one stop working until they are connected through a computer.'}
       </p>
       <form
         onSubmit={(e) => {
@@ -62,15 +84,23 @@ export function HostDirectory({
       </form>
       {pending && (
         <section className="connectionCode">
-          <p>On that computer, run this command:</p>
-          <CopyableValue value={hostCommand} what="command" />
           <p>
-            Then paste this code at its prompt before{' '}
+            On {pending.label}, run these commands in a terminal (Node.js 24+ and the{' '}
+            <a href="/openpassword-cli.cjs" download="openpassword">
+              openpassword command
+            </a>
+            ):
+          </p>
+          <CopyableValue value={hostCommands(location.origin)} what="commands" multiline />
+          <p>
+            At its prompt, paste this code before{' '}
             {new Date(pending.expires).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit',
             })}
-            .
+            . Leave the terminal open: it keeps the computer connected. Agents on it set the same{' '}
+            <code>OPENPASSWORD_BROKER</code> and <code>OPENPASSWORD_HOST_SOCKET</code>, then run{' '}
+            <code>openpassword pair</code>.
           </p>
           {shown ? (
             <>
@@ -92,17 +122,20 @@ export function HostDirectory({
           </p>
         </section>
       )}
+      {joined && (
+        <p role="status">{joined.label} is connected. Agents on it can now ask for agent access.</p>
+      )}
       {hosts.map((h) => (
         <article key={h.id}>
           <strong>{h.label}</strong>
           <small>
             {h.revoked
-              ? 'Revoked'
+              ? 'Removed'
               : h.enrolled
                 ? 'Connected'
                 : h.expires > Date.now()
-                  ? 'Awaiting enrollment'
-                  : 'Expired'}
+                  ? 'Waiting for the computer'
+                  : 'Code expired'}
           </small>
           {!h.revoked && (
             <button

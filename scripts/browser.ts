@@ -381,19 +381,24 @@ try {
       const ticketArea = p
         .locator('section')
         .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
-      const hostTicket = await ticketArea.locator('code').last().innerText()
-      // The command and the code each sit on their own line with a Copy button; hiding the code is not final.
+      const hostTicket = await ticketArea.locator('code.setupCommand').innerText()
+      // The commands and the code each sit in their own box with a Copy button; hiding the code is not final. The
+      // commands run as they stand: this broker filled in, the bridge socket set, and the bridge started (SOW 01, 3).
       assert.equal(
-        await ticketArea.locator('code').first().innerText(),
-        'openpassword host connect',
+        await ticketArea.locator('pre.setupCommand').innerText(),
+        [
+          'export OPENPASSWORD_BROKER=' + new URL(p.url()).origin,
+          'export OPENPASSWORD_HOST_SOCKET="$HOME/.config/openpassword/hosts/bridge.sock"',
+          'openpassword host connect && openpassword host serve',
+        ].join('\n'),
       )
-      await ticketArea.getByRole('button', { name: 'Copy command' }).waitFor()
+      await ticketArea.getByRole('button', { name: 'Copy commands' }).waitFor()
       await ticketArea.getByRole('button', { name: 'Copy code' }).waitFor()
       await ticketArea.getByText(/cannot be shown again: remove the computer/).waitFor()
       // Nothing overlaps the code at the narrowest and a wide width (usability rule 2).
       for (const width of [320, 1440]) {
         await p.setViewportSize({ width, height: 900 })
-        const codeBox = await ticketArea.locator('code').last().boundingBox(),
+        const codeBox = await ticketArea.locator('code.setupCommand').boundingBox(),
           copyBox = await ticketArea.getByRole('button', { name: 'Copy code' }).boundingBox()
         assert.ok(
           codeBox && copyBox && copyBox.y >= codeBox.y + codeBox.height,
@@ -408,11 +413,9 @@ try {
       }
       await p.setViewportSize({ width: 1280, height: 900 })
       // Copy confirms; without the Clipboard API the button says so, and the code can still be selected by keyboard.
-      await p
-        .context()
-        .grantPermissions(['clipboard-read', 'clipboard-write'], {
-          origin: new URL(p.url()).origin,
-        })
+      await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: new URL(p.url()).origin,
+      })
       await ticketArea.getByRole('button', { name: 'Copy code' }).click()
       await ticketArea.getByRole('button', { name: 'Copied' }).waitFor()
       assert.equal(await p.evaluate(() => navigator.clipboard.readText()), hostTicket)
@@ -422,21 +425,26 @@ try {
           configurable: true,
         }),
       )
-      await ticketArea.getByRole('button', { name: 'Copy command' }).click()
+      await ticketArea.getByRole('button', { name: 'Copy commands' }).click()
       await ticketArea.getByRole('button', { name: 'Copy did not work: select it' }).waitFor()
-      await ticketArea.locator('code').last().focus()
+      await ticketArea.locator('code.setupCommand').focus()
       assert.equal(await p.evaluate(() => String(window.getSelection())), hostTicket)
       await ticketArea.getByRole('button', { name: 'Hide code' }).click()
       assert.equal(await p.getByText(hostTicket).count(), 0)
       await p.getByRole('button', { name: 'Show code' }).click()
-      assert.equal(await ticketArea.locator('code').last().innerText(), hostTicket)
-      assert.match(await cli('host connect', hostTicket + '\n'), /Host enrolled/)
-      await p.reload()
+      assert.equal(await ticketArea.locator('code.setupCommand').innerText(), hostTicket)
+      assert.match(await cli('host connect', hostTicket + '\n'), /Computer connected/)
+      // No reload: the panel looks again while its code waits, and says so once the computer is connected.
+      await p
+        .getByRole('status')
+        .filter({ hasText: 'Synthetic build host is connected.' })
+        .waitFor({ timeout: 10000 })
       await p
         .locator('article')
         .filter({ hasText: 'Synthetic build host' })
         .getByText('Connected', { exact: true })
         .waitFor()
+      await captureBoth(p, 'computer-connected', false)
       // A real application callback on another origin, registered before step-up is required.
       const keyFile = join(dir, 'callback.key'),
         certFile = join(dir, 'callback.crt')
