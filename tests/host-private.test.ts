@@ -226,3 +226,35 @@ test('fresh deployed policy requires hosts before the first enrollment and survi
     }
   }
 })
+
+test('a bare pairing code is refused, with the next step, where no workspace takes one', async (t) => {
+  const ask = (api: ReturnType<typeof service>) =>
+    api.inject({
+      method: 'POST',
+      url: '/v1/device/authorizations',
+      headers: { 'openpassword-protocol-version': '1' },
+      payload: { device_name: 'Laptop agent' },
+    })
+  // Deployed policy: every workspace needs a computer, so a code could never be approved.
+  const fresh = mkdtempSync(join(tmpdir(), 'codes-fresh-'))
+  t.after(() => rmSync(fresh, { recursive: true, force: true }))
+  const managed = service(fresh, undefined, undefined, undefined, true)
+  try {
+    const refused = await ask(managed)
+    assert.equal(refused.statusCode, 409)
+    assert.match(refused.body, /Workspace → Computers.*openpassword pair/)
+  } finally {
+    await managed.close()
+  }
+  // A standalone workspace without a computer still takes codes.
+  const open = mkdtempSync(join(tmpdir(), 'codes-open-'))
+  t.after(() => rmSync(open, { recursive: true, force: true }))
+  const standalone = service(open)
+  try {
+    const given = await ask(standalone)
+    assert.equal(given.statusCode, 200)
+    assert.match(given.json().user_code, /^[0-9A-F]{10}$/)
+  } finally {
+    await standalone.close()
+  }
+})

@@ -151,5 +151,20 @@ export function hosts(
       return true
     return !!db.prepare('SELECT 1 FROM cli_hosts WHERE tenant=? AND pub IS NOT NULL LIMIT 1').get(t)
   }
-  return { identity, bound, managed }
+  // Whether any workspace here still takes a bare pairing code, the opposite of managed() for at least one. A code
+  // belongs to no workspace until it is approved, so when none takes one, handing an agent a code is a dead end.
+  function codesAccepted() {
+    const withoutHost =
+      'NOT EXISTS(SELECT 1 FROM cli_hosts h WHERE h.tenant=w AND h.pub IS NOT NULL)'
+    return initialized
+      ? !!db
+          .prepare(
+            `SELECT 1 FROM (SELECT tenant AS w FROM standalone_workspaces) WHERE ${withoutHost} LIMIT 1`,
+          )
+          .get()
+      : !!db
+          .prepare(`SELECT 1 FROM (SELECT id AS w FROM workspaces) WHERE ${withoutHost} LIMIT 1`)
+          .get()
+  }
+  return { identity, bound, managed, codesAccepted }
 }

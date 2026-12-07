@@ -950,6 +950,14 @@ export default function Page() {
                   To give access, first <a href="/connections">add a service account</a>.
                 </p>
               )}
+              {pathname === '/device' && w.managed_hosts && (
+                <p role="status">
+                  This workspace takes no pairing codes: agents ask through a connected computer.
+                  Connect the agent’s computer under <a href="/workspace">Workspace → Computers</a>,
+                  then run <code>openpassword pair</code> there; its request shows on{' '}
+                  <a href="/activity">Activity</a>.
+                </p>
+              )}
               {tab === 'Connections' && (
                 <div className="metrics">
                   {[

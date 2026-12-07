@@ -1809,6 +1809,12 @@ function createService(
       u = randomBytes(5).toString('hex').toUpperCase(),
       p = randomUUID()
     const host = hostAccess.identity(r)
+    // Where every workspace needs a computer, a bare code could never be approved: say what to do instead.
+    if (!host && !hostAccess.codesAccepted())
+      fail(
+        409,
+        'Agents here ask through a connected computer. Connect this computer under Workspace → Computers, set OPENPASSWORD_HOST_SOCKET to its bridge socket, then run openpassword pair again.',
+      )
     // A request from an enrolled computer waits for its workspace owner, who may not be looking: it lasts a day and is
     // logged in that workspace's activity, as that computer, which wakes an open /activity page. A bare device code
     // belongs to no workspace yet, so it stays short.

@@ -17,6 +17,14 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     OPENPASSWORD_BROKER: origin,
     OPENPASSWORD_HOST_SOCKET: join(home, 'bridge.sock'),
   }
+  // With a computer connected the workspace takes no pairing codes: /device says what to do instead of a dead end.
+  await page.goto(origin + '/device')
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'This workspace takes no pairing codes' })
+    .getByRole('link', { name: 'Workspace → Computers' })
+    .waitFor()
+  await captureBoth(page, 'device-needs-computer', false)
   await page.goto(origin + '/activity')
   await page.getByRole('status').filter({ hasText: 'Live' }).waitFor()
   const bridge = spawn(process.execPath, ['public/openpassword-cli.cjs', 'host', 'serve'], {
