@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changes
+
+- **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
 
 ## 0.5.5 · 2026-12-07
