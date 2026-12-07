@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+
 ## 0.5.5 · 2026-12-07
 
 ### Before you upgrade from 0.5.4
