@@ -43,6 +43,41 @@ export function ApprovalPreview({ value }: { value: unknown }) {
       </section>
     )
   }
+  if (
+    value &&
+    typeof value === 'object' &&
+    'schema' in value &&
+    value.schema === 'gemini-image-edit/1'
+  ) {
+    const edit = value as {
+      model: string
+      prompt: string
+      image_size: string
+      aspect_ratio?: string
+      references: { position: number; sha256: string; size_bytes: number }[]
+    }
+    return (
+      <section>
+        <strong>Edit one image with Gemini</strong>
+        <p>
+          {edit.model} · {edit.image_size}
+          {edit.aspect_ratio ? ' · ' + edit.aspect_ratio : ''}
+        </p>
+        <pre style={{ whiteSpace: 'pre-wrap' }}>{edit.prompt}</pre>
+        <ol>
+          {edit.references.map((r) => (
+            <li key={r.position}>
+              Image {r.position} · sha256 {r.sha256} · {r.size_bytes.toLocaleString()} bytes
+            </li>
+          ))}
+        </ol>
+        <details>
+          <summary>Review exact request</summary>
+          <pre>{JSON.stringify(value, null, 2)}</pre>
+        </details>
+      </section>
+    )
+  }
   const s = object?.snapshot
   if (s?.schema !== 'approval-snapshot/1' || typeof s.render?.html !== 'string')
     return <pre>{JSON.stringify(value, null, 2)}</pre>

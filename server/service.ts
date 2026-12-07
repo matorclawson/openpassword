@@ -16,6 +16,7 @@ import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
 import { googleOwner, type GoogleOwnerSettings } from './google-owner.ts'
 import { issueFiles, uploadFolder, bundleOperation } from './issue-files.ts'
+import { geminiReferences, type ResolvedReference } from './gemini-references.ts'
 import { templatePlan, writeTemplate } from './template.ts'
 import { templateOps } from './template-preview.ts'
 import { approvalSnapshot, snapshotDigest } from './snapshot.ts'
@@ -51,7 +52,12 @@ import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from '
 import Fastify, { type FastifyRequest } from 'fastify'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { buildRequest, providers as builtins, sheetsResult } from '../packages/connectors/index.ts'
+import {
+  buildRequest,
+  geminiEditCheck,
+  providers as builtins,
+  sheetsResult,
+} from '../packages/connectors/index.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 
@@ -650,7 +656,7 @@ function createService(
     if (
       !['/v1/youtube/uploads:relay', '/delegate/confirm'].includes(r.url) &&
       !r.url.startsWith('/hooks/') &&
-      r.url.split('?')[0] !== '/v1/hubspot/issue-assets' &&
+      !['/v1/hubspot/issue-assets', '/v1/gemini/references'].includes(r.url.split('?')[0]) &&
       ['POST', 'PATCH', 'PUT'].includes(r.method) &&
       r.headers['content-type'] &&
       !r.headers['content-type'].startsWith('application/json')
@@ -1586,6 +1592,19 @@ function createService(
   }, 60000)
   artifactSweep.unref()
   api.addHook('preClose', async () => clearInterval(artifactSweep))
+  // Staged reference images are wiped when they expire: at startup and on a timer, not only when the
+  // next one comes.
+  const references = geminiReferences(db, seal, open)
+  references.sweep()
+  const referenceSweep = setInterval(() => {
+    try {
+      references.sweep()
+    } catch (e) {
+      console.warn('Expired reference images were not removed: ' + (e as Error).message)
+    }
+  }, 60000)
+  referenceSweep.unref()
+  api.addHook('preClose', async () => clearInterval(referenceSweep))
   api.get('/v1/artifacts/:id', async (r, reply) => {
     const g = grant(r)
     pruneArtifacts()
@@ -2771,6 +2790,27 @@ function createService(
     )
     return reply.code(201).send(file)
   })
+  api.post('/v1/gemini/references', { bodyLimit: 4194304 }, async (r, reply) => {
+    const q = z
+      .object({ connection_id: name, sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+      .strict()
+      .parse(r.query)
+    const g = grant(r)
+    if (q.connection_id !== g.connection_id) fail(403, 'Outside grant')
+    const c = conn(g.tenant, q.connection_id)
+    if (
+      c.provider !== 'google_gemini' ||
+      !c.active ||
+      !JSON.parse(g.ops).includes('gemini.image.edit')
+    )
+      fail(403, 'Outside grant')
+    checkDispatch(g.tenant, c.provider, 'gemini.image.edit')
+    if (String(r.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'image/png')
+      fail(415, 'Send the image as image/png')
+    // The same image staged again by the same grant is the same reference, answered the same way.
+    const staged = references.stage({ tenant: g.tenant, actor: g.id, conn: c.id }, r.body, q.sha256)
+    return reply.code(201).send(staged.reference)
+  })
   api.get('/v1/hubspot/issues/:id', async (r) => {
     const q = z.object({ connection_id: name }).strict().parse(r.query)
     return issues.inspect(issueScope(r, q.connection_id), id(r))
@@ -2877,6 +2917,19 @@ function createService(
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
+    // An edit's images are read from what this grant staged, and checked against the digests it
+    // names, before the request is built and before any approval is asked for.
+    let staged: ResolvedReference[] | null = null
+    if (a.id === 'gemini.image.edit') {
+      let named: { reference_id: string; sha256: string }[]
+      try {
+        named = geminiEditCheck(b.arguments)
+      } catch {
+        return fail(422, 'Invalid operation arguments')
+      }
+      staged = references.resolve({ tenant: g.tenant, actor: g.id, conn: c.id }, named)
+    }
+    const images = staged?.map((x) => x.base64)
     let request: ReturnType<typeof buildRequest>
     try {
       request = buildRequest(
@@ -2884,12 +2937,16 @@ function createService(
         a.id,
         a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
         secret,
+        images,
       )
     } catch {
       return fail(422, 'Invalid operation arguments')
     }
     pruneArtifacts()
-    if (a.id === 'gemini.image.generate' && artifactBytes(g.tenant) >= artifactMax)
+    if (
+      ['gemini.image.generate', 'gemini.image.edit'].includes(a.id) &&
+      artifactBytes(g.tenant) >= artifactMax
+    )
       fail(409, 'Artifact storage is full')
     if (a.id === 'youtube.playlist_items.insert') {
       // Only playlists the owner listed on the connection as `playlist:<id>` may be added to.
@@ -3060,6 +3117,23 @@ function createService(
                   ...bundle,
                   folder: scope.folder + bundle.issue_id,
                 }
+              // The owner sees the prompt and which images, in order, by digest and size; never the
+              // image bytes.
+              if (staged)
+                return {
+                  schema: 'gemini-image-edit/1',
+                  model: b.arguments.model,
+                  prompt: b.arguments.prompt,
+                  image_size: b.arguments.image_size ?? '1K',
+                  ...(b.arguments.aspect_ratio === undefined
+                    ? {}
+                    : { aspect_ratio: b.arguments.aspect_ratio }),
+                  references: staged.map((x) => ({
+                    position: x.position,
+                    sha256: x.sha256,
+                    size_bytes: x.size_bytes,
+                  })),
+                }
               const snapshot = approvalSnapshot(a.id, b.arguments, {
                 device_id: g.id,
                 device_name: g.label,
@@ -3100,6 +3174,7 @@ function createService(
           a.id,
           a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
           secret,
+          images,
         )
       }
       if (inspect || structure) request.url.pathname += '/' + boundId
@@ -3280,7 +3355,7 @@ function createService(
           result,
           receipt: { connector_revision: revision, result_digest: 'sha256:' + result.body_sha256 },
         }
-      } else if (a.id === 'gemini.image.generate') {
+      } else if (a.id === 'gemini.image.generate' || a.id === 'gemini.image.edit') {
         const res = await send(request.url, request.init)
         if (!res.ok || !res.body) {
           await res.body?.cancel()

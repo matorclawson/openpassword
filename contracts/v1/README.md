@@ -204,6 +204,55 @@ the key travels only in the `x-goog-api-key` header, never in the address.
   `Connection changed`; the record of the call is kept, and a repeat of it is refused with the same 409.
 - An artifact stored without a media type or filename (an earlier shape) is still downloaded as
   `application/octet-stream` with the attachment filename `receipt`.
+
+## Gemini image editing
+
+`gemini.image.edit` makes one edited image from a prompt and up to eight PNG reference images, on the same
+`google_gemini` connection and the same endpoint as `gemini.image.generate`. The images of one edit are larger than an
+invocation body may be (64 KiB), so each is staged first and the call names them.
+
+**Staging.** `POST /v1/gemini/references?connection_id=<id>&sha256=<64 lowercase hex>` with the raw PNG bytes as the
+body and `Content-Type: image/png`, authenticated as any agent call, under a grant on that connection that includes
+`gemini.image.edit`.
+
+- The bytes must begin with the PNG signature (`89504e470d0a1a0a`), their SHA-256 must equal `sha256`, and they may be
+  at most 524,288 bytes. Otherwise: 413 when too large, 415 for another content type, 422 for anything else; a grant
+  without the operation or on another connection is refused with 403.
+- The answer is 201 `{reference_id, sha256, bytes, expires_at}`. The image is kept sealed, for this grant and connection
+  only, for one hour. The same grant staging the same bytes again while that reference has not expired receives the
+  same reference (same `reference_id` and `expires_at`), not a new one.
+- A grant may hold at most 32 unexpired references; one more is refused with 409. References count toward no other
+  limit (not the artifact limit).
+- Expired references are deleted from the store when a broker starts, on a one-minute timer while it runs, and when a
+  reference is staged or an edit call is checked. An expired reference cannot be used even before it is deleted.
+
+**Invoking.** `POST /v1/operations/gemini.image.edit:invoke` with these arguments and no others:
+
+- `model`: required, `gemini-3.1-flash-image`.
+- `prompt`: required text, not blank, of at most 4000 characters.
+- `references`: required, 1 to 8 entries `{reference_id, sha256}`, each naming a different reference and a different
+  image. Their order is the order the images are given to the model.
+- `image_size`: optional, `1K` (the default) or `2K`.
+- `aspect_ratio`: optional, the same list as for `gemini.image.generate`.
+
+Malformed arguments, too many or repeated references and any other image size are refused with 422. Each reference
+must have been staged by the same grant on the same connection and not have expired; otherwise the call is refused with
+403 `Reference unavailable`, whichever of these it is. A `sha256` that is not the staged image's is refused with 422.
+These checks are made before approval is asked for and made again when the approved call is repeated, so a reference
+that expires while the owner decides must be staged again (a new idempotency key is then needed, since the reference
+changes the request).
+
+**Approval.** Each call needs the owner's approval, as for `gemini.image.generate`. The owner sees the model, the prompt,
+the image size, the ratio if given, and for each reference its position, SHA-256 and size in bytes. The approval
+covers those digests: the images sent are the staged bytes, checked against them again when the call is made.
+
+**Request.** The connector sends `contents: [{role: 'user', parts: [{text: prompt}, {inlineData: {mimeType:
+'image/png', data: <base64>}}, ...]}]`, the images in the order given, and `generationConfig: {responseModalities:
+['IMAGE'], imageConfig: {imageSize, aspectRatio}}` (`aspectRatio` only when given). The key travels only in the
+`x-goog-api-key` header. The answer is handled exactly as for `gemini.image.generate`: the same caps and checks, one
+artifact fetched from `GET /v1/artifacts/{id}`, the same artifact limit (409 before the provider is called when it is
+already reached), and the same check of the connection before the image is stored.
+
 ## Chat settings: `reasoning_effort` and `max_completion_tokens`
 
 `POST /v1/chat/completions` takes two more fields beside the ones it had, both passed to the provider unchanged and only
