@@ -1512,7 +1512,12 @@ export default function Page() {
                   name="label"
                   defaultValue={w.connections.find((connection) => connection.id === selected)?.label}
                   required
-                  maxLength={200}
+                  onInput={(event) => {
+                    const input = event.currentTarget
+                    input.setCustomValidity(
+                      [...input.value.trim()].length > 200 ? 'Use at most 200 characters.' : '',
+                    )
+                  }}
                 />
               </label>
             )}
