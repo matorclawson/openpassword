@@ -173,6 +173,12 @@ for (const [id, p] of Object.entries(providers))
       if (a.id.endsWith('.batch_update')) args.requests = []
       if (a.id === 'gemini.image.generate')
         Object.assign(args, { model: 'gemini-3.1-flash-image', prompt: 'A lighthouse at dusk' })
+      if (a.id === 'gemini.image.edit')
+        Object.assign(args, {
+          model: 'gemini-3.1-flash-image',
+          prompt: 'A lighthouse at dusk',
+          references: [{ reference_id: 'gref_' + '0'.repeat(32), sha256: 'a'.repeat(64) }],
+        })
       if (a.id === 'youtube.videos.update')
         Object.assign(args, {
           part: 'snippet',
@@ -203,6 +209,7 @@ for (const [id, p] of Object.entries(providers))
           : id === 'twilio'
             ? 'AC' + '0'.repeat(32) + ':example'
             : 'example',
+        a.id === 'gemini.image.edit' ? ['iVBORw0KGgo='] : undefined,
       )
       assert.equal(r.url.protocol, 'https:')
       assert.equal(r.init.redirect, 'error')
