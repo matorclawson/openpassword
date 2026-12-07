@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
@@ -8,7 +8,8 @@ import { captureBoth } from './first-run-check.ts'
 // `home` holds the identity of a host that is already enrolled at `origin`, and `page` is signed in as its owner.
 // An agent on that computer asks for access while /activity is open: the request appears pinned at the top within
 // five seconds without a reload, the Activity tab counts it, and Give access opens with that request chosen. A
-// second agent asks while another page is open: the Activity badge there counts it within five seconds.
+// second agent asks while another page is open: the Activity badge there counts it within five seconds. A key the
+// computer deposits is listed there too, with its fingerprint and a Review link, so it is handled from /activity.
 export async function checkPinnedRequests(page: Page, origin: string, home: string) {
   const env = {
     ...process.env,
@@ -63,6 +64,29 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await ask('Pinned writer', 'pinned-writer')
     await badge.filter({ hasText: '2' }).waitFor({ timeout: 5000 })
     await captureBoth(page, 'workspace-badge-live', false)
+    // A deposited key waits in the same list.
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        [
+          'public/openpassword-cli.cjs',
+          'key',
+          'deposit',
+          'openai',
+          'Pinned models',
+          'org-pinned',
+          '--stdin',
+        ],
+        { env, timeout: 30000 },
+        (error) => (error ? reject(Error('Test CLI failed: key deposit')) : resolve()),
+      )
+      child.stdin!.end('sk-synthetic-pinned-check-only\n')
+    })
+    await page.goto(origin + '/activity')
+    const deposit = pinned.locator('article').filter({ hasText: 'Pinned models' })
+    await deposit.getByText(/^Add a .+ key$/).waitFor()
+    await deposit.getByRole('link', { name: 'Review' }).waitFor()
+    await captureBoth(page, 'activity-pinned-deposit', false)
   } finally {
     for (const agent of agents) agent.kill()
     bridge.kill()
