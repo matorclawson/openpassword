@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
@@ -154,3 +157,134 @@ test('a computer asks to connect and the owner approves it from the link with a 
   assert.equal(fourth.statusCode, 429, fourth.body)
   assert.equal((await ask(hostKey(), 'Elsewhere', '198.51.100.5')).statusCode, 200)
 })
+
+test(
+  '`host connect` with no code waits for the owner to approve, then proves itself as that computer',
+  { timeout: 60000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'host-requests-cli-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const probe = createServer()
+    probe.listen(0, '127.0.0.1')
+    await once(probe, 'listening')
+    const port = (probe.address() as { port: number }).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    const origin = 'http://127.0.0.1:' + port,
+      api = service(dir, origin)
+    await api.listen({ port, host: '127.0.0.1' })
+    t.after(() => api.close())
+    const hostHome = join(dir, 'hosts')
+    const env = {
+      ...process.env,
+      HOME: dir,
+      OPENPASSWORD_BROKER: origin,
+      OPENPASSWORD_HOST_HOME: hostHome,
+      OPENPASSWORD_HOST_LABEL: 'Synthetic runner',
+      OPENPASSWORD_HOST_SOCKET: join(dir, 'h.sock'),
+    }
+    const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
+      api.inject({ method: 'POST', url, payload, headers })
+    const cookie = String(
+      (await post('/admin/login', { token: readFileSync(join(dir, 'operator.token'), 'utf8') }))
+        .headers['set-cookie'],
+    ).split(';')[0]
+    const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+    t.after(() => db.close())
+    const passkey = authenticator('example-credential', origin)
+    db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(
+      passkey.id,
+      'owner',
+      'handle',
+      passkey.cose,
+      0,
+      'fixture',
+    )
+    async function admin(url: string, payload: object) {
+      const first = await post(url, payload, { cookie })
+      if (first.statusCode !== 428) return first
+      const { id, options } = first.json().approval
+      const proof = await post(
+        '/profile/passkeys/approve',
+        { id, response: passkey.assert(options.challenge) },
+        { cookie },
+      )
+      return post(url, payload, { cookie, 'openpassword-approval': String(proof.json().proof) })
+    }
+
+    const child = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'connect'], {
+      env,
+    })
+    let out = '',
+      error = ''
+    child.stdout.on('data', (part) => (out += part))
+    const done = once(child, 'close')
+    // Nothing typed at the prompt: the computer asks instead.
+    child.stdin.end('\n')
+    const printed = new Promise<string>((resolve, reject) => {
+      child.stderr.on('data', (part) => {
+        error += part
+        if (/Key fingerprint: .+\n/.test(error)) resolve(error)
+      })
+      child.once('close', (code) => reject(Error('host connect ended with ' + code + ': ' + error)))
+    })
+    const shown = await printed
+    const url = shown.match(/(http:\/\/\S+\/computers\/approve\/(\S+)#(\S+))/)!
+    const code = shown.match(/Code: (\S+)/)![1]
+    assert.equal(url[1].startsWith(origin + '/computers/approve/'), true)
+    // While it waits, its key is kept privately and no identity exists yet.
+    const pendingFiles = readdirSync(hostHome)
+    assert.equal(pendingFiles.length, 1)
+    assert.match(pendingFiles[0], /\.json\.pending$/)
+    assert.equal(statSync(join(hostHome, pendingFiles[0])).mode & 0o077, 0)
+
+    const view = await api.inject({
+      method: 'GET',
+      url: '/admin/host-requests/' + url[2],
+      headers: { cookie, 'openpassword-link': url[3] },
+    })
+    assert.equal(view.json().label, 'Synthetic runner')
+    assert.equal(view.json().code, code)
+    const approved = await admin('/admin/host-requests/' + url[2] + '/approve', {
+      link: url[3],
+      shown_code: code,
+    })
+    assert.equal(approved.statusCode, 200, approved.body)
+    assert.equal((await done)[0], 0, error)
+    assert.match(out, new RegExp('Computer connected: ' + approved.json().host_id))
+    const files = readdirSync(hostHome)
+    assert.equal(files.length, 1)
+    assert.match(files[0], /\.json$/)
+
+    // The identity works: the broker knows this computer by its signature. This process serves the CLI, so each run
+    // is awaited, never run synchronously.
+    async function cli(args: string[], input = '') {
+      const run = spawn(process.execPath, ['packages/cli/dist/index.js', ...args], { env })
+      let stdout = '',
+        stderr = ''
+      run.stdout.on('data', (part) => (stdout += part))
+      run.stderr.on('data', (part) => (stderr += part))
+      const closed = once(run, 'close')
+      run.stdin.end(input)
+      return { status: (await closed)[0] as number, stdout, stderr }
+    }
+    // Agents on the computer sign through its bridge, which holds the key.
+    const bridge = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve'], { env })
+    t.after(() => bridge.kill())
+    await new Promise<void>((resolve, reject) => {
+      let said = ''
+      bridge.stderr.on('data', (part) => {
+        said += part
+        if (said.includes('Host bridge ready')) resolve()
+      })
+      bridge.once('close', (code) => reject(Error('host serve ended with ' + code + ': ' + said)))
+    })
+    const self = await cli(['host', 'status'])
+    assert.equal(self.status, 0, self.stderr)
+    assert.equal(JSON.parse(self.stdout).host_id, approved.json().host_id)
+    assert.equal(JSON.parse(self.stdout).label, 'Synthetic runner')
+    // Asking again is refused while this computer is connected, and names how to start over.
+    const again = await cli(['host', 'connect'], '\n')
+    assert.notEqual(again.status, 0)
+    assert.match(again.stderr, /already connected/)
+  },
+)
