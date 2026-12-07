@@ -14,6 +14,7 @@ For a model call, run `node examples/http/agent.ts chat` and approve a model gra
 | --- | --- |
 | POST /v1/device/authorizations | Send `{"device_name":"My service"}`. Display the pairing ID to the operator. Keep the returned device code private. |
 | POST /v1/bundles | From an enrolled host only: ask the owner to approve many grants at once. See [grant bundles](grant-bundles.md). |
+| POST /v1/connections/deposits | From an enrolled host only: hand one service key to the owner, who adds it as a connection. See [key deposits](key-deposits.md). |
 | POST /v1/device/token | Send `{"device_code":"…"}`. Poll at the returned interval. HTTP 428 means approval is still pending. Stop at expiry and back off on 429. |
 | GET /v1/whoami, /v1/session | Read the agent identity, connection and expiry. |
 | GET /v1/connections, /v1/capabilities | Discover the authorized connection, provider operations and model lease. |
