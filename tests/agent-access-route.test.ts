@@ -12,10 +12,14 @@ test('/grants redirects to /agent-access, which serves the console', async () =>
   assert.equal(old.length, 1)
   assert.equal(old[0].destination, '/agent-access')
   assert.ok(existsSync(new URL('../app/agent-access/page.tsx', import.meta.url)))
-  assert.ok(!existsSync(new URL('../app/grants/page.tsx', import.meta.url)), 'no page left at /grants')
+  assert.ok(
+    !existsSync(new URL('../app/grants/page.tsx', import.meta.url)),
+    'no page left at /grants',
+  )
   assert.match(read('app/page.tsx'), /'Agent access': '\/agent-access',/)
 })
 
 test('console links to an agent access entry use /agent-access', () => {
-  for (const f of ['app/page.tsx', 'app/bundle-page.tsx']) assert.doesNotMatch(read(f), /['"`]\/grants\b/, f)
+  for (const f of ['app/page.tsx', 'app/bundle-page.tsx'])
+    assert.doesNotMatch(read(f), /['"`]\/grants\b/, f)
 })
