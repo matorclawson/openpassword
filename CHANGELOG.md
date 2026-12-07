@@ -4,6 +4,20 @@
 
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 
+## 0.5.5 · 2026-12-07
+
+### Before you upgrade from 0.5.4
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.4.
+- **Adding a deposited key needs a passkey.** An owner who has not added a passkey to their profile cannot approve a key deposit until they do; nothing else changes for them.
+- **Gemini and Threads/Bluesky text refuse hidden characters.** A Gemini image prompt with direction-changing or zero-width characters is now refused, as approved Threads and Bluesky text already was.
+
+### Changes
+
+- **Key deposits.** A computer enrolled as a host can hand one service key to the owner with `openpassword key deposit PROVIDER NAME ID (ENV_FILE VARIABLE | --stdin) [--wait]`, without anyone pasting it. The key is sealed at once and never printed; the owner compares its fingerprint and adds it as an organization connection with a passkey approval, or refuses it. A deposit lasts a day. `openpassword key fingerprint` compares copies of a key across files without sending them. A new `stored_secret` provider keeps a key for a service OpenPassword does not call; no grant can use it. See [key deposits](docs/key-deposits.md).
+- **Gemini image editing.** A Gemini connection can make one edited image from up to eight PNG reference images uploaded first with `POST /v1/gemini/references`, at 1K or 2K, each call needing its own approval that shows every reference's digest and size. See [the contract](contracts/v1/README.md#gemini-image-editing).
+
 ## 0.5.4 · 2026-12-06
 
 ### Before you upgrade from 0.5.3
