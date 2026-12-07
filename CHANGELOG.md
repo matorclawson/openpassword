@@ -5,6 +5,7 @@
 ### Changes
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
 
 ## 0.5.4 · 2026-12-06
 
