@@ -1,6 +1,12 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
-import { captureBoth, checkDialog, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
+import {
+  captureBoth,
+  checkDialog,
+  checkGoogleSetup,
+  checkScreen,
+  checkWorkspace,
+} from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
@@ -25,11 +31,10 @@ const origin = 'http://localhost:' + port
 const broker = service(dir, origin)
 try {
   await broker.listen({ host: '127.0.0.1', port: Number(process.env.OPENPASSWORD_PORT || 4141) })
-  const web = spawn(
-    process.execPath,
-    ['--import', 'tsx', 'server/console.ts'],
-    { stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', OPENPASSWORD_WEB_PORT: String(port) } },
-  )
+  const web = spawn(process.execPath, ['--import', 'tsx', 'server/console.ts'], {
+    stdio: 'ignore',
+    env: { ...process.env, NODE_ENV: 'production', OPENPASSWORD_WEB_PORT: String(port) },
+  })
   try {
     let ready = false
     for (let i = 0; i < 100; i++) {
@@ -384,14 +389,26 @@ try {
         .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
       const hostTicket = await ticketArea.locator('code').last().innerText()
       // The command and the code each sit on their own line with a Copy button; hiding the code is not final.
-      assert.equal(await ticketArea.locator('code').first().innerText(), 'openpassword host connect')
+      assert.equal(
+        await ticketArea.locator('code').first().innerText(),
+        'openpassword host connect',
+      )
       await ticketArea.getByRole('button', { name: 'Copy command' }).waitFor()
       await ticketArea.getByRole('button', { name: 'Copy code' }).waitFor()
       await ticketArea.getByText(/cannot be shown again: remove the computer/).waitFor()
-      const codeBox = await ticketArea.locator('code').last().boundingBox(),
-        hideBox = await ticketArea.getByRole('button', { name: 'Hide code' }).boundingBox()
-      assert.ok(codeBox && hideBox && hideBox.y >= codeBox.y + codeBox.height, 'the code does not run into its buttons')
-      await captureBoth(p, 'connection-code', false)
+      // Nothing overlaps the code at the narrowest and a wide width (usability rule 2).
+      for (const width of [320, 1440]) {
+        await p.setViewportSize({ width, height: 900 })
+        const codeBox = await ticketArea.locator('code').last().boundingBox(),
+          copyBox = await ticketArea.getByRole('button', { name: 'Copy code' }).boundingBox()
+        assert.ok(
+          codeBox && copyBox && copyBox.y >= codeBox.y + codeBox.height,
+          'the code runs into its buttons at ' + width,
+        )
+        assert.ok(codeBox.x + codeBox.width <= width, 'the code is cut off at ' + width)
+        await captureBoth(p, 'connection-code-' + width, false)
+      }
+      await p.setViewportSize({ width: 1280, height: 900 })
       await ticketArea.getByRole('button', { name: 'Hide code' }).click()
       assert.equal(await p.getByText(hostTicket).count(), 0)
       await p.getByRole('button', { name: 'Show code' }).click()
@@ -541,7 +558,9 @@ try {
       assert.equal(exchange.status, 200)
       application.closeAllConnections()
       application.close()
-      console.log('App sign-in consent reached the callback on another origin and the code was redeemed.')
+      console.log(
+        'App sign-in consent reached the callback on another origin and the code was redeemed.',
+      )
       console.log(
         'Recovery kit, passkey registration, approval challenge, authenticator-approved host and passwordless login passed.',
       )

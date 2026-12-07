@@ -2040,8 +2040,13 @@ html[data-palette='dark'] .recordMark {
   padding: 12px;
   border-radius: 8px;
 }
-.connectionCode .setupCommand {
-  margin: 8px 0;
+.copyable {
+  margin: 8px 0 12px;
+}
+.copyable .setupCommand {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 1.05em;
   letter-spacing: 0.02em;
 }

@@ -3,6 +3,7 @@ import { TeamOverview } from './team-overview'
 import { ApplicationDetails } from './application-details'
 import { PrivateVault } from './private-vault'
 import { HostDirectory } from './host-directory'
+import { CopyableValue } from './copyable'
 import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
@@ -99,7 +100,7 @@ type Workspace = {
   grants: Grant[]
   approvals: Approval[]
   deposits: DepositView[]
-  events:{ action: string; subject: string; at: number; actor: string }[]
+  events: { action: string; subject: string; at: number; actor: string }[]
 }
 const tabs = [
   ['Team overview', Building2],
@@ -152,7 +153,12 @@ async function retried(safe: boolean, attempt: () => Promise<Response>) {
         [500, 502, 504].includes(r.status) && !r.headers.get('Content-Type')?.includes('json')
       const applying =
         r.status === 409 &&
-        (await r.clone().json().catch(() => null))?.code === 'write_in_progress'
+        (
+          await r
+            .clone()
+            .json()
+            .catch(() => null)
+        )?.code === 'write_in_progress'
       if (!updating && !unreached && !applying) return r
     } catch {
       // The connection failed. The same request goes again.
@@ -167,7 +173,9 @@ async function request(path: string, body?: unknown, method = body ? 'POST' : 'G
     method !== 'GET' &&
     /^(admin|profile)\//.test(path) &&
     !/^admin\/(login|logout|switch|items\/[^/]+\/reveal)$/.test(path)
-      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join('')
       : undefined
   const send = (proof?: string) =>
     // Without a key a request is sent once: a late repeat of a workspace switch could undo a newer one.
@@ -806,7 +814,8 @@ export default function Page() {
                           'Let an agent use one service account, only for the actions you pick, until a date.',
                         Approvals: 'Review the exact request before a provider write.',
                         'Vault items': 'Store shared passwords and secure notes.',
-                        Workspace: 'Your sign-in, the people and computers here, and the pause switches.',
+                        Workspace:
+                          'Your sign-in, the people and computers here, and the pause switches.',
                         Activity: 'Inspect recent access decisions and provider activity.',
                       }[tab]
                     }
@@ -1126,7 +1135,9 @@ export default function Page() {
                                 <strong>{m.label}</strong>
                                 <small>{m.role}</small>
                               </div>
-                              {m.active ? btn('Remove access', () => show('revoke', m.id)) : 'Removed'}
+                              {m.active
+                                ? btn('Remove access', () => show('revoke', m.id))
+                                : 'Removed'}
                             </article>
                           ))}
                       </section>
@@ -1225,7 +1236,8 @@ export default function Page() {
                           .filter((a) => includes(a.label, a.audience))
                           .map((a) => {
                             const expanded =
-                              applicationDetail?.tenant === w.tenant && applicationDetail.id === a.id
+                              applicationDetail?.tenant === w.tenant &&
+                              applicationDetail.id === a.id
                             const detailId = 'details-' + a.id
 
                             return (
@@ -1359,15 +1371,17 @@ export default function Page() {
                 <a href="/openpassword-cli.cjs" download="openpassword">
                   Download CLI (Node.js 24+)
                 </a>
-                <pre>{`export OPENPASSWORD_BROKER=${location.origin}\nopenpassword connect`}</pre>
+                <CopyableValue
+                  value={`export OPENPASSWORD_BROKER=${location.origin}\nopenpassword connect`}
+                  what="commands"
+                  multiline
+                />
               </>
             )}
             {modal === 'member' ? (
               <>
-                <label>
-                  Member sign-in address
-                  <input readOnly value={location.origin + '/?member=1'} />
-                </label>
+                <p>Member sign-in address</p>
+                <CopyableValue value={location.origin + '/?member=1'} what="address" />
                 <label>
                   Member access token
                   <input readOnly type="password" value={tokens} autoComplete="off" />
@@ -1534,7 +1548,9 @@ export default function Page() {
                     />
                     {c.source !== 'Organization' && (
                       <fieldset>
-                        <legend>People with access when “Specific people” is selected (Optional)</legend>
+                        <legend>
+                          People with access when “Specific people” is selected (Optional)
+                        </legend>
                         {w.directory.map((m) => (
                           <div key={m.id}>
                             <label>
@@ -1655,7 +1671,9 @@ export default function Page() {
                   Role (Required)
                   <select name="role" defaultValue="viewer">
                     <option value="viewer">Viewer · can see what exists and the history</option>
-                    <option value="editor">Editor · can open shared passwords and give access</option>
+                    <option value="editor">
+                      Editor · can open shared passwords and give access
+                    </option>
                   </select>
                 </label>
               </>
@@ -1720,17 +1738,16 @@ export default function Page() {
                       </label>
                     ))}
                 </fieldset>
-                {w.role === 'owner' &&
-                  checked.some((op) => draftActions.includes(op)) && (
-                    <label>
-                      Unsent drafts it may make each day without asking (Optional)
-                      <input name="draft_limit" type="number" min="1" max="100" />
-                      <small>
-                        Up to this many a day (UTC) are made without asking you; a HubSpot change that
-                        names an audience still asks. Leave empty to be asked every time.
-                      </small>
-                    </label>
-                  )}
+                {w.role === 'owner' && checked.some((op) => draftActions.includes(op)) && (
+                  <label>
+                    Unsent drafts it may make each day without asking (Optional)
+                    <input name="draft_limit" type="number" min="1" max="100" />
+                    <small>
+                      Up to this many a day (UTC) are made without asking you; a HubSpot change that
+                      names an audience still asks. Leave empty to be asked every time.
+                    </small>
+                  </label>
+                )}
                 <label>
                   How long, in hours (Required)
                   <input type="number" min="1" max="720" defaultValue="24" name="hours" required />
@@ -1785,7 +1802,9 @@ export default function Page() {
                       </label>
                       <label className="check">
                         <input type="checkbox" name="add_missing_limit" />
-                        <span>If a request sets no length limit, use this grant’s limit (Optional)</span>
+                        <span>
+                          If a request sets no length limit, use this grant’s limit (Optional)
+                        </span>
                       </label>
                       <details>
                         <summary>Spending limit (Optional)</summary>

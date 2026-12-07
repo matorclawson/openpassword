@@ -1,28 +1,8 @@
 'use client'
 import { useState } from 'react'
+import { CopyableValue } from './copyable'
 type Host = { id: string; label: string; revoked: number; enrolled: number; expires: number }
 const hostCommand = 'openpassword host connect'
-// Copies one string and says so; a failure tells the person to select it instead.
-function CopyButton({ text, what }: { text: string; what: string }) {
-  const [state, S] = useState<'idle' | 'copied' | 'failed'>('idle')
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        navigator.clipboard.writeText(text).then(
-          () => S('copied'),
-          () => S('failed'),
-        )
-      }
-    >
-      {state === 'copied'
-        ? 'Copied'
-        : state === 'failed'
-          ? 'Copy did not work: select it'
-          : 'Copy ' + what}
-    </button>
-  )
-}
 export function HostDirectory({
   hosts,
   request,
@@ -83,8 +63,7 @@ export function HostDirectory({
       {pending && (
         <section className="connectionCode">
           <p>On that computer, run this command:</p>
-          <code className="setupCommand">{hostCommand}</code>
-          <CopyButton text={hostCommand} what="command" />
+          <CopyableValue value={hostCommand} what="command" />
           <p>
             Then paste this code at its prompt before{' '}
             {new Date(pending.expires).toLocaleTimeString([], {
@@ -95,8 +74,7 @@ export function HostDirectory({
           </p>
           {shown ? (
             <>
-              <code className="setupCommand">{ticket}</code>
-              <CopyButton text={ticket} what="code" />
+              <CopyableValue value={ticket} what="code" />
               <button type="button" onClick={() => V(false)}>
                 Hide code
               </button>
