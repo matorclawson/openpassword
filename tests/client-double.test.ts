@@ -164,3 +164,45 @@ test('the double and the broker answer the same early requests alike', async (t)
     assert.deepEqual(await copy.json(), await real.json(), path)
   }
 })
+
+test('an unfinished run cannot cross a change of connection revision', async (t) => {
+  const { double, client } = await paired(t)
+  const write = () =>
+    client.invoke('con_example', 'example.items.create', { title: 'one' }, 'key-held') as Promise<Outcome>
+  const waiting = await write()
+  double.approve(waiting.execution_id)
+  double.revise()
+  await assert.rejects(write(), status(400))
+  // A finished run still replays its recorded result after the change.
+  const read = () =>
+    client.invoke('con_example', 'example.items.list', {}, 'key-done') as Promise<Outcome>
+  const first = await read()
+  double.revise()
+  assert.equal((await read()).execution_id, first.execution_id)
+})
+
+test('each pairing has its own runs, and a refresh keeps them', async (t) => {
+  const { double, client, tokens } = await paired(t)
+  const write = (as: OpenPassword) =>
+    as.invoke('con_example', 'example.items.create', { title: 'one' }, 'key-shared') as Promise<Outcome>
+  const waiting = await write(client)
+  const next = await client.refresh(tokens.refresh_token)
+  const renewed = new OpenPassword(double.origin, next.access_token)
+  assert.equal((await write(renewed)).execution_id, waiting.execution_id)
+  double.approve(waiting.execution_id)
+  assert.equal((await write(renewed)).status, 'confirmed')
+
+  const revoked = await fetch(double.origin + '/v1/device/revoke', {
+    method: 'POST',
+    headers: { 'OpenPassword-Protocol-Version': '1', Authorization: 'Bearer ' + next.access_token },
+  })
+  assert.equal(revoked.status, 204)
+  const open = new OpenPassword(double.origin)
+  const pair = await open.pair('second device')
+  double.approvePairing(pair.user_code)
+  const second = new OpenPassword(double.origin, (await open.redeem(pair.device_code)).access_token)
+  // The same key under a new pairing is a new request: no replay of the first grant's result, and a new approval.
+  const fresh = await write(second)
+  assert.equal(fresh.status, 'approval_required')
+  assert.notEqual(fresh.execution_id, waiting.execution_id)
+})

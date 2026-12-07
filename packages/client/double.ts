@@ -31,6 +31,8 @@ export type DoubleRequest = {
 type Run = {
   id: string
   hash: string
+  /** The connection revision the run was asked under; an unfinished run cannot cross a change. */
+  revision: number
   state: 'pending' | 'approved' | 'denied' | 'running' | 'done'
   outcome?: Record<string, unknown>
 }
@@ -102,10 +104,12 @@ export async function startDouble(options: DoubleOptions) {
   const requests: DoubleRequest[] = []
   const pairs = new Map<string, { user_code: string; approved: boolean }>()
   const receipts = new Map<string, unknown>()
+  // Keyed by grant and idempotency key: each pairing is its own grant, as on a broker, and a refresh keeps it.
   const runs = new Map<string, Run>()
   const device = 'dev_' + randomUUID()
   let access = ''
   let refresh = ''
+  let grant = ''
   let paused = false
   let revision = 1
   let origin = ''
@@ -154,7 +158,8 @@ export async function startDouble(options: DoubleOptions) {
       return refuse(403, 'Outside grant')
     const expect = body.expect === undefined ? undefined : record(body.expect)
     const hash = sha([operation, args, expect ?? null, body.connector_revision ?? null])
-    const old = runs.get(key)
+    const slot = JSON.stringify([grant, key])
+    const old = runs.get(slot)
     if (old && old.hash !== hash) refuse(400, 'request_changed_under_key')
     if (old?.outcome) {
       const receipt = old.outcome.receipt as object | undefined
@@ -164,18 +169,20 @@ export async function startDouble(options: DoubleOptions) {
     if (old?.state === 'denied') return { status: 'refused', execution_id: old.id }
     if (paused) refuse(423, 'Operation dispatch paused')
     if (
-      expect &&
-      (!fenced(request) ||
-        expect.external_identity !== connection.external_identity ||
-        expect.connection_revision !== String(revision))
+      (old && old.revision !== revision) ||
+      (expect &&
+        (!fenced(request) ||
+          expect.external_identity !== connection.external_identity ||
+          expect.connection_revision !== String(revision)))
     )
       refuse(400, 'connection_binding_changed')
     const run: Run = old ?? {
       id: 'exe_' + randomUUID(),
       hash,
+      revision,
       state: known.approval ? 'pending' : 'approved',
     }
-    runs.set(key, run)
+    runs.set(slot, run)
     if (run.state === 'pending')
       return {
         status: 'approval_required',
@@ -237,7 +244,7 @@ export async function startDouble(options: DoubleOptions) {
     if (request.method !== 'POST') refuse(404, 'Not found')
     if (path === '/v1/device/revoke') {
       bearer(request)
-      access = refresh = ''
+      access = refresh = grant = ''
       receipts.clear()
       return { status: 204 }
     }
@@ -267,6 +274,7 @@ export async function startDouble(options: DoubleOptions) {
       const pair = pairs.get(code) ?? refuse(400, 'Expired pairing')
       if (!pair.approved) return { status: 428, body: { code: 'authorization_pending' } }
       pairs.delete(code)
+      grant = 'grt_' + randomUUID()
       const tokens = issue()
       if (slot) receipts.set(slot, tokens)
       return { status: 200, body: tokens }
