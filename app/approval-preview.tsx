@@ -48,11 +48,20 @@ export function ApprovalPreview({ value }: { value: unknown }) {
       method: string
       origin: string
       path: string
-      query_keys: string[]
-      header_names: string[]
+      query: Record<string, string>
+      headers: Record<string, string>
       body_bytes: number
-      body_text?: string
+      body_sha256: string | null
+      body_shown: boolean
+      body_format: 'json' | 'text' | null
+      body_text: string | null
     }
+    const pairs = (r: Record<string, string>) =>
+      Object.entries(r).map(([k, v]) => (
+        <li key={k}>
+          <code>{k}</code>: <code>{v}</code>
+        </li>
+      ))
     return (
       <section>
         <strong>
@@ -60,10 +69,30 @@ export function ApprovalPreview({ value }: { value: unknown }) {
           {call.path}
         </strong>
         <p>Sent with the stored key, which the agent never sees.</p>
-        {call.query_keys.length ? <p>Query: {call.query_keys.join(', ')}</p> : null}
-        {call.header_names.length ? <p>Headers: {call.header_names.join(', ')}</p> : null}
-        <p>Body: {call.body_bytes.toLocaleString()} bytes</p>
-        {call.body_text !== undefined ? <pre>{call.body_text}</pre> : null}
+        {Object.keys(call.query).length ? (
+          <>
+            <p>Query</p>
+            <ul>{pairs(call.query)}</ul>
+          </>
+        ) : null}
+        {Object.keys(call.headers).length ? (
+          <>
+            <p>Headers</p>
+            <ul>{pairs(call.headers)}</ul>
+          </>
+        ) : null}
+        <p>
+          Body: {call.body_bytes.toLocaleString()} bytes
+          {call.body_sha256 ? ' · sha256 ' + call.body_sha256 : ''}
+        </p>
+        {call.body_text !== null ? (
+          <pre>{call.body_text}</pre>
+        ) : call.body_bytes ? (
+          <p>
+            <strong>The body cannot be shown.</strong> You allowed unseen bodies in this key's call policy; approve
+            only if you know what this call sends.
+          </p>
+        ) : null}
       </section>
     )
   }

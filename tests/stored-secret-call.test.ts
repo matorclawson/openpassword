@@ -3,8 +3,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { connect } from 'node:net'
 import { buildRequest, callPolicy } from '../packages/connectors/index.ts'
 import { service } from '../server/service.ts'
+import { privateAddress } from '../server/egress.ts'
 
 // Synthetic key and service only.
 const key = 'example-stored-key-0123456789abcdef'
@@ -20,20 +23,36 @@ const policy = {
 const tokenFile = (dir: string) => join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!)
 type Sent = { url: string; method: string; headers: Headers; body: Buffer; redirect: string }
 
-async function broker(t: { after: (fn: () => Promise<void>) => void }) {
+async function broker(t: { after: (fn: () => Promise<void>) => void }, privateHosts = '') {
   const dir = mkdtempSync(join(tmpdir(), 'op-stored-secret-'))
   const sent: Sent[] = []
   let answer: () => Response = () => Response.json({ ok: true })
-  const api = service(dir, undefined, async (u, init) => {
-    sent.push({
-      url: String(u),
-      method: String(init?.method ?? 'GET'),
-      headers: new Headers(init?.headers),
-      body: init?.body ? Buffer.from(init.body as unknown as Uint8Array) : Buffer.alloc(0),
-      redirect: String(init?.redirect),
-    })
-    return answer()
-  })
+  // Names are answered here, never by DNS: by default with a public documentation address.
+  let resolved: { address: string; family: number }[] = [{ address: '203.0.113.10', family: 4 }]
+  const looked: string[] = []
+  const api = service(
+    dir,
+    undefined,
+    async (u, init) => {
+      sent.push({
+        url: String(u),
+        method: String(init?.method ?? 'GET'),
+        headers: new Headers(init?.headers),
+        body: init?.body ? Buffer.from(init.body as unknown as Uint8Array) : Buffer.alloc(0),
+        redirect: String(init?.redirect),
+      })
+      return answer()
+    },
+    undefined,
+    undefined,
+    {
+      lookup: async (host: string) => {
+        looked.push(host)
+        return resolved
+      },
+      secretCallPrivateHosts: privateHosts,
+    },
+  )
   t.after(async () => {
     await api.close()
     rmSync(dir, { recursive: true, force: true })
@@ -72,8 +91,14 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }) {
   const revision = async () =>
     (await workspace()).connections.find((c: { id: string }) => c.id === connection).revision as number
   return {
+    api,
     dir,
     sent,
+    looked,
+    token: String(g.access_token),
+    resolve: (to: { address: string; family: number }[]) => {
+      resolved = to
+    },
     answers,
     h,
     agent,
@@ -275,10 +300,13 @@ test('a POST waits for the owner, shows no key, and goes out only once approved'
     method: 'POST',
     origin,
     path: '/v1/speech',
-    query_keys: ['format'],
-    header_names: ['content-type'],
+    query: { format: 'mp3' },
+    headers: { 'content-type': 'application/json' },
     body_bytes: 16,
-    body_text: '{"text":"Hello"}',
+    body_sha256: createHash('sha256').update('{"text":"Hello"}').digest('hex'),
+    body_shown: true,
+    body_format: 'json',
+    body_text: '{\n  "text": "Hello"\n}',
   })
   // Asking again before the decision sends nothing.
   assert.equal((await b.call(args, 'post-1')).json().status, 'approval_required')
@@ -296,15 +324,6 @@ test('a POST waits for the owner, shows no key, and goes out only once approved'
   assert.equal(b.sent[0].url, origin + '/v1/speech?format=mp3')
   assert.equal(b.sent[0].body.toString(), '{"text":"Hello"}')
   assert.equal(b.sent[0].headers.get('authorization'), 'Bearer ' + key)
-  // A binary body is sent as given.
-  const binary = (await b.call({ method: 'POST', path: '/v1/speech', body_base64: Buffer.from([0, 255]).toString('base64') }, 'post-2')).json()
-  assert.equal(binary.status, 'approval_required')
-  const preview = (await b.workspace()).approvals.find((x: { id: string }) => x.id === binary.execution_id).preview
-  assert.equal(preview.body_bytes, 2)
-  assert.equal(preview.body_text, undefined)
-  await b.send('POST', '/admin/approvals/' + binary.execution_id, { approve: true }, b.h)
-  await b.call({ method: 'POST', path: '/v1/speech', body_base64: Buffer.from([0, 255]).toString('base64') }, 'post-2')
-  assert.deepEqual(b.sent[1].body, Buffer.from([0, 255]))
 })
 
 test('a redirect is not followed and an answer over the cap or echoing the key is refused', async (t) => {
@@ -369,4 +388,189 @@ test('the key appears in no answer, event, approval or workspace view, and not i
   for (const body of b.answers) assert.equal(body.includes(key), false)
   for (const file of readdirSync(b.dir).filter((f) => f.startsWith('vault.sqlite')))
     assert.equal(readFileSync(join(b.dir, file)).includes(key), false)
+})
+
+// Writes the headers (and the body only when given) over a plain socket and reads the status line. A refusal that comes
+// back while the body is withheld was decided before the body was read.
+function rawStatus(port: number, head: string, body?: Buffer): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => {
+      socket.write(head)
+      if (body) socket.write(body)
+    })
+    let got = ''
+    socket.setTimeout(10000, () => {
+      socket.destroy()
+      reject(Error('No answer'))
+    })
+    socket.on('data', (d) => {
+      got += d.toString('latin1')
+      const m = /^HTTP\/1\.1 (\d{3})/.exec(got)
+      if (m) {
+        socket.destroy()
+        resolve(Number(m[1]))
+      }
+    })
+    socket.on('error', reject)
+  })
+}
+const rawHead = (path: string, length: number | 'chunked', token?: string) =>
+  'POST ' +
+  path +
+  ' HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nOpenPassword-Protocol-Version: 1\r\n' +
+  (token ? 'Authorization: Bearer ' + token + '\r\n' : '') +
+  (length === 'chunked' ? 'Transfer-Encoding: chunked\r\n' : 'Content-Length: ' + length + '\r\n') +
+  'Connection: close\r\n\r\n'
+
+test('a large body is read only for a grant that may make this call, within its policy', async (t) => {
+  const b = await broker(t)
+  const address = await b.api.listen({ host: '127.0.0.1', port: 0 })
+  const port = Number(new URL(address).port)
+  const secretPath = '/v1/operations/' + op + ':invoke'
+  const big = 5000000
+  // Without a grant, the declared length alone is refused, before any body.
+  assert.equal(await rawStatus(port, rawHead(secretPath, big)), 413)
+  assert.equal(await rawStatus(port, rawHead(secretPath, big, 'not-a-real-token')), 413)
+  // A grant that names the operation, on a stored secret without a policy, is not enough.
+  assert.equal(await rawStatus(port, rawHead(secretPath, big, b.token)), 413)
+  // Nor is a grant for something else.
+  const other = (
+    await b.send(
+      'POST',
+      '/admin/connections',
+      { provider: 'github_read', label: 'Code', external_identity: 'octo', secret: 'example-token' },
+      b.h,
+    )
+  ).json().connection_id
+  const reader = (
+    await b.send('POST', '/admin/grants', { label: 'Reader', connection_id: other, operations: ['github.user.get'], hours: 1 }, b.h)
+  ).json().access_token as string
+  assert.equal(await rawStatus(port, rawHead(secretPath, big, reader)), 413)
+  // An ordinary operation keeps its 64 KiB limit.
+  assert.equal(await rawStatus(port, rawHead('/v1/operations/github.user.get:invoke', 70000, reader)), 413)
+  assert.equal((await b.setPolicy({ ...policy, opaque_writes: true })).statusCode, 200)
+  // Over what the policy allows (1 MiB as base64, with room for the envelope), and a body of unstated length.
+  assert.equal(await rawStatus(port, rawHead(secretPath, 2000000, b.token)), 413)
+  assert.equal(await rawStatus(port, rawHead(secretPath, 'chunked', b.token)), 411)
+  assert.equal(await rawStatus(port, rawHead(secretPath, big, b.token)), 413)
+  // Within it, the body is read and the call is made ready for approval.
+  const payload = Buffer.from(
+    JSON.stringify({
+      connection_id: b.connection,
+      operation_id: op,
+      arguments: { method: 'POST', path: '/v1/speech', body_base64: Buffer.alloc(600000, 7).toString('base64') },
+      idempotency_key: 'large-body-1',
+    }),
+  )
+  assert.ok(payload.length > 65536)
+  assert.equal(await rawStatus(port, rawHead(secretPath, payload.length, b.token), payload), 200)
+  const waiting = (await b.workspace()).approvals.find((x: { op: string }) => x.op === op)
+  assert.equal(waiting.preview.body_bytes, 600000)
+  assert.equal(b.sent.length, 0)
+})
+
+test('a stored key goes only to public addresses, checked when the call is sent', async (t) => {
+  const b = await broker(t)
+  for (const host of ['127.0.0.1', '10.0.0.5', '172.16.4.4', '192.168.1.1', '100.64.0.1', '169.254.169.254', '0.0.0.0',
+    '[::1]', '[fe80::1]', '[fd00::1]'])
+    assert.equal((await b.setPolicy({ ...policy, origin: 'https://' + host })).statusCode, 422, host)
+  assert.equal((await b.setPolicy({ ...policy, origin: 'https://203.0.113.10' })).statusCode, 200)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  let n = 0
+  for (const to of [
+    [{ address: '127.0.0.1', family: 4 }],
+    [{ address: '10.1.2.3', family: 4 }],
+    [{ address: '::1', family: 6 }],
+    [{ address: '::ffff:127.0.0.1', family: 6 }],
+    [{ address: '::ffff:a01:203', family: 6 }],
+    [
+      { address: '203.0.113.10', family: 4 },
+      { address: '192.168.0.9', family: 4 },
+    ],
+    [],
+  ]) {
+    b.resolve(to)
+    const out = (await b.call({ method: 'GET', path: '/v1/voices' }, 'private-' + n++)).json()
+    assert.equal(out.status, 'failed_safe', JSON.stringify(to))
+    assert.equal(out.normalized_error.code, 'DESTINATION_REFUSED')
+  }
+  // A write refused for its destination was never sent, so it is not left uncertain.
+  const write = (await b.call({ method: 'POST', path: '/v1/speech', body: 'hi' }, 'private-write')).json()
+  await b.send('POST', '/admin/approvals/' + write.execution_id, { approve: true }, b.h)
+  assert.equal((await b.call({ method: 'POST', path: '/v1/speech', body: 'hi' }, 'private-write')).json().status, 'failed_safe')
+  assert.equal(b.sent.length, 0)
+  assert.ok(b.looked.every((h) => h === 'api.example.com'))
+  // A public answer goes out.
+  b.resolve([{ address: '203.0.113.10', family: 4 }])
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'public-1')).json().status, 'confirmed')
+  assert.equal(b.sent.length, 1)
+})
+
+test('a host the operator listed may resolve to a private address', async (t) => {
+  const b = await broker(t, 'api.example.com, 10.0.0.5')
+  b.resolve([{ address: '10.1.2.3', family: 4 }])
+  assert.equal((await b.setPolicy({ ...policy, origin: 'https://10.0.0.5' })).statusCode, 200)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  assert.equal((await b.call({ method: 'GET', path: '/v1/voices' }, 'listed-1')).json().status, 'confirmed')
+  assert.equal(b.sent.length, 1)
+})
+
+test('private, shared, link-local and embedded IPv4 forms are told from public addresses', () => {
+  for (const a of ['127.0.0.1', '10.9.9.9', '172.31.0.1', '192.168.0.1', '100.127.0.1', '169.254.0.1', '0.0.0.0', '224.0.0.1',
+    '255.255.255.255', '::', '::1', 'fe80::1', 'fc00::1', 'fd12:3456::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:7f00:1',
+    '::ffff:10.0.0.1', '::10.0.0.1', '64:ff9b::a00:1', 'not-an-address'])
+    assert.equal(privateAddress(a), true, a)
+  for (const a of ['203.0.113.10', '8.8.8.8', '172.32.0.1', '100.128.0.1', '2001:db8::1', '2606:4700::1', '::ffff:8.8.8.8'])
+    assert.equal(privateAddress(a), false, a)
+})
+
+test('the approval shows the values and body that make one write differ from another, never the key', async (t) => {
+  const b = await broker(t)
+  assert.equal((await b.setPolicy(policy)).statusCode, 200)
+  const preview = async (args: object, idem: string) => {
+    const out = (await b.call(args, idem)).json()
+    assert.equal(out.status, 'approval_required', JSON.stringify(out))
+    return (await b.workspace()).approvals.find((x: { id: string }) => x.id === out.execution_id).preview
+  }
+  const one = await preview({ method: 'POST', path: '/v1/speech', query: { voice: 'calm' }, body: 'Hello' }, 'diff-1')
+  const two = await preview({ method: 'POST', path: '/v1/speech', query: { voice: 'loud' }, body: 'Hello' }, 'diff-2')
+  const three = await preview({ method: 'POST', path: '/v1/speech', query: { voice: 'calm' }, body: 'Jello' }, 'diff-3')
+  assert.equal(one.query.voice, 'calm')
+  assert.equal(two.query.voice, 'loud')
+  assert.equal(one.body_text, 'Hello')
+  assert.equal(three.body_text, 'Jello')
+  assert.notEqual(one.body_sha256, three.body_sha256)
+  // A long value is cut, but two that differ past the cut still read differently.
+  const long = (end: string) => 'a'.repeat(600) + end
+  const cutA = await preview({ method: 'POST', path: '/v1/speech', headers: { 'x-note': long('1') }, body: 'x' }, 'cut-1')
+  const cutB = await preview({ method: 'POST', path: '/v1/speech', headers: { 'x-note': long('2') }, body: 'x' }, 'cut-2')
+  assert.match(cutA.headers['x-note'], /cut: 601 characters, sha256 [0-9a-f]{16}/)
+  assert.notEqual(cutA.headers['x-note'], cutB.headers['x-note'])
+  // Text up to 16 KiB is shown whole.
+  const page = 'word '.repeat(3000)
+  assert.equal((await preview({ method: 'POST', path: '/v1/speech', body: page }, 'page-1')).body_text, page)
+  // A body that cannot be shown is refused, unless the owner allows writes unseen.
+  for (const [args, idem] of [
+    [{ method: 'POST', path: '/v1/speech', body: 'x'.repeat(16385) }, 'opaque-1'],
+    [{ method: 'POST', path: '/v1/speech', body_base64: Buffer.from([0, 255, 1]).toString('base64') }, 'opaque-2'],
+    [{ method: 'POST', path: '/v1/speech', body: 'a\u0000b' }, 'opaque-3'],
+    [{ method: 'POST', path: '/v1/speech', body: 'pay ‮evil' }, 'opaque-4'],
+  ] as const) {
+    const res = await b.call(args, idem)
+    assert.equal(res.statusCode, 422, res.body)
+    assert.match(res.json().detail, /opaque_writes/)
+  }
+  assert.equal((await b.setPolicy({ ...policy, opaque_writes: true })).statusCode, 200)
+  const binary = Buffer.from([0, 255, 1])
+  const unseen = await preview({ method: 'POST', path: '/v1/speech', body_base64: binary.toString('base64') }, 'opaque-5')
+  assert.equal(unseen.body_shown, false)
+  assert.equal(unseen.body_text, null)
+  assert.equal(unseen.body_sha256, createHash('sha256').update(binary).digest('hex'))
+  const view = await b.workspace()
+  assert.equal(JSON.stringify(view.approvals).includes(key), false)
+  const approval = view.approvals.find((x: { preview: { body_shown?: boolean } }) => x.preview.body_shown === false)
+  await b.send('POST', '/admin/approvals/' + approval.id, { approve: true }, b.h)
+  const done = (await b.call({ method: 'POST', path: '/v1/speech', body_base64: binary.toString('base64') }, 'opaque-5')).json()
+  assert.equal(done.status, 'confirmed')
+  assert.deepEqual(b.sent.at(-1)!.body, binary)
 })

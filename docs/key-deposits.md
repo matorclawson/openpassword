@@ -42,6 +42,10 @@ An agent can use a stored key without ever receiving it: it calls the service th
 2. Give the agent a grant with the operation `stored_secret.call`.
 3. The agent invokes `POST /v1/operations/stored_secret.call:invoke` with `arguments` such as `{"method":"GET","path":"/v1/voices","query":{"page":"1"}}`. A `GET` runs at once. Any other method waits for your approval of that exact request, which shows the method, the address, the query and header names and the body's size, never the key.
 
+The service at the origin receives the key with every call: set a policy only for a service you trust with that key. OpenPassword sends only to public addresses, checked each time the host is resolved, unless the operator lists the host in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` (see [operations](operations.md#request-limits)).
+
+The approval shows every query and header value and the body when it is text of at most 16 KiB. A write whose body cannot be shown (binary, not plain text, or larger) is refused unless the policy sets `"opaque_writes": true`; with it you approve such writes seeing only the body's size and digest, not what it says.
+
 The agent may send `content-type`, `accept`, `accept-language` and its own `x-` headers, never the key's header. OpenPassword never follows a redirect, refuses an answer larger than the cap or one that echoes the key, and hands back the status, a few headers (`content-type`, `content-length`, `retry-after`, `x-request-id`, `request-id`) and the body as base64. The exact rules are in the [contract](../contracts/v1/README.md#calls-with-a-stored-key).
 
 ## Limits

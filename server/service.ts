@@ -35,7 +35,7 @@ import { sourceOperation, readSource, ReadFailure } from './read-source.ts'
 import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
-import { Readable, Transform } from 'node:stream'
+import { Readable } from 'node:stream'
 import {
   modelLease,
   chat,
@@ -57,6 +57,7 @@ import {
   providers as builtins,
   sheetsResult,
   callPolicy,
+  opaqueWrite,
   secretCallOperation,
   secretCallPreview,
   secretCallResponseHeaders,
@@ -64,6 +65,15 @@ import {
 } from '../packages/connectors/index.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import {
+  DestinationRefused,
+  pinnedFetch,
+  privateAddress,
+  privateHosts,
+  vetDestination,
+  type Lookup,
+} from './egress.ts'
 
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
@@ -144,6 +154,10 @@ export type Limits = {
   held?: boolean
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
+  // How a stored-key call resolves its host (a test answers without DNS), and the hosts it may reach at a private
+  // address (default: OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS).
+  lookup?: Lookup
+  secretCallPrivateHosts?: string
 }
 export function service(
   dir: string,
@@ -178,6 +192,10 @@ function createService(
       'OPENPASSWORD_GRANT_RATE must be a whole number of requests per minute (0 disables it)',
     )
   const proxies = trustedProxies(limits.trustProxy ?? process.env.OPENPASSWORD_TRUST_PROXY)
+  const egressHosts = privateHosts(
+    limits.secretCallPrivateHosts ?? process.env.OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS,
+  )
+  const resolveHost: Lookup = limits.lookup ?? ((host) => dnsLookup(host, { all: true }))
   const web = new URL(origin)
   if (
     web.origin !== origin ||
@@ -1766,6 +1784,14 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS secret_call_policies(conn TEXT PRIMARY KEY,policy TEXT NOT NULL)',
   )
+  // The addresses this broker listens on, which a stored-key call may never reach.
+  function ownAddresses() {
+    try {
+      return api.addresses().map((a) => a.address)
+    } catch {
+      return []
+    }
+  }
   function secretPolicy(c: string): CallPolicy | undefined {
     const row = get('SELECT policy FROM secret_call_policies WHERE conn=?', c)
     return row ? callPolicy.parse(JSON.parse(String(row.policy))) : undefined
@@ -1781,6 +1807,10 @@ function createService(
   api.put('/admin/connections/:id/call-policy', async (r) => {
     const { t, c } = policyTarget(r),
       policy = callPolicy.parse(r.body)
+    // An address written into the policy is checked now; a name is checked each time it is resolved.
+    const host = new URL(policy.origin).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (isIP(host) && privateAddress(host) && !egressHosts.has(host))
+      fail(422, 'A stored key may be sent only to a public address')
     tx(() => {
       run(
         'INSERT INTO secret_call_policies VALUES(?,?) ON CONFLICT(conn) DO UPDATE SET policy=excluded.policy',
@@ -2885,31 +2915,35 @@ function createService(
     const q = z.object({ connection_id: name }).strict().parse(r.query)
     return issues.inspect(issueScope(r, q.connection_id), id(r))
   })
-  const operationBody = 65536
-  // A stored-key call may carry a body of up to 10 MiB, sent as base64. Every other operation keeps the usual limit,
-  // checked before its body is read.
-  async function operationLimit(r: FastifyRequest, _reply: unknown, payload: Readable) {
-    const operation = (r.params as { operation?: string }).operation
-    if (operation === secretCallOperation + ':invoke') return payload
-    if (r.headers['content-length'] !== undefined) {
-      if (Number(r.headers['content-length']) > operationBody)
-        fail(413, 'Request body is too large')
-      return payload
-    }
-    let seen = 0
-    return payload.pipe(
-      new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          seen += chunk.length
-          done(seen > operationBody ? new Refusal(413, 'Request body is too large') : null, chunk)
-        },
-      }),
+  const operationBody = 65536,
+    // Room for the JSON around a stored-key call's body: method, path, query, headers and the invocation's own fields.
+    envelopeBytes = 65536
+  // The most a stored-key call may send, decided from its headers alone before any of its body is read: a live grant
+  // that names the operation, on a stored secret with a call policy. Anyone else keeps the usual limit. The handler
+  // still checks the grant in full, host proof included.
+  function secretCallLimit(r: FastifyRequest) {
+    const token = /^Bearer ([A-Za-z0-9_-]+)$/.exec(r.headers.authorization || '')?.[1]
+    if (!token) return operationBody
+    const g = get(
+      'SELECT tenant,connection_id,ops FROM grants WHERE access=? AND active=1 AND access_until>? AND expires>?',
+      digest(token),
+      now(),
+      now(),
     )
+    if (!g || !JSON.parse(g.ops).includes(secretCallOperation)) return operationBody
+    const c = get('SELECT provider,active FROM connections WHERE tenant=? AND id=?', g.tenant, g.connection_id)
+    const p = c?.active && c.provider === 'stored_secret' ? secretPolicy(g.connection_id) : undefined
+    return p ? Math.max(operationBody, Math.ceil(p.max_request_bytes / 3) * 4 + envelopeBytes) : operationBody
   }
-  api.post('/v1/operations/:operation', { bodyLimit: 15 * 1048576, preParsing: operationLimit }, async (r) => {
+  async function admitSecretCall(r: FastifyRequest) {
+    // A body of unstated length could only be judged by reading it, so this route takes none.
+    if (r.headers['content-length'] === undefined) fail(411, 'Send this call with a Content-Length')
+    const declared = Number(r.headers['content-length'])
+    if (declared > operationBody && declared > secretCallLimit(r)) fail(413, 'Request body is too large')
+  }
+  async function invokeOperation(r: FastifyRequest, operation: string) {
     const g = grant(r),
-      b = invocation.parse(r.body),
-      operation = (r.params as { operation: string }).operation
+      b = invocation.parse(r.body)
     if (operation !== b.operation_id + ':invoke') fail(400, 'Operation mismatch')
     if (b.connection_id !== g.connection_id || !JSON.parse(g.ops).includes(b.operation_id))
       fail(403, 'Outside grant')
@@ -2995,6 +3029,17 @@ function createService(
       policy = secretCall ? secretPolicy(c.id) : undefined
     if (secretCall && !policy)
       fail(409, 'This stored key has no call policy: its owner sets one in the console first')
+    let unseen = false
+    try {
+      unseen = !!policy && opaqueWrite(b.arguments, policy)
+    } catch {
+      fail(422, 'Invalid operation arguments')
+    }
+    if (unseen)
+      fail(
+        422,
+        'This body cannot be shown for approval (binary, not plain text, or over 16 KiB); the owner allows such writes with opaque_writes in the call policy',
+      )
     if (
       !c.active ||
       (old && old.revision !== c.revision) ||
@@ -3393,8 +3438,15 @@ function createService(
           },
         }
       } else if (secretCall && policy) {
+        // The address is resolved and checked here, at the moment of sending, and the connection goes to that address
+        // only. A transport given to the broker (a test's) is used as it is, after the same check.
+        const target = await vetDestination(request.url.hostname, resolveHost, egressHosts, ownAddresses())
         const limit = policy.max_response_bytes,
-          res = await send(request.url, request.init)
+          res = await usageLedger.sendVia(
+            transport === fetch ? pinnedFetch(target) : transport,
+            request.url,
+            request.init,
+          )
         // A redirect is never followed, and where it would have led is not handed back.
         if (res.status >= 300 && res.status < 400) {
           await res.body?.cancel()
@@ -3931,12 +3983,16 @@ function createService(
       }
     } catch (e) {
       changed = e instanceof ConnectionChanged
+      const unsent = e instanceof DestinationRefused
       outcome = {
-        status: effect ? 'ambiguous' : 'failed_safe',
+        // A refused destination was never contacted, so even a write is known not to have happened.
+        status: effect && !unsent ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
           e instanceof ArtifactFull
             ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
+            : unsent
+              ? { code: 'DESTINATION_REFUSED', message: 'destination_refused' }
             : e instanceof ConnectionChanged
               ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
               : e instanceof GmailError || e instanceof ReadFailure
@@ -3998,7 +4054,16 @@ function createService(
     // The record is kept, so a repeat of the call is answered alike; the caller is told the connection moved.
     if (changed) fail(409, 'Connection changed')
     return outcome
-  })
+  }
+  api.post('/v1/operations/:operation', async (r) =>
+    invokeOperation(r, (r.params as { operation: string }).operation),
+  )
+  // The literal route wins over the one above, so only this operation can be admitted with a larger body.
+  api.post(
+    '/v1/operations/' + secretCallOperation + '::invoke',
+    { bodyLimit: Math.ceil((10 * 1048576) / 3) * 4 + envelopeBytes, onRequest: admitSecretCall },
+    async (r) => invokeOperation(r, secretCallOperation + ':invoke'),
+  )
   inbound(
     api,
     db,

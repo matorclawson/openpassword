@@ -8,6 +8,7 @@ import { sheetsRequest } from './sheets.js'
 import { secretCallOperation, secretCallRequest, type CallPolicy } from './stored-secret.js'
 export {
   callPolicy,
+  opaqueWrite,
   secretCallOperation,
   secretCallPreview,
   secretCallResponseHeaders,

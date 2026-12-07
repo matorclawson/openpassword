@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { createHash } from 'node:crypto'
 // A stored key is used only through the broker: the owner names one HTTPS origin, the header the key goes in, the
 // methods and the path prefixes, and an agent's call is checked against them. The agent never receives the key.
 export const secretCallOperation = 'stored_secret.call'
@@ -62,6 +63,9 @@ export const callPolicy = z
     paths: z.array(prefixPath).min(1).max(20),
     max_request_bytes: z.number().int().min(0).max(10 * MiB).default(MiB),
     max_response_bytes: z.number().int().min(1).max(50 * MiB).default(10 * MiB),
+    // With this set the owner may approve a write whose body cannot be shown (binary, not UTF-8 text, or over 16 KiB),
+    // seeing only its size and digest.
+    opaque_writes: z.boolean().default(false),
   })
   .strict()
   .transform((p) => ({ ...p, methods: [...new Set(p.methods)], paths: [...new Set(p.paths)] }))
@@ -119,10 +123,27 @@ export function checkSecretCall(args: Record<string, unknown>, policy: CallPolic
         : undefined
   if (body && call.method === 'GET') throw Error('A GET call has no body')
   if (body && body.length > policy.max_request_bytes) throw Error('Body too large')
-  return { call, body }
+  return { call, body, text: body ? shownText(body) : '' }
 }
+export const shownBodyMax = 16384
+// The body as text an owner can read, or null when it cannot be shown in full: not UTF-8, holding control characters
+// other than tab and line breaks or ones that reorder text on screen, or over 16 KiB.
+function shownText(body: Buffer): string | null {
+  if (body.length > shownBodyMax) return null
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(body)
+  } catch {
+    return null
+  }
+  return /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f‪-‮⁦-⁩]/.test(text) ? null : text
+}
+// A body nobody could inspect is sent only where the owner chose to approve such writes unseen.
+export const opaqueWrite = (args: Record<string, unknown>, policy: CallPolicy) =>
+  checkSecretCall(args, policy).text === null && !policy.opaque_writes
 export function secretCallRequest(args: Record<string, unknown>, secret: string, policy: CallPolicy) {
-  const { call, body } = checkSecretCall(args, policy)
+  const { call, body, text } = checkSecretCall(args, policy)
+  if (text === null && !policy.opaque_writes) throw Error('Body cannot be shown for approval')
   // The key travels in its one header only; a key that could not be sent as a header value is refused, not sent.
   if (!/^[\x21-\x7e]{1,4096}$/.test(secret)) throw Error('Invalid stored key')
   const url = new URL(call.path, policy.origin)
@@ -143,20 +164,55 @@ export function secretCallRequest(args: Record<string, unknown>, secret: string,
     },
   }
 }
-// What the owner sees before a call is approved: never the key, and the body itself only when it is short text.
+const valueMax = 500
+// A long value is cut for display, saying so with its full length and the start of its digest, so two values that
+// differ only past the cut still look different.
+function shown(v: string) {
+  return v.length <= valueMax
+    ? v
+    : v.slice(0, valueMax) +
+        ' … [cut: ' +
+        v.length +
+        ' characters, sha256 ' +
+        createHash('sha256').update(v).digest('hex').slice(0, 16) +
+        ']'
+}
+// What the owner sees before a call is approved: every query and header value the agent gave, and the body itself when
+// it is text of at most 16 KiB (JSON laid out to read). Otherwise its size and digest. Never the key, which is added
+// only when the request is sent.
 export function secretCallPreview(args: Record<string, unknown>, policy: CallPolicy) {
-  const { call, body } = checkSecretCall(args, policy)
+  const { call, body, text } = checkSecretCall(args, policy)
+  const sorted = (r: Record<string, string> | undefined, lower = false) =>
+    Object.fromEntries(
+      Object.entries(r ?? {})
+        .map(([k, v]) => [lower ? k.toLowerCase() : k, shown(v)])
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    )
+  let format: 'json' | 'text' | null = null,
+    content: string | null = null
+  if (body && text !== null) {
+    content = text
+    format = 'text'
+    try {
+      const pretty = JSON.stringify(JSON.parse(text), null, 2)
+      if (Buffer.byteLength(pretty) <= shownBodyMax) {
+        content = pretty
+        format = 'json'
+      }
+    } catch {}
+  }
   return {
     schema: 'secret-call/1',
     method: call.method,
     origin: policy.origin,
     path: call.path,
-    query_keys: Object.keys(call.query ?? {}).sort(),
-    header_names: Object.keys(call.headers ?? {})
-      .map((h) => h.toLowerCase())
-      .sort(),
+    query: sorted(call.query),
+    headers: sorted(call.headers, true),
     body_bytes: body?.length ?? 0,
-    ...(call.body !== undefined && body && body.length <= 2048 ? { body_text: call.body } : {}),
+    body_sha256: body ? createHash('sha256').update(body).digest('hex') : null,
+    body_shown: !body || text !== null,
+    body_format: format,
+    body_text: content,
   }
 }
 // The response headers handed back; everything else, cookies included, is dropped.

@@ -338,14 +338,20 @@ agent never receives the key.
 
 - The connection's owner (or the member who manages it) first sets a call policy with
   `PUT /admin/connections/{id}/call-policy` and removes it with `DELETE` on the same path. The body is
-  `{"origin","header","prefix","methods","paths","max_request_bytes","max_response_bytes"}`: `origin` is `https://host`
-  (or `https://host:port`) with no path, user or password; `header` is the header the key goes in, such as
+  `{"origin","header","prefix","methods","paths","max_request_bytes","max_response_bytes","opaque_writes"}`: `origin` is
+  `https://host` (or `https://host:port`) with no path, user or password, and an address written as the host must be
+  public (422 otherwise); `header` is the header the key goes in, such as
   `Authorization` or `xi-api-key` (not a content, transport or cookie header); `prefix` is optional text put before the
   key, such as `Bearer `; `methods` is a subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; `paths` is 1 to 20 path
   prefixes starting with `/`; `max_request_bytes` defaults to 1 MiB (at most 10 MiB) and `max_response_bytes` to
-  10 MiB (at most 50 MiB). Any other field is refused (422). Setting or removing a policy raises the connection's
+  10 MiB (at most 50 MiB); `opaque_writes` (default `false`) is described below. Any other field is refused (422). Setting or removing a policy raises the connection's
   revision, so a call prepared or approved under the earlier policy is refused as `connection_binding_changed` (400).
 - Without a policy, `stored_secret.call` is refused with 409 before anything is recorded.
+- `POST /v1/operations/stored_secret.call:invoke` must state `Content-Length` (411 otherwise, before any body is read).
+  A body over 64 KiB is read only when the headers alone show a live grant that names `stored_secret.call` on a stored
+  secret with a call policy, and the stated length is at most `max_request_bytes` × 4/3 plus 64 KiB; otherwise it is
+  refused with 413 before the body is read. Every other operation keeps the 64 KiB limit. The grant is then checked in
+  full as for any call.
 - `arguments` is `{"method","path","query","headers","body"}` or with `body_base64` in place of `body` (one body at
   most, none for `GET`). `method` must be in the policy. `path` must start with one of the policy's prefixes at a segment
   boundary (`/v1/text` admits `/v1/text/abc`, not `/v1/text-admin`) and may hold no `..` or `.` segment, no `//`, no
@@ -353,6 +359,12 @@ agent never receives the key.
   strings. `headers` may name only `content-type`, `accept`, `accept-language` and `x-` headers; the key's header, and
   `x-` headers that name a method, an override or forwarding, are refused. The body must fit `max_request_bytes`.
   Anything else is refused as invalid arguments (422) before the service is called.
+- At the moment of sending, the broker resolves the origin's host itself and refuses the call if any address it gives is
+  not public: loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7), shared (100.64/10), link-local (169.254/16,
+  fe80::/10), unspecified, multicast or reserved, in IPv4, IPv6 or an IPv6 form carrying IPv4, or an address the broker
+  listens on. The connection then goes to the address it checked, with the TLS name and certificate of the host. A
+  refused destination is never contacted: the outcome is `failed_safe` with `DESTINATION_REFUSED`, for a write too. Hosts
+  the operator lists in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` when the broker starts may resolve to private addresses.
 - The broker sends to `origin` + `path` and never follows a redirect: a 3xx answer is refused. The answer is read under
   `max_response_bytes` and refused whole if larger. An answer that contains the key is refused.
 - A confirmed call answers `result: {"status","headers","body_base64","body_bytes","body_sha256"}`, whatever the
@@ -360,6 +372,9 @@ agent never receives the key.
   `request-id`. The body is not kept: a repeat of the call with the same idempotency key answers with the same result
   without `body_base64`.
 - A `GET` is a read and runs at once. Any other method needs the owner's approval for that exact request, like other
-  operations that act on an account; the approval shows the method, origin, path, query and header names and the body's
-  size (and a short text body), never the key. `GET /v1/capabilities` lists the operation with
+  operations that act on an account. The approval shows the method, origin, path, every query and header value (a value
+  over 500 characters is cut, marked with its length and the start of its sha256), the body's size and sha256, and the
+  body itself when it is UTF-8 text of at most 16 KiB without control or reordering characters (JSON laid out to read).
+  A write whose body cannot be shown that way is refused (422) unless the policy sets `opaque_writes: true`; with it the
+  owner approves such a write seeing only its size and digest. The key is never part of the approval. `GET /v1/capabilities` lists the operation with
   `approval: "exact_unless_get"` and the connection's `call_policy`.
