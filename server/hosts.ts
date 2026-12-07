@@ -1,5 +1,5 @@
 import { Refusal } from './refusal.ts'
-import { createPublicKey, randomUUID, verify } from 'node:crypto'
+import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -76,6 +76,168 @@ export function hosts(
     if (!host) deny()
     event(String(host.tenant), 'Host connected', String(host.id))
     return { id: host.id }
+  })
+
+  // Connecting a computer without a ticket (release-056, Architect dacfb79b). The computer asks with its label and
+  // key and prints a short code and a link; the owner opens the link signed in, compares the code and the key
+  // fingerprint with the terminal, and approves with a passkey. The link carries a secret in its fragment (never sent
+  // in a URL a server logs): only someone holding it sees or decides the request. Nothing ties a request to a
+  // workspace before that approval, so no workspace sees another's waiting computers; the approval binds it to the
+  // approver's workspace and creates the computer with the exact key the request was made with.
+  db.exec(`CREATE TABLE IF NOT EXISTS host_requests(id TEXT PRIMARY KEY,label TEXT NOT NULL,pub TEXT NOT NULL,
+    code TEXT NOT NULL,link TEXT NOT NULL,poll TEXT NOT NULL,source TEXT NOT NULL,expires INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting',host TEXT,tenant TEXT);
+    CREATE INDEX IF NOT EXISTS host_requests_waiting ON host_requests(state,expires);`)
+  const requestLife = 600000,
+    perSource = 3,
+    allWaiting = 50
+  // Letters and digits a person cannot mistake for one another when comparing by eye.
+  const codeAlphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+  const shortCode = () =>
+    Array.from(randomBytes(8), (b) => codeAlphabet[b % codeAlphabet.length])
+      .join('')
+      .replace(/^(.{4})/, '$1-')
+  // The digest of the computer's public key, as `openpassword host connect` prints it.
+  const keyFingerprint = (key: string) =>
+    createHash('sha256')
+      .update(Buffer.from(key, 'base64url'))
+      .digest('hex')
+      .slice(0, 16)
+      .replace(/(.{4})(?!$)/g, '$1 ')
+  const hostKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+  const requestId = z.object({ id: z.string().uuid() })
+  function waitingRequest(id: string, link: string) {
+    const row = db
+      .prepare(
+        "SELECT * FROM host_requests WHERE id=? AND link=? AND state='waiting' AND expires>?",
+      )
+      .get(id, digest(link), Date.now())
+    if (!row)
+      throw new Refusal(
+        404,
+        'This request has ended or the link is not complete. Run the command again',
+      )
+    return row
+  }
+  api.post('/v1/hosts/enrollments', async (r) => {
+    const b = z
+      .object({ label: z.string().trim().min(1).max(100), key: hostKey })
+      .strict()
+      .parse(r.body)
+    const id = randomUUID(),
+      code = shortCode(),
+      link = opaque(),
+      poll = opaque()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.prepare(
+        "UPDATE host_requests SET state='expired' WHERE state='waiting' AND expires<=?",
+      ).run(Date.now())
+      const count = (where: string, ...args: string[]) =>
+        Number(
+          db
+            .prepare("SELECT COUNT(*) AS n FROM host_requests WHERE state='waiting'" + where)
+            .get(...args)!.n,
+        )
+      if (count(' AND source=?', r.ip) >= perSource || count('') >= allWaiting)
+        throw new Refusal(
+          429,
+          'Too many computers are waiting for approval. Try again in a few minutes',
+        )
+      db.prepare(
+        'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires) VALUES(?,?,?,?,?,?,?,?)',
+      ).run(id, b.label, b.key, code, digest(link), digest(poll), r.ip, Date.now() + requestLife)
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+    return {
+      request_id: id,
+      code,
+      key_fingerprint: keyFingerprint(b.key),
+      approve_url: origin + '/computers/approve/' + id + '#' + link,
+      poll_token: poll,
+      expires_at: new Date(Date.now() + requestLife).toISOString(),
+      interval_seconds: 5,
+    }
+  })
+  api.post('/v1/hosts/enrollments/:id/status', async (r) => {
+    const { id } = requestId.parse(r.params)
+    const { poll_token } = z
+      .object({ poll_token: z.string().regex(/^[\w-]{43}$/) })
+      .strict()
+      .parse(r.body)
+    const row = db
+      .prepare('SELECT state,expires,host FROM host_requests WHERE id=? AND poll=?')
+      .get(id, digest(poll_token))
+    if (!row) deny()
+    const state =
+      row.state === 'waiting' && Number(row.expires) <= Date.now() ? 'expired' : String(row.state)
+    return state === 'approved' ? { state, host_id: row.host } : { state }
+  })
+  // The page the link opens: what the owner compares with the terminal. Seeing it changes nothing.
+  api.get('/admin/host-requests/:id', async (r) => {
+    const s = session(r)
+    if (s.role !== 'owner') deny()
+    const { id } = requestId.parse(r.params)
+    const link = r.headers['openpassword-link']
+    if (typeof link !== 'string') deny()
+    const row = waitingRequest(id, link)
+    return {
+      id,
+      label: row.label,
+      code: row.code,
+      key_fingerprint: keyFingerprint(String(row.pub)),
+      expires_at: new Date(Number(row.expires)).toISOString(),
+    }
+  })
+  const decision = z
+    .object({
+      link: z.string().regex(/^[\w-]{43}$/),
+      shown_code: z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+    })
+    .strict()
+  api.post('/admin/host-requests/:id/approve', async (r) => {
+    const s = session(r)
+    if (s.role !== 'owner') deny()
+    const { id } = requestId.parse(r.params)
+    const b = decision.parse(r.body)
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = waitingRequest(id, b.link)
+      if (row.code !== b.shown_code)
+        throw new Refusal(409, 'This is not the request you were shown. Reload the page')
+      if (db.prepare('SELECT 1 FROM cli_hosts WHERE pub=? AND revoked=0').get(String(row.pub)))
+        throw new Refusal(409, 'A computer with this key is already connected')
+      const host = randomUUID()
+      db.prepare(
+        'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub) VALUES(?,?,?,NULL,?,?)',
+      ).run(host, s.tenant, String(row.label), Date.now(), String(row.pub))
+      db.prepare("UPDATE host_requests SET state='approved',host=?,tenant=? WHERE id=?").run(
+        host,
+        s.tenant,
+        id,
+      )
+      event(s.tenant, 'Host connected', host)
+      db.exec('COMMIT')
+      return { state: 'approved', host_id: host }
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+  })
+  api.post('/admin/host-requests/:id/deny', async (r) => {
+    const s = session(r)
+    if (s.role !== 'owner') deny()
+    const { id } = requestId.parse(r.params)
+    const b = decision.pick({ link: true }).strict().parse(r.body)
+    waitingRequest(id, b.link)
+    db.prepare(
+      "UPDATE host_requests SET state='denied',tenant=? WHERE id=? AND state='waiting'",
+    ).run(s.tenant, id)
+    event(s.tenant, 'Computer connection refused', id)
+    return { state: 'denied' }
   })
   const verified = new WeakMap<FastifyRequest, string>()
   let cleanup = 0
