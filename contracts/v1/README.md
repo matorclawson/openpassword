@@ -20,7 +20,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
