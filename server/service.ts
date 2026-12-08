@@ -7,6 +7,8 @@ import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
 import { canonical, requestHash } from './request-digest.ts'
+import { approvalLines } from './approvals.ts'
+import { hasNonFinite } from './finite.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import { bundles } from './bundles.ts'
@@ -700,6 +702,11 @@ function createService(
       !r.headers['content-type'].startsWith('application/json')
     )
       fail(415, 'Use JSON')
+  })
+  // A number too large to hold would be read as an infinite value, which a re-written request or a digest turns into
+  // null. Every route that reads a JSON body refuses it; routes that keep the bytes parse them the same way first.
+  api.addHook('preValidation', async (r) => {
+    if (hasNonFinite(r.body)) fail(400, 'A number in the request is too large')
   })
   api.addHook('preHandler', async (r) => {
     if (
@@ -2313,6 +2320,16 @@ function createService(
         ...(fenced(r) ? { connection_revision: String(c.revision) } : {}),
       },
     ]
+  })
+  api.get('/v1/approvals', async (r) => {
+    const g = grant(r),
+      c = conn(g.tenant, g.connection_id),
+      { key } = z.object({ key: z.string().min(1).max(200).optional() }).strict().parse(r.query)
+    return approvalLines(
+      db,
+      { tenant: g.tenant, actor: g.id, connection: c.id, revision: Number(c.revision) },
+      key,
+    )
   })
   api.get('/v1/models', async (r) => {
     const g = grant(r),
