@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -99,7 +99,7 @@ async function world(t: TestContext) {
   const codes = (r: { json: () => any }) => r.json().blockers.map((b: { code: string }) => b.code)
   const actions = (tenant: string) =>
     db.prepare('SELECT action FROM events WHERE tenant=? ORDER BY id').all(tenant).map((e) => String(e.action))
-  return { db, send, owner, workspace, switchTo, host, connectionWithAccess, enroll, approved, plan, codes, actions }
+  return { api, db, send, owner, workspace, switchTo, host, connectionWithAccess, enroll, approved, plan, codes, actions }
 }
 
 test('a move carries the agent access and its computer binding, keeps the secret and the token, and needs a passkey', async (t) => {
@@ -161,6 +161,64 @@ test('a move carries the agent access and its computer binding, keeps the secret
   // It is no longer in the old workspace to be moved again from there.
   await w.switchTo(home)
   assert.equal((await w.plan(connection, target)).statusCode, 404)
+})
+
+test('a move carries the incoming webhook: deliveries keep arriving, its history follows, and both workspaces log the move', async (t) => {
+  const w = await world(t)
+  const home = await w.workspace()
+  const made = await w.send(
+    '/admin/connections',
+    { provider: 'loops', label: 'Example loops', external_identity: 'Team', secret: 'synthetic-key' },
+    w.owner,
+  )
+  assert.equal(made.statusCode, 200, made.body)
+  const connection = String(made.json().connection_id)
+  const key = Buffer.from('synthetic signing key')
+  const site = await w.send('/admin/webhooks', { connection_id: connection, secret: key.toString('base64') }, w.owner)
+  assert.equal(site.statusCode, 200, site.body)
+  const hook = String(site.json().id)
+  // A signed delivery, as the provider sends one (Standard Webhooks).
+  const deliver = (id: string, body: string) => {
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const signature = 'v1,' + createHmac('sha256', key).update(id + '.' + timestamp + '.' + body).digest('base64')
+    return w.api.inject({
+      method: 'POST',
+      url: '/hooks/' + hook,
+      payload: body,
+      headers: { 'content-type': 'application/json', 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signature },
+    })
+  }
+  const events = () => w.send('/admin/webhooks/' + hook + '/events', undefined, w.owner)
+  assert.equal((await deliver('before', '{"n":1}')).statusCode, 204)
+  const target = String((await w.send('/admin/workspaces', { label: 'Example zeo' }, w.owner)).json().id)
+  const homeLabel = String(w.db.prepare('SELECT label FROM workspaces WHERE id=?').get(home)!.label)
+
+  // The plan names the webhook, and nothing stops the move: it has no agent access to pair.
+  const ready = (await w.plan(connection, target)).json()
+  assert.deepEqual([ready.webhooks, ready.blockers], [[hook], []])
+  w.enroll()
+  const moved = await w.approved('/admin/connections/' + connection + '/move', { workspace: target, hosts: {} })
+  assert.equal(moved.statusCode, 200, moved.body)
+  assert.equal(String(w.db.prepare('SELECT tenant FROM webhook_sites WHERE id=?').get(hook)!.tenant), target)
+
+  // The provider keeps the same address: a delivery after the move is taken, under the target workspace.
+  assert.equal((await deliver('after', '{"n":2}')).statusCode, 204)
+  // The old workspace no longer sees the webhook or its history; the target sees both deliveries, before and after.
+  assert.equal((await events()).statusCode, 404)
+  assert.ok(w.actions(home).includes('Connection moved to Example zeo'))
+  assert.ok(!w.actions(home).some((a) => a.startsWith('Connection moved from ')))
+  await w.switchTo(target)
+  const listed = await events()
+  assert.equal(listed.statusCode, 200, listed.body)
+  assert.deepEqual(
+    listed.json().map((e: { message: string; payload: unknown }) => [e.message, e.payload]),
+    [
+      ['before', { n: 1 }],
+      ['after', { n: 2 }],
+    ],
+  )
+  assert.ok(w.actions(target).includes('Connection moved from ' + homeLabel))
+  assert.ok(!w.actions(target).some((a) => a.startsWith('Connection moved to ')))
 })
 
 test('a move is refused for a personal connection, unfinished work, staged files, a linked item and member-issued access', async (t) => {
