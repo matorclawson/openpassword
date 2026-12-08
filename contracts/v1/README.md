@@ -462,7 +462,7 @@ characters) answers only the request made under that idempotency key; any other 
 | `waiting` | Not decided. `decided_at` is null. |
 | `approved` | Approved and not yet run. Invoke again with the same key. |
 | `declined` | Declined. It will not run. |
-| `running` | Approved and running now. No result is recorded yet; invoke again with the same key later. |
+| `running` | Approved and running now. No result is recorded yet; invoke again with the same key later. Until the run finishes, an invoke with that key answers status `ambiguous` with no receipt. |
 | `executed` | Approved and finished, whatever the outcome. Invoke again with the same key for the recorded result. When the provider did not confirm the effect, that result has status `ambiguous`. |
 
 Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
