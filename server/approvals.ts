@@ -2,12 +2,13 @@
 // Approvals do not expire. Runs consumed by a standing draft approval never waited for a person and are not listed.
 import type { DatabaseSync } from 'node:sqlite'
 
-export type ApprovalState = 'waiting' | 'approved' | 'declined' | 'executed'
+export type ApprovalState = 'waiting' | 'approved' | 'declined' | 'running' | 'executed'
 
 const lines: Record<ApprovalState, (decided: string) => string> = {
   waiting: () => 'Waiting for the owner.',
   approved: (at) => `Approved at ${at}. Invoke again with the same key now; it runs once.`,
   declined: (at) => `Declined at ${at}. It will not run.`,
+  running: () => 'Running now. Invoke again with the same key later for the result.',
   executed: () => 'Approved and used. Invoke again with the same key for the recorded result.',
 }
 
@@ -43,7 +44,9 @@ export function approvalLines(
           ? 'approved'
           : row.state === 'denied'
             ? 'declined'
-            : 'executed'
+            : row.state === 'running'
+              ? 'running'
+              : 'executed'
     // A decision still being applied leaves the run waiting; it has no decision time until it is.
     const at =
       state === 'waiting' || row.at == null ? null : new Date(Number(row.at)).toISOString()

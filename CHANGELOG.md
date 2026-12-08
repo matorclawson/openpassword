@@ -8,11 +8,13 @@
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - **Move a connection to another workspace.** The owner moves one connection with the agent access that uses it, its incoming webhooks and the computers that access is bound to, with a passkey; a dry run lists what would move and what stops it first. See `docs/connection-move.md`.
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
+- **A request body with a number too large to hold is refused.** A JSON number beyond what a double can represent (`1e400`) anywhere in a request now gets 400 instead of being read as `null`. Valid requests are unchanged. See [the contract](contracts/v1/README.md#request-digest).
 - **Read selected Telegram and WhatsApp messages.** Telegram reads return bounded updates from approved chats. WhatsApp reads list or fetch messages by direction for the configured sender. See [the connector contracts](contracts/v1/README.md#connector-reads).
 - **Rename a connection.** People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
 - **The request digest is defined.** How `receipt.request_digest` is computed is written down byte for byte, with language-neutral cases. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#request-digest).
 - **What the GitHub door admits is written down.** The checks the door routes make before answering that no door is enrolled now have language-neutral cases in the contract, run against the server. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#github-door-admission).
-- **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
+- **A request still running is reported as running.** `GET /v1/approvals` no longer labels an in-flight request `executed` and tells it to fetch a result that is not recorded yet.
+- **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined, running or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
 
 ## 0.5.5 · 2026-12-07
 
