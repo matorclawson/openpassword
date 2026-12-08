@@ -147,6 +147,8 @@ test('a lease runs from request to removal and issues one certificate, once', as
   const blob = Buffer.from(issued.body.certificate.split(' ')[1], 'base64')
   assert.ok(blob.includes(Buffer.from(made.principal)))
   assert.ok(blob.includes(Buffer.from('openpassword:' + made.id + ':' + grantId)))
+  // An ordinary target forces nothing: the host decides what runs.
+  assert.equal(blob.includes(Buffer.from('force-command')), false)
   // Never a second certificate for one lease, however it is asked.
   const again = await f.call('POST', '/v1/ssh/requests/' + made.id + ':issue', {}, f.asGrant())
   assert.equal(code(again), 'ssh_lease_invalid')
@@ -900,4 +902,45 @@ test('a target is asked for by its purpose name or its id, as one request under 
   assert.equal((await f.ask('', { target_id: undefined }, 'o'.repeat(16))).status, 422)
   assert.equal((await f.ask('', { target_id: undefined, target: 'nothing-here' }, 'o'.repeat(16))).status, 404)
   assert.equal((await f.ask('', { target_id: undefined, target: 'gate-production-04' }, 'o'.repeat(16))).status, 404)
+})
+
+test('a deploy target names one command and an op-deploy group; the approved request carries both and the certificate forces the command', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const command = '/usr/local/libexec/openpassword/deploy-profrod-site'
+  const make = (extra: object) =>
+    f.call('POST', '/admin/ssh/targets', { name: 'deploy-x', keeper_host: keeperHost, sources, grants: [grantId], ...extra }, f.owner)
+  // A group is only ever an op-deploy group, needs a command, and a deploy target is not a gate target.
+  for (const bad of [
+    { host_group: 'wheel', command },
+    { host_group: 'sudo', command },
+    { host_group: 'op-deploy-profrod' },
+    { command, gate: true },
+    { command: 'deploy-profrod-site' },
+    { command: '/usr/local/bin/x y' },
+  ])
+    assert.equal((await make(bad)).status, 422, JSON.stringify(bad))
+  const target = (await make({ name: 'deploy-profrod-site', command, host_group: 'op-deploy-profrod' })).body
+  assert.equal(target.command, command)
+  assert.equal(target.host_group, 'op-deploy-profrod')
+
+  await f.poll()
+  const made = (await f.ask(target.id)).body
+  const intent = JSON.parse(f.db.prepare('SELECT intent FROM ssh_requests WHERE id=?').get(made.id)!.intent as string)
+  assert.equal(intent.command, command)
+  assert.equal(intent.host_group, 'op-deploy-profrod')
+  assert.equal((await f.decide(made.id, made.intent_sha256)).body.state, 'approved')
+  await f.poll()
+  assert.equal((await f.report(made.id, 'ready', { users: 1 })).status, 200)
+  // While the lease is live its command and group stay as approved.
+  for (const change of [{ command: '/usr/local/libexec/openpassword/other' }, { host_group: 'op-deploy-other' }, { command: undefined, host_group: undefined }])
+    assert.equal(
+      code(await f.call('POST', '/admin/ssh/targets/' + target.id, { name: 'deploy-profrod-site', keeper_host: keeperHost, sources, grants: [grantId], command, host_group: 'op-deploy-profrod', ...change }, f.owner)),
+      'ssh_target_changed',
+    )
+  const issued = await f.call('POST', '/v1/ssh/requests/' + made.id + ':issue', {}, f.asGrant())
+  assert.equal(issued.status, 200, JSON.stringify(issued.body))
+  const blob = Buffer.from(issued.body.certificate.split(' ')[1], 'base64')
+  assert.ok(blob.includes(Buffer.from('force-command')))
+  assert.ok(blob.includes(Buffer.from(command)))
 })

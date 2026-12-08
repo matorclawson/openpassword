@@ -16,7 +16,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { Refusal } from './refusal.ts'
-import { SshError, authorityLine, publicKey, sources as checkSources, userCertificate } from './ssh-certificate.ts'
+import { SshError, authorityLine, forcedCommand, publicKey, sources as checkSources, userCertificate } from './ssh-certificate.ts'
 
 type Row = Record<string, any>
 type Principal = { tenant: string; role: string; member?: string | null }
@@ -128,6 +128,12 @@ const targetFields = {
   // Unset: the quota for the kind of target. The canary of a real gate sets the final numbers.
   quota_bytes: z.number().int().min(QUOTA_BYTES.min).max(QUOTA_BYTES.max).optional(),
   quota_files: z.number().int().min(QUOTA_FILES.min).max(QUOTA_FILES.max).optional(),
+  // A deploy target: the one command its certificates allow (a root-owned wrapper on the host), and the host group the
+  // keeper adds its lease users to, which the host's sudo rule names. A group is always an op-deploy-* group, so a
+  // target can never put a lease user in wheel, sudo or admin, and it needs a command, so the group's rights are
+  // reached only through that command.
+  command: z.string().max(201).optional(),
+  host_group: z.string().regex(/^op-deploy-[a-z0-9-]{1,22}$/).optional(),
 }
 const targetInput = z
   .object(targetFields)
@@ -234,6 +240,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     ['gate', 'INTEGER NOT NULL DEFAULT 0'],
     ['quota_bytes', 'INTEGER NOT NULL DEFAULT ' + QUOTA.other.bytes],
     ['quota_files', 'INTEGER NOT NULL DEFAULT ' + QUOTA.other.files],
+    ['command', 'TEXT'],
+    ['host_group', 'TEXT'],
   ])
     if (!(db.prepare('PRAGMA table_info(ssh_targets)').all() as Row[]).some((c) => c.name === column))
       db.exec('ALTER TABLE ssh_targets ADD COLUMN ' + column + ' ' + kind)
@@ -274,6 +282,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       gate: !!t.gate,
       quota_bytes: t.quota_bytes,
       quota_files: t.quota_files,
+      command: t.command ?? null,
+      host_group: t.host_group ?? null,
       // Standing allowances, each with what it has used today (UTC).
       allowances: all('SELECT grant_id,daily FROM ssh_allowances WHERE target=? ORDER BY grant_id', t.id).map((a) => ({
         grant_id: a.grant_id,
@@ -380,6 +390,9 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     if (!keeper || (taken && taken.id !== own) || b.login_max > b.lease_max || b.lease_max > leaseCap(b))
       refuse('ssh_target_invalid')
     convert(() => checkSources(b.sources))
+    if (b.command !== undefined) convert(() => forcedCommand(b.command!))
+    if ((b.host_group !== undefined && b.command === undefined) || (b.command !== undefined && b.gate))
+      refuse('ssh_target_invalid')
     const clash = get('SELECT id FROM ssh_targets WHERE tenant=? AND name=?', s.tenant, b.name)
     if (clash && clash.id !== own) refuse('ssh_target_invalid')
   }
@@ -398,7 +411,7 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
     }
     run(
       `INSERT INTO ssh_targets(id,tenant,name,keeper,sources,grants,login_max,lease_max,capacity,revision,active,serial,seq,
-        polled,keys,gate,quota_bytes,quota_files) VALUES(?,?,?,?,?,?,?,?,?,1,1,0,0,0,?,?,?,?)`,
+        polled,keys,gate,quota_bytes,quota_files,command,host_group) VALUES(?,?,?,?,?,?,?,?,?,1,1,0,0,0,?,?,?,?,?,?)`,
       id,
       s.tenant,
       b.name,
@@ -412,6 +425,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       b.gate ? 1 : 0,
       b.quota_bytes,
       b.quota_files,
+      b.command ?? null,
+      b.host_group ?? null,
     )
     event(s.tenant, 'SSH target created', id)
     return publicView(get('SELECT * FROM ssh_targets WHERE id=?', id)!)
@@ -433,11 +448,14 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         (!t.active ||
           t.keeper !== b.keeper_host ||
           !same(JSON.parse(t.sources), b.sources) ||
-          !same(JSON.parse(t.grants), b.grants))
+          !same(JSON.parse(t.grants), b.grants) ||
+          // A live lease keeps the command and group it was approved with.
+          (t.command ?? undefined) !== b.command ||
+          (t.host_group ?? undefined) !== b.host_group)
       )
         refuse('ssh_target_changed')
       run(
-        'UPDATE ssh_targets SET name=?,keeper=?,sources=?,grants=?,login_max=?,lease_max=?,capacity=?,gate=?,quota_bytes=?,quota_files=?,revision=revision+1,active=1 WHERE id=?',
+        'UPDATE ssh_targets SET name=?,keeper=?,sources=?,grants=?,login_max=?,lease_max=?,capacity=?,gate=?,quota_bytes=?,quota_files=?,command=?,host_group=?,revision=revision+1,active=1 WHERE id=?',
         b.name,
         b.keeper_host,
         JSON.stringify(b.sources),
@@ -448,6 +466,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         b.gate ? 1 : 0,
         b.quota_bytes,
         b.quota_files,
+        b.command ?? null,
+        b.host_group ?? null,
         id,
       )
       // An allowance lives only on a gate target, and only for a grant the target still lists. It was approved for the
@@ -780,6 +800,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         login_seconds: b.login_seconds,
         // The lease user's disk quota, fixed now: the target's, as the owner set it.
         quota: { bytes: Number(t!.quota_bytes), files: Number(t!.quota_files) },
+        ...(t!.command ? { command: t!.command } : {}),
+        ...(t!.host_group ? { host_group: t!.host_group } : {}),
         requested_at: t0,
         approve_by: t0 + DECIDE,
     })
@@ -857,6 +879,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
           issuedAt,
           lifetime: Math.min(intent.login_seconds, notAfter - issuedAt),
           notAfter,
+          // The command the owner approved, from the request, never the target as it stands now.
+          ...(intent.command ? { forceCommand: intent.command } : {}),
         }),
       )
       run(
