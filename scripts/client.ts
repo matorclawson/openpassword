@@ -13,7 +13,7 @@ await build({
   alias: {
     '@openpassword/client/host-proof': resolve('packages/client/host-proof.ts'),
     '@openpassword/client/paths': resolve('packages/client/paths.ts'),
-    '@openpassword/client':resolve('packages/client/index.ts'),
+    '@openpassword/client': resolve('packages/client/index.ts'),
   },
   legalComments: 'eof',
 })
