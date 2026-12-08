@@ -23,3 +23,8 @@ test('the drop-in neither repeats nor overrides a line of the broker unit, and n
   for (const path of ['deploy/upgrade.sh', 'deploy/upgrade.ts', 'scripts/package.sh'])
     assert.doesNotMatch(readFileSync(path, 'utf8'), /egress\.conf|deploy\/egress/, path)
 })
+
+test('the broker unit has no IPAddressAllow, which would win over the drop-in deny', () => {
+  const unit = lines('deploy/systemd/openpassword-broker.service').map((line) => line.trim())
+  assert.ok(!unit.some((line) => /^IPAddressAllow\s*=/.test(line)))
+})

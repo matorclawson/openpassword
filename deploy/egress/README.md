@@ -47,8 +47,15 @@ host, pick an address in a denied range that answers without it, and compare the
 connect and the second should fail:
 
 ```sh
-sudo systemd-run --wait --pipe -p DynamicUser=yes curl -sS --max-time 5 http://ADDRESS/
-sudo systemd-run --wait --pipe -p DynamicUser=yes -p IPAddressDeny=link-local curl -sS --max-time 5 http://ADDRESS/
+echo 'url = "http://ADDRESS/"' | sudo systemd-run --wait --pipe -p DynamicUser=yes curl -sS --max-time 5 -K -
+echo 'url = "http://ADDRESS/"' | sudo systemd-run --wait --pipe -p DynamicUser=yes -p IPAddressDeny=link-local curl -sS --max-time 5 -K -
+```
+
+The address reaches curl on standard input (`-K -` reads curl options from it), not on the systemd-run command line,
+where systemd may expand `%` and `$`. That keeps an IPv6 link-local address with a zone index intact, for example:
+
+```sh
+echo 'url = "http://[fe80::1%25eth0]/"' | sudo systemd-run --wait --pipe -p DynamicUser=yes curl -sS --max-time 5 -K -
 ```
 
 Then make one provider call through the broker.
