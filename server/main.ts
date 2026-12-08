@@ -5,9 +5,12 @@ import { releaseWhenAsked, startHeld } from './hold.ts'
 import type { Release } from './release.ts'
 import { resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { stateDir } from '../packages/client/paths.ts'
 import type { FastifyInstance } from 'fastify'
 process.umask(0o077)
-const dir = resolve(process.env.OPENPASSWORD_HOME || homedir() + '/.openpassword')
+const dir = resolve(
+  process.env.OPENPASSWORD_HOME || stateDir('openpassword', homedir() + '/.openpassword'),
+)
 const held = heldSocket(process.env, process.pid)
 const handoverDir = process.env.OPENPASSWORD_HANDOVER_DIR
 const holdFile = process.env.OPENPASSWORD_HOLD_FILE
