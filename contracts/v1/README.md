@@ -381,6 +381,74 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
 
+## Request digest
+
+An answer from `POST /v1/operations/{operation_id}:invoke` that carries `receipt.request_digest` gives `sha256:`
+followed by 64 lower-case hexadecimal digits: SHA-256 over the UTF-8 bytes of the canonical text of this list of four,
+
+```
+[operation_id, arguments, expect or null, connector_revision or null]
+```
+
+- `operation_id` is taken without surrounding white space. `connection_id` and `idempotency_key` are not covered.
+- An omitted `expect` or `connector_revision` and an explicit null `connector_revision` are both `null`. An empty
+  `connector_revision` is `""`, which is different.
+- The values are the ones read from the request's JSON, not its bytes. Of a repeated member name the last counts. A
+  request with a member named `__proto__`, or a `constructor` member holding `prototype`, is refused before any digest.
+
+The canonical text has no white space between tokens.
+
+- Lists keep their order. `true`, `false` and `null` are written as such.
+- An object's members are written in this order, at every depth: first the names that are array indexes (`0`, or digits
+  without a leading zero, up to 4294967294) by numeric value; then all other names by their UTF-16 code units, compared
+  as unsigned numbers. Nothing is normalized. A character beyond U+FFFF therefore sorts by its surrogates, before
+  U+E000.
+- In a string, and in a member name, `"` and `\` are escaped with a backslash; U+0008, U+0009, U+000A, U+000C and
+  U+000D are `\b`, `\t`, `\n`, `\f` and `\r`; every other character below U+0020, and every unpaired surrogate, is `\u`
+  and four lower-case hexadecimal digits. All other characters stand for themselves, `/`, `<`, `>`, `&`, U+007F, U+2028
+  and U+2029 included.
+- A number is read as IEEE 754 binary64 and written as ECMAScript writes it: the shortest digits that read back as the
+  same value; plain notation from 1e-6 up to but not including 1e21, otherwise `d.ddde+n` or `d.ddde-n`; negative zero
+  is `0`. Digits beyond binary64's precision are lost, and a number too large for it is written `null`, so such requests
+  share a digest with the value they are read as. A caller that needs exact large numbers sends them as strings.
+
+[`request-digest.json`](request-digest.json) holds cases: `request` is the text of a request body, `canonical` the text
+digested and `request_digest` the result. An implementation must produce both from `request`.
+
+## GitHub door admission
+
+The routes `POST /v1/operations/{operation_id}:invoke` for the `github.` operations that carry a door's request, and
+`GET /v1/github/receipts` and `GET /v1/github/topology`, first decide whether to admit a request. A request that is
+admitted is answered `503` with `{"code":"unavailable","reason":"not_enrolled"}`, because no door is enrolled in this
+release. [`github-admission.json`](github-admission.json) holds the cases for what comes before that answer. They are
+those of a caller already authenticated for a workspace; authentication is not part of them.
+
+A case has `name`, `paused` (the workspace's admission is stopped; default false), `request` and `expect`
+(`status` and `body`, compared whole). A request has `method`, `path`, `headers` and a body: `text` (sent as it is),
+or `json` (sent as JSON text without white space, in UTF-8, non-ASCII characters as themselves). `fill` replaces
+values in `json` before sending: `char` repeated `count` times, or `base64_of` a character repeated `bytes` times,
+encoded with padding.
+
+In this order:
+
+1. Without `github-keymaster` among the comma-separated, trimmed `OpenPassword-Capabilities` names: 422, `invalid_request`,
+   `capability_missing`.
+2. For a POST other than `github.git.reconcile` and `github.intent.resolve`, with admission stopped: 403, `stopped`,
+   control `admission`, scope `organization`. A GET is not stopped.
+3. A POST body is read as JSON without comments. A repeated member name at any depth, or text that is not JSON, is 422
+   `body_invalid`, as are an `operation_id` that differs from the path's, a body or `arguments` that does not match
+   the closed schema of the operation, and `state` in `github.pr.update` without the `github-pr-provider` capability.
+   An `on_behalf_of` that is not a principal, and a `door_request_id` that is not 8 to 128 letters, digits and `._:-`,
+   are 422 with the reasons `on_behalf_of_invalid` and `door_request_id_invalid`, in that order of checking.
+4. After the schemas: a title over 1,024 bytes, a body over 49,152 bytes, a message over 65,536 bytes or a change whose
+   content decodes to more than 1,048,576 bytes is 413 `request_too_large`. A title of more than 256 characters (code
+   points) is 422 `body_invalid`.
+5. A GET carries the principal in `OpenPassword-On-Behalf-Of`: the base64url, without padding, of the principal as
+   JSON without white space and with member names sorted at every depth. Any other spelling is 422 `on_behalf_of_invalid`.
+
+The request-size limit of the HTTP server (64 KiB, 8 MiB for `github.git.publish`) applies before any of this and is not
+part of the cases.
+
 ## Approval status
 
 `GET /v1/approvals` authenticates as `GET /v1/connections` does, host proof included, and answers a list of the

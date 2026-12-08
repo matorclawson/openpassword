@@ -6,6 +6,7 @@ import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
+import { canonical, requestHash } from './request-digest.ts'
 import { approvalLines } from './approvals.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
@@ -85,16 +86,6 @@ class ArtifactFull extends Error {}
 class ConnectionChanged extends Error {}
 const now = () => Date.now(),
   iso = (n: number) => new Date(n).toISOString()
-const canonical = (v: unknown): string =>
-  JSON.stringify(v, (_k, x) =>
-    x && typeof x === 'object' && !Array.isArray(x)
-      ? Object.fromEntries(
-          Object.keys(x)
-            .sort()
-            .map((k) => [k, x[k]]),
-        )
-      : x,
-  )
 type Row = Record<string, any>
 function connectorRevision(provider: string, op: string) {
   if (op === telegramRead) return 'telegram.bot@1'
@@ -2972,9 +2963,7 @@ function createService(
       !['google.gmail.messages.read_page', 'google.gmail.labels.list'].includes(a.id)
     if (b.connector_revision && b.connector_revision !== revision && !legacyOne)
       fail(400, 'Unknown connector revision')
-    const hash = digest(
-      canonical([b.operation_id, b.arguments, b.expect ?? null, b.connector_revision ?? null]),
-    )
+    const hash = requestHash(b)
     if (
       a.id.startsWith('loops.contacts.') &&
       ['loops.contacts.import_chunk', 'loops.contacts.inspect_batch'].includes(a.id)
