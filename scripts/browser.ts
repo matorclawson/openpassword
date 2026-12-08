@@ -404,9 +404,8 @@ try {
       await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Computer name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
-      const ticketArea = p
-        .locator('section')
-        .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
+      // The connection code's own panel: the page around it also shows the sign-in callback addresses in copy boxes.
+      const ticketArea = p.locator('section.connectionCode')
       const hostTicket = await ticketArea.locator('code.setupCommand').innerText()
       // The commands and the code each sit in their own box with a Copy button; hiding the code is not final. The
       // commands run as they stand: the command installed pinned to the served digest, this broker filled in, the
