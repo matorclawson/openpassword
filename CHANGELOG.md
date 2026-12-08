@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **An optional outbound address filter for the broker.** `deploy/egress/openpassword-broker-egress.conf` is a systemd drop-in that stops the broker unit exchanging traffic with link-local addresses, where cloud metadata services usually answer; a block for private ranges is included, commented out. Nothing installs or enables it, and it has not yet been proved on a systemd host. Check your DNS resolver first. See [the drop-in's README](deploy/egress/README.md).
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - **Move a connection to another workspace.** The owner moves one connection with the agent access that uses it, its incoming webhooks and the computers that access is bound to, with a passkey; a dry run lists what would move and what stops it first. See `docs/connection-move.md`.
