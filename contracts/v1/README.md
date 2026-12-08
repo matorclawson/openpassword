@@ -418,7 +418,9 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
 
 - **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 3: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
   holds the leases the host should hold, each `{lease, user, end, bytes, files}`: `bytes` and `files` are the lease
-  user's disk quota, fixed when the lease was asked for (see Gate targets). `cleanup` names, as `{lease, user}`, every lease the
+  user's disk quota, fixed when the lease was asked for (see Gate targets). A keeper reads only its own version and a
+  version 2 keeper refuses this list whole, so the broker and its keepers are upgraded together (`keeper/README.md`,
+  "Moving to list version 3"). `cleanup` names, as `{lease, user}`, every lease the
   host may still hold and no longer should (announced, not verified gone: ending, failed, expired or unclean), so that a
   keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
   `cleanup`. The sequence only rises: it is more than the last the broker gave, more than `seen`, and at least the

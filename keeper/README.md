@@ -41,6 +41,22 @@ each change in turn; `tests/keeper-run.test.ts` runs the keeper against the real
 - **The clock.** Node does not read macOS's continuous clock, so it is read through the system perl
   (`CLOCK_MONOTONIC`, which keeps counting through sleep); timer jobs wait on the same clock in steps of 30 seconds.
 
+## Moving to list version 3 (rollout and recovery)
+
+The broker now signs list version 3, whose entries add each lease's quota (`bytes`, `files`), and this keeper reads only
+version 3; a keeper from before reads only version 2. Each refuses the other's list whole, as `encoding`, and a refused
+list changes nothing on the host. So the broker and its keepers move together:
+
+1. Upgrade the broker, then every keeper host, in one window. A lease already made keeps its user and its armed timer,
+   which needs no keeper, so it still ends on time.
+2. Until a keeper runs the new version it acts on no list: it makes no new lease, removes none early and enforces no
+   earlier end the owner sets. Those wait for the upgrade, or end at the end their timer was armed with.
+3. On each host, run the packet's `keeper/main.ts check` (`deploy/keeper/README.md`), then see a new lease made there.
+
+Recovery is the same move in either direction: if the broker goes back to a release that signs version 2, take its
+keepers back too, or bring the broker forward again. Nothing on a host needs repair, because a refused list was never
+acted on.
+
 ## Rules the code keeps
 
 - A list that is malformed, unsigned, for another host, old or badly timed is refused whole. A wrong new lease also
