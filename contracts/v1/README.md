@@ -420,6 +420,58 @@ Any JSON request body that holds a number too large for binary64 (`1e400`, `-1e4
 list, is refused with 400 before authentication, approval, digest or dispatch. It would otherwise be read as an
 infinite value and digested as `null`. The refusal has no code.
 
+## GitHub door admission
+
+The routes `POST /v1/operations/{operation_id}:invoke` for the `github.` operations that carry a door's request, and
+`GET /v1/github/receipts` and `GET /v1/github/topology`, first decide whether to admit a request. A request that is
+admitted is answered `503` with `{"code":"unavailable","reason":"not_enrolled"}`, because no door is enrolled in this
+release. [`github-admission.json`](github-admission.json) holds the cases for what comes before that answer. They are
+those of a caller already authenticated for a workspace; authentication is not part of them.
+
+A case has `name`, `paused` (the workspace's admission is stopped; default false), `request` and `expect`
+(`status` and `body`, compared whole). A request has `method`, `path`, `headers` and a body: `text` (sent as it is),
+or `json` (sent as JSON text without white space, in UTF-8, non-ASCII characters as themselves). `fill` replaces
+values in `json` before sending: `char` repeated `count` times, or `base64_of` a character repeated `bytes` times,
+encoded with padding.
+
+In this order:
+
+1. Without `github-keymaster` among the comma-separated, trimmed `OpenPassword-Capabilities` names: 422, `invalid_request`,
+   `capability_missing`.
+2. For a POST other than `github.git.reconcile` and `github.intent.resolve`, with admission stopped: 403, `stopped`,
+   control `admission`, scope `organization`. A GET is not stopped.
+3. A POST body is read as JSON without comments. A repeated member name at any depth, or text that is not JSON, is 422
+   `body_invalid`, as are an `operation_id` that differs from the path's, a body or `arguments` that does not match
+   the closed schema of the operation, and `state` in `github.pr.update` without the `github-pr-provider` capability.
+   An `on_behalf_of` that is not a principal, and a `door_request_id` that is not 8 to 128 letters, digits and `._:-`,
+   are 422 with the reasons `on_behalf_of_invalid` and `door_request_id_invalid`, in that order of checking.
+4. After the schemas: a title over 1,024 bytes, a body over 49,152 bytes, a message over 65,536 bytes or a change whose
+   content decodes to more than 1,048,576 bytes is 413 `request_too_large`. A title of more than 256 characters (code
+   points) is 422 `body_invalid`.
+5. A GET carries the principal in `OpenPassword-On-Behalf-Of`: the base64url, without padding, of the principal as
+   JSON without white space and with member names sorted at every depth. Any other spelling is 422 `on_behalf_of_invalid`.
+
+The request-size limit of the HTTP server (64 KiB, 8 MiB for `github.git.publish`) applies before any of this and is not
+part of the cases.
+
+## Approval status
+
+`GET /v1/approvals` authenticates as `GET /v1/connections` does, host proof included, and answers a list of the
+requests the calling grant itself made that waited for a person. Each line has `approval_id` (the `execution_id` of the
+invocation), `state`, `operation_id`, `connection_id`, `idempotency_key`, `decided_at` (a time, or null) and `line`, one
+plain sentence. It carries no preview, digest, account or payload. Newest request first, at most 50. `?key=` (1 to 200
+characters) answers only the request made under that idempotency key; any other query parameter is refused (422).
+
+| state | meaning |
+| --- | --- |
+| `waiting` | Not decided. `decided_at` is null. |
+| `approved` | Approved and not yet run. Invoke again with the same key. |
+| `declined` | Declined. It will not run. |
+| `executed` | Approved and used, whatever the run's outcome. Invoke again with the same key for the recorded result. |
+
+Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
+earlier connection revision (it can no longer run), and a request withdrawn without being declined.
+
 ## YouTube playlists and video details
 
 Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.create`, `youtube.playlist_items.insert` and `youtube.videos.update` run through the Google connection like other fixed operations, with the connection's grant and the request-bound approval.
