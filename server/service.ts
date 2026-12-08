@@ -1864,15 +1864,16 @@ function createService(
       | number
       | undefined
   const sendDay = () => iso(limits.sendClock?.() ?? now()).slice(0, 10)
-  const sendsUsed = (actor: string) =>
-    (get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, sendDay())?.used as number) || 0
+  const sendsUsed = (actor: string, day = sendDay()) =>
+    (get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, day)?.used as number) || 0
   // Counts one send against the grant's cap for today. Null when the grant has no cap; false when today's is used up.
   // Attempts are counted: a send the provider then refuses, or whose outcome is unknown, is not given back.
   const reserveSend = (actor: string) => {
     const daily = sendLimit(actor)
     if (daily === undefined) return null
+    // One reading of the clock, so the check and the count fall on the same UTC day even at midnight.
     const day = sendDay()
-    if (sendsUsed(actor) >= daily) return false
+    if (sendsUsed(actor, day) >= daily) return false
     run(
       'INSERT INTO send_usage VALUES(?,?,1) ON CONFLICT(actor,day) DO UPDATE SET used=used+1',
       actor,
