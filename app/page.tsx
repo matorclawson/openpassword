@@ -117,7 +117,7 @@ const paths: Record<Tab, string> = {
   'Team overview': '/team',
   Connections: '/connections',
   Integrations: '/integrations',
-  'Agent access': '/grants',
+  'Agent access': '/agent-access',
   Approvals: '/approvals',
   Consumption: '/consumption',
   Activity: '/activity',
@@ -816,12 +816,12 @@ export default function Page() {
     const grants = w.grants.filter((g) => g.connection_id === c.id)
     return (
       <div className="agentLinks">
-        <strong>Agent grants visible to you</strong>
+        <strong>Agent access visible to you</strong>
         {grants.length ? (
           <ul>
             {grants.map((g) => (
               <li key={g.id}>
-                <a href={'/grants#' + g.id}>{g.label}</a>
+                <a href={'/agent-access#' + g.id}>{g.label}</a>
                 <small>
                   {grantState(g)} · expires {stamp(g.expires)}
                 </small>
@@ -829,7 +829,7 @@ export default function Page() {
             ))}
           </ul>
         ) : (
-          <small>No visible grants.</small>
+          <small>No visible agent access.</small>
         )}
       </div>
     )
@@ -1090,7 +1090,7 @@ export default function Page() {
                     [Vault, 'Active connections', active.length],
                     [
                       KeyRound,
-                      'Active grants',
+                      'Active agent access',
                       w.grants.filter((x) => grantState(x) === 'Active').length,
                     ],
                     [ShieldCheck, 'Awaiting approval', w.approvals.length],
@@ -1206,7 +1206,7 @@ export default function Page() {
                       <p>
                         {q
                           ? 'Try a provider or account name.'
-                          : 'Add a provider account, then grant access to the operations an agent needs.'}
+                          : 'Add a provider account, then give an agent access to the operations it needs.'}
                       </p>
                       {!q && btn('Browse integrations', () => go('Integrations'))}
                     </div>
@@ -1270,7 +1270,7 @@ export default function Page() {
                               Can: {JSON.parse(g.ops).map(describeAction).join(', ')}
                               {g.model && ' · Model ' + g.model}
                               {!!g.add_missing_limit &&
-                                ' · A request with no length limit gets this grant’s limit'}
+                                ' · A request with no length limit gets the agent access limit'}
                             </small>
                             {g.connected_at && (
                               <small>Client connected {stamp(g.connected_at)}</small>
@@ -1593,21 +1593,21 @@ export default function Page() {
                       {JSON.parse(issued.ops).join(', ')}
                       {issued.model && ' · ' + issued.model}
                     </span>
-                    <span>Grant expires {stamp(issued.expires)}</span>
-                    <a href={'/grants#' + issued.id} onClick={close}>
-                      View or revoke grant
+                    <span>Agent access expires {stamp(issued.expires)}</span>
+                    <a href={'/agent-access#' + issued.id} onClick={close}>
+                      View or revoke this agent access
                     </a>
                   </section>
                 )
               })()}
             <p>
               {modal === 'member'
-                ? 'Send the sign-in address and token through a private channel. The token grants workspace access until you revoke the member.'
+                ? 'Send the sign-in address and token through a private channel. The token gives workspace access until you revoke the member.'
                 : modal === 'app'
                   ? 'Copy the action-check credential now and provide it to the registered application.'
                   : modal === 'grant' && !tokens.startsWith('{')
                     ? 'On the client machine, set OPENPASSWORD_BROKER to this server, run openpassword connect and paste this single-use token. It expires within 10 minutes.'
-                    : 'Copy these credentials now. The access token expires in 15 minutes or when the grant ends.'}
+                    : 'Copy these credentials now. The access token expires in 15 minutes or when the agent access ends.'}
             </p>
             {modal === 'grant' && !tokens.startsWith('{') && (
               <>
@@ -1796,7 +1796,7 @@ export default function Page() {
             {['connection', 'rotate'].includes(modal) && w.role !== 'viewer' && (
               <ItemPicker request={request} selected={sourceItem} select={setSourceItem} />
             )}
-            {modal === 'rotate' && <p>Existing grants will use the replacement credential.</p>}
+            {modal === 'rotate' && <p>Existing agent access will use the replacement credential.</p>}
             {modal === 'reconnect' && (
               <>
                 <p>
@@ -2045,9 +2045,7 @@ export default function Page() {
                       </label>
                       <label className="check">
                         <input type="checkbox" name="add_missing_limit" />
-                        <span>
-                          If a request sets no length limit, use this grant’s limit (Optional)
-                        </span>
+                        <span>If a request sets no length limit, use the agent access limit (Optional)</span>
                       </label>
                       <details>
                         <summary>Spending limit (Optional)</summary>

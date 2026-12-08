@@ -184,7 +184,7 @@ try {
 
       const screens: [string, string, string][] = [
         ['connections', '/connections', 'Engineering GitHub'],
-        ['grants', '/grants', 'Release reviewer'],
+        ['grants', '/agent-access', 'Release reviewer'],
         ['approvals', '/approvals', 'November product notes'],
         ['consumption', '/consumption', 'Support assistant'],
         ['activity', '/activity', 'Live'],
