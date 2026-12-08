@@ -6,6 +6,8 @@ import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
+import { canonical, requestHash } from './request-digest.ts'
+import { approvalLines } from './approvals.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import { connectionMove } from './connection-move.ts'
@@ -66,6 +68,13 @@ import {
   providers as builtins,
   sheetsResult,
 } from '../packages/connectors/index.ts'
+import {
+  ConnectorReadError,
+  telegramRead,
+  telegramReadPlan,
+  twilioReads,
+  twilioReadPlan,
+} from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 
@@ -78,18 +87,10 @@ class ArtifactFull extends Error {}
 class ConnectionChanged extends Error {}
 const now = () => Date.now(),
   iso = (n: number) => new Date(n).toISOString()
-const canonical = (v: unknown): string =>
-  JSON.stringify(v, (_k, x) =>
-    x && typeof x === 'object' && !Array.isArray(x)
-      ? Object.fromEntries(
-          Object.keys(x)
-            .sort()
-            .map((k) => [k, x[k]]),
-        )
-      : x,
-  )
 type Row = Record<string, any>
 function connectorRevision(provider: string, op: string) {
+  if (op === telegramRead) return 'telegram.bot@1'
+  if (twilioReads.some((read) => read === op)) return 'twilio.whatsapp@1'
   if (sourceOperation(op)) return provider + '.sources@1'
   if (provider === 'google_sheets') return 'google.sheets@1'
   if (['google.gmail.messages.read_page', 'google.gmail.labels.list'].includes(op))
@@ -148,6 +149,7 @@ export type Limits = {
   held?: boolean
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
+  connectorReadClock?: () => number
 }
 export function service(
   dir: string,
@@ -367,7 +369,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -470,6 +472,24 @@ function createService(
         profileId(s)
     )
   }
+  api.post('/admin/connections/:id/label', async (r) => {
+    const { tenant } = session(r)
+    const c = conn(tenant, id(r))
+    own(r, c.id)
+    if (!c.active) fail(409, 'Connection revoked')
+    const { label } = z
+      .object({
+        label: z.string().refine((value) => !/\p{Cc}/u.test(value)).pipe(name),
+      })
+      .strict()
+      .parse(r.body)
+    if (label !== c.label)
+      tx(() => {
+        run('UPDATE connections SET label=? WHERE tenant=? AND id=?', label, tenant, c.id)
+        event(tenant, 'Connection label updated', c.id)
+      })
+    return { ok: true }
+  })
   api.post('/admin/connections/:id/sharing', async (r) => {
     const s = session(r),
       c = id(r)
@@ -2290,6 +2310,16 @@ function createService(
       },
     ]
   })
+  api.get('/v1/approvals', async (r) => {
+    const g = grant(r),
+      c = conn(g.tenant, g.connection_id),
+      { key } = z.object({ key: z.string().min(1).max(200).optional() }).strict().parse(r.query)
+    return approvalLines(
+      db,
+      { tenant: g.tenant, actor: g.id, connection: c.id, revision: Number(c.revision) },
+      key,
+    )
+  })
   api.get('/v1/models', async (r) => {
     const g = grant(r),
       lease = get('SELECT * FROM model_leases WHERE grant_id=? AND remaining>0', g.id)
@@ -2935,9 +2965,7 @@ function createService(
       !['google.gmail.messages.read_page', 'google.gmail.labels.list'].includes(a.id)
     if (b.connector_revision && b.connector_revision !== revision && !legacyOne)
       fail(400, 'Unknown connector revision')
-    const hash = digest(
-      canonical([b.operation_id, b.arguments, b.expect ?? null, b.connector_revision ?? null]),
-    )
+    const hash = requestHash(b)
     if (
       a.id.startsWith('loops.contacts.') &&
       ['loops.contacts.import_chunk', 'loops.contacts.inspect_batch'].includes(a.id)
@@ -3026,16 +3054,38 @@ function createService(
       staged = references.resolve({ tenant: g.tenant, actor: g.id, conn: c.id }, named)
     }
     const images = staged?.map((x) => x.base64)
+    const connectorResources = () =>
+      JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels ?? '[]') as string[]
+    let connectorRead:
+      ReturnType<typeof telegramReadPlan> | ReturnType<typeof twilioReadPlan> | undefined
     let request: ReturnType<typeof buildRequest>
     try {
-      request = buildRequest(
-        c.provider,
-        a.id,
-        a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
-        secret,
-        images,
-      )
-    } catch {
+      if (a.id === telegramRead)
+        connectorRead = telegramReadPlan(b.arguments, connectorResources(), secret)
+      if (twilioReads.some((read) => read === a.id))
+        connectorRead = twilioReadPlan(
+          a.id,
+          b.arguments,
+          connectorResources(),
+          secret,
+          limits.connectorReadClock?.() ?? now(),
+        )
+      request =
+        connectorRead ??
+        buildRequest(
+          c.provider,
+          a.id,
+          a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
+          secret,
+          images,
+        )
+    } catch (error) {
+      if (error instanceof ConnectorReadError)
+        return {
+          status: 'failed_safe',
+          execution_id: ex,
+          normalized_error: { code: 'REQUEST_REFUSED', message: error.message },
+        }
       return fail(422, 'Invalid operation arguments')
     }
     pruneArtifacts()
@@ -3256,9 +3306,10 @@ function createService(
     let changed = false
     try {
       if (
-        typeof stored !== 'string' ||
-        (['bluesky', 'reddit_read', 'github_read'].includes(c.provider) &&
-          stored.trimStart().startsWith('{'))
+        !connectorRead &&
+        (typeof stored !== 'string' ||
+          (['bluesky', 'reddit_read', 'github_read'].includes(c.provider) &&
+            stored.trimStart().startsWith('{')))
       ) {
         secret = await credential(c)
         grant(r)
@@ -3392,7 +3443,24 @@ function createService(
         const current = conn(g.tenant, c.id)
         if (!current.active || current.revision !== c.revision) throw Error('Connection changed')
       }
-      if (scope && bundle) {
+      if (connectorRead) {
+        const result = await connectorRead.read(send, () => {
+          grant(r)
+          checkDispatch(g.tenant, c.provider, a.id)
+          const live = conn(g.tenant, c.id)
+          if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+        })
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result,
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical(result)),
+          },
+        }
+      } else if (scope && bundle) {
         const result = await issues.sendFiles(scope, bundle, ex, secret, send, () => {
           if (issueScope(r, c.id).revision !== scope.revision) fail(409, 'Connection changed')
         })
@@ -3911,15 +3979,17 @@ function createService(
         status: effect ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
-          e instanceof ArtifactFull
-            ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
-            : e instanceof ConnectionChanged
-              ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
-              : e instanceof GmailError || e instanceof ReadFailure
-                ? { code: e.code, message: e.message }
-            : gmail
-              ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
-              : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
+          e instanceof ConnectorReadError
+            ? { code: 'REQUEST_REFUSED', message: e.message }
+            : e instanceof ArtifactFull
+              ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
+              : e instanceof ConnectionChanged
+                ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
+                : e instanceof GmailError || e instanceof ReadFailure
+                  ? { code: e.code, message: e.message }
+                  : gmail
+                    ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
+                    : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
       }
     }
     const storedOutcome =
