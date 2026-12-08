@@ -11,6 +11,7 @@ import { approvalLines } from './approvals.ts'
 import { hasNonFinite } from './finite.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
+import { connectionMove } from './connection-move.ts'
 import { bundles } from './bundles.ts'
 import { deposits } from './deposits.ts'
 import { exactText, withMember } from './exact-body.ts'
@@ -560,6 +561,7 @@ function createService(
   }
   personalVault(api, db, session, event)
   const hostAccess = hosts(api, db, origin, session, event, initializeHostPolicy)
+  connectionMove(api, db, { session, event, tx, now })
   const grantWindows = new Map<string, { count: number; until: number }>()
   const counted = new WeakSet<FastifyRequest>()
   const swept = new WeakMap<object, number>()
