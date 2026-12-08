@@ -8,6 +8,7 @@
     "./publishing": "./dist/publishing.js",
     "./local": "./dist/local.js",
     "./host-proof": "./dist/host-proof.js",
+    "./double": "./dist/double.js",
     "./paths": "./dist/paths.js"
   },
   "engines": {
@@ -19,7 +20,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc --target ES2022 --module NodeNext --moduleResolution NodeNext --declaration --skipLibCheck --strict --outDir dist index.ts publishing.ts local.ts host-proof.ts paths.ts"
+    "build": "tsc --target ES2022 --module NodeNext --moduleResolution NodeNext --declaration --skipLibCheck --strict --outDir dist index.ts publishing.ts local.ts host-proof.ts double.ts paths.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"
