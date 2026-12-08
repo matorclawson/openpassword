@@ -63,7 +63,15 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
           </dd>
           <dt>Template</dt>
           <dd>
-            <bdi>{template.content_sid}</bdi>
+            {template.name ? (
+              <>
+                <bdi>{template.name}</bdi> · <bdi>{template.content_sid}</bdi>
+              </>
+            ) : (
+              <bdi>{template.content_sid}</bdi>
+            )}
+            <br />
+            <small>Listed by you on this connection</small>
           </dd>
           <dt>Variables</dt>
           <dd>
@@ -220,6 +228,7 @@ function whatsappTemplate(operation: string, value: unknown) {
     from: v.from,
     to: v.to,
     content_sid: v.content_sid,
+    name: typeof v.template_name === 'string' ? v.template_name : null,
     variables: (pairs as [string, string][]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   }
 }

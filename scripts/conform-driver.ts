@@ -185,10 +185,12 @@ async function handle(q: any): Promise<any> {
           connectorProvider === 'telegram'
             ? '123456:' + 'x'.repeat(35)
             : fixture.account_id + ':example',
-        resources:
-          fixture.allowed_chat_ids?.map(String) ??
-          fixture.configured_senders ??
-          (fixture.configured_sender ? [fixture.configured_sender] : []),
+        resources: [
+          ...(fixture.allowed_chat_ids?.map(String) ??
+            fixture.configured_senders ??
+            (fixture.configured_sender ? [fixture.configured_sender] : [])),
+          ...(fixture.templates ?? []),
+        ],
       },
     })
     if (connection.status !== 200) throw Error('Fixture connection refused')

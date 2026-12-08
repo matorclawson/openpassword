@@ -4,12 +4,16 @@
       "op": "connector_setup",
       "setup": {
         "now": "2026-01-01T23:58:00Z",
-        "configured_sender": "whatsapp:+12025550100",
         "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "operations": [
           "twilio.messages.send_template",
           "twilio.messages.send"
         ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
+        "configured_sender": "whatsapp:+12025550100",
         "send_limit": 2
       }
     },
@@ -67,7 +71,9 @@
       "provider_responses": [],
       "approve": true,
       "expect": {
+        "status": 200,
         "outcome": "failed_safe",
+        "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
         "provider_requests": []
       }
@@ -88,7 +94,9 @@
       "provider_responses": [],
       "approve": true,
       "expect": {
+        "status": 200,
         "outcome": "failed_safe",
+        "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
         "provider_requests": []
       }
@@ -108,7 +116,9 @@
       "provider_responses": [],
       "approve": true,
       "expect": {
+        "status": 200,
         "outcome": "failed_safe",
+        "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
         "provider_requests": []
       }
@@ -171,7 +181,9 @@
       "provider_responses": [],
       "approve": true,
       "expect": {
+        "status": 200,
         "outcome": "failed_safe",
+        "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
         "provider_requests": []
       }

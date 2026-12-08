@@ -10,6 +10,10 @@ const answerMax = 64 * 1024
 const variablesMax = 10
 const valueMax = 200
 const number = z.string().regex(/^whatsapp:\+[1-9][0-9]{6,14}$/)
+// The owner lists each template the connection may send as `template:HX…`, optionally `=` and a name to show.
+const templateResource = /^template:(HX[0-9a-f]{32})(?:=(.{1,80}))?$/u
+// Twilio names a message SM… or, with media, MM…, in either case of hex.
+const messageSid = /^(?:SM|MM)[0-9a-fA-F]{32}$/
 const templateInput = z.strictObject({
   to: number,
   content_sid: z.string().regex(/^HX[0-9a-f]{32}$/),
@@ -67,6 +71,14 @@ export function twilioTemplatePlan(args: Record<string, unknown>, resources: str
   // The caller never names the sender: it is the one number configured on the connection.
   const senders = resources.filter((v) => number.safeParse(v).success)
   if (senders.length !== 1) throw new ConnectorSendRefusal('twilio_resource_unavailable')
+  // Only a template the owner listed on the connection is sent, so the approval names content the owner chose.
+  const listed = new Map<string, string | null>()
+  for (const value of resources) {
+    const match = templateResource.exec(value)
+    if (match && !hiddenCharacters(match[2] ?? '')) listed.set(match[1], match[2]?.trim() || null)
+  }
+  if (!listed.has(parsed.data.content_sid))
+    throw new ConnectorSendRefusal('twilio_template_not_allowed')
   const [account, user, password, ...extra] = secret.split(':')
   if (
     !/^AC[0-9a-f]{32}$/i.test(account) ||
@@ -99,6 +111,7 @@ export function twilioTemplatePlan(args: Record<string, unknown>, resources: str
     url,
     init,
     sender: senders[0],
+    template_name: listed.get(parsed.data.content_sid) ?? null,
     // `authorize` runs just before the provider is called and may throw to stop it.
     async send(transport: typeof fetch, authorize: () => void) {
       authorize()
@@ -119,7 +132,7 @@ export function twilioTemplatePlan(args: Record<string, unknown>, resources: str
         status = answer?.status
       if (
         typeof message_sid !== 'string' ||
-        !/^SM[0-9a-f]{32}$/.test(message_sid) ||
+        !messageSid.test(message_sid) ||
         typeof status !== 'string' ||
         !/^[a-z_]{1,20}$/.test(status)
       )

@@ -1859,13 +1859,20 @@ function createService(
     'CREATE TABLE IF NOT EXISTS send_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS send_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
   const whatsappSends = ['twilio.messages.send', twilioTemplateSend]
+  const sendLimit = (actor: string) =>
+    get('SELECT daily FROM send_limits WHERE actor=? AND until>?', actor, now())?.daily as
+      | number
+      | undefined
+  const sendDay = () => iso(limits.sendClock?.() ?? now()).slice(0, 10)
+  const sendsUsed = (actor: string) =>
+    (get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, sendDay())?.used as number) || 0
   // Counts one send against the grant's cap for today. Null when the grant has no cap; false when today's is used up.
+  // Attempts are counted: a send the provider then refuses, or whose outcome is unknown, is not given back.
   const reserveSend = (actor: string) => {
-    const limit = get('SELECT daily FROM send_limits WHERE actor=? AND until>?', actor, now())
-    if (!limit) return null
-    const day = iso(limits.sendClock?.() ?? now()).slice(0, 10),
-      used = get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, day)?.used || 0
-    if (used >= limit.daily) return false
+    const daily = sendLimit(actor)
+    if (daily === undefined) return null
+    const day = sendDay()
+    if (sendsUsed(actor) >= daily) return false
     run(
       'INSERT INTO send_usage VALUES(?,?,1) ON CONFLICT(actor,day) DO UPDATE SET used=used+1',
       actor,
@@ -3075,11 +3082,15 @@ function createService(
     let request: ReturnType<typeof buildRequest>
     try {
       // Built and checked before any approval is asked for, so a refused request writes nothing.
-      if (a.id === twilioTemplateSend) {
+      if (a.id === twilioTemplateSend)
         templateSend = twilioTemplatePlan(b.arguments, connectorResources(), secret)
-        // Without a cap, or with a cap of zero, the operation never runs.
-        if (!get('SELECT daily FROM send_limits WHERE actor=? AND until>?', g.id, now())?.daily)
-          throw new ConnectorSendRefusal('twilio_send_cap_zero')
+      if (!old && whatsappSends.includes(a.id)) {
+        const daily = sendLimit(g.id)
+        // Without a cap, or with a cap of zero, a template send never runs.
+        if (a.id === twilioTemplateSend && !daily) throw new ConnectorSendRefusal('twilio_send_cap_zero')
+        // Nobody is asked to approve a send today's cap would refuse. It is checked again just before sending.
+        if (daily !== undefined && sendsUsed(g.id) >= daily)
+          throw new ConnectorSendRefusal('twilio_daily_cap_exhausted')
       }
       if (a.id === telegramRead)
         connectorRead = telegramReadPlan(b.arguments, connectorResources(), secret)
@@ -3302,7 +3313,12 @@ function createService(
                   })),
                 }
               // The owner sees the sender the message will come from, which the caller cannot choose.
-              if (templateSend) return { from: templateSend.sender, ...b.arguments }
+              if (templateSend)
+                return {
+                  from: templateSend.sender,
+                  template_name: templateSend.template_name,
+                  ...b.arguments,
+                }
               const snapshot = approvalSnapshot(a.id, b.arguments, {
                 device_id: g.id,
                 device_name: g.label,

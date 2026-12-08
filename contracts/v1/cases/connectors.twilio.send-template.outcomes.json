@@ -8,6 +8,10 @@
         "operations": [
           "twilio.messages.send_template"
         ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
         "configured_sender": "whatsapp:+12025550100",
         "send_limit": 10
       }

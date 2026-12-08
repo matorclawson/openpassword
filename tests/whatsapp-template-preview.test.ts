@@ -17,7 +17,7 @@ test('template sends show the sender, recipient, template and every variable', (
   const html = render('twilio.messages.send_template', request)
   assert.match(html, /<dt>From<\/dt><dd><bdi>whatsapp:\+12025550100<\/bdi>/)
   assert.match(html, /<dt>To<\/dt><dd><bdi>whatsapp:\+12025550101<\/bdi>/)
-  assert.match(html, /<dt>Template<\/dt><dd><bdi>HX0{32}<\/bdi>/)
+  assert.match(html, /<dt>Template<\/dt><dd><bdi>HX0{32}<\/bdi>.*Listed by you on this connection/)
   // Variables are listed by name, and their text is shown escaped, never interpreted.
   assert.ok(html.indexOf('<dt>1</dt>') < html.indexOf('<dt>name</dt>'))
   assert.match(html, /&lt;b&gt;Ada&lt;\/b&gt;/)
@@ -35,3 +35,9 @@ test('incomplete template previews and other operations keep the stored JSON vie
   assert.doesNotMatch(render('twilio.messages.send_template', unsent), /<dt>From<\/dt>/)
   assert.doesNotMatch(render('twilio.messages.send', request), /<dt>Template<\/dt>/)
 })
+
+test('a template the owner named on the connection is shown by that name', () => {
+  const html = render('twilio.messages.send_template', { ...request, template_name: 'Appointment reminder' })
+  assert.match(html, /<dt>Template<\/dt><dd><bdi>Appointment reminder<\/bdi> · <bdi>HX0{32}<\/bdi>/)
+})
+

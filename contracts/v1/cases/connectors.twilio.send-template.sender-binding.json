@@ -8,6 +8,10 @@
         "operations": [
           "twilio.messages.send_template"
         ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
         "send_limit": 5
       }
     },
@@ -19,6 +23,7 @@
         "content_sid": "HX00000000000000000000000000000001"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -34,6 +39,10 @@
         "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "operations": [
           "twilio.messages.send_template"
+        ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
         ],
         "configured_senders": [
           "whatsapp:+12025550100",
@@ -50,6 +59,7 @@
         "content_sid": "HX00000000000000000000000000000001"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -66,6 +76,10 @@
         "operations": [
           "twilio.messages.send_template"
         ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
         "configured_sender": "whatsapp:+12025550100",
         "send_limit": 5
       }
@@ -79,6 +93,7 @@
         "from": "whatsapp:+12025550109"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -96,11 +111,79 @@
         "ContentSid": "HX00000000000000000000000000000001"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_request_invalid",
+        "provider_requests": []
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000003"
+      },
+      "provider_responses": [],
+      "approve": true,
+      "expect": {
+        "status": 200,
+        "outcome": "failed_safe",
+        "approval_required": false,
+        "refusal": "twilio_template_not_allowed",
+        "provider_requests": []
+      }
+    },
+    {
+      "op": "connector_setup",
+      "setup": {
+        "now": "2026-01-01T12:00:00Z",
+        "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "operations": [
+          "twilio.messages.send_template"
+        ],
+        "templates": [
+          "template:HX00000000000000000000000000000003=Re\u200bminder",
+          "template:HXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        "configured_sender": "whatsapp:+12025550100",
+        "send_limit": 5
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000003"
+      },
+      "provider_responses": [],
+      "approve": true,
+      "expect": {
+        "status": 200,
+        "outcome": "failed_safe",
+        "approval_required": false,
+        "refusal": "twilio_template_not_allowed",
+        "provider_requests": []
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HXaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "provider_responses": [],
+      "approve": true,
+      "expect": {
+        "status": 200,
+        "outcome": "failed_safe",
+        "approval_required": false,
+        "refusal": "twilio_template_not_allowed",
         "provider_requests": []
       }
     }

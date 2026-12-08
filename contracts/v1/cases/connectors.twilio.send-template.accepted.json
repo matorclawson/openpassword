@@ -8,6 +8,10 @@
         "operations": [
           "twilio.messages.send_template"
         ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
         "configured_sender": "whatsapp:+12025550100",
         "send_limit": 5
       }
@@ -62,7 +66,7 @@
       "operation": "twilio.messages.send_template",
       "arguments": {
         "to": "whatsapp:+12025550101",
-        "content_sid": "HX00000000000000000000000000000001"
+        "content_sid": "HX00000000000000000000000000000002"
       },
       "provider_responses": [
         {
@@ -89,7 +93,7 @@
             "form": {
               "From": "whatsapp:+12025550100",
               "To": "whatsapp:+12025550101",
-              "ContentSid": "HX00000000000000000000000000000001"
+              "ContentSid": "HX00000000000000000000000000000002"
             }
           }
         ]
@@ -115,6 +119,32 @@
         "replayed": true,
         "provider_requests": [],
         "result.message_sid": "SM00000000000000000000000000000001"
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [
+        {
+          "status": 201,
+          "body": {
+            "sid": "MM0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+            "status": "queued"
+          }
+        }
+      ],
+      "approve": true,
+      "expect": {
+        "outcome": "confirmed",
+        "result": {
+          "message_sid": "MM0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+          "status": "queued",
+          "confirmation_digest": "sha256:828e506e167d4fb41cbea0e34f65e4a371edcb46651a9836f62ebd5547988dd0"
+        }
       }
     }
   ]

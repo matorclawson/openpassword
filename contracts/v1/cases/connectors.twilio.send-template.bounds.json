@@ -8,6 +8,10 @@
         "operations": [
           "twilio.messages.send_template"
         ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
         "configured_sender": "whatsapp:+12025550100",
         "send_limit": 5
       }
@@ -20,6 +24,7 @@
         "content_sid": "HX00000000000000000000000000000001"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -36,6 +41,7 @@
         "content_sid": "HX00000000000000000000000000000001"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -52,6 +58,7 @@
         "content_sid": "HXgggggggggggggggggggggggggggggggg"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -68,6 +75,7 @@
         "content_sid": "HX0000000000000000000000000000000"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -97,6 +105,7 @@
         }
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -116,6 +125,7 @@
         }
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -135,6 +145,7 @@
         }
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -154,6 +165,7 @@
         }
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -173,6 +185,7 @@
         ]
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -188,10 +201,11 @@
         "to": "whatsapp:+12025550101",
         "content_sid": "HX00000000000000000000000000000001",
         "variables": {
-          "name": "A​da"
+          "name": "A\u200bda"
         }
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
@@ -209,6 +223,7 @@
         "body": "freeform text"
       },
       "provider_responses": [],
+      "approve": true,
       "expect": {
         "status": 200,
         "outcome": "failed_safe",
