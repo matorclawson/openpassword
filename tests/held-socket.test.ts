@@ -191,13 +191,21 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   assert.equal(existsSync(proof), false)
   assert.equal(answered, false)
 
+  // The broker withdraws its proof and writes a new one as the hold changes, so the file can vanish between any two
+  // calls: each look is one read, and a missing file only means not yet.
+  const proofNow = () => {
+    try {
+      return JSON.parse(readFileSync(proof, 'utf8')) as Record<string, unknown>
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw e
+    }
+  }
   const proved = async (attempt: string) => {
     writeFileSync(hold, 'prove ' + attempt)
-    await until(
-      () => existsSync(proof) && JSON.parse(readFileSync(proof, 'utf8')).attempt === attempt,
-      'No proof of ' + attempt,
-    )
-    const report = JSON.parse(readFileSync(proof, 'utf8'))
+    let report: Record<string, unknown> | undefined
+    await until(() => (report = proofNow())?.attempt === attempt, 'No proof of ' + attempt)
+    report = report!
     assert.equal(report.status, 'ok')
     assert.ok(Number.isInteger(report.pid) && typeof report.version === 'string')
   }
