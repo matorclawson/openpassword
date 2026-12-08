@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { linkedinCommentary } from '../server/linkedin.ts'
+import { linkedinCommentary, linkedinCommentaryProblem } from '../server/linkedin.ts'
 import { service } from '../server/service.ts'
 import { store } from '../server/store.ts'
 
@@ -19,8 +19,20 @@ test('LinkedIn bounds the escaped UTF-16 length and refuses unsafe text', () => 
   assert.equal(linkedinCommentary('#'.repeat(1501)), null)
   assert.equal(linkedinCommentary('😀'.repeat(1500))?.length, 3000)
   assert.equal(linkedinCommentary('😀'.repeat(1501)), null)
-  for (const value of [undefined, '', ' \n\t', 'x\u0000', 'x\r', 'x\u2028', 'x\u202e', 'x\ud800'])
+  for (const value of [undefined, '', ' \n\t', 'x\u0000', 'x\r', 'x\u2028', 'x\u202e', 'x\ud800', '\u200d', ' \u200d\n\u200d '])
     assert.equal(linkedinCommentary(value), null)
+})
+
+test('LinkedIn names the rule that refuses commentary', () => {
+  assert.equal(linkedinCommentaryProblem('Ready'), null)
+  assert.equal(linkedinCommentaryProblem(7), 'commentary must be text')
+  assert.equal(linkedinCommentaryProblem('\u200d \u200d'), 'commentary has no visible text')
+  assert.match(linkedinCommentaryProblem('line\r\nbreak') ?? '', /U\+000D/)
+  assert.match(linkedinCommentaryProblem('x\u202e') ?? '', /U\+202E/)
+  assert.equal(
+    linkedinCommentaryProblem('#'.repeat(1501)),
+    'commentary is 3002 UTF-16 units after escaping; the limit is 3000',
+  )
 })
 
 test('LinkedIn requests awaiting dispatch before the upgrade need fresh approval after reopening', async (t) => {

@@ -18,7 +18,7 @@
 
 ### Before you upgrade
 
-- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again.
+- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
 
 ## 0.5.5 · 2026-12-07
 

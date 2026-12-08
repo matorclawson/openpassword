@@ -45,7 +45,12 @@ import { sourceOperation, readSource, ReadFailure } from './read-source.ts'
 import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
-import { linkedinCommentary, linkedinCreation, linkedinLiteralFormat } from './linkedin.ts'
+import {
+  linkedinCommentary,
+  linkedinCommentaryProblem,
+  linkedinCreation,
+  linkedinLiteralFormat,
+} from './linkedin.ts'
 import { Readable } from 'node:stream'
 import {
   modelLease,
@@ -3056,8 +3061,9 @@ function createService(
     if (a.id === 'linkedin.post') {
       if (old && open(old.preview, ex + '/preview').commentary_format !== linkedinLiteralFormat)
         fail(409, 'Submit a new LinkedIn request for approval')
-      const commentary = linkedinCommentary(b.arguments.commentary)
-      if (commentary === null) return fail(422, 'Invalid LinkedIn commentary')
+      const problem = linkedinCommentaryProblem(b.arguments.commentary)
+      if (problem !== null) return fail(422, 'Invalid LinkedIn commentary: ' + problem)
+      const commentary = linkedinCommentary(b.arguments.commentary)!
       args = { ...b.arguments, commentary }
     }
     const stored = storedCredential(c)
