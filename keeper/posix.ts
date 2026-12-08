@@ -34,6 +34,11 @@ export type PosixSettings = {
   homes: string
   // The command a timer runs to remove one lease, as argv: the lease id is appended.
   remover: string[]
+  // Where that command runs and what it is given: the keeper's own release directory, ZEO_ROOT and settings path. A
+  // timer starts with none of the service's (systemd-run's unit at /, a launchd job with an empty environment), and
+  // without them `--import tsx` does not resolve and the remover cannot find its settings.
+  cwd: string
+  env: Record<string, string>
 }
 
 // Records: write to a temporary file, fsync, rename, fsync the directory.

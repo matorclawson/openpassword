@@ -121,7 +121,10 @@ export function linuxDriver(settings: LinuxSettings, runner: Runner = run): Host
       const name = unit(lease, until)
       if ((await runner('systemctl', ['is-active', name + '.timer'])).out.trim() === 'active') return
       await must(runner, 'systemd-run', ['--unit=' + name, '--on-boot=' + Math.ceil(until / 1000) + 's',
-        '--timer-property=AccuracySec=1s', '--property=Type=oneshot', '--', ...settings.remover, lease])
+        '--timer-property=AccuracySec=1s', '--property=Type=oneshot', '--property=UMask=0077',
+        '--working-directory=' + settings.cwd,
+        ...Object.entries(settings.env).map(([k, v]) => '--setenv=' + k + '=' + v),
+        '--', ...settings.remover, lease])
     },
     stopTimer: async (lease, until) => {
       await runner('systemctl', ['stop', unit(lease, until) + '.timer'])
