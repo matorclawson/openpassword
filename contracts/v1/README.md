@@ -480,7 +480,9 @@ needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_re
   in the same transaction; each is logged `SSH standing approval consumed` and shows `approved_by: "standing_allowance"`.
   Past the number, each request waits for a tap again. A request repeated under its idempotency key uses nothing more.
   `DELETE /admin/ssh/targets/{id}/allowances/{grant_id}` removes one; turning the target into an ordinary one, dropping
-  the grant from it, or retiring it removes them too. The target's view lists each with `used_today`.
+  the grant from it, or retiring it removes them too, and so does an edit that changes the terms its leases run under
+  (`keeper_host`, `sources`, `lease_max`, `quota_bytes` or `quota_files`): the owner sets it again for the new terms.
+  An edit logs each it removes as `SSH standing allowance removed`. The target's view lists each with `used_today`.
 - **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
   request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against
   `SSH request expired undecided`.

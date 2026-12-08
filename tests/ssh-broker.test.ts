@@ -840,3 +840,34 @@ test('a standing allowance approves up to its number of leases a day on a gate t
   assert.deepEqual(removed.body.allowances, [])
   assert.equal((await f.call('DELETE', '/admin/ssh/targets/' + gate.id + '/allowances/' + grantId, undefined, f.owner)).status, 404)
 })
+
+test('a standing allowance does not outlive the terms it was set for: a new host, sources, lease length or quota drops it', async (t) => {
+  const f = await fixture(t)
+  f.enroll()
+  const gateBody = { name: 'gate-1', keeper_host: otherHost, sources, grants: [grantId], gate: true, capacity: 8 }
+  const gate = (await f.call('POST', '/admin/ssh/targets', gateBody, f.owner)).body
+  const edit = (body: object) => f.call('POST', '/admin/ssh/targets/' + gate.id, { ...gateBody, ...body }, f.owner)
+  const allowances = async (body: object) => {
+    const set = await f.call('POST', '/admin/ssh/targets/' + gate.id + '/allowances', { grant_id: grantId, daily: 3 }, f.owner)
+    assert.equal(set.status, 200, JSON.stringify(set.body))
+    const changed = await edit(body)
+    assert.equal(changed.status, 200, JSON.stringify(changed.body))
+    return changed.body.allowances
+  }
+  // A new name or capacity leaves the terms alone, and the allowance stands.
+  assert.deepEqual(await allowances({ name: 'gate-renamed', capacity: 6 }), [{ grant_id: grantId, daily: 3, used_today: 0 }])
+  // Each change to the terms its leases run under drops it, and is logged.
+  const before = f.events.filter((e) => e === 'SSH standing allowance removed').length
+  for (const terms of [
+    { keeper_host: keeperHost },
+    { sources: ['198.51.100.0/29'] },
+    { lease_max: 2 * 3600 },
+    { quota_bytes: 8 * 1024 ** 3 },
+    { quota_files: 1_000_000 },
+  ]) {
+    assert.deepEqual(await allowances(terms), [], JSON.stringify(terms))
+    // Back to the first terms for the next round.
+    assert.equal((await edit({})).status, 200)
+  }
+  assert.equal(f.events.filter((e) => e === 'SSH standing allowance removed').length - before, 5)
+})

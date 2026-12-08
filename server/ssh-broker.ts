@@ -440,10 +440,20 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         b.quota_files,
         id,
       )
-      // An allowance lives only on a gate target, and only for a grant the target still lists.
+      // An allowance lives only on a gate target, and only for a grant the target still lists. It was approved for the
+      // terms its leases run under, so a change to the host, the source prefixes, the lease length or the quota drops it
+      // too, and the owner sets it again for the new terms.
+      const terms =
+        t.keeper !== b.keeper_host ||
+        !same(JSON.parse(t.sources), b.sources) ||
+        t.lease_max !== b.lease_max ||
+        t.quota_bytes !== b.quota_bytes ||
+        t.quota_files !== b.quota_files
       for (const a of all('SELECT grant_id FROM ssh_allowances WHERE target=?', id))
-        if (!b.gate || !b.grants.includes(String(a.grant_id)))
+        if (terms || !b.gate || !b.grants.includes(String(a.grant_id))) {
           run('DELETE FROM ssh_allowances WHERE target=? AND grant_id=?', id, a.grant_id)
+          event(s.tenant, 'SSH standing allowance removed', id)
+        }
       run("UPDATE ssh_requests SET state='denied',ended_at=? WHERE target=? AND state='requested'", now(), id)
       // Whatever was approved against the old terms and not yet announced is closed at once, not carried into the new.
       closeStale(id)
