@@ -8,6 +8,7 @@ import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
 import { canonical, requestHash } from './request-digest.ts'
 import { approvalLines } from './approvals.ts'
+import { hasNonFinite } from './finite.ts'
 import { personalVault } from './personal-vault.ts'
 import { hosts } from './hosts.ts'
 import { bundles } from './bundles.ts'
@@ -700,6 +701,11 @@ function createService(
       !r.headers['content-type'].startsWith('application/json')
     )
       fail(415, 'Use JSON')
+  })
+  // A number too large to hold would be read as an infinite value, which a re-written request or a digest turns into
+  // null. Every route that reads a JSON body refuses it; routes that keep the bytes parse them the same way first.
+  api.addHook('preValidation', async (r) => {
+    if (hasNonFinite(r.body)) fail(400, 'A number in the request is too large')
   })
   api.addHook('preHandler', async (r) => {
     if (
