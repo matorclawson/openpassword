@@ -27,4 +27,9 @@ test('the documented example passes the documented schema and the broker', () =>
     },
   ])
     assert.deepEqual(check(bad), [false, false], JSON.stringify(bad))
+  // A WhatsApp template line needs a send limit of at least 1, in the schema as in the broker.
+  const sender = { label: 'sender', provider: 'twilio', operations: ['twilio.messages.send_template'], hours: 24 }
+  assert.deepEqual(check({ ...example, lines: [{ ...sender, send_limit: 5 }] }), [true, true])
+  for (const bad of [sender, { ...sender, send_limit: 0 }, { ...sender, send_limit: 1001 }])
+    assert.deepEqual(check({ ...example, lines: [bad] }), [false, false], JSON.stringify(bad))
 })
