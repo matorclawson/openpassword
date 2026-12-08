@@ -25,6 +25,8 @@ const posix = (root: string) => ({
   homes: join(root, 'homes'),
   remover: ['/opt/openpassword/current/node/bin/node', '--import', 'tsx', 'keeper/main.ts', 'remove'],
   ca: '/etc/ssh/openpassword_user_ca.pub',
+  cwd: '/srv/zeo/bin/openpassword/current',
+  env: { ZEO_ROOT: '/srv/zeo', OPENPASSWORD_KEEPER_CONFIG: '/srv/zeo/config/openpassword-keeper/keeper.json' },
 })
 
 test('Linux: an account is made unprivileged with no password, and locked, emptied and deleted at the end', async () => {
@@ -56,7 +58,8 @@ test('Linux: a timer is a transient systemd timer on the boot clock that runs th
   await host.armTimer(lease, 90000)
   assert.equal(
     calls[1],
-    `systemd-run --unit=openpassword-lease-${lease}-90000 --on-boot=90s --timer-property=AccuracySec=1s --property=Type=oneshot -- /opt/openpassword/current/node/bin/node --import tsx keeper/main.ts remove ${lease}`,
+    // The remover runs in the keeper's release directory with its ZEO_ROOT and settings, not at / with none.
+    `systemd-run --unit=openpassword-lease-${lease}-90000 --on-boot=90s --timer-property=AccuracySec=1s --property=Type=oneshot --property=UMask=0077 --working-directory=/srv/zeo/bin/openpassword/current --setenv=ZEO_ROOT=/srv/zeo --setenv=OPENPASSWORD_KEEPER_CONFIG=/srv/zeo/config/openpassword-keeper/keeper.json -- /opt/openpassword/current/node/bin/node --import tsx keeper/main.ts remove ${lease}`,
   )
   assert.deepEqual(await host.armedTimers(), [{ lease, until: 90000 }])
   await host.stopTimer(lease, 90000)
@@ -118,6 +121,9 @@ test('macOS: a timer is a launchd job loaded from a file that does not outlive t
   const text = readFileSync(file, 'utf8')
   assert.match(text, /<key>SuccessfulExit<\/key><false\/>/)
   assert.match(text, new RegExp(`<string>/node</string><string>keeper/main.ts</string><string>timer</string><string>${lease}</string><string>90000</string>`))
+  // The job runs in the keeper's release directory with its ZEO_ROOT and settings.
+  assert.match(text, /<key>WorkingDirectory<\/key><string>\/srv\/zeo\/bin\/openpassword\/current<\/string>/)
+  assert.match(text, /<key>ZEO_ROOT<\/key><string>\/srv\/zeo<\/string><key>OPENPASSWORD_KEEPER_CONFIG<\/key><string>\/srv\/zeo\/config\/openpassword-keeper\/keeper.json<\/string>/)
   assert.equal(statSync(file).mode & 0o777, 0o600)
   assert.deepEqual(await host.armedTimers(), [{ lease, until: 90000 }])
   loaded = true
