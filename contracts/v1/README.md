@@ -20,7 +20,9 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body`. A successful `/v1/device/token` also returns `authorization` with the bearer header value. An invocation awaiting approval returns `approval_path`, the admin approval path for its execution. |
+| `linkedin_reply` | `how` (`created`, `lost`, `bad_receipt` or `wrong_status`) | The synthetic provider serves one reply on the next LinkedIn post attempt. |
+| `linkedin_requests` | | `requests`: JSON bodies sent to the fixture's LinkedIn Posts endpoint, in dispatch order, since this driver started. |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
@@ -46,6 +48,12 @@ with their JSON type), `counts` (lengths of lists in the result) and `save` (nam
 A string that is `"$name"` becomes the saved value; `${name}` inside a longer string inserts it. A numeric part of a field
 name picks from a list.
 `{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
+
+## LinkedIn text posts
+
+`linkedin.post` takes literal commentary. The approval shows the caller's full string. Before a provider write, the broker escapes LinkedIn's reserved `little` characters, including input backslashes, and preserves line feeds and tabs. Empty or whitespace-only text, control and format characters other than line feed, tab and zero-width joiner, lone surrogates, Unicode line and paragraph separators, and encoded text over 3,000 UTF-16 code units are refused with 422 before any approval is created.
+
+After approval, HTTP 201 with a numeric LinkedIn share or UGC post URN in `x-restli-id` records `confirmed` with `result.stage: created` and `result.post_id`. A lost response, invalid receipt or other response status records `ambiguous`. The same request key replays the recorded outcome across broker restarts without a second provider call. A post created before this upgrade keeps its recorded outcome. An undecided or approved post awaiting dispatch from before this upgrade requires a fresh request key and approval.
 
 ## Refusal codes
 

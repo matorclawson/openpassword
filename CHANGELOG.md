@@ -7,6 +7,10 @@
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 
+### Before you upgrade
+
+- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again.
+
 ## 0.5.5 · 2026-12-07
 
 ### Before you upgrade from 0.5.4
