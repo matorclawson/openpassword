@@ -206,6 +206,8 @@ test('bad arguments are refused before anything is asked', async () => {
     ['shell', target, 'box1', '--', 'ls'],
   ])
     await assert.rejects(sshCommand(client, args, options))
+  // A malformed TARGET is refused with a pointer to the list of targets.
+  await assert.rejects(sshCommand(client, ['run', '-deploy', 'box1'], options), /`openpassword ssh targets` lists them/)
   assert.equal(calls.length, 0)
   assert.deepEqual(readdirSync(leases), [])
 })

@@ -17,7 +17,7 @@ The rules, the same on every platform, with every action on the host behind one 
 | `run.ts` | the running keeper: signs each call with the host's enrolled key, polls, applies, ends what is due, reports |
 | `posix.ts` | what both drivers share: records with whole-file replacement, the per-lease lock, principal files, the sshd probe |
 | `linux.ts` | the Linux driver: shadow-utils accounts, systemd boot-clock timers and user-manager masks, user quotas |
-| `macos.ts` | the macOS driver: Directory Services accounts, launchd timer jobs loaded from `/var/run`, the continuous clock |
+| `macos.ts` | the macOS driver: Directory Services accounts, launchd timer jobs filed per boot, the continuous clock |
 | `main.ts` | the entry: `run`, `remove LEASE` (Linux timers), `timer LEASE UNTIL` (macOS timers), `check` |
 
 The host files are in `deploy/keeper/` (sshd `Match User op-*` block, systemd unit, launchd daemon) with the packet an
@@ -74,8 +74,9 @@ acted on.
   for (`begin`) plus the time the broker allowed from its issue, less a second. It stays that through planning, records,
   work and arming; the wall clock enters none of it, so setting it, at any moment, and delay on the way lengthen nothing.
   A list that took longer than 120 s, or whose asking time is unknown, is not acted on. The wall clock is used only to
-  refuse a list whose issue time is more than 300 s from it. This assumes the driver's monotonic clock keeps counting
-  through suspension and its timers follow it.
+  refuse a list whose issue time is more than 300 s from it. Both drivers' clocks keep counting through suspension, and
+  so do their timers: on Linux the timer is armed with `WakeSystem=yes`, which puts it on that same clock (and wakes a
+  sleeping host to end the lease); macOS timer jobs wait on the continuous clock.
 - A boot ends every lease, so no deadline is ever compared across boots. Everything durable that holds a monotonic value
   holds its boot beside it: a lease record, which is ended if met in another boot (at start, on a turn, or by work on
   it), and the adopted list's work, whose creations and shortenings are dropped in another boot while the accepted list
@@ -88,8 +89,10 @@ acted on.
 - A lease this keeper has no record of (asked to be cleaned up, or refused) is reported removed only after the host
   shows no account of its name and nothing at all in the lease identity range that no record holds. Otherwise it is
   unclean for the owner, and nothing is deleted. A missing record is never taken as proof.
-- Removal is verified: only every count zero is reported `removed`. Otherwise the lease is `unclean`; the keeper looks
-  again and reports `removed` once nothing remains.
+- Removal is verified: only every count zero is reported `removed`. Otherwise the lease is `unclean`. At each turn, once
+  an unclean lease this keeper made has no processes left, the keeper runs its removal again (the files, then the
+  account); while processes remain it only measures. It reports `removed` once nothing remains. An unclean lease it did
+  not make (no identity recorded) is only measured: what is left there is for the owner.
 - Limits: 8 leases at once, 4 being made, no new one with 3 unclean; identities 45000 to 49999, never reused; each
   lease's hard quota as its list entry gives it (`bytes`, `files`; a gate target's default is 12 GiB and 1,500,000 files,
   any other 1 GiB and 100,000), the quotas of the leases held summing to no more than the lease volume less 2 GiB; 4 GiB

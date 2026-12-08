@@ -4,7 +4,8 @@
 
 ### Changes
 
-- **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its grant may use. A target name can no longer be a UUID. See [the contract](contracts/v1/README.md#leased-ssh-access).
+- **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its grant may use. A target name can no longer be a UUID. A name or id the grant cannot use, and a malformed one, are refused with a pointer to that list. See [the contract](contracts/v1/README.md#leased-ssh-access).
+- **Lease removal finishes on its own.** A lease whose processes would not end is removed again by the keeper once they have, instead of waiting for the owner. On Linux a lease's timer now counts through suspend and wakes the host to end it; on macOS a timer file left by an earlier boot is no longer listed as armed.
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - **Move a connection to another workspace.** The owner moves one connection with the agent access that uses it, its incoming webhooks and the computers that access is bound to, with a passkey; a dry run lists what would move and what stops it first. See `docs/connection-move.md`.

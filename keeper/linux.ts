@@ -116,12 +116,14 @@ export function linuxDriver(settings: LinuxSettings, runner: Runner = run): Host
     removePrincipal: (user) => principals.remove(user),
 
     // A transient timer on the boot clock: it fires at that value of it (at once if already past) and does not survive a
-    // boot. The service it starts runs the remover for the lease.
+    // boot. The service it starts runs the remover for the lease. WakeSystem makes systemd wait on CLOCK_BOOTTIME_ALARM,
+    // which counts through suspend like the keeper's clock (/proc/uptime); without it the timer waits on CLOCK_MONOTONIC,
+    // which stops in suspend, and would fire late by the time the host slept. It also wakes a sleeping host to end the lease.
     armTimer: async (lease, until) => {
       const name = unit(lease, until)
       if ((await runner('systemctl', ['is-active', name + '.timer'])).out.trim() === 'active') return
       await must(runner, 'systemd-run', ['--unit=' + name, '--on-boot=' + Math.ceil(until / 1000) + 's',
-        '--timer-property=AccuracySec=1s', '--property=Type=oneshot', '--property=UMask=0077',
+        '--timer-property=AccuracySec=1s', '--timer-property=WakeSystem=yes', '--property=Type=oneshot', '--property=UMask=0077',
         '--working-directory=' + settings.cwd,
         ...Object.entries(settings.env).map(([k, v]) => '--setenv=' + k + '=' + v),
         '--', ...settings.remover, lease])

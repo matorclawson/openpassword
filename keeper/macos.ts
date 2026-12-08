@@ -94,13 +94,21 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
   async function loaded(name: string) {
     return ok('/bin/launchctl', ['print', 'system/' + name])
   }
+  async function bootId() {
+    const id = (await must(runner, '/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'])).trim()
+    if (!/^[0-9A-Fa-f-]{36}$/.test(id)) throw Error('The boot session could not be read')
+    return id
+  }
+  // Timer files are kept per boot. launchd forgets every job at a boot but the files stay, so only the running boot's
+  // folder names jobs that can be loaded; the folders of earlier boots are deleted when timers are listed.
+  const bootTimers = async () => join(timers, await bootId())
   return {
     quotas: false,
     userManager: false,
     files: recordFiles(join(settings.state, 'records')),
     now: () => Date.now(),
     monotonic: clock,
-    bootId: async () => (await must(runner, '/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'])).trim(),
+    bootId,
     sleep,
     lock: leaseLock(settings.state, sleep),
 
@@ -140,12 +148,14 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
     writePrincipal: (user) => principals.write(user),
     removePrincipal: (user) => principals.remove(user),
 
-    // A launchd job loaded from a file under /var/run, which is emptied at boot, so neither survives one. The job waits on
-    // the continuous clock and then removes the lease; it is started again only if it fails.
+    // A launchd job loaded from a file in this boot's timer folder; launchd does not keep it across a boot, and the file
+    // is then ignored and deleted. The job waits on the continuous clock and then removes the lease; it is started again
+    // only if it fails.
     armTimer: async (lease, until) => {
-      const name = label(lease, until),
-        file = join(timers, name + '.plist')
-      await mkdir(timers, { recursive: true, mode: 0o700 })
+      const folder = await bootTimers(),
+        name = label(lease, until),
+        file = join(folder, name + '.plist')
+      await mkdir(folder, { recursive: true, mode: 0o700 })
       await writeFile(file, plist(name, [...settings.waiter, lease, String(until)], settings.cwd, settings.env), { mode: 0o600 })
       if (!(await loaded(name))) await must(runner, '/bin/launchctl', ['bootstrap', 'system', file])
     },
@@ -154,12 +164,14 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       // The job that is running this removal is not stopped from inside itself; it ends when the removal is done.
       if (process.env.OPENPASSWORD_TIMER_LABEL !== name && (await loaded(name)))
         await must(runner, '/bin/launchctl', ['bootout', 'system/' + name])
-      await rm(join(timers, name + '.plist'), { force: true })
+      await rm(join(await bootTimers(), name + '.plist'), { force: true })
     },
     armedTimers: async () => {
+      const boot = await bootId()
       let names: string[] = []
       try {
-        names = readdirSync(timers)
+        for (const entry of readdirSync(timers)) if (entry !== boot) await rm(join(timers, entry), { recursive: true, force: true })
+        names = readdirSync(join(timers, boot))
       } catch {}
       return names
         .map((n) => labelPattern.exec(n))

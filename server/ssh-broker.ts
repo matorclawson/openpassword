@@ -729,7 +729,10 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       b.target_id === undefined
         ? get('SELECT * FROM ssh_targets WHERE name=? AND tenant=? AND active=1', b.target!, g.tenant)
         : get('SELECT * FROM ssh_targets WHERE id=? AND tenant=? AND active=1', b.target_id, g.tenant)
-    if (!t || !JSON.parse(t.grants).includes(g.id)) missing()
+    // The same answer whether the target does not exist or is not this grant's, so nothing is learned about it; it points
+    // at the list of the targets this grant may ask for.
+    if (!t || !JSON.parse(t.grants).includes(g.id))
+      throw new Refusal(404, 'No SSH target of that name or id is open to this grant; `openpassword ssh targets` lists them')
     const key = convert(() => publicKey(b.public_key))
     void key
     if (

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { linuxDriver } from '../keeper/linux.ts'
@@ -59,7 +59,7 @@ test('Linux: a timer is a transient systemd timer on the boot clock that runs th
   assert.equal(
     calls[1],
     // The remover runs in the keeper's release directory with its ZEO_ROOT and settings, not at / with none.
-    `systemd-run --unit=openpassword-lease-${lease}-90000 --on-boot=90s --timer-property=AccuracySec=1s --property=Type=oneshot --property=UMask=0077 --working-directory=/srv/zeo/bin/openpassword/current --setenv=ZEO_ROOT=/srv/zeo --setenv=OPENPASSWORD_KEEPER_CONFIG=/srv/zeo/config/openpassword-keeper/keeper.json -- /opt/openpassword/current/node/bin/node --import tsx keeper/main.ts remove ${lease}`,
+    `systemd-run --unit=openpassword-lease-${lease}-90000 --on-boot=90s --timer-property=AccuracySec=1s --timer-property=WakeSystem=yes --property=Type=oneshot --property=UMask=0077 --working-directory=/srv/zeo/bin/openpassword/current --setenv=ZEO_ROOT=/srv/zeo --setenv=OPENPASSWORD_KEEPER_CONFIG=/srv/zeo/config/openpassword-keeper/keeper.json -- /opt/openpassword/current/node/bin/node --import tsx keeper/main.ts remove ${lease}`,
   )
   assert.deepEqual(await host.armedTimers(), [{ lease, until: 90000 }])
   await host.stopTimer(lease, 90000)
@@ -107,16 +107,21 @@ test('macOS: an account is hidden, has no password, and is deleted with its grou
   ])
 })
 
-test('macOS: a timer is a launchd job loaded from a file that does not outlive the boot, restarted only on failure', async () => {
+test('macOS: a timer is a launchd job loaded from a file of its boot, restarted only on failure', async () => {
   const root = dir()
   let loaded = false
+  let boot = '11111111-1111-1111-1111-111111111111'
   const { calls, runner } = recorder((file, args) =>
-    file === 'launchctl' && args[0] === 'print' ? { code: loaded ? 0 : 113 } : undefined,
+    file === 'launchctl' && args[0] === 'print'
+      ? { code: loaded ? 0 : 113 }
+      : file === 'sysctl' && args.includes('kern.bootsessionuuid')
+        ? { out: boot + '\n' }
+        : undefined,
   )
   const host = macDriver({ ...posix(root), waiter: ['/node', 'keeper/main.ts', 'timer'] }, runner, () => 1000)
   await host.armTimer(lease, 90000)
   const name = 'org.openpassword.lease.' + lease + '.90000'
-  const file = join(root, 'state', 'timers', name + '.plist')
+  const file = join(root, 'state', 'timers', boot, name + '.plist')
   assert.ok(calls.includes('launchctl bootstrap system ' + file))
   const text = readFileSync(file, 'utf8')
   assert.match(text, /<key>SuccessfulExit<\/key><false\/>/)
@@ -139,6 +144,13 @@ test('macOS: a timer is a launchd job loaded from a file that does not outlive t
   await host.armTimer(lease, 80000)
   await host.stopTimer(lease, 80000)
   assert.ok(calls.includes('launchctl bootout system/org.openpassword.lease.' + lease + '.80000'))
+  // After a boot launchd holds none of the jobs: the earlier boot's file is not listed as armed, and is deleted.
+  loaded = false
+  await host.armTimer(lease, 70000)
+  const before = join(root, 'state', 'timers', boot)
+  boot = '22222222-2222-2222-2222-222222222222'
+  assert.deepEqual(await host.armedTimers(), [])
+  assert.equal(existsSync(before), false)
 })
 
 test('the isolation probe needs every lease setting in sshd\'s effective configuration', async () => {
