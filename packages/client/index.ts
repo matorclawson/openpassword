@@ -7,7 +7,7 @@ export type DeviceTokens = {
 }
 export type ApprovalLine = {
   approval_id: string
-  state: 'waiting' | 'approved' | 'declined' | 'executed'
+  state: 'waiting' | 'approved' | 'declined' | 'running' | 'executed'
   operation_id: string
   connection_id: string
   idempotency_key: string

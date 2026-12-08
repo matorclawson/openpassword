@@ -211,3 +211,29 @@ test('a request withdrawn without being declined is not listed', (t) => {
     ['declined'],
   )
 })
+
+test('a request still running is not yet told to fetch a recorded result', (t) => {
+  // A run is in this state only while its provider call is in flight, so the stored rows are set up directly.
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(
+    'CREATE TABLE runs(id TEXT,tenant TEXT,actor TEXT,conn TEXT,op TEXT,idem TEXT,revision INTEGER,state TEXT,created INTEGER);' +
+      'CREATE TABLE events(tenant TEXT,action TEXT,subject TEXT,at INTEGER)',
+  )
+  const run = db.prepare("INSERT INTO runs VALUES(?,'t','a','c','x.publish',?,1,?,?)")
+  run.run('in-flight', 'k1', 'running', 1)
+  run.run('finished', 'k2', 'confirmed', 2)
+  run.run('unknown-outcome', 'k3', 'ambiguous', 3)
+  const event = db.prepare("INSERT INTO events VALUES('t','Request approved',?,0)")
+  for (const id of ['in-flight', 'finished', 'unknown-outcome']) event.run(id)
+  const lines = approvalLines(db, { tenant: 't', actor: 'a', connection: 'c', revision: 1 })
+  assert.deepEqual(
+    lines.map((line) => [line.approval_id, line.state]),
+    [
+      ['unknown-outcome', 'executed'],
+      ['finished', 'executed'],
+      ['in-flight', 'running'],
+    ],
+  )
+  assert.equal(lines[2].line, 'Running now. Invoke again with the same key later for the result.')
+})

@@ -247,7 +247,7 @@ export const httpContract = {
           z.array(
             z.object({
               approval_id: text,
-              state: z.enum(['waiting', 'approved', 'declined', 'executed']),
+              state: z.enum(['waiting', 'approved', 'declined', 'running', 'executed']),
               operation_id: text,
               connection_id: text,
               idempotency_key: text,
