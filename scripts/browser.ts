@@ -115,7 +115,11 @@ try {
       await checkWorkspace(p)
       await p.getByText('Google · Not set up').click()
       assert.equal(
-        await p.locator('details[open]').getByLabel('callback address').inputValue(),
+        await p
+          .locator('details[open]')
+          .locator('p', { hasText: 'callback address box' })
+          .locator('xpath=following-sibling::div[@class="copyable"][1]/code')
+          .innerText(),
         origin + '/api/auth/google/callback',
       )
       await p.getByRole('link', { name: 'Connections', exact: true }).click()
