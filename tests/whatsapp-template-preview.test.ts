@@ -17,7 +17,7 @@ test('template sends show the sender, recipient, template and every variable', (
   const html = render('twilio.messages.send_template', request)
   assert.match(html, /<dt>From<\/dt><dd><bdi>whatsapp:\+12025550100<\/bdi>/)
   assert.match(html, /<dt>To<\/dt><dd><bdi>whatsapp:\+12025550101<\/bdi>/)
-  assert.match(html, /<dt>Template<\/dt><dd><bdi>HX0{32}<\/bdi>.*Listed by you on this connection/)
+  assert.match(html, /<dt>Template<\/dt><dd><bdi>HX0{32}<\/bdi>.*Listed on this connection/)
   // Variables are listed by name, and their text is shown escaped, never interpreted.
   assert.ok(html.indexOf('<dt>1</dt>') < html.indexOf('<dt>name</dt>'))
   assert.match(html, /&lt;b&gt;Ada&lt;\/b&gt;/)
