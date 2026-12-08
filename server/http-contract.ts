@@ -239,7 +239,7 @@ export const httpContract = {
       }),
     },
     '/v1/approvals': {
-      get: endpoint('approvals', 'List the approvals this grant asked for', {
+      get: endpoint('approvals', 'List the approvals this agent access asked for', {
         parameters: [
           { in: 'query', name: 'key', schema: { type: 'string', minLength: 1, maxLength: 200 } },
         ],
