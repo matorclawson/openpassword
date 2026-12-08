@@ -439,6 +439,8 @@ export default function Page() {
             .filter(Boolean),
           provider: selected,
         })
+      if (modal === 'label')
+        await request('admin/connections/' + selected + '/label', { label: f.label })
       if (modal === 'sharing')
         await request('admin/connections/' + selected + '/sharing', {
           label: f.label,
@@ -938,6 +940,7 @@ export default function Page() {
                         </span>
                         {!!c.active && c.manage && (
                           <div className="actions">
+                            {btn('Edit label', () => show('label', c.id))}
                             {btn('Edit access', () => show('sharing', c.id))}
                             {btn('Rotate', () => show('rotate', c.id))}
                             <details className="dangerMenu">
@@ -1295,6 +1298,7 @@ export default function Page() {
                       : 'Connect Google with OAuth',
                   connection: 'Add a service account',
                   provider: w.providers[selected]?.name,
+                  label: 'Edit connection label',
                   sharing: 'Edit access',
                   rotate: 'Rotate credential',
                   revoke: 'Revoke access',
@@ -1503,6 +1507,22 @@ export default function Page() {
             )}
             {['connection', 'oauth'].includes(modal) && (
               <ExpiryField label="Expires" name="expires_at" />
+            )}
+            {modal === 'label' && (
+              <label>
+                Connection label (Required)
+                <input
+                  name="label"
+                  defaultValue={w.connections.find((connection) => connection.id === selected)?.label}
+                  required
+                  onInput={(event) => {
+                    const input = event.currentTarget
+                    input.setCustomValidity(
+                      [...input.value.trim()].length > 200 ? 'Use at most 200 characters.' : '',
+                    )
+                  }}
+                />
+              </label>
             )}
             {modal === 'sharing' &&
               (() => {
@@ -1886,6 +1906,7 @@ export default function Page() {
                     member: 'Create member token',
                     oauth: selected === 'notion' ? 'Continue to Notion' : 'Continue to Google',
                     connection: 'Save connection',
+                    label: 'Save label',
                     sharing: 'Save changes',
                     rotate: 'Rotate credential',
                     grant: 'Give access',
