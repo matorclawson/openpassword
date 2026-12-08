@@ -469,11 +469,10 @@ try {
       await ticketArea.getByRole('button', { name: 'Copy code' }).click()
       await ticketArea.getByRole('button', { name: 'Copied' }).waitFor()
       assert.equal(await p.evaluate(() => navigator.clipboard.readText()), hostTicket)
-      await p.evaluate(() =>
-        Object.defineProperty(Navigator.prototype, 'clipboard', {
-          get: () => undefined,
-          configurable: true,
-        }),
+      // A string, not a function: tsx keeps function names with an `__name` helper the page does not have, and a getter
+      // written as `get: () => ...` is named.
+      await p.evaluate(
+        "Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined, configurable: true })",
       )
       await ticketArea.getByRole('button', { name: 'Copy commands' }).click()
       await ticketArea.getByRole('button', { name: 'Copy did not work: select it' }).waitFor()
