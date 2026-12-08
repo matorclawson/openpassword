@@ -18,7 +18,8 @@ const templateInput = z.strictObject({
 
 // Refused before anything is sent. The words are fixed: no number or provider text is echoed.
 export class ConnectorSendRefusal extends ConnectorReadError {}
-// The provider may have sent the message: the outcome stays unknown and is never retried under a new key.
+// The provider may have sent the message. The outcome stays unknown and is kept under the invocation's key, so
+// asking again under that key does not send again. A new key is a new send: reconcile with the provider first.
 export class ConnectorSendUnknown extends Error {}
 
 // Names and values are checked one by one and kept as pairs, so no name can reach an object's prototype.

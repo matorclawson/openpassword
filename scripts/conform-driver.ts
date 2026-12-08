@@ -60,6 +60,7 @@ function start(how?: string) {
   if (how !== 'handover')
     return service(home, undefined, connectorTransport, undefined, undefined, {
       connectorReadClock: () => connectorClock ?? Date.now(),
+      sendClock: () => connectorClock ?? Date.now(),
     })
   return service(home, undefined, undefined, undefined, undefined, {
     held: true,
@@ -207,6 +208,11 @@ async function handle(q: any): Promise<any> {
     })
     if (grant.status !== 200) throw Error('Fixture grant refused')
     connectorAuth = { connection: id, access: grant.body.access_token, cookie }
+    return {}
+  }
+  // Moves the fixture clock, for example across a UTC midnight.
+  if (q.op === 'connector_clock') {
+    connectorClock = Date.parse(q.now)
     return {}
   }
   if (q.op === 'connector_call') {

@@ -163,6 +163,8 @@ export type Limits = {
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
   connectorReadClock?: () => number
+  // The clock whose UTC day a WhatsApp send cap counts (a test moves it across midnight).
+  sendClock?: () => number
 }
 export function service(
   dir: string,
@@ -1861,7 +1863,7 @@ function createService(
   const reserveSend = (actor: string) => {
     const limit = get('SELECT daily FROM send_limits WHERE actor=? AND until>?', actor, now())
     if (!limit) return null
-    const day = iso(now()).slice(0, 10),
+    const day = iso(limits.sendClock?.() ?? now()).slice(0, 10),
       used = get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, day)?.used || 0
     if (used >= limit.daily) return false
     run(
