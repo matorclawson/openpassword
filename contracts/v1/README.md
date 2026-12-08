@@ -416,9 +416,11 @@ The canonical text has no white space between tokens.
 [`request-digest.json`](request-digest.json) holds cases: `request` is the text of a request body, `canonical` the text
 digested and `request_digest` the result. An implementation must produce both from `request`.
 
-Any JSON request body that holds a number too large for binary64 (`1e400`, `-1e400`), at any depth, in an object or a
-list, is refused with 400 before authentication, approval, digest or dispatch. It would otherwise be read as an
-infinite value and digested as `null`. The refusal has no code.
+A request body the server parses as JSON that holds a number too large for binary64 (`1e400`, `-1e400`), at any depth,
+in an object or a list, is refused with 400 before authentication, approval, digest or dispatch. It would otherwise be
+read as an infinite value and digested as `null`. The refusal has no code. The GitHub door routes read their body as
+text instead; there such a number fails the operation's schema and is answered 422, as in
+[GitHub door admission](#github-door-admission).
 
 ## GitHub door admission
 
