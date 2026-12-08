@@ -9,6 +9,7 @@
 - **Read selected Telegram and WhatsApp messages.** Telegram reads return bounded updates from approved chats. WhatsApp reads list or fetch messages by direction for the configured sender. See [the connector contracts](contracts/v1/README.md#connector-reads).
 - **Rename a connection.** People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
 - **Send WhatsApp template messages.** `twilio.messages.send_template` sends a template the owner listed on the connection, from its configured sender, after the owner approves it. A grant's new `send_limit` caps WhatsApp sends per day. See [the connector contracts](contracts/v1/README.md#whatsapp-template-sends).
+- **Change what a connection may reach without adding it again.** Its manager edits the listed resources (WhatsApp sender and templates, Telegram chats, playlists, folders) under **Change what it may reach**, with a passkey; each service's list is checked before it is saved. Grants stay. A request waiting for approval from before the change, or before a key rotation, can no longer be approved, and the approvals list says why.
 
 ## 0.5.5 · 2026-12-07
 
