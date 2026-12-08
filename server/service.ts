@@ -164,7 +164,7 @@ export type Limits = {
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
   connectorReadClock?: () => number
-  // The clock whose UTC day a WhatsApp send cap counts (a test moves it across midnight).
+  // The clock whose UTC day a WhatsApp send limit counts (a test moves it across midnight).
   sendClock?: () => number
 }
 export function service(
@@ -1855,7 +1855,7 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
-  // A grant's daily WhatsApp send cap, shared by template and freeform sends. Tables of their own, like the draft ones.
+  // A grant's daily WhatsApp send limit, shared by template and freeform sends. Tables of their own, like the draft ones.
   db.exec(
     'CREATE TABLE IF NOT EXISTS send_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS send_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
@@ -1867,7 +1867,7 @@ function createService(
   const sendDay = () => iso(limits.sendClock?.() ?? now()).slice(0, 10)
   const sendsUsed = (actor: string, day = sendDay()) =>
     (get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, day)?.used as number) || 0
-  // Counts one send against the grant's cap for today. Null when the grant has no cap; false when today's is used up.
+  // Counts one send against the grant's limit for today. Null when the grant has no limit; false when today's is used up.
   // Attempts are counted: a send the provider then refuses, or whose outcome is unknown, is not given back.
   const reserveSend = (actor: string) => {
     const daily = sendLimit(actor)
@@ -3088,9 +3088,9 @@ function createService(
         templateSend = twilioTemplatePlan(b.arguments, connectorResources(), secret)
       if (!old && whatsappSends.includes(a.id)) {
         const daily = sendLimit(g.id)
-        // Without a cap, or with a cap of zero, a template send never runs.
+        // Without a limit, or with a limit of zero, a template send never runs.
         if (a.id === twilioTemplateSend && !daily) throw new ConnectorSendRefusal('twilio_send_cap_zero')
-        // Nobody is asked to approve a send today's cap would refuse. It is checked again just before sending.
+        // Nobody is asked to approve a send today's limit would refuse. It is checked again just before sending.
         if (daily !== undefined && sendsUsed(g.id) >= daily)
           throw new ConnectorSendRefusal('twilio_daily_cap_exhausted')
       }
@@ -3511,7 +3511,7 @@ function createService(
               const live = conn(g.tenant, c.id)
               if (!live.active || live.revision !== c.revision)
                 throw new ConnectorSendRefusal('connection_changed')
-              // The cap is checked again here: other sends may have used it while this one waited for approval.
+              // The limit is checked again here: other sends may have used it while this one waited for approval.
               if (!reserveSend(g.id)) throw new ConnectorSendRefusal('twilio_daily_cap_exhausted')
             })
             dispatched = true
