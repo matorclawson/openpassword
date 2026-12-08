@@ -1,10 +1,21 @@
-import { existsSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
-// Where a tool keeps its durable state when no explicit setting names a place. On a host that has a ZEO_ROOT (one root
-// for everything a host's tools install and write), that is `$ZEO_ROOT/state/<tool>`. A host that already keeps the
-// state in the earlier place goes on using it, so nothing paired or enrolled there is lost; it is not moved.
-// Without ZEO_ROOT the earlier place stays the default, as documented for people running the CLI on their own machine.
+// Whether a place already holds state: anything there but an empty directory. A missing place holds none.
+function holdsState(place: string): boolean {
+  try {
+    return readdirSync(place).length > 0
+  } catch (e) {
+    // A file, or a directory this account cannot list, is something there: treat it as state, never as empty.
+    return (e as NodeJS.ErrnoException).code !== 'ENOENT'
+  }
+}
+
+// Where a tool keeps its durable state when no explicit setting names a place. Without ZEO_ROOT it is the earlier
+// place, as documented for people running OpenPassword on their own machine. On a host with a ZEO_ROOT (one root for
+// everything a host's tools install and write) it is `$ZEO_ROOT/state/<tool>`, unless only the earlier place holds
+// state: then that state is used where it is, never hidden behind a new or empty directory, and never moved. If both
+// hold state, which one is meant cannot be told, so this refuses and names both rather than pick one.
 export function stateDir(
   tool: string,
   earlier: string,
@@ -15,6 +26,12 @@ export function stateDir(
   if (!root) return earlier
   if (!isAbsolute(root)) throw Error('ZEO_ROOT must be an absolute path')
   const place = join(root, 'state', tool)
-  if (existsSync(place) || !existsSync(earlier)) return place
-  return earlier
+  const inRoot = holdsState(place),
+    inEarlier = holdsState(earlier)
+  if (inRoot && inEarlier)
+    throw Error(
+      `${tool} state exists in both ${earlier} and ${place}; keep one of them (move or remove the other), ` +
+        'or name the place explicitly',
+    )
+  return inEarlier ? earlier : place
 }
