@@ -419,7 +419,15 @@ test('a serving broker releases when its hold file asks, and reports it', async 
     if (!asked++) throw new HandoverError('handover_in_progress')
     return { running: 2, finished: Promise.resolve() }
   }
-  const report = () => (existsSync(proof) ? JSON.parse(readFileSync(proof, 'utf8')) : {})
+  // One read per look: the file can be replaced or withdrawn between an exists check and a read.
+  const report = () => {
+    try {
+      return JSON.parse(readFileSync(proof, 'utf8'))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      throw e
+    }
+  }
   writeFileSync(hold, 'release a')
   const done = releaseWhenAsked({ holdFile: hold, proofFile: proof, release, stop: new AbortController().signal })
   await until(() => report().status === 'refused')
