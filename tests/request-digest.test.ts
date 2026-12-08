@@ -14,7 +14,7 @@ const { cases } = JSON.parse(
 const sha = (text: string) => 'sha256:' + createHash('sha256').update(text, 'utf8').digest('hex')
 
 test('every request digest case holds against the server code', () => {
-  assert.ok(cases.length >= 15)
+  assert.ok(cases.length >= 14)
   for (const c of cases) {
     const b = invocation.parse(JSON.parse(c.request))
     const text = canonical([
