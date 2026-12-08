@@ -134,6 +134,7 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_template_not_allowed",
+        "next_step_given": true,
         "provider_requests": []
       }
     },
@@ -167,6 +168,7 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_template_not_allowed",
+        "next_step_given": true,
         "provider_requests": []
       }
     },
@@ -184,6 +186,7 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_template_not_allowed",
+        "next_step_given": true,
         "provider_requests": []
       }
     }

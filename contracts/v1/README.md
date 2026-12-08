@@ -51,6 +51,10 @@ name picks from a list.
 
 The set grows as refusals are touched; a refusal without a code is not yet part of the contract.
 
+A connector refusal (`REQUEST_REFUSED`, its code in `message`) also carries `next_step`: plain words saying what the
+agent, or the owner it asks, can do next. Whether it is given is part of the contract (`next_step_given` in the
+cases); its words are not, and may change.
+
 | code | status | meaning |
 | --- | --- | --- |
 | `write_key_invalid` | 400 | The `Idempotency-Key` is not 16 to 100 letters, digits, `-` or `_`. |
