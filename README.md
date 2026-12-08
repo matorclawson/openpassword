@@ -96,8 +96,9 @@ For a private trial over SSH, on your laptop as your own account (no sudo), forw
 | Control | How it works |
 | --- | --- |
 | Ownership | Administrators manage organization credentials. Personal credentials start private. Their owners can rotate them and share access with named people or the whole workspace. |
+| What a connection may reach | Its manager changes the listed playlists, templates, chats or other resources under **Change what it may reach**, with a passkey, without adding the connection again. Agents keep their access. |
 | Expiry | Set a deadline for the credential itself, an individual recipient, or organization-wide sharing. A grant ends at the earliest applicable deadline. |
-| Approvals | For a tool call requiring approval, review the operation and arguments in **Approvals**. The client retries with the same request key to obtain the result. |
+| Approvals | For a tool call requiring approval, review the operation and arguments in **Approvals**. The client retries with the same request key to obtain the result. A request made before the connection's key or listed resources changed can no longer be approved: deny it, and the agent asks again. |
 | Consumption | Inspect upstream requests by credential or agent grant. Revocation stops future access and preserves the request history. |
 | Human sign-in | Link Google, GitHub, Apple, or a password under **Workspace → How you sign in**. Configure installation-wide sign-in providers under **Workspace → Sign-in options**. |
 

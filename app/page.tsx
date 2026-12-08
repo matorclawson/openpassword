@@ -48,6 +48,7 @@ import {
 } from 'lucide-react'
 import type { Provider } from '../packages/connectors'
 type Connection = {
+  resources?: string[]
   private_source: boolean
   vault_item: { id: string; title: string } | null
   expires_at: number | null
@@ -78,7 +79,14 @@ type Grant = {
   ops: string
   connected_at: number | null
 }
-type Approval = { id: string; actor: string; conn: string; op: string; preview: unknown }
+type Approval = {
+  id: string
+  actor: string
+  conn: string
+  op: string
+  preview: unknown
+  connection_changed?: boolean
+}
 type Workspace = {
   managed_hosts: boolean
   hosts: { id: string; label: string; expires: number; revoked: number; enrolled: number }[]
@@ -449,6 +457,13 @@ export default function Page() {
           recipient_expiries: Object.fromEntries(
             form.getAll('recipients').map((id) => [id, expiry('expires/' + id)]),
           ),
+        })
+      if (modal === 'resources')
+        await request('admin/connections/' + selected + '/resources', {
+          resources: String(f.resources || '')
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean),
         })
       if (modal === 'rotate')
         await request(
@@ -940,6 +955,8 @@ export default function Page() {
                           <div className="actions">
                             {btn('Edit access', () => show('sharing', c.id))}
                             {btn('Rotate', () => show('rotate', c.id))}
+                            {resourceFields[c.provider] &&
+                              btn('Change what it may reach', () => show('resources', c.id))}
                             <details className="dangerMenu">
                               <summary>More actions</summary>
                               {btn('Revoke', () => show('revoke', c.id))}
@@ -1075,11 +1092,18 @@ export default function Page() {
                               {w.connections.find((c) => c.id === a.conn)?.label}
                             </small>
                             <ApprovalPreview operation={a.op} value={a.preview} />
+                            {a.connection_changed && (
+                              <p className="error">
+                                The connection’s key or what it may reach changed after this was
+                                asked for, so it can no longer be approved. Deny it; the agent can ask
+                                again.
+                              </p>
+                            )}
                             <div className="actions">
                               {[true, false].map((approve) => (
                                 <button
                                   key={String(approve)}
-                                  disabled={busy}
+                                  disabled={busy || (approve && a.connection_changed)}
                                   onClick={() =>
                                     work(async () => {
                                       await request('admin/approvals/' + a.id, {
@@ -1297,6 +1321,7 @@ export default function Page() {
                   provider: w.providers[selected]?.name,
                   sharing: 'Edit access',
                   rotate: 'Rotate credential',
+                  resources: 'Change what it may reach',
                   revoke: 'Revoke access',
                   grant: tokens ? 'Agent credentials' : 'Give an agent access',
                   workspace: 'New workspace',
@@ -1565,6 +1590,32 @@ export default function Page() {
               <ItemPicker request={request} selected={sourceItem} select={setSourceItem} />
             )}
             {modal === 'rotate' && <p>Existing grants will use the replacement credential.</p>}
+            {modal === 'resources' &&
+              (() => {
+                const c = w.connections.find((x) => x.id === selected)
+                const field = c && resourceFields[c.provider]
+                if (!c || !field) return null
+                return (
+                  <>
+                    <label>
+                      {field.label} ({field.needed ? 'Required' : 'Optional'})
+                      <textarea
+                        name="resources"
+                        rows={6}
+                        required={field.needed}
+                        defaultValue={(c.resources ?? []).join('\n')}
+                        placeholder={field.example.split(', ').join('\n')}
+                      />
+                      <small>One on each line. {field.help}</small>
+                    </label>
+                    <p>
+                      Agents keep their access. Requests waiting for your approval that were made
+                      before this change can no longer be approved: deny them, and the agent asks
+                      again.
+                    </p>
+                  </>
+                )
+              })()}
             {['connection', 'rotate'].includes(modal) && !sourceItem && (
               <label>
                 {selected === 'supabase_data'
@@ -1888,6 +1939,7 @@ export default function Page() {
                     connection: 'Save connection',
                     sharing: 'Save changes',
                     rotate: 'Rotate credential',
+                    resources: 'Save list',
                     grant: 'Give access',
                     revoke: 'Revoke access',
                     workspace: 'Create workspace',

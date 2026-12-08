@@ -78,6 +78,7 @@ import {
   twilioTemplatePlan,
   twilioTemplateSend,
 } from '../packages/connectors/connector-sends.ts'
+import { resourceChange, resourceProblem } from './connection-resources.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 
@@ -1116,6 +1117,10 @@ function createService(
                 )
               : undefined,
             identity: manage ? c.identity : '',
+            // What it may reach, for whoever may change it.
+            resources: manage
+              ? JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]')
+              : undefined,
             manage,
             visibility: a.visibility,
             source:
@@ -1145,12 +1150,15 @@ function createService(
         t,
       ).filter((g) => grantManager(s, g)),
       approvals: all(
-        "SELECT id,actor,conn,op,preview,created FROM runs WHERE tenant=? AND state='pending' ORDER BY created",
+        `SELECT r.id,r.actor,r.conn,r.op,r.preview,r.created,
+          (c.active=0 OR c.revision!=r.revision) AS connection_changed
+         FROM runs r JOIN connections c ON c.id=r.conn WHERE r.tenant=? AND r.state='pending' ORDER BY r.created`,
         t,
       )
         .filter((x) => manages(s, x.conn))
         .map((x) => ({
           ...x,
+          connection_changed: !!x.connection_changed,
           preview:
             x.op === 'loops.contacts.import_chunk'
               ? batchView(db, get('SELECT * FROM batches WHERE approval=?', x.id)!)
@@ -1792,6 +1800,31 @@ function createService(
     })
     return { ok: true }
   })
+  // A connection's manager changes what it may reach without adding it again. Grants stay; anything asked for under
+  // the old list is refused when it would run, as after a key rotation, and its approver is told why.
+  api.post('/admin/connections/:id/resources', async (r) => {
+    const t = session(r).tenant,
+      c = conn(t, id(r))
+    own(r, c.id)
+    if (!c.active) fail(409, 'Connection revoked')
+    const { resources } = z
+      .object({ resources: z.array(name).max(100) })
+      .strict()
+      .parse(r.body)
+    const problem = resourceProblem(c.provider, resources)
+    if (problem) fail(422, problem)
+    return tx(() => {
+      const before: string[] = JSON.parse(
+        get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]',
+      )
+      const { added, removed } = resourceChange(before, resources)
+      if (!added && !removed && before.length === resources.length) return { ok: true, changed: false }
+      run('INSERT OR REPLACE INTO resources VALUES(?,?)', c.id, JSON.stringify(resources))
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Connection resources changed · ' + added + ' added, ' + removed + ' removed', c.id)
+      return { ok: true, changed: true }
+    })
+  })
   api.delete('/admin/connections/:id', async (r) => {
     const t = session(r).tenant,
       c = conn(t, id(r))
@@ -2210,9 +2243,14 @@ function createService(
         .parse(r.body)
     const result = tx(() => {
       const pending =
-        get('SELECT conn FROM runs WHERE id=? AND tenant=?', id(r), t) ??
+        get('SELECT conn,revision FROM runs WHERE id=? AND tenant=?', id(r), t) ??
         fail(409, 'Approval unavailable')
       own(r, pending.conn)
+      // Asked for under a key or a resource list that has since changed: it would be refused when it ran, so it is
+      // refused now, where the approver can see why. Denying it still works.
+      const live = get('SELECT active,revision FROM connections WHERE id=?', pending.conn)
+      if (approve && live && pending.revision !== null && (!live.active || live.revision !== pending.revision))
+        fail(409, 'The connection changed after this was asked for. Deny it; the agent can ask again.')
       const batch = get('SELECT * FROM batches WHERE tenant=? AND approval=?', t, id(r))
       if (batch) {
         const view = batchView(db, batch)

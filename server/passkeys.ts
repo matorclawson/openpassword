@@ -30,7 +30,10 @@ export const approvalExempt: ReadonlySet<string> = new Set([
 ])
 // Changes that need a passkey approval even from a profile that has not enrolled one yet: they are refused until it
 // has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key.
-export const passkeyRequired: ReadonlySet<string> = new Set(['/admin/deposits/:id/approve'])
+export const passkeyRequired: ReadonlySet<string> = new Set([
+  '/admin/deposits/:id/approve',
+  '/admin/connections/:id/resources',
+])
 // Approval for a page that posts a plain form: the challenge goes out with the page and the assertion comes back in it.
 export type StepUp = {
   offer(profile: string, session: string, binding: string): Promise<{ id: string; options: unknown } | null>
