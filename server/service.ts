@@ -881,10 +881,12 @@ function createService(
     return { id: w }
   })
   // Workspaces are listed in the owner's order, then by name: one workspace per team, named and ordered as the team
-  // list has them. A workspace with no place yet comes after those that have one.
-  if (!all('PRAGMA table_info(workspaces)').some((c) => c.name === 'position'))
-    db.exec('ALTER TABLE workspaces ADD COLUMN position INTEGER')
-  const workspaceOrder = 'ORDER BY position IS NULL, position, label COLLATE NOCASE, id'
+  // list has them. A workspace with no place yet comes after those that have one. The places are kept in a table of
+  // their own, so `workspaces` keeps the two columns every earlier release writes by position: a release rolled back
+  // to over this database still starts and adds workspaces, and simply ignores the order.
+  db.exec('CREATE TABLE IF NOT EXISTS workspace_positions(id TEXT PRIMARY KEY, position INTEGER NOT NULL)')
+  const workspaceOrder =
+    'FROM workspaces w LEFT JOIN workspace_positions p ON p.id=w.id ORDER BY p.position IS NULL, p.position, w.label COLLATE NOCASE, w.id'
   api.post('/admin/workspaces/order', async (r) => {
     if (session(r).role !== 'owner') fail(403, 'Owner required')
     // The whole list, first to last; each workspace named once. Workspaces left out keep no place.
@@ -896,9 +898,9 @@ function createService(
     return tx(() => {
       for (const id of ids)
         if (!get('SELECT id FROM workspaces WHERE id=?', id)) fail(404, 'Unknown workspace')
-      run('UPDATE workspaces SET position=NULL')
-      ids.forEach((id, i) => run('UPDATE workspaces SET position=? WHERE id=?', i + 1, id))
-      return { workspaces: all('SELECT id,label FROM workspaces ' + workspaceOrder) }
+      run('DELETE FROM workspace_positions')
+      ids.forEach((id, i) => run('INSERT INTO workspace_positions(id,position) VALUES(?,?)', id, i + 1))
+      return { workspaces: all('SELECT w.id,w.label ' + workspaceOrder) }
     })
   })
   api.post('/admin/workspaces/:id', async (r) => {
@@ -1086,7 +1088,7 @@ function createService(
         s.role === 'owner' ? all('SELECT id,label,role,active FROM members WHERE tenant=?', t) : [],
       workspaces:
         s.role === 'owner'
-          ? all('SELECT id,label FROM workspaces ' + workspaceOrder)
+          ? all('SELECT w.id,w.label ' + workspaceOrder)
           : all('SELECT id,label FROM workspaces WHERE id=?', t),
       providers,
       connections: all(

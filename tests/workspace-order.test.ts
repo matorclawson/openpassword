@@ -68,22 +68,64 @@ test('the owner names and orders workspaces; the list and the switcher follow th
   assert.equal((await send('/admin/workspaces/order', { ids: [zulu] }, member)).statusCode, 403)
   assert.equal((await send('/admin/workspaces/' + zulu, { label: 'Mine' }, member)).statusCode, 403)
 
-  // The order is kept in the database.
+  // The order is kept in the database, beside the workspaces, not in their rows.
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   t.after(() => db.close())
   assert.deepEqual(
-    db.prepare('SELECT id,position FROM workspaces WHERE position IS NOT NULL ORDER BY position').all().map((r) => r.id),
+    db.prepare('SELECT id FROM workspace_positions ORDER BY position').all().map((r) => r.id),
     ['default', alpha],
   )
+  assert.deepEqual(
+    db.prepare('PRAGMA table_info(workspaces)').all().map((c) => c.name),
+    ['id', 'label'],
+  )
+})
+
+test('a release rolled back to over an ordered database still starts, adds and lists workspaces', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-wsorder-back-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const open = async () => {
+    const api = service(dir, 'http://localhost:3000')
+    const send = (url: string, payload?: object, headers: Record<string, string> = {}) =>
+      api.inject({ method: payload ? 'POST' : 'GET', url, payload, headers: { ...version, ...headers } })
+    const owner = {
+      cookie: String(
+        (await send('/admin/login', { token: readFileSync(join(dir, 'operator.token'), 'utf8') })).headers['set-cookie'],
+      ).split(';')[0],
+    }
+    const labels = async () =>
+      (await send('/admin/workspace', undefined, owner)).json().workspaces.map((w: { label: string }) => w.label)
+    return { api, send, owner, labels }
+  }
+  // This build, with an order set.
+  const now = await open()
+  const zulu = String((await now.send('/admin/workspaces', { label: 'Zulu team' }, now.owner)).json().id)
+  assert.equal((await now.send('/admin/workspaces/order', { ids: [zulu, 'default'] }, now.owner)).statusCode, 200)
+  assert.deepEqual(await now.labels(), ['Zulu team', 'My workspace'])
+  await now.api.close()
+  // The release before, over the same file: these are its statements as it runs them (store.ts at start, service.ts to
+  // add a workspace and to list them), positional two-column writes and a read of every column.
+  const before = new DatabaseSync(join(dir, 'vault.sqlite'))
+  before.exec("INSERT OR IGNORE INTO workspaces VALUES('default','My workspace');")
+  before.prepare('INSERT INTO workspaces VALUES(?,?)').run('w-back', 'Added after going back')
+  assert.deepEqual(
+    before.prepare('SELECT * FROM workspaces ORDER BY label').all().map((r) => Object.keys(r).sort().join()),
+    ['id,label', 'id,label', 'id,label'],
+  )
+  before.close()
+  // Forward again: the order set before is kept, and the workspace added meanwhile has no place yet, so comes after.
+  const again = await open()
+  t.after(() => again.api.close())
+  assert.deepEqual(await again.labels(), ['Zulu team', 'My workspace', 'Added after going back'])
 })
 
 test('a database made before workspaces had an order opens with every workspace in place, by name', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'op-wsorder-old-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  // A vault as this build makes it, then taken back to the shape before: no position column.
+  // A vault as this build makes it, then taken back to the shape before: no table of places.
   await service(dir, 'http://localhost:3000').close()
   const old = new DatabaseSync(join(dir, 'vault.sqlite'))
-  old.exec(`ALTER TABLE workspaces DROP COLUMN position; INSERT INTO workspaces VALUES('w-2','A team');`)
+  old.exec(`DROP TABLE workspace_positions; INSERT INTO workspaces VALUES('w-2','A team');`)
   old.close()
   const api = service(dir, 'http://localhost:3000')
   t.after(() => api.close())
