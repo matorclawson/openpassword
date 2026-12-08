@@ -35,7 +35,7 @@ OpenPassword is a self-hosted credential manager and model router. Your provider
 
 ## Quick start
 
-From the root of a cloned or extracted copy of this project, with **Node.js 24 LTS**, **npm**, **Make** and **Go 1.25 or later** installed. `make setup` downloads the two engines' sources from the Go module proxy, so it needs network access (or a module cache that already holds them):
+From the root of a cloned or extracted copy of this project, with **Node.js 24 LTS**, **npm**, **Make** and **Go 1.25 or later** installed. `make setup` downloads the two engines' sources from the Go module proxy, so it needs network access (or a module cache that already holds them). `make doctor` checks these tools first and installs nothing:
 
 **Run as:** your own account · **Where:** the project root on your computer; leave `make dev` running · **sudo:** no
 
@@ -103,7 +103,7 @@ For a private trial over SSH, on your laptop as your own account (no sudo), forw
 
 ## Operate and contribute
 
-OpenPassword stores encrypted provider credentials, grants, and usage history in SQLite. The encryption key lives in a separate file on the server. For a restorable offline backup, stop the service and copy the **entire data directory**, including `master.key`, preserving permissions. The default location is `~/.openpassword`; use `OPENPASSWORD_HOME` to choose another.
+OpenPassword stores encrypted provider credentials, grants, and usage history in SQLite. The encryption key lives in a separate file on the server. For a restorable offline backup, stop the service and copy the **entire data directory**, including `master.key`, preserving permissions. `OPENPASSWORD_HOME` chooses the location. Without it the default is `~/.openpassword`, or, on a host that sets `ZEO_ROOT`, `$ZEO_ROOT/state/openpassword`. On such a host, if only `~/.openpassword` holds data it keeps being used where it is, even when an empty `$ZEO_ROOT/state/openpassword` exists; if both hold data, OpenPassword refuses to start and names both, so keep one. The CLI's own state follows the same rule: its settings in `~/.config/openpassword` or `$ZEO_ROOT/state/openpassword-cli`, and an enrolled computer's identity in `~/.config/openpassword/hosts` or `$ZEO_ROOT/state/openpassword-host` (`OPENPASSWORD_HOST_HOME` chooses another). `openpassword setup-code` reads the broker's data directory, so run it with the broker's own `OPENPASSWORD_HOME` or `ZEO_ROOT`.
 
 - [Provider and deployment reference](docs/operations.md) — OAuth callbacks, connector setup, backups, service configuration, and integration workflows.
 - [Contributing](CONTRIBUTING.md) — contribution terms and how to verify a change. In the project root, as your own account (no sudo), run `make verify` to build the packages, check types, run tests, and build the console.

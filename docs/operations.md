@@ -178,7 +178,19 @@ Keep the reverse proxy's response timeout above 20 seconds. Each broker process 
 
 To reproduce the gateway load checks, in the project root on a development machine as an ordinary account (no sudo), run `node --import tsx scripts/gateway-load.ts --minute` for 3,000 scheduled chat requests over one minute or omit `--minute` for a 40-client burst. Both use loopback HTTP, a disposable SQLite vault and a simulated upstream. The check verifies dispatches, saved requests, consumption records and the grant's activity cursor.
 
+## Check an installation
+
+**Run as:** your own account through sudo · **Where:** the installed server · **sudo:** yes
+
+```sh
+sudo sh /opt/openpassword/current/deploy/verify-install.sh
+```
+
+It changes nothing. It checks that both units are active, that every TCP listener of either unit is on loopback and each listens on its configured port, that both health endpoints answer, and that the state directory is closed to group and others. It takes only the two ports and the broker's state directory path from the units' settings, and opens no file in that directory. If the broker unit reads an environment file, unsets the name, or names no directory, add `--state-dir DIR`, where DIR is the directory you have confirmed the running broker uses. It must agree with any value the unit itself sets. `--state-dir` does not help when the unit names the directory in a form the check cannot read with certainty: any quoted, escaped or spaced `Environment=` setting, even an unrelated one, beside a line that sets `OPENPASSWORD_HOME`, or an `UnsetEnvironment=` entry that names it with a value. Move such settings to an `EnvironmentFile=`, name the variable in `UnsetEnvironment=` only by itself, and then run the check with `--state-dir`. From a machine that must not reach the service ports, `sh deploy/verify-install.sh --outside vault.example.com 3000 4141` checks that HTTPS returns the health result there and that neither port accepts a connection. It ignores proxies and curl configuration files, and counts anything inconclusive as a failure. It does not cover a socket held by a systemd socket unit, UDP or Unix sockets, or a firewall.
+
 ## Upgrade a running systemd installation
+
+Broker responses carry an `OpenPassword-Release` header: the package version, followed by `+` and the first 12 characters of the commit when the broker runs from an installed release, taken from its `RELEASE.json`. If that file disagrees with the package or either value has an unexpected shape, no header is sent. After an upgrade or rollback, read it from the broker's `/health` to confirm which release is answering. The header is sent without sign-in, so anyone who can reach the broker can read the version.
 
 The release signer supplies the detached CLI signature as described in [SECURITY.md](../SECURITY.md). The Linux gate uses Node v24.19.0, runs the test suite, builds the exact commit with `make package COMMIT=<full-sha>`, then runs `make checksum`. Record the approved **archive digest, commit, version and architecture** independently of the file transfer. Keep the archive in gate custody.
 
@@ -225,7 +237,7 @@ On a systemd installation, `openpassword setup-code --ssh operator@host` uses th
 sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin
 ```
 
-A user installation can run `openpassword setup-code` on its host as its service owner (no sudo), with its existing OPENPASSWORD_HOME and OPENPASSWORD_PORT settings. A remote user installation can use `--ssh operator@host --user` when these settings and the executable are available to the noninteractive SSH shell. Enter the code only at your deployment's known console origin. Generating a new code invalidates the previous code. A canceled social enrollment needs a fresh code. Complete account setup, enroll the host under Workspace → Computers, then approve each agent request under Agent access.
+A user installation can run `openpassword setup-code` on its host as its service owner (no sudo), with its existing OPENPASSWORD_HOME (or ZEO_ROOT) and OPENPASSWORD_PORT settings, the same ones the broker runs with. A remote user installation can use `--ssh operator@host --user` when these settings and the executable are available to the noninteractive SSH shell. Enter the code only at your deployment's known console origin. Generating a new code invalidates the previous code. A canceled social enrollment needs a fresh code. Complete account setup, enroll the host under Workspace → Computers, then approve each agent request under Agent access.
 
 ## Vault threat boundary
 
