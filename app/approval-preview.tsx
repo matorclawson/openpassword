@@ -71,7 +71,7 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
               <bdi>{template.content_sid}</bdi>
             )}
             <br />
-            <small>Listed by you on this connection</small>
+            <small>Listed on this connection</small>
           </dd>
           <dt>Variables</dt>
           <dd>

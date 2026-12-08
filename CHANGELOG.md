@@ -8,8 +8,8 @@
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 - **Read selected Telegram and WhatsApp messages.** Telegram reads return bounded updates from approved chats. WhatsApp reads list or fetch messages by direction for the configured sender. See [the connector contracts](contracts/v1/README.md#connector-reads).
 - **Rename a connection.** People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
-- **Send WhatsApp template messages.** `twilio.messages.send_template` sends a template the owner listed on the connection, from its configured sender, after the owner approves it. A grant's new `send_limit` caps WhatsApp sends per day. See [the connector contracts](contracts/v1/README.md#whatsapp-template-sends).
-- **Grant bundles take `send_limit`.** A bundle line can cap its WhatsApp sends per day, as a single grant can, and a line with `twilio.messages.send_template` must. The bundle page shows the limit. See [grant bundles](docs/grant-bundles.md#the-request).
+- **Send WhatsApp template messages.** `twilio.messages.send_template` sends a template the owner listed on the connection, from its configured sender, after the owner approves it. A grant's new `send_limit` limits WhatsApp sends per day. See [the connector contracts](contracts/v1/README.md#whatsapp-template-sends).
+- **Grant bundles take `send_limit`.** A bundle line can limit its WhatsApp sends per day, as a single grant can, and a line with `twilio.messages.send_template` must. The bundle page shows the limit. See [grant bundles](docs/grant-bundles.md#the-request).
 - **Connector refusals say what to do next.** A refused Telegram or WhatsApp call keeps its code in `message` and adds `next_step`, in plain words: for example, when today's send limit is used up, send again after 00:00 UTC or ask the owner for a higher limit. See [refusal codes](contracts/v1/README.md#refusal-codes).
 
 ## 0.5.5 · 2026-12-07
