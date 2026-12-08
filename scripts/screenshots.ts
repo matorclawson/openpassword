@@ -179,7 +179,7 @@ try {
       await page.getByLabel('Username').fill('operator')
       await page.getByLabel('Choose a password (Required)').fill('screenshot-fixture-only')
       await page.getByRole('button', { name: 'Create account' }).click()
-      await page.getByRole('heading', { name: 'Your team vault' }).waitFor()
+      await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
       await populate(page)
 
       const screens: [string, string, string][] = [
