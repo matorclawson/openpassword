@@ -2029,6 +2029,23 @@ html[data-palette='dark'] .recordMark {
   padding: 12px;
   border-radius: 8px;
 }
+.copyable {
+  margin: 8px 0 12px;
+}
+.copyable .setupCommand {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 1.05em;
+  letter-spacing: 0.02em;
+}
+.connectionCode button {
+  margin: 0 8px 8px 0;
+}
+/* The 64-character digest breaks anywhere rather than widening the panel at 320px. */
+.cliDigest code {
+  overflow-wrap: anywhere;
+}
 .fingerprintOffer {
   position: fixed;
   inset: 0;

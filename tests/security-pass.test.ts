@@ -150,6 +150,52 @@ test('workstation update verifies a separately pinned signing key before executi
   await assert.rejects(run('sh', ['deploy/update-client.sh'], { env }))
   assert.deepEqual(readFileSync(join(bin, 'openpassword')), installed)
 })
+test('the Computers panel install lines refuse a bundle other than the pinned release digest', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cli-install-')),
+    bin = join(dir, 'bin')
+  const release = Buffer.from('#!/usr/bin/env node\nconsole.log("release fixture")\n')
+  // A server that serves another bundle with that bundle's own checksum: only the pin can tell.
+  let bytes = Buffer.from('#!/usr/bin/env node\nconsole.log("substituted fixture")\n')
+  const installer = readFileSync('deploy/update-client.sh')
+  const server = createServer((req, res) =>
+    res.end(
+      req.url === '/update-client.sh'
+        ? installer
+        : req.url === '/openpassword-cli.sha256'
+          ? createHash('sha256').update(bytes).digest('hex') + '\n'
+          : req.url === '/openpassword-cli.cjs'
+            ? bytes
+            : ((res.statusCode = 404), ''),
+    ),
+  )
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const pin = createHash('sha256').update(release).digest('hex')
+  // The install part of the panel's block, as app/host-directory.tsx writes it.
+  const lines = [
+    'installer=$(mktemp) &&',
+    'curl -fsS ' + origin + '/update-client.sh -o "$installer" &&',
+    'OPENPASSWORD_BROKER=' + origin + ' OPENPASSWORD_CLI_SHA256=' + pin + ' sh "$installer" &&',
+    'rm -f "$installer" &&',
+    'echo installed',
+  ].join('\n')
+  const env = { ...process.env, OPENPASSWORD_BIN_DIR: bin, OPENPASSWORD_CLI_PUBLIC_KEY: '' }
+  const run = promisify(execFile)
+  await assert.rejects(run('sh', ['-c', lines], { env }), /independently supplied release digest/)
+  assert.ok(!existsSync(join(bin, 'openpassword')))
+  bytes = release
+  assert.match((await run('sh', ['-c', lines], { env })).stdout, /installed$/m)
+  assert.deepEqual(readFileSync(join(bin, 'openpassword')), release)
+  // A failed download stops the block before anything runs.
+  await assert.rejects(
+    run('sh', ['-c', lines.replace('/update-client.sh', '/missing.sh')], { env }),
+  )
+})
 
 test('revocation during a buffered model request suppresses the response', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'security-model-'))
