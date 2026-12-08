@@ -53,8 +53,19 @@ export function watchActivity(
   })()
 }
 
-// onNew runs when events arrive after the first page, so the rest of the page can refresh what it shows.
-export function ActivityFeed({ query, onNew }: { query: string; onNew?: () => void }) {
+type Describe = (id: string) => { label: string; href?: string } | undefined
+
+// onNew runs when events arrive after the first page, so the rest of the page can refresh what it shows. describe
+// names an ID from the workspace (a connection, agent access, computer, member, request) and says where it is shown.
+export function ActivityFeed({
+  query,
+  onNew,
+  describe = () => undefined,
+}: {
+  query: string
+  onNew?: () => void
+  describe?: Describe
+}) {
   const [events, setEvents] = useState<Event[]>([])
   const [status, setStatus] = useState('Connecting…')
   useEffect(() => {
@@ -69,9 +80,18 @@ export function ActivityFeed({ query, onNew }: { query: string; onNew?: () => vo
     )
     return () => controller.abort()
   }, [])
+  const name = (id: string) => describe(id)?.label ?? id
   const visible = events.filter((e) =>
-    [e.action, e.actor, e.subject].join(' ').toLowerCase().includes(query.toLowerCase()),
+    [e.action, e.actor, e.subject, name(e.actor), name(e.subject)]
+      .join(' ')
+      .toLowerCase()
+      .includes(query.toLowerCase()),
   )
+  const link = (id: string) => {
+    const d = describe(id)
+    if (!d) return <code>{id}</code>
+    return d.href ? <a href={d.href}>{d.label}</a> : <>{d.label}</>
+  }
   return (
     <>
       <small className="feedStatus" role="status">
@@ -82,7 +102,7 @@ export function ActivityFeed({ query, onNew }: { query: string; onNew?: () => vo
           <div className="grow">
             <strong>{e.action}</strong>
             <small>
-              {e.actor} · {e.subject}
+              {link(e.actor)} · {link(e.subject)}
             </small>
           </div>
           <time dateTime={new Date(e.at).toISOString()}>
