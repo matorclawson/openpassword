@@ -96,6 +96,13 @@ export function sources(list: readonly string[]) {
   }
   return list.join(',')
 }
+// The one command a deploy target's certificate allows: an absolute path to a root-owned wrapper on the host, which
+// itself checks what the caller asked for (SSH_ORIGINAL_COMMAND). Nothing a shell would read as more than one word.
+export function forcedCommand(path: string) {
+  if (!/^\/[A-Za-z0-9._/-]{1,200}$/.test(path) || path.split('/').some((p) => p === '..' || p === '.'))
+    throw new SshError('ssh_target_invalid', 'Expected an absolute path to one command')
+  return path
+}
 // The account a certificate admits. Never root.
 export function principal(name: string) {
   if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(name) || name === 'root')
@@ -114,9 +121,12 @@ export type Intent = {
   lifetime: number
   // No certificate outlives this, whatever the lifetime asks.
   notAfter: number
+  // A deploy target's command: the certificate then allows only that, whatever the client asks to run.
+  forceCommand?: string
 }
-// Builds and signs the certificate. It carries one critical option, `source-address`, and no extensions, so it grants
-// no terminal and no forwarding; which command runs is for the host to decide.
+// Builds and signs the certificate. It carries the critical option `source-address`, `force-command` too for a deploy
+// target, and no extensions, so it grants no terminal and no forwarding. Options are in name order, as
+// PROTOCOL.certkeys requires.
 export function userCertificate(authority: KeyObject, intent: Intent) {
   if (authority.type !== 'private')
     throw new SshError('ssh_target_invalid', 'An Ed25519 signing key is required')
@@ -148,7 +158,15 @@ export function userCertificate(authority: KeyObject, intent: Intent) {
     uint64(BigInt(validAfter)),
     uint64(BigInt(validBefore)),
     // An option's value is itself a string inside the option's data.
-    string(Buffer.concat([string('source-address'), string(string(sources(intent.sources)))])),
+    string(
+      Buffer.concat([
+        ...(intent.forceCommand === undefined
+          ? []
+          : [string('force-command'), string(string(forcedCommand(intent.forceCommand)))]),
+        string('source-address'),
+        string(string(sources(intent.sources))),
+      ]),
+    ),
     string(''),
     string(''),
     string(signer),

@@ -186,6 +186,26 @@ function newKey(path: string) {
   return readFileSync(path + '.pub', 'utf8').trim().split(' ').slice(0, 2).join(' ')
 }
 
+test('a deploy target\u2019s certificate forces its one command, before source-address as the order requires', (t) => {
+  const made = userCertificate(authority, { ...intent(), forceCommand: '/usr/local/libexec/openpassword/deploy-profrod-site' })
+  const r = reader(Buffer.from(made.line.split(' ')[1], 'base64'))
+  for (const skip of [r.string, r.string, r.string, r.uint64, r.uint32, r.string, r.string, r.uint64, r.uint64]) skip()
+  const options = reader(r.string())
+  assert.equal(String(options.string()), 'force-command')
+  assert.equal(String(reader(options.string()).string()), '/usr/local/libexec/openpassword/deploy-profrod-site')
+  assert.equal(String(options.string()), 'source-address')
+  options.string()
+  assert.ok(options.done())
+  for (const path of ['relative/cmd', '/a/../b', '/a b', '/a;rm', '/' + 'x'.repeat(201), '/a/./b'])
+    assert.throws(() => userCertificate(authority, { ...intent(), forceCommand: path }), /ssh_target_invalid/)
+  if (!keygen) return t.skip('needs ssh-keygen')
+  const file = join(scratch(t), 'id-cert.pub')
+  writeFileSync(file, made.line + '\n')
+  const read = spawnSync(keygen, ['-L', '-f', file], { encoding: 'utf8' })
+  assert.equal(read.status, 0, read.stderr)
+  assert.match(read.stdout, /force-command \/usr\/local\/libexec\/openpassword\/deploy-profrod-site/)
+})
+
 test('ssh-keygen reads the certificate', { skip: keygen ? false : 'needs ssh-keygen' }, (t) => {
   const dir = scratch(t)
   const file = join(dir, 'id-cert.pub')
@@ -216,19 +236,21 @@ test(
     const dir = scratch(t)
     const hostLine = newKey(join(dir, 'host'))
     const userLine = newKey(join(dir, 'id'))
-    const port = await freePort()
+    let port = await freePort()
     const user = userInfo().username
     writeFileSync(join(dir, 'authority.pub'), authorityLine(authority) + '\n')
     writeFileSync(join(dir, 'principals'), 'deploy\n')
     writeFileSync(join(dir, 'revoked'), '')
-    writeFileSync(join(dir, 'known'), '[127.0.0.1]:' + port + ' ' + hostLine + '\n')
+    const known = () => writeFileSync(join(dir, 'known'), '[127.0.0.1]:' + port + ' ' + hostLine + '\n')
+    known()
     // From 9.8, sshd shuts out an address after a few failed logins. Left on, the later refusals here would be that
     // and not its judgement of each certificate.
     const [, major, minor] = /OpenSSH_(\d+)\.(\d+)/.exec(
       String(spawnSync(sshd!, ['-V']).stderr),
     ) ?? ['', '0', '0']
     const penalties = Number(major) > 9 || (Number(major) === 9 && Number(minor) >= 8)
-    writeFileSync(
+    const config = (forced: boolean) =>
+      writeFileSync(
       join(dir, 'sshd_config'),
       [
         'ListenAddress 127.0.0.1',
@@ -251,25 +273,31 @@ test(
         'DisableForwarding yes',
         'PermitTTY no',
         'PermitUserRC no',
-        'ForceCommand echo host-command',
+        ...(forced ? ['ForceCommand echo host-command'] : []),
         ...(penalties ? ['PerSourcePenalties no'] : []),
         '',
       ].join('\n'),
     )
-    const server = spawn(sshd!, ['-D', '-e', '-f', join(dir, 'sshd_config')], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-    })
     let log = ''
-    server.stderr.on('data', (chunk) => (log += chunk))
-    t.after(async () => {
-      if (server.exitCode !== null || server.signalCode !== null) return
-      server.kill()
-      await once(server, 'exit')
-    })
-    for (let waited = 0; !log.includes('Server listening'); waited += 50) {
-      assert.ok(server.exitCode === null && waited < 10000, 'sshd did not start: ' + log)
-      await sleep(50)
+    const start = async () => {
+      log = ''
+      const server = spawn(sshd!, ['-D', '-e', '-f', join(dir, 'sshd_config')], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+      })
+      server.stderr.on('data', (chunk) => (log += chunk))
+      t.after(async () => {
+        if (server.exitCode !== null || server.signalCode !== null) return
+        server.kill()
+        await once(server, 'exit')
+      })
+      for (let waited = 0; !log.includes('Server listening'); waited += 50) {
+        assert.ok(server.exitCode === null && waited < 10000, 'sshd did not start: ' + log)
+        await sleep(50)
+      }
+      return server
     }
+    config(true)
+    const server = await start()
     const login = (line: string) => {
       writeFileSync(join(dir, 'id-cert.pub'), line + '\n')
       return spawnSync(
@@ -316,5 +344,18 @@ test(
     assert.equal(login(made()).stdout, 'host-command\n')
     writeFileSync(join(dir, 'revoked'), authorityLine(authority) + '\n')
     refused('a revoked authority', made())
+
+    // A deploy target: with no ForceCommand of its own, as the keeper's sshd drop-in has none, sshd runs the
+    // certificate's command and not the one the client asked for.
+    server.kill()
+    await once(server, 'exit')
+    writeFileSync(join(dir, 'revoked'), '')
+    port = await freePort()
+    known()
+    config(false)
+    await start()
+    const forced = login(made({ forceCommand: '/usr/bin/whoami' }))
+    assert.equal(forced.status, 0, forced.stderr + log)
+    assert.equal(forced.stdout, user + '\n')
   },
 )
