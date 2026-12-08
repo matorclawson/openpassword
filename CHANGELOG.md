@@ -6,6 +6,7 @@
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
 - **Move a connection to another workspace.** The owner moves one connection with the agent access that uses it, its incoming webhooks and the computers that access is bound to, with a passkey; a dry run lists what would move and what stops it first. See `docs/connection-move.md`.
+- LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 
 ## 0.5.5 · 2026-12-07
 
