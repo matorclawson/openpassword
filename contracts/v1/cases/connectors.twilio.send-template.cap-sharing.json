@@ -75,7 +75,8 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
-        "provider_requests": []
+        "provider_requests": [],
+        "next_step_given": true
       }
     },
     {
@@ -98,7 +99,8 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
-        "provider_requests": []
+        "provider_requests": [],
+        "next_step_given": true
       }
     },
     {
@@ -120,7 +122,8 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
-        "provider_requests": []
+        "provider_requests": [],
+        "next_step_given": true
       }
     },
     {
@@ -185,7 +188,8 @@
         "outcome": "failed_safe",
         "approval_required": false,
         "refusal": "twilio_daily_cap_exhausted",
-        "provider_requests": []
+        "provider_requests": [],
+        "next_step_given": true
       }
     }
   ]

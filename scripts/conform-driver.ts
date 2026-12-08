@@ -259,6 +259,7 @@ async function handle(q: any): Promise<any> {
       approval_required,
       result: r.body.result ?? null,
       refusal: r.body.normalized_error?.message ?? null,
+      next_step_given: typeof r.body.normalized_error?.next_step === 'string',
       replayed: r.body.receipt?.replayed ?? false,
       provider_requests: providerRequests,
     }

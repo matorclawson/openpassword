@@ -78,6 +78,7 @@ import {
   twilioTemplatePlan,
   twilioTemplateSend,
 } from '../packages/connectors/connector-sends.ts'
+import { refusalNextStep } from '../packages/connectors/refusal-steps.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 
@@ -3136,7 +3137,11 @@ function createService(
         return {
           status: 'failed_safe',
           execution_id: ex,
-          normalized_error: { code: 'REQUEST_REFUSED', message: error.message },
+          normalized_error: {
+            code: 'REQUEST_REFUSED',
+            message: error.message,
+            ...refusalNextStep(error.message),
+          },
         }
       return fail(422, 'Invalid operation arguments')
     }
@@ -3508,7 +3513,11 @@ function createService(
         outcome = {
           status: 'failed_safe',
           execution_id: ex,
-          normalized_error: { code: 'REQUEST_REFUSED', message: 'twilio_daily_cap_exhausted' },
+          normalized_error: {
+            code: 'REQUEST_REFUSED',
+            message: 'twilio_daily_cap_exhausted',
+            ...refusalNextStep('twilio_daily_cap_exhausted'),
+          },
         }
       } else if (templateSend) {
         let dispatched = false
@@ -3539,18 +3548,20 @@ function createService(
           // Nothing was sent unless the provider was called and did not plainly refuse.
           const refused = e instanceof ConnectorSendRefusal || !dispatched
           const moved = e instanceof ConnectorSendRefusal && e.message === 'connection_changed'
+          const message =
+            e instanceof ConnectorSendRefusal || e instanceof ConnectorSendUnknown
+              ? e.message
+              : refused
+                ? 'send_not_authorized'
+                : 'provider_unavailable'
           outcome = {
             status: refused ? 'failed_safe' : 'ambiguous',
             execution_id: ex,
             normalized_error: {
               // Like other calls, one refused because its connection moved is refused the same way when repeated.
               code: moved ? 'CONNECTION_CHANGED' : 'REQUEST_REFUSED',
-              message:
-                e instanceof ConnectorSendRefusal || e instanceof ConnectorSendUnknown
-                  ? e.message
-                  : refused
-                    ? 'send_not_authorized'
-                    : 'provider_unavailable',
+              message,
+              ...refusalNextStep(message),
             },
           }
         }
@@ -4091,7 +4102,7 @@ function createService(
         execution_id: ex,
         normalized_error:
           e instanceof ConnectorReadError
-            ? { code: 'REQUEST_REFUSED', message: e.message }
+            ? { code: 'REQUEST_REFUSED', message: e.message, ...refusalNextStep(e.message) }
             : e instanceof ArtifactFull
               ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
               : e instanceof ConnectionChanged
