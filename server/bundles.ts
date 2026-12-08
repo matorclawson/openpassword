@@ -10,6 +10,7 @@ import { modelLease } from './models.ts'
 import { Refusal } from './refusal.ts'
 import { digest, opaque } from './store.ts'
 import { name } from '../packages/schemas/index.ts'
+import { twilioTemplateSend } from '../packages/connectors/connector-sends.ts'
 
 export const bundleLimits = { open: 3, lines: 100, lifetimeMs: 24 * 3600000, bytes: 262144 }
 
@@ -51,8 +52,16 @@ const bundleLine = z
       }))
       .optional(),
     draft_limit: z.number().int().min(1).max(100).optional(),
+    // WhatsApp sends a day, template and text together, as on a single grant. The owner still approves each one.
+    send_limit: z.number().int().min(0).max(1000).optional(),
   })
   .strict()
+  // A template send never runs without a limit, so a line that asks for one states it: otherwise the owner would
+  // approve access that can never send.
+  .refine((line) => !line.operations.includes(twilioTemplateSend) || (line.send_limit ?? 0) >= 1, {
+    path: ['send_limit'],
+    message: 'WhatsApp template messages need a daily send limit of at least 1',
+  })
 export const bundleRequest = z
   .object({
     name: shown(100),

@@ -6,6 +6,7 @@ import type { BundleView } from '../server/bundles'
 import type { Provider } from '../packages/connectors'
 import { asksEachTime, describeAction } from './action-words'
 import { dollars } from './money'
+import { whatsappSendActions } from './send-limit'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Line = BundleView['manifest']['lines'][number]
@@ -57,7 +58,11 @@ function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
             ? 'Without asking you, within this line’s limits'
             : line.draft_limit && draftOperations.includes(op)
               ? 'Up to ' + line.draft_limit + ' unsent drafts a day without asking you'
-              : action && asksEachTime(action)
+              : line.send_limit !== undefined && whatsappSendActions.includes(op)
+                ? 'Asks you before each one; at most ' +
+                  count(line.send_limit, 'WhatsApp message') +
+                  ' a day, template and text together'
+                : action && asksEachTime(action)
                 ? 'Asks you before each one'
                 : ''
         return (

@@ -59,7 +59,7 @@ openpassword whoami
 
 Amounts are whole millionths of a US dollar. `budget_micro_usd` is the line's limit (1500000 is $1.50). `input`, `output` and the other rates are per million tokens (250000 is $0.25 per million). Text may not contain control or formatting characters, line breaks included.
 
-Beyond the schema, the broker checks that `provider` is a service it knows, that every operation belongs to it, that a `model_lease` comes with the service's chat operation (`openai.chat`), that an `embedding` tariff goes with a model offered for embeddings and no other tariff does, and that `draft_limit` comes with an unsent-draft operation.
+Beyond the schema, the broker checks that `provider` is a service it knows, that every operation belongs to it, that a `model_lease` comes with the service's chat operation (`openai.chat`), that an `embedding` tariff goes with a model offered for embeddings and no other tariff does, that `draft_limit` comes with an unsent-draft operation, and that `send_limit` comes with a WhatsApp send operation. `send_limit` is how many WhatsApp messages the line's agent may send a day (UTC), template and text together; the owner still approves each one. A line with `twilio.messages.send_template` must set it to at least 1, since a template message is never sent without a limit.
 
 ### JSON Schema
 
@@ -94,8 +94,14 @@ Beyond the schema, the broker checks that `provider` is a service it knows, that
         },
         "hours": { "type": "integer", "minimum": 1, "maximum": 720 },
         "model_lease": { "$ref": "#/$defs/model_lease" },
-        "draft_limit": { "type": "integer", "minimum": 1, "maximum": 100 }
-      }
+        "draft_limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "send_limit": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      },
+      "if": {
+        "required": ["operations"],
+        "properties": { "operations": { "contains": { "const": "twilio.messages.send_template" } } }
+      },
+      "then": { "required": ["send_limit"], "properties": { "send_limit": { "minimum": 1 } } }
     },
     "model_lease": {
       "type": "object",

@@ -32,6 +32,14 @@ const line = (label: string, provider = 'openai', extra: object = {}) => ({
   },
   ...extra,
 })
+// A WhatsApp template sender, with no model.
+const template = (send_limit?: number) => ({
+  label: 'sender',
+  provider: 'twilio',
+  operations: ['twilio.messages.send_template'],
+  hours: 24,
+  ...(send_limit === undefined ? {} : { send_limit }),
+})
 const request = (...lines: object[]) => ({
   name: 'Example trial',
   note: 'Access for the example agents',
@@ -57,14 +65,14 @@ async function broker(t: TestContext) {
     cookie: String((await send('/admin/login', { token })).headers['set-cookie']).split(';')[0],
   })
   const owner = await login()
-  async function connect(provider: string) {
+  async function connect(provider: string, secret = 'synthetic-key') {
     const made = await send(
       '/admin/connections',
       {
         provider,
         label: 'Example ' + provider,
         external_identity: 'team@example.com',
-        secret: 'synthetic-key',
+        secret,
       },
       owner,
     )
@@ -374,6 +382,10 @@ test('requests are strict, and hold at most a hundred lines', async (t) => {
     ['foreign action', request({ ...base, operations: ['openai.chat', 'github.user.get'] })],
     ['lease without chat', request({ ...base, operations: ['openai.models'] })],
     ['drafts without a draft action', request({ ...base, draft_limit: 1 })],
+    ['sends without a send action', request({ ...base, send_limit: 1 })],
+    ['template without a send limit', request(template())],
+    ['template with a send limit of 0', request(template(0))],
+    ['send limit over 1000', request(template(1001))],
     ['no lines', { name: 'Empty', lines: [] }],
     ['too many lines', request(...Array.from({ length: 101 }, (_, i) => line('agent-' + i)))],
   ]
@@ -459,4 +471,16 @@ test('a line supplies a missing length limit unless it says otherwise, and the s
       .map((g) => g.label),
     ['writer'],
   )
+})
+
+test('a line states its WhatsApp send limit, and the grant it makes keeps it', async (t) => {
+  const b = await broker(t)
+  const host = await b.host(),
+    twilio = await b.connect('twilio', 'AC' + '0'.repeat(32) + ':synthetic-token')
+  const made = await b.ask(host, request(template(5)))
+  const view = (await b.read(made.bundle_id)).json()
+  assert.equal(view.manifest.lines[0].send_limit, 5)
+  assert.equal((await b.approve(made.bundle_id, made.sha256, { twilio })).statusCode, 200)
+  const grant = b.db.prepare('SELECT id FROM grants').get()!.id
+  assert.equal(b.db.prepare('SELECT daily FROM send_limits WHERE actor=?').get(grant)!.daily, 5)
 })
