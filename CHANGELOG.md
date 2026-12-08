@@ -5,6 +5,7 @@
 ### Changes
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 - **The request digest is defined.** How `receipt.request_digest` is computed is written down byte for byte, with language-neutral cases. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#request-digest).
 
 ## 0.5.5 · 2026-12-07
