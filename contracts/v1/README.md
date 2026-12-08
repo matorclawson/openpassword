@@ -396,13 +396,24 @@ Connector cases use the normal operation route with a fresh connection and a sco
 
 | op | fields | result |
 | --- | --- | --- |
-| `connector_setup` | `setup` with grant `operations` and either `allowed_chat_ids` or Twilio `account_id`, `configured_sender` and fixed `now` | |
-| `connector_call` | `operation`, `arguments`, queued `provider_responses`, optional invocation `key` | `status`, `result`, `refusal`, `replayed`, `provider_requests` |
+| `connector_setup` | `setup` with grant `operations` and either `allowed_chat_ids` or Twilio `account_id`, `configured_sender` (or several `configured_senders`) and fixed `now`; optional grant `send_limit` | |
+| `connector_call` | `operation`, `arguments`, queued `provider_responses`, optional invocation `key`, optional `approve` | `status`, `outcome`, `approval_required`, `result`, `refusal`, `replayed`, `provider_requests` |
 
-The driver queues synthetic provider responses in order and fails if responses are left unused. Provider request expectations describe the HTTP method, path and parameters. Telegram uses the final action component so the credential never appears in case output. The case transport withholds credentials from all observations.
+The driver queues synthetic provider responses in order and fails if responses are left unused. Provider request expectations describe the HTTP method, path and parameters, and a send's `form` fields. With `approve`, a call that asks for approval is approved by the owner and asked again under the same key. `outcome` is the invocation's final status and `approval_required` says whether the first answer asked for approval. Telegram uses the final action component so the credential never appears in case output. The case transport withholds credentials from all observations.
 
 Telegram's bounded update operation uses the connection's resource list as the set of allowed numeric chat IDs. Its provider POST does not carry an offset and never drains the queue. A truncated provider window or a detected reset cursor returns a refusal. Use a dedicated bot for this workflow. Offset-based consumers of the same bot, including the provider-style polling action, can remove updates before the bounded read sees them. A returned page cannot prove that another consumer did not already drain the queue. The selected page includes only the approved chat IDs and is bounded by count and bytes.
 
 Directional WhatsApp reads require one configured sender in the connection's resource list. Inbound list is bounded to a 15-minute window, includes the cursor second and refuses an incomplete provider window. Inbound get can reread an older message only to that configured sender. Outbound reads only project messages from the configured sender and expose a body digest. Incomplete outbound lists set `complete` to false.
 
 When an inbound page is incomplete, its cursor also carries the message IDs delivered at its last second in `seen_sids`. Pass the full cursor back to continue. That second is read again and only IDs already delivered at that second are skipped. A late message in the same second can therefore appear even if its ID sorts earlier. A complete page returns the two-field polling cursor so the next poll overlaps its last second. An inbound cursor older than the 15-minute window is refused with `inbound_cursor_expired`, so callers can recognize that the gap cannot be read. Provider pagination ends on a null next-page URI. Malformed pagination metadata refuses the read.
+
+## WhatsApp template sends
+
+`twilio.messages.send_template` sends an approved WhatsApp template from the connection's one configured sender. Each send asks the owner for approval. The approval shows the sender, the recipient, the template and every variable.
+
+- **Request.** `to` matches `whatsapp:+` and 7 to 15 digits. `content_sid` is `HX` and 32 lowercase hex digits. `variables` is optional, with at most 10 names of 1 to 40 letters, digits or underscores. Each value is text of at most 200 characters with no hidden characters. Any other field, including a sender, is refused, and the request is limited to 8 KiB. Refusals are the fixed word `twilio_request_invalid`.
+- **Sender.** The connection's resource list must hold exactly one `whatsapp:` number, which becomes `From`. Otherwise the request is refused with `twilio_resource_unavailable`.
+- **Wire.** One form POST to the account's `Messages.json` with `From`, `To` and `ContentSid`. `ContentVariables` is added only when variables are present, as JSON with sorted names.
+- **Daily cap.** The grant's `send_limit` caps WhatsApp sends per day, and template and freeform (`twilio.messages.send`) sends share it. A template send on a grant without a cap, or with a cap of zero, is refused before approval with `twilio_send_cap_zero`. Each send is counted just before the provider is called. A send over the cap is refused with `twilio_daily_cap_exhausted` and nothing reaches the provider. A freeform send on a grant without a cap is not counted.
+- **Outcome.** An answer with a message `sid` (`SM` and 32 hex digits) and a short lowercase `status` is confirmed. The result holds `message_sid`, `status` and `confirmation_digest`, the SHA-256 of the canonical `{"message_sid": …}`. A clear provider refusal is `failed_safe` with `twilio_request_refused` or `twilio_credential_refused`. A provider error or an unreadable answer after the call is `ambiguous`. That outcome is kept under its key, and asking again does not send again.
+

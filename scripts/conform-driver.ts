@@ -17,7 +17,7 @@ let api: ReturnType<typeof service> | undefined
 let home = ''
 let savedToken = ''
 let connectorClock: number | undefined
-let connectorAuth: { connection: string; access: string } | undefined
+let connectorAuth: { connection: string; access: string; cookie: string } | undefined
 let connectorSequence = 0
 let connectorProvider: 'telegram' | 'twilio' | undefined
 let providerReplies: { status: number; body: unknown }[] = []
@@ -38,6 +38,10 @@ const connectorTransport: typeof fetch = async (input, init) => {
             method: init?.method,
             path: url.pathname,
             ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}),
+            // A send's form fields, never its credential.
+            ...(typeof init?.body === 'string'
+              ? { form: Object.fromEntries(new URLSearchParams(init.body)) }
+              : {}),
           },
     )
   } else {
@@ -182,6 +186,7 @@ async function handle(q: any): Promise<any> {
             : fixture.account_id + ':example',
         resources:
           fixture.allowed_chat_ids?.map(String) ??
+          fixture.configured_senders ??
           (fixture.configured_sender ? [fixture.configured_sender] : []),
       },
     })
@@ -197,34 +202,53 @@ async function handle(q: any): Promise<any> {
         connection_id: id,
         operations: fixture.operations,
         hours: 1,
+        ...(fixture.send_limit === undefined ? {} : { send_limit: fixture.send_limit }),
       },
     })
     if (grant.status !== 200) throw Error('Fixture grant refused')
-    connectorAuth = { connection: id, access: grant.body.access_token }
+    connectorAuth = { connection: id, access: grant.body.access_token, cookie }
     return {}
   }
   if (q.op === 'connector_call') {
     if (!connectorAuth) throw Error('Missing connector fixture')
     providerReplies = [...q.provider_responses]
     providerRequests.length = 0
-    const r = await handle({
-      op: 'call',
-      method: 'POST',
-      path: '/v1/operations/' + q.operation + ':invoke',
-      headers: {
-        'openpassword-protocol-version': '1',
-        authorization: 'Bearer ' + connectorAuth.access,
-      },
-      body: {
-        connection_id: connectorAuth.connection,
-        operation_id: q.operation,
-        arguments: q.arguments,
-        idempotency_key: q.key ?? 'fixture-' + ++connectorSequence,
-      },
-    })
+    const key = q.key ?? 'fixture-' + ++connectorSequence
+    const invoke = () =>
+      handle({
+        op: 'call',
+        method: 'POST',
+        path: '/v1/operations/' + q.operation + ':invoke',
+        headers: {
+          'openpassword-protocol-version': '1',
+          authorization: 'Bearer ' + connectorAuth!.access,
+        },
+        body: {
+          connection_id: connectorAuth!.connection,
+          operation_id: q.operation,
+          arguments: q.arguments,
+          idempotency_key: key,
+        },
+      })
+    let r = await invoke()
+    // `approve`: the owner approves the pending request, then the caller asks again under the same key.
+    const approval_required = r.body.status === 'approval_required'
+    if (q.approve && approval_required) {
+      const decided = await handle({
+        op: 'call',
+        cookie: connectorAuth.cookie,
+        method: 'POST',
+        path: '/admin/approvals/' + r.body.execution_id,
+        body: { approve: true },
+      })
+      if (decided.status !== 200) throw Error('Fixture approval refused')
+      r = await invoke()
+    }
     if (providerReplies.length) throw Error('Unused provider replies')
     return {
       status: r.status,
+      outcome: r.body.status ?? null,
+      approval_required,
       result: r.body.result ?? null,
       refusal: r.body.normalized_error?.message ?? null,
       replayed: r.body.receipt?.replayed ?? false,
