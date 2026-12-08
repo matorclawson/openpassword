@@ -5,6 +5,7 @@
 ### Changes
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 - **Rename a connection.** People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
 
 ## 0.5.5 · 2026-12-07
