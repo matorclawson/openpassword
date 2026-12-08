@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { enroll, serveHost, proof } from './host.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
+import { stateDir } from '@openpassword/client/paths'
 import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -12,7 +13,7 @@ import { join } from 'node:path'
 
 const [cmd, ...args] = process.argv.slice(2)
 const origin = process.env.OPENPASSWORD_BROKER || 'http://127.0.0.1:4141'
-const dir = join(homedir(), '.config/openpassword'),
+const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword')),
   file = join(dir, Buffer.from(new URL(origin).origin).toString('base64url') + '.json')
 process.umask(0o077)
 const agentClient = (token?: string) => new OpenPassword(origin, token, proof)
@@ -234,12 +235,25 @@ async function main() {
       !(args.length === 1 && args[0] === '--operator-stdin' && !process.stdin.isTTY)
     )
       throw Error('Usage: openpassword setup-code [--ssh user@host [--user]]')
-    const token = readFileSync(
-      args.length
-        ? 0
-        : join(process.env.OPENPASSWORD_HOME || join(homedir(), '.openpassword'), 'operator.token'),
-      'utf8',
-    ).trim()
+    // The broker's data directory, found the way the broker finds it (server/main.ts): this must run with the
+    // broker's own OPENPASSWORD_HOME or ZEO_ROOT, or it looks in another place.
+    let token: string
+    if (args.length) token = readFileSync(0, 'utf8').trim()
+    else {
+      const tokenFile = join(
+        process.env.OPENPASSWORD_HOME || stateDir('openpassword', join(homedir(), '.openpassword')),
+        'operator.token',
+      )
+      try {
+        token = readFileSync(tokenFile, 'utf8').trim()
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+        throw Error(
+          `No broker data at ${tokenFile}: run this as the broker's service owner, with the broker's ` +
+            'OPENPASSWORD_HOME or ZEO_ROOT',
+        )
+      }
+    }
     if (!token) throw Error('Host authorization unavailable')
     const port = Number(process.env.OPENPASSWORD_PORT || 4141)
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid broker port')
