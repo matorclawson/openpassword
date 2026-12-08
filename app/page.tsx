@@ -1615,14 +1615,16 @@ export default function Page() {
                 const c = w.connections.find((x) => x.id === selected)
                 const field = c && resourceFields[c.provider]
                 if (!c || !field) return null
+                // A WhatsApp connection needs its one sender for every send and directional read.
+                const needed = field.needed || c.provider === 'twilio'
                 return (
                   <>
                     <label>
-                      {field.label} ({field.needed ? 'Required' : 'Optional'})
+                      {field.label} ({needed ? 'Required' : 'Optional'})
                       <textarea
                         name="resources"
                         rows={6}
-                        required={field.needed}
+                        required={needed}
                         defaultValue={(c.resources ?? []).join('\n')}
                         placeholder={field.example.split(', ').join('\n')}
                       />

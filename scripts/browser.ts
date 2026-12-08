@@ -361,6 +361,43 @@ try {
       await p.getByLabel('Offline recovery code').fill(code)
       await p.getByRole('button', { name: 'Unlock with recovery kit' }).click()
       await p.getByRole('button', { name: 'Private synthetic credential' }).waitFor()
+      // A WhatsApp connection whose agent asks to send: the request waits for the owner, who has no passkey yet.
+      const twilioMade = await p.request.post(origin + '/api/admin/connections', {
+        headers: { origin },
+        data: {
+          provider: 'twilio',
+          label: 'WhatsApp desk',
+          external_identity: 'desk@example.com',
+          secret: 'AC' + '0'.repeat(32) + ':synthetic-browser-only',
+          resources: ['whatsapp:+12025550100'],
+        },
+      })
+      assert.equal(twilioMade.status(), 200, await twilioMade.text())
+      const twilioConnection = String((await twilioMade.json()).connection_id)
+      const sender = await p.request.post(origin + '/api/admin/grants', {
+        headers: { origin },
+        data: {
+          label: 'Desk agent',
+          connection_id: twilioConnection,
+          operations: ['twilio.messages.send'],
+          hours: 1,
+        },
+      })
+      assert.equal(sender.status(), 200, await sender.text())
+      const asked = await p.request.post(origin + '/v1/operations/twilio.messages.send:invoke', {
+        headers: {
+          'OpenPassword-Protocol-Version': '1',
+          authorization: 'Bearer ' + (await sender.json()).access_token,
+        },
+        data: {
+          connection_id: twilioConnection,
+          operation_id: 'twilio.messages.send',
+          arguments: { To: 'whatsapp:+12025550101', From: 'whatsapp:+12025550100', Body: 'Synthetic message' },
+          idempotency_key: 'browser-send-before-edit',
+        },
+      })
+      const waitingSend = await asked.json()
+      assert.equal(waitingSend.status, 'approval_required', JSON.stringify(waitingSend))
       const cdp = await p.context().newCDPSession(p)
       await cdp.send('WebAuthn.enable')
       await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -506,6 +543,40 @@ try {
       await p.getByLabel('Computer name').fill('Passkey approved host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
       await p.getByRole('button', { name: 'Hide code' }).waitFor()
+      // The owner changes what the WhatsApp connection may reach, with the fingerprint, without adding it again.
+      await p.goto(origin + '/connections')
+      const desk = p.locator('article').filter({ hasText: 'WhatsApp desk' })
+      await desk.getByRole('button', { name: 'Change what it may reach' }).click()
+      const reach = p.getByRole('dialog', { name: 'Change what it may reach' })
+      const list = reach.getByLabel(/WhatsApp sender number and the templates it may send/)
+      assert.equal(await list.inputValue(), 'whatsapp:+12025550100')
+      // A list the service cannot use is refused with the reason, and nothing changes.
+      await list.fill('whatsapp:+12025550100\ntemplate:not-a-sid')
+      await reach.getByRole('button', { name: 'Save list' }).click()
+      await p.getByText(/Not a sender or a template/).waitFor()
+      await list.fill('whatsapp:+12025550100\ntemplate:HX' + '0'.repeat(31) + '1=Appointment reminder')
+      for (const width of [320, 1440]) {
+        await p.setViewportSize({ width, height: 900 })
+        assert.ok(
+          await reach.evaluate((d) => d.scrollWidth <= d.clientWidth + 1),
+          'The resource dialog overflows at ' + width + ' px',
+        )
+        await captureBoth(p, 'connection-resources-' + width, false)
+      }
+      await reach.getByRole('button', { name: 'Save list' }).click()
+      await reach.waitFor({ state: 'hidden' })
+      // The send asked for before the change can no longer be approved, and the page says why.
+      await p.goto(origin + '/approvals')
+      const stale = p.locator('article').filter({ hasText: 'twilio.messages.send' })
+      await stale.getByText(/changed after this was asked for/).waitFor()
+      assert.ok(await stale.getByRole('button', { name: 'Approve request' }).isDisabled())
+      for (const width of [320, 1440]) {
+        await p.setViewportSize({ width, height: 900 })
+        await captureBoth(p, 'approval-connection-changed-' + width, false)
+      }
+      await stale.getByRole('button', { name: 'Deny' }).click()
+      await stale.waitFor({ state: 'detached' })
+      await p.setViewportSize({ width: 1280, height: 800 })
       await p.request.post(origin + '/api/admin/logout', { data: {} })
       await p.goto(origin)
       await p.getByRole('button', { name: 'Sign in with fingerprint' }).waitFor()
