@@ -20,7 +20,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body` |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
@@ -428,3 +428,20 @@ Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.c
 - `youtube.playlists.create` makes a private playlist (`part` is `snippet,status`, `privacyStatus` is `private`).
 - `youtube.playlist_items.insert` adds only to playlists the owner listed on the connection as `playlist:<id>`; any other playlist is refused as outside the connection. A listed playlist must also be private when the video is added: the broker reads the playlist's status with the connection's credential just before the insert, and nothing is sent to a public or unlisted one (a video in a public playlist is discoverable whatever its own setting). The privacy it acts on is the value observed at that read; the grant, dispatch policy and connection revision are checked again right after it and before the write, but the playlist can still change in between, so keep listed playlists private.
 - Making a video or playlist public is not offered here.
+
+## Connector reads
+
+Connector cases use the normal operation route with a fresh connection and a scoped grant. They never contact a live provider. A driver can implement two additional requests.
+
+| op | fields | result |
+| --- | --- | --- |
+| `connector_setup` | `setup` with grant `operations` and either `allowed_chat_ids` or Twilio `account_id`, `configured_sender` and fixed `now` | |
+| `connector_call` | `operation`, `arguments`, queued `provider_responses`, optional invocation `key` | `status`, `result`, `refusal`, `replayed`, `provider_requests` |
+
+The driver queues synthetic provider responses in order and fails if responses are left unused. Provider request expectations describe the HTTP method, path and parameters. Telegram uses the final action component so the credential never appears in case output. The case transport withholds credentials from all observations.
+
+Telegram's bounded update operation uses the connection's resource list as the set of allowed numeric chat IDs. Its provider POST does not carry an offset and never drains the queue. A truncated provider window or a detected reset cursor returns a refusal. Use a dedicated bot for this workflow. Offset-based consumers of the same bot, including the provider-style polling action, can remove updates before the bounded read sees them. A returned page cannot prove that another consumer did not already drain the queue. The selected page includes only the approved chat IDs and is bounded by count and bytes.
+
+Directional WhatsApp reads require one configured sender in the connection's resource list. Inbound list is bounded to a 15-minute window, includes the cursor second and refuses an incomplete provider window. Inbound get can reread an older message only to that configured sender. Outbound reads only project messages from the configured sender and expose a body digest. Incomplete outbound lists set `complete` to false.
+
+When an inbound page is incomplete, its cursor also carries the message IDs delivered at its last second in `seen_sids`. Pass the full cursor back to continue. That second is read again and only IDs already delivered at that second are skipped. A late message in the same second can therefore appear even if its ID sorts earlier. A complete page returns the two-field polling cursor so the next poll overlaps its last second. An inbound cursor older than the 15-minute window is refused with `inbound_cursor_expired`, so callers can recognize that the gap cannot be read. Provider pagination ends on a null next-page URI. Malformed pagination metadata refuses the read.
