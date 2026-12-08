@@ -87,13 +87,14 @@ Then check that the tools a run needs (shared locks, toolchains) work for a leas
 
 ## Deploy targets (one command as a deploy account)
 
-A deploy target lets a lease do one thing as a fixed account, for example deploy a site, and nothing else. The lease
+A deploy target lets a lease run one entry point through one sudo rule, for example deploy a site, and nothing else. The lease
 user is still made and removed for each run; what it may do comes from three things the administrator sets up once:
 
 1. **The host group**, named `op-deploy-` and the site (`op-deploy-profrod`): `groupadd op-deploy-profrod` (macOS:
    `dseditgroup -o create op-deploy-profrod`). The keeper never makes it; a lease for a target naming a group the host
    does not have fails and is granted nothing.
-2. **The wrapper**: a copy of `deploy-wrapper.sh` with `ACCOUNT` and `ENTRY` set for this host, at the path the target's
+2. **The wrapper**: a copy of `deploy-wrapper.sh` with `ENTRY` set to the entry point installed on this host (check it:
+   a repository may name a newer one than the host has), at the path the target's
    `command` names, root-owned, mode 0755:
    `install -o root -g root -m 0755 deploy-wrapper.sh /usr/local/libexec/openpassword/deploy-profrod-site`. It admits
    only its verbs (as shipped, `status` and `activate` with two commit hashes and an archive SHA-256) and passes standard
@@ -101,14 +102,16 @@ user is still made and removed for each run; what it may do comes from three thi
 3. **One sudo rule**, `/etc/sudoers.d/openpassword-deploy-profrod`, mode 0440, checked with `visudo -cf` before it is
    moved into place:
    ```
-   %op-deploy-profrod ALL=(profrod-deploy) NOPASSWD: /usr/local/libexec/profrod/activate-v1.py
+   %op-deploy-profrod ALL=(root) NOPASSWD: /usr/local/libexec/profrod/activate-v1.py
    ```
+   The rule names exactly what the site's own deploy account may run (profrod's actuator refuses to run unless it is
+   root), so a lease can do no more than that account.
 
 Then, in the console, the target's `command` is the wrapper's path and its `host_group` the group. Its certificates
 force that command, so whatever the caller asks to run, sshd runs the wrapper; the request the owner approves names both.
 An agent deploys with `openpassword ssh run deploy-profrod-site HOST -- activate CANDIDATE PREVIOUS ARCHIVE < release.tar.gz`.
-Deployed files belong to the deploy account and outlive the lease; the lease's own cleanup removes only what its user
-owns.
+Deployed files belong to whoever the entry point makes them for and outlive the lease; the lease's own cleanup removes
+only what its user owns.
 
 ## Undo
 

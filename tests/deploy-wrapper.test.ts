@@ -37,7 +37,8 @@ function harness(t: { after(fn: () => void): void }) {
 const a = 'a'.repeat(40),
   b = 'b'.repeat(40),
   c = 'c'.repeat(64)
-const entry = ['-n', '-u', 'profrod-deploy', '--', '/usr/local/libexec/profrod/activate-v1.py']
+// As root, through the group's one sudo rule: the actuator refuses any other user.
+const entry = ['-n', '--', '/usr/local/libexec/profrod/activate-v1.py']
 
 test('the deploy wrapper passes status and a well-formed activate, with the release on standard input', (t) => {
   const run = harness(t)
