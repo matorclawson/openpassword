@@ -4,7 +4,6 @@ import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from 'node:c
 import type { Readable, Writable } from 'node:stream'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -55,7 +54,8 @@ test('a release build refuses while another holds the lock, and after a killed b
     spawnSync('bash', ['scripts/package.sh', 'HEAD'], { cwd: repo, encoding: 'utf8', timeout: 30000 })
 
   const holder = spawn('flock', ['-n', lock, 'sh', '-c', 'echo held; read line'], { stdio: ['pipe', 'pipe', 'inherit'] })
-  const closed = once(holder, 'close')
+  // Not events.once: that rejects on a spawn error before anything awaits it; holding() reports that error.
+  const closed = new Promise<void>((done) => holder.once('close', () => done()))
   t.after(() => holder.stdin.end())
   await holding(holder)
   const busy = run()
