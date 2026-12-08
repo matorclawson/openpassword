@@ -28,12 +28,15 @@ export type MacSettings = PosixSettings & {
 const label = (lease: string, until: number) => 'org.openpassword.lease.' + lease + '.' + until
 const labelPattern = /^org\.openpassword\.lease\.([0-9a-f-]{36})\.(\d+)\.plist$/
 const inRange = (id: number) => id >= limits.firstId && id <= limits.lastId
-const plist = (name: string, args: string[]) => `<?xml version="1.0" encoding="UTF-8"?>
+const xml = (a: string) => a.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const plist = (name: string, args: string[], cwd: string, env: Record<string, string>) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${name}</string>
-<key>ProgramArguments</key><array>${args.map((a) => '<string>' + a.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</string>').join('')}</array>
-<key>EnvironmentVariables</key><dict><key>OPENPASSWORD_TIMER_LABEL</key><string>${name}</string></dict>
+<key>ProgramArguments</key><array>${args.map((a) => '<string>' + xml(a) + '</string>').join('')}</array>
+<key>WorkingDirectory</key><string>${xml(cwd)}</string>
+<key>EnvironmentVariables</key><dict>${Object.entries(env).map(([k, v]) => '<key>' + xml(k) + '</key><string>' + xml(v) + '</string>').join('')}<key>OPENPASSWORD_TIMER_LABEL</key><string>${name}</string></dict>
+<key>Umask</key><integer>63</integer>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>10</integer>
@@ -143,7 +146,7 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       const name = label(lease, until),
         file = join(timers, name + '.plist')
       await mkdir(timers, { recursive: true, mode: 0o700 })
-      await writeFile(file, plist(name, [...settings.waiter, lease, String(until)]), { mode: 0o600 })
+      await writeFile(file, plist(name, [...settings.waiter, lease, String(until)], settings.cwd, settings.env), { mode: 0o600 })
       if (!(await loaded(name))) await must(runner, '/bin/launchctl', ['bootstrap', 'system', file])
     },
     stopTimer: async (lease, until) => {

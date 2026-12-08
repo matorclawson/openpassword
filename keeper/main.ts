@@ -45,8 +45,10 @@ function root() {
   return r
 }
 
+const settingsPath = () =>
+  resolve(process.env.OPENPASSWORD_KEEPER_CONFIG || join(root(), 'config/openpassword-keeper/keeper.json'))
 function load(): Config {
-  const path = process.env.OPENPASSWORD_KEEPER_CONFIG || join(root(), 'config/openpassword-keeper/keeper.json')
+  const path = settingsPath()
   const s = statSync(path)
   if (s.uid !== 0 || (s.mode & 0o022) !== 0) throw Error('The keeper settings must be owned by root and writable by root alone')
   return config.parse(JSON.parse(readFileSync(path, 'utf8')))
@@ -63,7 +65,9 @@ function driver(c: Config): HostDriver {
   // The keeper runs itself again for timers: the same node, the same loader, this same file.
   const self = [process.execPath, ...process.execArgv, resolve(process.argv[1])]
   const state = c.state ?? join(root(), 'state/openpassword-keeper')
-  const common = { state, principals: c.principals, homes: c.homes, remover: [...self, 'remove'], ca: c.ca }
+  // A timer runs where this process runs and finds the same settings.
+  const env = { ZEO_ROOT: root(), OPENPASSWORD_KEEPER_CONFIG: settingsPath() }
+  const common = { state, principals: c.principals, homes: c.homes, remover: [...self, 'remove'], ca: c.ca, cwd: process.cwd(), env }
   if (process.platform === 'darwin')
     return macDriver({
       ...common,
