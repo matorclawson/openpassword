@@ -871,3 +871,33 @@ test('a standing allowance does not outlive the terms it was set for: a new host
   }
   assert.equal(f.events.filter((e) => e === 'SSH standing allowance removed').length - before, 5)
 })
+
+test('a target is asked for by its purpose name or its id, as one request under one key', async (t) => {
+  const f = await fixture(t)
+  const target = await f.target({ name: 'deploy-profrod-site' })
+  await f.target({ name: 'gate-production-04', keeper_host: otherHost, grants: [strangerGrant] })
+  // A name that reads as an id would make the two ways of asking ambiguous.
+  const uuidName = await f.call('POST', '/admin/ssh/targets', { name: crypto.randomUUID(), keeper_host: requesterHost, sources }, f.owner)
+  assert.equal(uuidName.status, 422)
+
+  // The grant sees only the targets that list it, and nothing about their hosts or grants.
+  const listed = await f.call('GET', '/v1/ssh/targets', undefined, f.asGrant())
+  assert.equal(listed.status, 200)
+  assert.deepEqual(listed.body.targets, [
+    { id: target.id, name: 'deploy-profrod-site', gate: false, lease_max: 3600, login_max: 3600 },
+  ])
+  assert.equal((await f.call('GET', '/v1/ssh/targets', undefined, {})).status, 401)
+  assert.equal(code(await f.call('GET', '/v1/ssh/targets', undefined, f.asGrant(unboundGrant))), 'ssh_grant_unbound')
+
+  await f.poll()
+  const made = await f.ask('', { target_id: undefined, target: 'deploy-profrod-site' }, 'n'.repeat(16))
+  assert.equal(made.status, 200)
+  assert.equal(JSON.parse(f.db.prepare('SELECT intent FROM ssh_requests WHERE id=?').get(made.body.id)!.intent as string).target.id, target.id)
+  // The same key by id is the same request.
+  assert.equal((await f.ask(target.id, {}, 'n'.repeat(16))).body.id, made.body.id)
+  // Both, neither, an unknown name or one the grant is not listed on.
+  assert.equal((await f.ask(target.id, { target: 'deploy-profrod-site' }, 'o'.repeat(16))).status, 422)
+  assert.equal((await f.ask('', { target_id: undefined }, 'o'.repeat(16))).status, 422)
+  assert.equal((await f.ask('', { target_id: undefined, target: 'nothing-here' }, 'o'.repeat(16))).status, 404)
+  assert.equal((await f.ask('', { target_id: undefined, target: 'gate-production-04' }, 'o'.repeat(16))).status, 404)
+})

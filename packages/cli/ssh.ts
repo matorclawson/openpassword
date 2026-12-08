@@ -26,8 +26,11 @@ type View = {
 type Issued = { certificate: string; principal: string; valid_before: string; lease_end: string }
 
 const usage =
-  'Usage: openpassword ssh run TARGET_ID DESTINATION [--minutes N] [--login-minutes M] [--purpose TEXT] [-- COMMAND...]\n' +
-  '       openpassword ssh shell TARGET_ID DESTINATION [--minutes N] [--login-minutes M] [--purpose TEXT]'
+  'Usage: openpassword ssh run TARGET DESTINATION [--minutes N] [--login-minutes M] [--purpose TEXT] [-- COMMAND...]\n' +
+  '       openpassword ssh shell TARGET DESTINATION [--minutes N] [--login-minutes M] [--purpose TEXT]\n' +
+  '       openpassword ssh targets\n' +
+  'TARGET is the target\u2019s name, such as deploy-profrod-site, or its id.'
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const WAITING = ['requested', 'approved', 'creating']
 const FINAL: Record<string, string> = {
   ssh_request_denied: 'The owner denied the request',
@@ -50,8 +53,8 @@ const transient = (e: unknown) => {
 function parse(args: string[]) {
   const [mode, target, destination, ...rest] = args
   if ((mode !== 'run' && mode !== 'shell') || !target || !destination) throw Error(usage)
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target))
-    throw Error('TARGET_ID is the target’s UUID')
+  if (target.trim() !== target || target.length > 100 || target.startsWith('-'))
+    throw Error('TARGET is the target’s name or id')
   // A host name or an ssh_config alias only: no user, no URI, nothing ssh would read as an option.
   if (!/^[A-Za-z0-9_.:\[\]%-]+$/.test(destination) || destination.startsWith('-'))
     throw Error('DESTINATION is a host name or ssh_config alias, without a user')
@@ -138,6 +141,16 @@ export async function sshCommand(
   args: string[],
   options: SshOptions = {},
 ): Promise<number> {
+  if (args[0] === 'targets') {
+    if (args.length > 1) throw Error(usage)
+    type Listed = { name: string; id: string; gate: boolean; lease_max: number }
+    const { targets } = await client.request<{ targets: Listed[] }>('/v1/ssh/targets')
+    for (const t of targets)
+      console.log(
+        [t.name, t.id, t.gate ? 'gate' : 'host', 'up to ' + Math.floor(t.lease_max / 60) + ' min'].join('\t'),
+      )
+    return 0
+  }
   const o = parse(args)
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))),
     now = options.now ?? Date.now,
@@ -174,7 +187,7 @@ export async function sshCommand(
     writeFileSync(keyFile, pair.privateKey, { mode: 0o600, flag: 'wx' })
 
     const body = {
-      target_id: o.target,
+      ...(UUID.test(o.target) ? { target_id: o.target } : { target: o.target }),
       public_key: pair.publicKey,
       purpose: o.purpose,
       lease_seconds: o.minutes * 60,
