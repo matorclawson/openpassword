@@ -1,18 +1,21 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import { Building2, Check, ChevronsUpDown, Plus, Search } from 'lucide-react'
+import { ArrowUpDown, Building2, Check, ChevronsUpDown, Plus, Search } from 'lucide-react'
 export function WorkspaceSwitcher({
   spaces,
   current,
   canCreate,
   change,
   create,
+  arrange,
 }: {
   spaces: { id: string; label: string }[]
   current: string
   canCreate: boolean
   change: (id: string) => void
   create: () => void
+  // Rename workspaces and set their order; the owner's, like creating one.
+  arrange?: () => void
 }) {
   const [open, O] = useState(false),
     [query, Q] = useState('')
@@ -102,6 +105,17 @@ export function WorkspaceSwitcher({
             >
               <Plus size={16} />
               New workspace
+            </button>
+          )}
+          {canCreate && arrange && (
+            <button
+              onClick={() => {
+                close()
+                arrange()
+              }}
+            >
+              <ArrowUpDown size={16} />
+              Arrange workspaces
             </button>
           )}
         </div>

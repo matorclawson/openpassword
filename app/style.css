@@ -1255,6 +1255,26 @@ nav a svg,
 .spaceMenu [aria-current] {
   background: var(--color-muted);
 }
+.arrange {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.arrange li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.arrange input {
+  flex: 1;
+  min-width: 0;
+}
+.arrange button {
+  flex: none;
+  padding: 6px;
+}
 .heading {
   margin-bottom: 28px;
   align-items: flex-end;

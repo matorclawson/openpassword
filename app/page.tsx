@@ -44,6 +44,8 @@ import {
   Copy,
   Check,
   RefreshCw,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react'
 import type { Provider } from '../packages/connectors'
 type Connection = {
@@ -272,6 +274,8 @@ export default function Page() {
     [checked, C] = useState<string[]>([]),
     [copied, CP] = useState(false)
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
+  // The owner's workspaces as being arranged: names as typed, in the order shown.
+  const [arrangement, setArrangement] = useState<{ id: string; label: string }[]>([])
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
   const [revision, R] = useState(0)
@@ -471,6 +475,17 @@ export default function Page() {
         const a = await request('admin/workspaces', { label: f.label })
         await request('admin/switch', a)
       }
+      if (modal === 'arrange') {
+        // Names first, each its own change; then the whole order, only if it moved.
+        for (const s of arrangement) {
+          const label = s.label.trim()
+          if (label !== w.workspaces.find((x) => x.id === s.id)?.label)
+            await request('admin/workspaces/' + encodeURIComponent(s.id), { label })
+        }
+        const ids = arrangement.map((s) => s.id)
+        if (ids.join('\n') !== w.workspaces.map((s) => s.id).join('\n'))
+          await request('admin/workspaces/order', { ids })
+      }
       if (modal === 'grant') {
         // An embeddings model is priced on input tokens only: its tariff has no output rate.
         const inputOnly = !!f.input_only
@@ -641,6 +656,10 @@ export default function Page() {
           spaces={w.workspaces}
           canCreate={w.role === 'owner'}
           create={() => show('workspace')}
+          arrange={() => {
+            setArrangement(w.workspaces.map(({ id, label }) => ({ id, label })))
+            show('arrange')
+          }}
           change={(id) =>
             void work(async () => {
               await request('admin/switch', { id })
@@ -1297,6 +1316,7 @@ export default function Page() {
                   revoke: 'Revoke access',
                   grant: tokens ? 'Agent credentials' : 'Give an agent access',
                   workspace: 'New workspace',
+                  arrange: 'Arrange workspaces',
                 } as Record<string, string>
               )[modal]
             }
@@ -1666,6 +1686,47 @@ export default function Page() {
                 <input name="label" required />
               </label>
             )}
+            {modal === 'arrange' && (
+              <>
+                <p>The switcher lists workspaces in this order. Each change asks for your passkey.</p>
+                <ol className="arrange">
+                  {arrangement.map((s, i) => {
+                    const was = w.workspaces.find((x) => x.id === s.id)?.label ?? s.label
+                    const move = (by: number) => {
+                      const next = [...arrangement]
+                      ;[next[i], next[i + by]] = [next[i + by], next[i]]
+                      setArrangement(next)
+                    }
+                    return (
+                      <li key={s.id}>
+                        <input
+                          aria-label={'Name of ' + was}
+                          required
+                          maxLength={200}
+                          value={s.label}
+                          onChange={(e) =>
+                            setArrangement(
+                              arrangement.map((x) => (x.id === s.id ? { ...x, label: e.target.value } : x)),
+                            )
+                          }
+                        />
+                        <button type="button" aria-label={'Move ' + was + ' up'} disabled={i === 0} onClick={() => move(-1)}>
+                          <ArrowUp size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={'Move ' + was + ' down'}
+                          disabled={i === arrangement.length - 1}
+                          onClick={() => move(1)}
+                        >
+                          <ArrowDown size={16} />
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+              </>
+            )}
             {modal === 'grant' && (
               <>
                 <label>
@@ -1868,6 +1929,7 @@ export default function Page() {
                     grant: 'Give access',
                     revoke: 'Revoke access',
                     workspace: 'Create workspace',
+                    arrange: 'Save names and order',
                   } as Record<string, string>
                 )[modal]
               }
