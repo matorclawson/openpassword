@@ -85,6 +85,31 @@ it exits, the request shows `removed` with every count zero, and on the host `ds
 
 Then check that the tools a run needs (shared locks, toolchains) work for a lease user before moving jobs to leases.
 
+## Deploy targets (one command as a deploy account)
+
+A deploy target lets a lease do one thing as a fixed account, for example deploy a site, and nothing else. The lease
+user is still made and removed for each run; what it may do comes from three things the administrator sets up once:
+
+1. **The host group**, named `op-deploy-` and the site (`op-deploy-profrod`): `groupadd op-deploy-profrod` (macOS:
+   `dseditgroup -o create op-deploy-profrod`). The keeper never makes it; a lease for a target naming a group the host
+   does not have fails and is granted nothing.
+2. **The wrapper**: a copy of `deploy-wrapper.sh` with `ACCOUNT` and `ENTRY` set for this host, at the path the target's
+   `command` names, root-owned, mode 0755:
+   `install -o root -g root -m 0755 deploy-wrapper.sh /usr/local/libexec/openpassword/deploy-profrod-site`. It admits
+   only its verbs (as shipped, `status` and `activate` with two commit hashes and an archive SHA-256) and passes standard
+   input through.
+3. **One sudo rule**, `/etc/sudoers.d/openpassword-deploy-profrod`, mode 0440, checked with `visudo -cf` before it is
+   moved into place:
+   ```
+   %op-deploy-profrod ALL=(profrod-deploy) NOPASSWD: /usr/local/libexec/profrod/activate-v1.py
+   ```
+
+Then, in the console, the target's `command` is the wrapper's path and its `host_group` the group. Its certificates
+force that command, so whatever the caller asks to run, sshd runs the wrapper; the request the owner approves names both.
+An agent deploys with `openpassword ssh run deploy-profrod-site HOST -- activate CANDIDATE PREVIOUS ARCHIVE < release.tar.gz`.
+Deployed files belong to the deploy account and outlive the lease; the lease's own cleanup removes only what its user
+owns.
+
 ## Undo
 
 Stop and remove the keeper service (`launchctl bootout system/org.openpassword.keeper` or `systemctl disable --now

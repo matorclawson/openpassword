@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **SSH deploy targets.** A target can allow exactly one command as a fixed deploy account: its certificates force a wrapper the administrator installs, and its lease users join an `op-deploy-` group the host's sudo rule names. Deploys no longer need a long-lived key on the host. See [the host packet](deploy/keeper/README.md#deploy-targets-one-command-as-a-deploy-account) and [the contract](contracts/v1/README.md#deploy-targets).
 - **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its grant may use. A target name can no longer be a UUID. See [the contract](contracts/v1/README.md#leased-ssh-access).
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.

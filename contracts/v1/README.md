@@ -420,6 +420,15 @@ and nothing about their hosts, sources or other grants. A name the grant is not 
 | `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. A lease is at least 300 seconds, so that it outlasts the host's two minutes to make the user and leaves room to issue; a login window is at least 60 seconds and no longer than the lease. |
 | `ssh_cleanup_unverified` | 409 | The owner tried to clear an unclean lease before the keeper reported it removed with every count zero. |
 
+### Deploy targets
+
+A target may name `command`, an absolute path to one command on the host, and `host_group`, a group named
+`op-deploy-` followed by 1 to 22 lower-case letters, digits or hyphens. A group needs a command, and a gate target takes
+neither. Both are in the intent the owner approves (`command`, `host_group`; absent for any other target), the
+certificate of such a lease carries the critical option `force-command` with the approved command (before
+`source-address`), and the keeper's list entry carries `group`. While a lease is on the host, an edit that would change
+either is refused with `ssh_target_changed`. A keeper that does not know `group` refuses a list that carries it.
+
 ### Lifecycle rules the cases rely on
 
 - **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 3: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
