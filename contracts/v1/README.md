@@ -449,6 +449,24 @@ In this order:
 The request-size limit of the HTTP server (64 KiB, 8 MiB for `github.git.publish`) applies before any of this and is not
 part of the cases.
 
+## Approval status
+
+`GET /v1/approvals` authenticates as `GET /v1/connections` does, host proof included, and answers a list of the
+requests the calling grant itself made that waited for a person. Each line has `approval_id` (the `execution_id` of the
+invocation), `state`, `operation_id`, `connection_id`, `idempotency_key`, `decided_at` (a time, or null) and `line`, one
+plain sentence. It carries no preview, digest, account or payload. Newest request first, at most 50. `?key=` (1 to 200
+characters) answers only the request made under that idempotency key; any other query parameter is refused (422).
+
+| state | meaning |
+| --- | --- |
+| `waiting` | Not decided. `decided_at` is null. |
+| `approved` | Approved and not yet run. Invoke again with the same key. |
+| `declined` | Declined. It will not run. |
+| `executed` | Approved and used, whatever the run's outcome. Invoke again with the same key for the recorded result. |
+
+Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
+earlier connection revision (it can no longer run), and a request withdrawn without being declined.
+
 ## YouTube playlists and video details
 
 Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.create`, `youtube.playlist_items.insert` and `youtube.videos.update` run through the Google connection like other fixed operations, with the connection's grant and the request-bound approval.
