@@ -6,6 +6,7 @@
 
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- **Move a connection to another workspace.** The owner moves one connection with the agent access that uses it, its incoming webhooks and the computers that access is bound to, with a passkey; a dry run lists what would move and what stops it first. See `docs/connection-move.md`.
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 - **A request body with a number too large to hold is refused.** A JSON number beyond what a double can represent (`1e400`) anywhere in a request now gets 400 instead of being read as `null`. Valid requests are unchanged. See [the contract](contracts/v1/README.md#request-digest).
 - **Read selected Telegram and WhatsApp messages.** Telegram reads return bounded updates from approved chats. WhatsApp reads list or fetch messages by direction for the configured sender. See [the connector contracts](contracts/v1/README.md#connector-reads).
