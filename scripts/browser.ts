@@ -200,10 +200,20 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).click()
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await checkScreen(p, 'sign-in')
+      // A returning owner signing in on / lands on Activity too.
+      await p.goto(origin + '/')
+      await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
+      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/activity')
+      // / with a query is left as it is.
+      await p.goto(origin + '/?from=browser-check')
+      // The redirect, if any, runs before the signed-in page renders.
+      await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname + new URL(p.url()).search, '/?from=browser-check')
       await p.setViewportSize({ width: 1280, height: 900 })
       await p.goto(origin + '/private-vault')
       let recovery: string

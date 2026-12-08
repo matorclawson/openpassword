@@ -18,6 +18,7 @@ import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
 import { ActivityFeed, watchActivity } from './activity-feed'
+import { describeActivityId, requestAnchor } from './activity-names'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
@@ -420,26 +421,8 @@ export default function Page() {
         tag: 'openpassword-waiting',
       })
   }, [waiting])
-  // What an activity row is about, in the workspace's own words, and where to see it. Unknown IDs stay as they are.
-  function describe(id: string): { label: string; href?: string } | undefined {
-    if (!w) return
-    if (id === 'owner') return { label: 'Administrator' }
-    const named = <T extends { id: string }>(list: T[] | undefined, label: (x: T) => string, href?: string) => {
-      const x = list?.find((y) => y.id === id)
-      return x && { label: label(x), href }
-    }
-    return (
-      named(w.connections, (c) => c.label, paths.Connections) ??
-      named(w.grants, (g) => g.label, paths['Agent access']) ??
-      named(w.hosts, (h) => h.label, paths.Workspace) ??
-      named(w.members, (m) => m.label, paths.Workspace) ??
-      named(w.apps, (a) => a.label, paths.Workspace) ??
-      named(w.requests, (r) => r.label + ' (waiting)', paths.Activity) ??
-      named(w.approvals, (a) => 'request ' + a.op, '/approvals/' + id) ??
-      named(w.deposits, (d) => d.label, '/deposits/' + id) ??
-      named(w.items, (i) => i.title, '/vault/' + id)
-    )
-  }
+  // What an activity row is about (app/activity-names.ts says which IDs can be named). Unknown IDs stay as they are.
+  const describe = (id: string) => (w ? describeActivityId(w, id) : undefined)
   function close() {
     M('')
     AQ('')
@@ -1512,7 +1495,7 @@ export default function Page() {
                           () => void Notification.requestPermission().then(NP),
                         )}
                       {w.requests.map((r) => (
-                        <article key={r.id}>
+                        <article key={r.id} id={requestAnchor(r.id)}>
                           <div className="grow">
                             <strong>{r.label} asks for access</strong>
                             <small>

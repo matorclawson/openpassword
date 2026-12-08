@@ -56,7 +56,7 @@ export function watchActivity(
 type Describe = (id: string) => { label: string; href?: string } | undefined
 
 // onNew runs when events arrive after the first page, so the rest of the page can refresh what it shows. describe
-// names an ID from the workspace (a connection, agent access, computer, member, request) and says where it is shown.
+// names an ID the workspace holds and says where it is shown (app/activity-names.ts); other IDs are shown as they are.
 export function ActivityFeed({
   query,
   onNew,

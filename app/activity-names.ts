@@ -1,0 +1,46 @@
+// What an activity row is about, in the workspace's own words, and where to see it.
+//
+// Only what the workspace payload holds can be named: connections, agent access, computers, members, applications
+// and vault items, plus requests, approvals and deposits while they wait. Once a request, approval or deposit is
+// decided it leaves the payload, so its rows keep showing the ID, as does any other ID the workspace does not hold.
+// Lists are searched in the order below, and the first that holds the ID names it.
+
+type Named = { id: string; label: string }
+
+export type ActivityNames = {
+  connections?: Named[]
+  grants?: Named[]
+  hosts?: Named[]
+  members?: Named[]
+  apps?: Named[]
+  requests?: Named[]
+  approvals?: { id: string; op: string }[]
+  deposits?: Named[]
+  items?: { id: string; title: string }[]
+}
+
+// The ID of a waiting request's card in the pinned "Waiting for you" list on Activity.
+export const requestAnchor = (id: string) => 'request-' + id
+
+export function describeActivityId(
+  w: ActivityNames,
+  id: string,
+): { label: string; href?: string } | undefined {
+  if (id === 'owner') return { label: 'Administrator' }
+  const named = <T extends { id: string }>(list: T[] | undefined, label: (x: T) => string, href?: string) => {
+    const x = list?.find((y) => y.id === id)
+    return x && { label: label(x), href }
+  }
+  return (
+    named(w.connections, (c) => c.label, '/connections') ??
+    named(w.grants, (g) => g.label, '/grants') ??
+    named(w.hosts, (h) => h.label, '/workspace') ??
+    named(w.members, (m) => m.label, '/workspace') ??
+    named(w.apps, (a) => a.label, '/workspace') ??
+    // A waiting request is shown pinned on Activity itself, so its row points at that card.
+    named(w.requests, (r) => r.label + ' (waiting)', '#' + requestAnchor(id)) ??
+    named(w.approvals, (a) => 'request ' + a.op, '/approvals/' + id) ??
+    named(w.deposits, (d) => d.label, '/deposits/' + id) ??
+    named(w.items, (i) => i.title, '/vault/' + id)
+  )
+}
