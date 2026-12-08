@@ -5,6 +5,7 @@
 ### Changes
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 - **What the GitHub door admits is written down.** The checks the door routes make before answering that no door is enrolled now have language-neutral cases in the contract, run against the server. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#github-door-admission).
 
 ## 0.5.5 · 2026-12-07
