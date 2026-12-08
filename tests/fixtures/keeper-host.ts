@@ -21,6 +21,9 @@ export function world() {
   }
   const files = new Map<string, string>()
   const accounts = new Map<string, number>()
+  // Deploy targets: the host groups the administrator made, and which group each lease user joined.
+  const hostGroups = new Set<string>(['op-deploy-site'])
+  const joined = new Map<string, string>()
   const principals = new Set<string>()
   const masked = new Set<number>()
   // Each lease user's quota as set: bytes and files.
@@ -96,8 +99,10 @@ export function world() {
       change('unmaskUserManager')
       masked.delete(uid)
     },
-    createAccount: async (user, uid) => {
+    createAccount: async (user, uid, group) => {
       change('createAccount')
+      if (group !== undefined && !hostGroups.has(group)) throw Error('host group ' + group + ' is missing')
+      if (group !== undefined) joined.set(user, group)
       accounts.set(user, uid)
       processes.set(uid, 2)
       owned.set(uid, 3)
@@ -139,6 +144,7 @@ export function world() {
     removeAccount: async (user, uid) => {
       change('removeAccount')
       accounts.delete(user)
+      joined.delete(user)
       quotas.delete(uid)
     },
     remaining: async (user, uid): Promise<Remaining> => ({
@@ -241,6 +247,8 @@ export function world() {
     state,
     files,
     accounts,
+    hostGroups,
+    joined,
     principals,
     masked,
     quotas,

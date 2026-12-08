@@ -131,6 +131,8 @@ test('a lease runs from request to removal and issues one certificate, once', as
     signed.wanted.map((x: any) => [x.lease, x.user]),
     [[made.id, made.principal]],
   )
+  // An ordinary target's list entry names no group: an older keeper reads it as before.
+  assert.equal('group' in signed.wanted[0], false)
   assert.equal(
     verify(
       null,
@@ -930,7 +932,9 @@ test('a deploy target names one command and an op-deploy group; the approved req
   assert.equal(intent.command, command)
   assert.equal(intent.host_group, 'op-deploy-profrod')
   assert.equal((await f.decide(made.id, made.intent_sha256)).body.state, 'approved')
-  await f.poll()
+  // The keeper's list names the group, so the lease user joins it.
+  const listed = JSON.parse((await f.poll()).body.snapshot).wanted
+  assert.deepEqual(listed.map((x: any) => [x.lease, x.group]), [[made.id, 'op-deploy-profrod']])
   assert.equal((await f.report(made.id, 'ready', { users: 1 })).status, 200)
   // While the lease is live its command and group stay as approved.
   for (const change of [{ command: '/usr/local/libexec/openpassword/other' }, { host_group: 'op-deploy-other' }, { command: undefined, host_group: undefined }])

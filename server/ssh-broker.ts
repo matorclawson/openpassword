@@ -943,9 +943,17 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
         t.id,
         now(),
       )).map((q) => {
-        // Each lease's quota, as fixed in its intent.
-        const quota = quotaOf(JSON.parse(q.intent))
-        return { bytes: quota.bytes, end: Math.floor(q.ends / 1000), files: quota.files, lease: q.id, user: q.user_name }
+        // Each lease's quota, and a deploy target's host group, as fixed in its intent.
+        const intent = JSON.parse(q.intent),
+          quota = quotaOf(intent)
+        return {
+          bytes: quota.bytes,
+          end: Math.floor(q.ends / 1000),
+          files: quota.files,
+          ...(intent.host_group ? { group: String(intent.host_group) } : {}),
+          lease: q.id,
+          user: q.user_name,
+        }
       })
       // Leases that may be on the host and are no longer wanted: the keeper verifies each gone and reports it, whether
       // or not it ever recorded it. A lost answer therefore leaves nothing the keeper cannot report.

@@ -112,7 +112,10 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       (await owners(ownedBy(id))).length > 0,
     maskUserManager: async () => true,
     unmaskUserManager: async () => {},
-    createAccount: async (user, uid) => {
+    createAccount: async (user, uid, group) => {
+      // The host packet makes a deploy target's group; the keeper never makes it.
+      if (group !== undefined && !(await ok('/usr/bin/dscl', ['.', '-read', '/Groups/' + group])))
+        throw Error('host group ' + group + ' is missing')
       const home = join(settings.homes, user)
       if (!(await ok('/usr/bin/dscl', ['.', '-read', '/Groups/' + user]))) {
         await dscl(['-create', '/Groups/' + user])
@@ -134,6 +137,7 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       await must(runner, '/usr/bin/install', ['-d', '-m', '0700', '-o', String(uid), '-g', String(uid), home])
       if (settings.sshGroup && (await ok('/usr/bin/dscl', ['.', '-read', '/Groups/' + settings.sshGroup])))
         await must(runner, '/usr/sbin/dseditgroup', ['-o', 'edit', '-a', user, '-t', 'user', settings.sshGroup])
+      if (group !== undefined) await must(runner, '/usr/sbin/dseditgroup', ['-o', 'edit', '-a', user, '-t', 'user', group])
     },
     setQuota: async () => false,
 
@@ -195,8 +199,10 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       await rm(join(settings.homes, user), { recursive: true, force: true })
       for (const place of searched) await runner('/usr/bin/find', within(place, ['-depth', ...ownedBy(uid)], ['-delete']))
     },
-    removeAccount: async (user) => {
+    removeAccount: async (user, _uid, group) => {
       if (settings.sshGroup) await runner('/usr/sbin/dseditgroup', ['-o', 'edit', '-d', user, '-t', 'user', settings.sshGroup])
+      // macOS keeps a deleted user's name in a group's member list; it is taken out first.
+      if (group !== undefined) await runner('/usr/sbin/dseditgroup', ['-o', 'edit', '-d', user, '-t', 'user', group])
       if (await ok('/usr/bin/dscl', ['.', '-read', '/Users/' + user])) await dscl(['-delete', '/Users/' + user])
       if (await ok('/usr/bin/dscl', ['.', '-read', '/Groups/' + user])) await dscl(['-delete', '/Groups/' + user])
     },

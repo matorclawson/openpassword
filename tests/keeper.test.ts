@@ -866,3 +866,36 @@ test('a lease recorded before quotas came with each lease keeps the former quota
   assert.equal(w.record(1).step, 'ready')
   assert.deepEqual(w.quotas.get(limits.firstId), { bytes: limits.quotaBytes, files: limits.quotaInodes })
 })
+
+test('a deploy target\u2019s lease joins its op-deploy host group, leaves it at removal, and is refused if the group is missing', async () => {
+  const w = world(),
+    k = w.make()
+  await k.start()
+  const deploy = { ...w.want(1), group: 'op-deploy-site' }
+  await k.apply(w.list([deploy]))
+  assert.equal(w.record(1).step, 'ready')
+  assert.equal(w.record(1).group, 'op-deploy-site')
+  assert.equal(w.joined.get(deploy.user), 'op-deploy-site')
+  // The group is fixed for the lease's life, like its quota: a list that changes it is held as recorded.
+  await k.apply(w.list([{ ...deploy, group: 'op-deploy-other' }]))
+  assert.equal(w.record(1).group, 'op-deploy-site')
+  await k.apply(w.list([]))
+  assert.equal(w.joined.has(deploy.user), false)
+  assert.equal(w.accounts.has(deploy.user), false)
+
+  // A group the administrator never made: nothing is granted, and the lease fails.
+  const missing = { ...w.want(2), group: 'op-deploy-nowhere' }
+  await k.apply(w.list([missing]))
+  assert.equal(w.record(2).failed, true)
+  assert.match(String(w.record(2).why), /host group op-deploy-nowhere is missing/)
+  assert.equal(w.accounts.has(missing.user), false)
+
+  // The list itself takes only an op-deploy group.
+  const read = (entry: object) => {
+    const r = readSnapshot(w.list([entry as ReturnType<typeof w.want>]), { key: w.key, host: hostId, lastSequence: 0, now: w.state.clock })
+    return r.ok ? 'ok' : r.reason
+  }
+  assert.equal(read({ ...w.want(3), group: 'op-deploy-site' }), 'ok')
+  for (const group of ['wheel', 'sudo', 'admin', 'op-deploy-', 'op-deploy-Site', 7])
+    assert.equal(read({ ...w.want(3), group }), 'entry', String(group))
+})

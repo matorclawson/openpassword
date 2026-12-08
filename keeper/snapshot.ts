@@ -16,7 +16,9 @@ export const QUOTA_BYTES_MAX = 64 * 1024 ** 3
 export const QUOTA_FILES_MAX = 10_000_000
 
 // `bytes` and `files`: the lease user's quota on the lease volume (Linux), and what admission sets aside for it.
-export type Wanted = { lease: string; user: string; end: number; bytes: number; files: number }
+// `group`: for a deploy target only, the host group the lease user joins (always op-deploy-*).
+export type Wanted = { lease: string; user: string; end: number; bytes: number; files: number; group?: string }
+export const groupPattern = /^op-deploy-[a-z0-9-]{1,22}$/
 // A lease the broker still counts as possibly on the host and no longer wants: verify it gone and report it.
 export type Cleanup = { lease: string; user: string }
 export type Snapshot = { host: string; sequence: number; issued: number; wanted: Wanted[]; cleanup: Cleanup[] }
@@ -87,7 +89,12 @@ export function readSnapshot(
   let previous = ''
   for (const entry of body.wanted as unknown[]) {
     if (
-      !exactly(entry, ['bytes', 'end', 'files', 'lease', 'user']) ||
+      !(
+        exactly(entry, ['bytes', 'end', 'files', 'lease', 'user']) ||
+        (exactly(entry, ['bytes', 'end', 'files', 'group', 'lease', 'user']) &&
+          typeof entry.group === 'string' &&
+          groupPattern.test(entry.group))
+      ) ||
       !positive(entry.end) ||
       !positive(entry.bytes) ||
       entry.bytes > QUOTA_BYTES_MAX ||
@@ -104,7 +111,14 @@ export function readSnapshot(
       return no('entry')
     previous = entry.lease
     users.add(entry.user)
-    wanted.push({ lease: entry.lease, user: entry.user, end: entry.end, bytes: entry.bytes, files: entry.files })
+    wanted.push({
+      lease: entry.lease,
+      user: entry.user,
+      end: entry.end,
+      bytes: entry.bytes,
+      files: entry.files,
+      ...(entry.group === undefined ? {} : { group: entry.group as string }),
+    })
   }
   const cleanup: Cleanup[] = [],
     listed = new Set(wanted.map((w) => w.lease))

@@ -23,6 +23,8 @@ export const lease = z
     // keeper's former constants stand in for it (`limits.quotaBytes`, `limits.quotaInodes`).
     bytes: count.optional(),
     files: count.optional(),
+    // A deploy target's host group, joined when the account is made and left when it is removed.
+    group: z.string().regex(/^op-deploy-[a-z0-9-]{1,22}$/).optional(),
     // The broker's end as adopted (its clock), and the one it has been told is enforced.
     brokerEnd: count,
     toldEnd: count.nullable(),
@@ -52,9 +54,10 @@ const work = z
     // The end the broker states (seconds), and the deadline to enforce on this host's monotonic clock (milliseconds).
     end: count,
     until: count,
-    // For `create`: the quota from the list.
+    // For `create`: the quota and any host group from the list.
     bytes: count.optional(),
     files: count.optional(),
+    group: z.string().regex(/^op-deploy-[a-z0-9-]{1,22}$/).optional(),
     done: z.boolean(),
   })
   .strict()
@@ -69,7 +72,16 @@ export const adoption = z
     // another.
     boot: z.string(),
     wanted: z.array(
-      z.object({ lease: uuid, user: z.string(), end: count, bytes: count.optional(), files: count.optional() }).strict(),
+      z
+        .object({
+          lease: uuid,
+          user: z.string(),
+          end: count,
+          bytes: count.optional(),
+          files: count.optional(),
+          group: z.string().regex(/^op-deploy-[a-z0-9-]{1,22}$/).optional(),
+        })
+        .strict(),
     ),
     work: z.array(work),
   })

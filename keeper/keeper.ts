@@ -109,7 +109,7 @@ export async function removeLocked(host: HostDriver, store: Records, held: Held,
     await host.removeScheduledAndIpc(record.user, uid)
     if (host.userManager !== false) await host.unmaskUserManager(uid)
     await host.deleteOwnedFiles(record.user, uid)
-    await host.removeAccount(record.user, uid)
+    await host.removeAccount(record.user, uid, record.group)
   }
   // 6. Verify. Only every count zero is removal; anything else is unclean, and the owner is told.
   const remaining = { ...(await host.remaining(record.user, uid)) }
@@ -225,7 +225,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       // The timer first: from here the end is enforced even if nothing else follows.
       await oneTimer(record.lease, record.until)
       if (host.userManager !== false && !(await host.maskUserManager(uid))) throw Error('user manager not blocked')
-      await host.createAccount(record.user, uid)
+      await host.createAccount(record.user, uid, record.group)
       if (host.quotas !== false && !(await host.setQuota(uid, bytesOf(record), filesOf(record))))
         throw Error('quota not active')
       if (passed(record.until)) throw Error('ended while being made')
@@ -441,7 +441,9 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       const known = byId.get(entry.lease)
       if (known) {
         // The quota is fixed for a lease's life, like its user.
-        const requota = known.bytes !== undefined && (known.bytes !== entry.bytes || known.files !== entry.files)
+        const requota =
+          (known.bytes !== undefined && (known.bytes !== entry.bytes || known.files !== entry.files)) ||
+          known.group !== entry.group
         if (known.user !== entry.user || entry.end > known.brokerEnd || requota) held.push(entry.lease)
         continue
       }
@@ -463,7 +465,7 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
       user: string,
       end: number,
       until: number,
-      quota: { bytes?: number; files?: number } = {},
+      quota: { bytes?: number; files?: number; group?: string } = {},
     ) => out.push({ action, lease, user, end, until, ...quotaOf(quota), done: false })
     // Removals first: they free places for what is to be made.
     for (const l of all)
@@ -654,10 +656,12 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
 // stop the keeper with it).
 export class Interrupted extends Error {}
 
-// The quota fields of a list entry, work item or record, only where present (records are strict).
-function quotaOf(x: { bytes?: number; files?: number }) {
+// The quota fields of a list entry, work item or record, and a deploy target's host group, only where present (records
+// are strict). Both are fixed for a lease's life.
+function quotaOf(x: { bytes?: number; files?: number; group?: string }) {
   return {
     ...(x.bytes === undefined ? {} : { bytes: x.bytes }),
     ...(x.files === undefined ? {} : { files: x.files }),
+    ...(x.group === undefined ? {} : { group: x.group }),
   }
 }

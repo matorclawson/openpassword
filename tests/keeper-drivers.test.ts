@@ -213,3 +213,33 @@ test('macOS: a skipped tree inside a searched place is pruned from the searches'
     'find -x /z/tmp ( -user 45001 -o -group 45001 ) -print0',
   ])
 })
+
+test('a deploy target\u2019s group is joined only if the host already has it, on Linux and macOS', async () => {
+  const root = dir()
+  {
+    const { calls, runner } = recorder((file, args) =>
+      file === 'getent' && args[1] !== 'op-deploy-site' ? { code: 2 } : undefined,
+    )
+    const host = linuxDriver({ ...posix(root), volume: root, writable: [] }, runner)
+    await host.createAccount('op-aaaaaaaaaaab', 45001, 'op-deploy-site')
+    assert.equal(calls[0], 'getent group op-deploy-site')
+    assert.ok(calls.some((c) => c.startsWith('useradd -u 45001 -g 45001 -G op-deploy-site -M ')), calls.join('\n'))
+    const none = recorder((file) => (file === 'getent' ? { code: 2 } : undefined))
+    await assert.rejects(
+      linuxDriver({ ...posix(root), volume: root, writable: [] }, none.runner).createAccount('op-aaaaaaaaaaac', 45002, 'op-deploy-gone'),
+      /host group op-deploy-gone is missing/,
+    )
+    assert.equal(none.calls.some((c) => /^(groupadd|useradd)/.test(c)), false)
+  }
+  {
+    const { calls, runner } = recorder((file, args) =>
+      file === 'dscl' && args[1] === '-read' && args[2] !== '/Groups/op-deploy-site' ? { code: 56 } : undefined,
+    )
+    const host = macDriver({ ...posix(root), waiter: ['/k', 'timer'] }, runner, () => 1000)
+    await host.createAccount('op-aaaaaaaaaaab', 45001, 'op-deploy-site')
+    assert.ok(calls.includes('dseditgroup -o edit -a op-aaaaaaaaaaab -t user op-deploy-site'))
+    calls.length = 0
+    await host.removeAccount('op-aaaaaaaaaaab', 45001, 'op-deploy-site')
+    assert.ok(calls.includes('dseditgroup -o edit -d op-aaaaaaaaaaab -t user op-deploy-site'))
+  }
+})

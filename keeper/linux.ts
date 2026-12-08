@@ -94,11 +94,14 @@ export function linuxDriver(settings: LinuxSettings, runner: Runner = run): Host
       return (await runner('systemctl', ['is-enabled', 'user@' + uid + '.service'])).out.trim() === 'masked-runtime'
     },
     unmaskUserManager: async (uid) => void (await must(runner, 'systemctl', ['unmask', '--runtime', 'user@' + uid + '.service'])),
-    createAccount: async (user, uid) => {
+    createAccount: async (user, uid, group) => {
+      // The host packet makes a deploy target's group; the keeper never makes it, so it never grants more than the
+      // administrator set up.
+      if (group !== undefined && !(await ok('getent', ['group', group]))) throw Error('host group ' + group + ' is missing')
       if (!(await ok('getent', ['group', user]))) await must(runner, 'groupadd', ['-g', String(uid), user])
       if (!(await ok('getent', ['passwd', user])))
-        await must(runner, 'useradd', ['-u', String(uid), '-g', String(uid), '-M', '-d', join(settings.homes, user),
-          '-s', '/bin/bash', '-c', 'OpenPassword lease', '-p', '*', '-K', 'UMASK=077', user])
+        await must(runner, 'useradd', ['-u', String(uid), '-g', String(uid), ...(group === undefined ? [] : ['-G', group]),
+          '-M', '-d', join(settings.homes, user), '-s', '/bin/bash', '-c', 'OpenPassword lease', '-p', '*', '-K', 'UMASK=077', user])
       await must(runner, 'install', ['-d', '-m', '0700', '-o', String(uid), '-g', String(uid), join(settings.homes, user)])
     },
     setQuota: async (uid, bytes, inodes) => {

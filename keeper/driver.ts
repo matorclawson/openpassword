@@ -41,7 +41,8 @@ export interface HostDriver {
   // A per-instance block of the user's service manager, made before its first session; true when confirmed.
   maskUserManager(uid: number): Promise<boolean>
   unmaskUserManager(uid: number): Promise<void>
-  createAccount(user: string, uid: number): Promise<void>
+  // `group`: a deploy target's host group, which must already exist; the account joins it.
+  createAccount(user: string, uid: number, group?: string): Promise<void>
   // The hard quota of the lease's project on the lease volume; true only when read back as active.
   setQuota(uid: number, bytes: number, inodes: number): Promise<boolean>
 
@@ -64,7 +65,7 @@ export interface HostDriver {
   processCount(uid: number): Promise<number>
   removeScheduledAndIpc(user: string, uid: number): Promise<void>
   deleteOwnedFiles(user: string, uid: number): Promise<void>
-  removeAccount(user: string, uid: number): Promise<void>
+  removeAccount(user: string, uid: number, group?: string): Promise<void>
   remaining(user: string, uid: number): Promise<Remaining>
   // Everything in the whole identity range of leases (accounts, processes, files on every local file system, groups,
   // subordinate ranges and other uses) that belongs to none of the identities given. Measured on the host, never from
