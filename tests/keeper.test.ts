@@ -796,7 +796,7 @@ test('a changed quota for a known lease is held as recorded, like a later end', 
   assert.deepEqual(w.quotas.get(w.record(1).uid), { bytes: GiB, files: 100000 })
 })
 
-test('with quotas, the leases held keep their quotas on the lease volume; without them, the root floor rises by the quota', async () => {
+test('with quotas, the leases held keep their quotas on the lease volume; without them, the root floor rises by every quota', async () => {
   // 16 GiB volume less the 2 GiB reserve: one gate lease of 12 GiB fits, and a second of 4 GiB does not.
   const w = world(),
     k = w.make()
@@ -816,6 +816,22 @@ test('with quotas, the leases held keep their quotas on the lease volume; withou
   await mk.apply(m.list([m.want(2, m.seconds() + 3600, 8 * GiB, 1_500_000)]))
   assert.equal(m.record(2).step, 'ready')
   assert.equal(m.quotas.size, 0)
+  // A lease held there may still write up to its quota, so it keeps that room too: from 20 GiB free, one 12 GiB lease
+  // is made and a second is refused, where counting only the new lease would let both write the floor away.
+  const c = world()
+  Object.assign(c.host, { quotas: false })
+  c.state.rootFree = 20 * GiB
+  const ck = c.make()
+  await ck.start()
+  const one = c.want(1, c.seconds() + 3600, 12 * GiB, 1_500_000)
+  await ck.apply(c.list([one]))
+  assert.equal(c.record(1).step, 'ready')
+  await ck.apply(c.list([one, c.want(2, c.seconds() + 3600, 12 * GiB, 1_500_000)]))
+  assert.deepEqual([c.record(2).step, c.record(2).why], ['refused', 'root volume low'])
+  // Room for both quotas over the floor admits a second.
+  c.state.rootFree = 28 * GiB
+  await ck.apply(c.list([one, c.want(3, c.seconds() + 3600, 12 * GiB, 1_500_000)]))
+  assert.equal(c.record(3).step, 'ready')
 })
 
 test('a lease recorded before quotas came with each lease keeps the former quota', async () => {

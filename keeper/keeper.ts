@@ -185,10 +185,12 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
     if (all.filter((l) => l.step === 'creating').length >= limits.pending) return 'too many pending'
     if (!(await host.storageBoundaryReady())) return 'no storage boundary'
     // With quotas, every lease held keeps its quota's room on the lease volume. Without them (macOS), nothing bounds what
-    // a lease writes, so the root volume must keep its floor with this lease's quota on top.
+    // a lease writes and a lease held may still write up to its quota, so the root volume must keep its floor with the
+    // quotas of this lease and of every lease held on top. What a held lease has already written is counted again,
+    // which refuses early rather than late.
     const sum = holding.reduce((n, l) => n + bytesOf(l), bytes)
     if (host.quotas !== false && sum > (await host.leaseVolumeBytes()) - limits.volumeReserve) return 'lease volume full'
-    if ((await host.rootFreeBytes()) < limits.rootFloor + (host.quotas === false ? bytes : 0)) return 'root volume low'
+    if ((await host.rootFreeBytes()) < limits.rootFloor + (host.quotas === false ? sum : 0)) return 'root volume low'
     if (await host.accountExists(w.user)) return 'name collision'
     return null
   }

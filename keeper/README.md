@@ -31,7 +31,8 @@ each change in turn; `tests/keeper-run.test.ts` runs the keeper against the real
 
 - **No per-lease quota.** macOS has no per-user quota on APFS. The driver says so (`quotas: false`); the keeper then
   makes no quota and skips the lease-volume check, and admission rests on the root volume's free space: the 4 GiB floor
-  plus the new lease's quota from the list.
+  plus the quota of the new lease and of every lease held, since each may still write up to its quota. What a held lease
+  has written is counted again, so a busy host refuses early rather than late.
 - **No user service manager to block.** An SSH login starts no per-user manager that outlives its sessions; the driver
   says so (`userManager: false`). At removal the user's launchd domain is booted out with its processes.
 - **Searched places, not whole volumes.** Both drivers search the homes and the listed writable places (Linux: on the
