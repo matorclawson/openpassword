@@ -105,17 +105,42 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await captureBoth(page, 'workspace-badge-live', false)
     // A write that waits for the owner: the agent's approval link opens that one request, marked and first, and Deny
     // asks before it acts. The connection's key is synthetic; a denied post is never sent.
+    // The owner has a passkey by now, so the console change is approved with it, as the console itself does.
     const posts = await page.evaluate(async () => {
-      const r = await fetch('/api/admin/connections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-        body: JSON.stringify({
-          provider: 'x',
-          label: 'Pinned posts',
-          external_identity: 'pinned-example',
-          secret: 'synthetic-pinned-check-only',
-        }),
+      const body = JSON.stringify({
+        provider: 'x',
+        label: 'Pinned posts',
+        external_identity: 'pinned-example',
+        secret: 'synthetic-pinned-check-only',
       })
+      // No named function inside: the page has no helper for the names the bundler would add.
+      let approval = ''
+      let r = await fetch('/api/admin/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      })
+      if (r.status === 428) {
+        const { id, options } = (await r.json()).approval
+        const pk = PublicKeyCredential as typeof PublicKeyCredential & {
+          parseRequestOptionsFromJSON(x: unknown): PublicKeyCredentialRequestOptions
+        }
+        const credential = (await navigator.credentials.get({
+          publicKey: pk.parseRequestOptionsFromJSON(options),
+        })) as PublicKeyCredential & { toJSON(): unknown }
+        const approved = await fetch('/api/profile/passkeys/approve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, response: credential.toJSON() }),
+        })
+        if (!approved.ok) throw Error('approval: ' + approved.status)
+        approval = (await approved.json()).proof
+        r = await fetch('/api/admin/connections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'OpenPassword-Approval': approval },
+          body,
+        })
+      }
       if (!r.ok) throw Error('connection: ' + r.status)
       return ((await r.json()) as { connection_id: string }).connection_id
     })
