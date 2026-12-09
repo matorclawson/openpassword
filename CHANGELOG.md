@@ -5,7 +5,7 @@
 ### Changes
 
 - **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its agent access may use. A target name can no longer be a UUID. A name or id it cannot use, and a malformed one, are refused with a pointer to that list. See [the contract](contracts/v1/README.md#leased-ssh-access).
-- **Lease removal finishes on its own.** A lease whose processes would not end is removed again by the keeper once they have, instead of waiting for the owner. On Linux a lease's timer now counts through suspend and wakes the host to end it; on macOS a timer file left by an earlier boot is no longer listed as armed.
+- **Lease removal finishes on its own.** A lease whose processes would not end is removed again by the keeper once they have, instead of waiting for the owner. On Linux a lease's timer now counts through suspend and wakes the host to end it; on macOS a timer file left by an earlier boot is no longer listed as armed. An owner who wants to inspect an unclean lease must do so before its processes end: the keeper then deletes its leftover files and account.
 
 ## 0.5.6 · 2026-12-09
 

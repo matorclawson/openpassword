@@ -54,12 +54,12 @@ test('Linux: a timer is a transient systemd timer on the boot clock that runs th
         ? { code: 3, out: 'inactive\n' }
         : undefined,
   )
-  const host = linuxDriver({ ...posix(root), volume: root, writable: [] }, runner)
+  const host = linuxDriver({ ...posix(root), volume: root, writable: [] }, runner, () => 30000)
   await host.armTimer(lease, 90000)
   assert.equal(
     calls[1],
     // The remover runs in the keeper's release directory with its ZEO_ROOT and settings, not at / with none.
-    `systemd-run --unit=openpassword-lease-${lease}-90000 --on-boot=90s --timer-property=AccuracySec=1s --timer-property=WakeSystem=yes --property=Type=oneshot --property=UMask=0077 --working-directory=/srv/zeo/bin/openpassword/current --setenv=ZEO_ROOT=/srv/zeo --setenv=OPENPASSWORD_KEEPER_CONFIG=/srv/zeo/config/openpassword-keeper/keeper.json -- /opt/openpassword/current/node/bin/node --import tsx keeper/main.ts remove ${lease}`,
+    `systemd-run --unit=openpassword-lease-${lease}-90000 --on-active=60s --timer-property=AccuracySec=1s --timer-property=WakeSystem=yes --property=Type=oneshot --property=UMask=0077 --working-directory=/srv/zeo/bin/openpassword/current --setenv=ZEO_ROOT=/srv/zeo --setenv=OPENPASSWORD_KEEPER_CONFIG=/srv/zeo/config/openpassword-keeper/keeper.json -- /opt/openpassword/current/node/bin/node --import tsx keeper/main.ts remove ${lease}`,
   )
   assert.deepEqual(await host.armedTimers(), [{ lease, until: 90000 }])
   await host.stopTimer(lease, 90000)

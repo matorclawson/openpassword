@@ -169,8 +169,12 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
     armedTimers: async () => {
       const boot = await bootId()
       let names: string[] = []
+      // Deleting an earlier boot's folder and reading this boot's are separate: a failed delete must not hide the timers
+      // armed for this boot.
       try {
         for (const entry of readdirSync(timers)) if (entry !== boot) await rm(join(timers, entry), { recursive: true, force: true })
+      } catch {}
+      try {
         names = readdirSync(join(timers, boot))
       } catch {}
       return names

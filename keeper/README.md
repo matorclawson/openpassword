@@ -76,7 +76,7 @@ acted on.
   A list that took longer than 120 s, or whose asking time is unknown, is not acted on. The wall clock is used only to
   refuse a list whose issue time is more than 300 s from it. Both drivers' clocks keep counting through suspension, and
   so do their timers: on Linux the timer is armed with `WakeSystem=yes`, which puts it on that same clock (and wakes a
-  sleeping host to end the lease); macOS timer jobs wait on the continuous clock.
+  sleeping host to end the lease), and relative to now (`--on-active`), so a suspend before it was armed delays nothing; macOS timer jobs wait on the continuous clock.
 - A boot ends every lease, so no deadline is ever compared across boots. Everything durable that holds a monotonic value
   holds its boot beside it: a lease record, which is ended if met in another boot (at start, on a turn, or by work on
   it), and the adopted list's work, whose creations and shortenings are dropped in another boot while the accepted list
@@ -92,7 +92,8 @@ acted on.
 - Removal is verified: only every count zero is reported `removed`. Otherwise the lease is `unclean`. At each turn, once
   an unclean lease this keeper made has no processes left, the keeper runs its removal again (the files, then the
   account); while processes remain it only measures. It reports `removed` once nothing remains. An unclean lease it did
-  not make (no identity recorded) is only measured: what is left there is for the owner.
+  not make (no identity recorded) is only measured: what is left there is for the owner. An owner who wants to inspect an
+  unclean lease this keeper made must do it before its processes end: the next turn deletes the leftovers.
 - Limits: 8 leases at once, 4 being made, no new one with 3 unclean; identities 45000 to 49999, never reused; each
   lease's hard quota as its list entry gives it (`bytes`, `files`; a gate target's default is 12 GiB and 1,500,000 files,
   any other 1 GiB and 100,000), the quotas of the leases held summing to no more than the lease volume less 2 GiB; 4 GiB
