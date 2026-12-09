@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { recordedLevel } from '../server/store-record.ts'
 
 const root = '/opt/openpassword'
@@ -365,20 +365,13 @@ function baseUrl() {
   ensure(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid console port')
   return 'http://127.0.0.1:' + port
 }
-// A release reports its build on /health from the release that added it on. An older release being recovered or rolled
-// back to has no such field and is not asked for it; this release and newer ones are, and must say it is a packaged
-// build of exactly the version being activated (a record that is missing, unreadable or inconsistent is not a pass).
-const semverParts = (v: string) => v.split('.').map(Number)
-export function reportsBuild(version: string, firstReporting: string) {
-  const a = semverParts(version),
-    b = semverParts(firstReporting)
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
-  return true
-}
-const ownVersion = (): string =>
-  JSON.parse(fs.readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version
-export function buildProblem(health: any, version: string, firstReporting = ownVersion()): string | undefined {
-  if (!reportsBuild(version, firstReporting)) return
+// A release reports its build on /health if its tree carries the reader (server/build-info.ts), the way a release is
+// known to enforce host proofs by carrying server/hosts.ts. An older release being recovered or rolled back to has no
+// such field and is not asked for it; a release that has the reader must say it is a packaged build of exactly the
+// version being activated (a record that is missing, unreadable or inconsistent is not a pass).
+export const reportsBuild = (releaseDir: string) => fs.existsSync(join(releaseDir, 'server/build-info.ts'))
+export function buildProblem(health: any, version: string, releaseDir = releasePath(version)): string | undefined {
+  if (!reportsBuild(releaseDir)) return
   const b = health?.build
   if (b?.state !== 'packaged' || b.version !== version)
     return 'Broker does not report itself as the packaged build ' + version

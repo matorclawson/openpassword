@@ -124,24 +124,30 @@ test('/health carries the build, one release header names it, and the op names s
   assert.ok(contract.ops.length > 0)
 })
 
-test('an upgrade asks a release that reports its build for it, and an older one it does not', () => {
-  // First release that reports: 0.5.7. Recovery and rollback to 0.5.4 or 0.5.6 must not be refused for lacking it.
-  assert.equal(reportsBuild('0.5.6', '0.5.7'), false)
-  assert.equal(reportsBuild('0.4.1', '0.5.7'), false)
-  assert.equal(reportsBuild('0.5.7', '0.5.7'), true)
-  assert.equal(reportsBuild('0.5.10', '0.5.7'), true)
-  assert.equal(reportsBuild('1.0.0', '0.5.7'), true)
-  const legacy = { status: 'ok' }
-  assert.equal(buildProblem(legacy, '0.5.6', '0.5.7'), undefined)
-  assert.equal(buildProblem(legacy, '0.4.1', '0.5.7'), undefined)
-  const ok = { status: 'ok', build: { state: 'packaged', version: '0.5.7', commit, tree: null, source_epoch: null } }
-  assert.equal(buildProblem(ok, '0.5.7', '0.5.7'), undefined)
-  for (const bad of [
-    legacy, // a release that should report and does not
-    { build: { state: 'checkout', version: '0.5.7' } },
-    { build: { state: 'invalid', version: '0.5.7' } },
-    { build: { state: 'packaged', version: '0.5.6', commit, tree: null, source_epoch: null } }, // the link points elsewhere
-    undefined,
-  ])
-    assert.match(String(buildProblem(bad, '0.5.7', '0.5.7')), /packaged build 0\.5\.7/)
+test('an upgrade asks a release that carries the build reader for its build, and an older one it does not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'op-release-'))
+  try {
+    const old = join(root, 'old'),
+      current = join(root, 'current')
+    mkdirSync(join(old, 'server'), { recursive: true })
+    mkdirSync(join(current, 'server'), { recursive: true })
+    writeFileSync(join(current, 'server/build-info.ts'), '// the reader')
+    assert.equal(reportsBuild(old), false)
+    assert.equal(reportsBuild(current), true)
+    // Recovery and rollback to a release without the reader: its /health has no build and is not refused.
+    assert.equal(buildProblem({ status: 'ok' }, '0.5.6', old), undefined)
+    assert.equal(buildProblem({ status: 'ok' }, '0.4.1', old), undefined)
+    const ok = { status: 'ok', build: { state: 'packaged', version: '0.5.7', commit, tree: null, source_epoch: null } }
+    assert.equal(buildProblem(ok, '0.5.7', current), undefined)
+    for (const bad of [
+      { status: 'ok' }, // a release that has the reader and does not report
+      { build: { state: 'checkout', version: '0.5.7' } },
+      { build: { state: 'invalid', version: '0.5.7' } },
+      { build: { state: 'packaged', version: '0.5.6', commit, tree: null, source_epoch: null } }, // the link points elsewhere
+      undefined,
+    ])
+      assert.match(String(buildProblem(bad, '0.5.7', current)), /packaged build 0\.5\.7/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
