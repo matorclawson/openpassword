@@ -209,7 +209,7 @@ export class OpenPassword {
   connections() {
     return this.request<unknown[]>('/v1/connections')
   }
-  /** The approvals this grant asked for, newest first; with a key, only that request's. */
+  /** The approvals this agent access asked for, newest first; with a key, only that request's. */
   approvals(key?: string) {
     // Dots are escaped too, so a key holding two of them is not mistaken for a parent path.
     const query = key === undefined ? '' : '?key=' + encodeURIComponent(key).replace(/\./g, '%2E')
