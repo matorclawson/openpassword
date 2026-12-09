@@ -1884,7 +1884,7 @@ function createService(
     b: Pick<GrantTerms, 'operations' | 'model_lease' | 'draft_limit'>,
   ) {
     if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
-      fail(422, 'Invalid grant')
+      fail(422, 'Invalid agent access')
     if (
       b.draft_limit &&
       !b.operations.some((x) =>
@@ -1921,7 +1921,7 @@ function createService(
     const t = s.tenant,
       c = conn(t, b.connection_id)
     if (!available(c.id, profileId(s))) fail(404, 'Connection unavailable')
-    if (!c.active) fail(422, 'Invalid grant')
+    if (!c.active) fail(422, 'Invalid agent access')
     if (b.provider !== undefined && c.provider !== b.provider)
       fail(422, 'The chosen service account belongs to a different service')
     checkTerms(c.provider, b)
@@ -2102,11 +2102,11 @@ function createService(
               receipt.grant_id,
               now(),
               now(),
-            ) ?? fail(403, 'Grant unavailable')
+            ) ?? fail(403, 'Agent access unavailable')
           hostAccess.bound(r, g.id, g.tenant)
           checkIssuer(g)
           const result = open(receipt.sealed, 'pair-receipt/' + fingerprint)
-          if (digest(result.access_token) !== g.access) fail(403, 'Grant unavailable')
+          if (digest(result.access_token) !== g.access) fail(403, 'Agent access unavailable')
           return result
         }
       }
@@ -2122,7 +2122,7 @@ function createService(
       }
       const g =
         get('SELECT * FROM grants WHERE id=? AND active=1 AND expires>?', p.grant_id, now()) ??
-        fail(403, 'Grant unavailable')
+        fail(403, 'Agent access unavailable')
       hostAccess.bound(r, g.id, g.tenant)
       checkIssuer(g)
       run('DELETE FROM pairs WHERE id=?', p.id)
@@ -2167,11 +2167,11 @@ function createService(
     const t = session(r).tenant
     const g =
       get('SELECT * FROM grants WHERE id=? AND tenant=?', id(r), t) ??
-      fail(404, 'Grant unavailable')
-    if (!grantManager(session(r), g)) fail(403, 'Grant unavailable')
+      fail(404, 'Agent access unavailable')
+    if (!grantManager(session(r), g)) fail(403, 'Agent access unavailable')
     tx(() => {
       if (!run('UPDATE grants SET active=0 WHERE id=? AND tenant=?', id(r), t).changes)
-        fail(404, 'Grant unavailable')
+        fail(404, 'Agent access unavailable')
       event(t, 'Access revoked', id(r))
     })
     return { ok: true }
@@ -2361,7 +2361,7 @@ function createService(
       !embeddingProviders.includes(c.provider) ||
       !JSON.parse(g.ops).includes(c.provider + '.chat')
     )
-      fail(403, 'Model grant required')
+      fail(403, 'Agent access to models required')
     const length = embeddingOffer.get(b.model)
     if (length === undefined) fail(403, 'Model is not offered for embeddings')
     // One entry for each vector asked for: texts, or arrays of token ids, whose count is then known exactly.
@@ -2554,7 +2554,7 @@ function createService(
       c = conn(g.tenant, g.connection_id),
       b = chat.parse(r.body)
     if (!c.active || !JSON.parse(g.ops).includes(c.provider + '.chat'))
-      fail(403, 'Model grant required')
+      fail(403, 'Agent access to models required')
     const remoteModel = c.provider === 'remote_gateway'
     if (
       remoteModel &&
@@ -2606,7 +2606,7 @@ function createService(
       b.stream_options?.include_usage === false &&
       get('SELECT 1 FROM model_budgets WHERE grant_id=?', g.id)
     )
-      fail(422, 'On a grant with a spending limit, leave include_usage out or make it true')
+      fail(422, 'On agent access with a spending limit, leave include_usage out or make it true')
     // A streamed reply is asked to end with its usage, unless the caller has already said.
     const askUsage = b.stream && !remoteModel && b.stream_options === undefined
     // What goes to the provider. On a grant with the length-limit setting, for a request with a response format, and
@@ -2928,14 +2928,14 @@ function createService(
         .strict()
         .parse(r.query)
       const g = grant(r)
-      if (q.connection_id !== g.connection_id) fail(403, 'Outside grant')
+      if (q.connection_id !== g.connection_id) fail(403, 'Outside this agent access')
       const c = conn(g.tenant, q.connection_id)
       if (
         c.provider !== 'google_gemini' ||
         !c.active ||
         !JSON.parse(g.ops).includes('gemini.image.edit')
       )
-        fail(403, 'Outside grant')
+        fail(403, 'Outside this agent access')
       checkDispatch(g.tenant, c.provider, 'gemini.image.edit')
       const type = String(r.headers['content-type'] ?? '')
       if (type.split(';')[0].trim().toLowerCase() !== 'image/png')
@@ -2956,14 +2956,14 @@ function createService(
       operation = (r.params as { operation: string }).operation
     if (operation !== b.operation_id + ':invoke') fail(400, 'Operation mismatch')
     if (b.connection_id !== g.connection_id || !JSON.parse(g.ops).includes(b.operation_id))
-      fail(403, 'Outside grant')
+      fail(403, 'Outside this agent access')
     const c = conn(g.tenant, b.connection_id)
     if (
       c.provider === 'remote_gateway' ||
       (b.operation_id === c.provider + '.chat' &&
         get('SELECT 1 FROM model_leases WHERE grant_id=?', g.id))
     )
-      fail(403, 'Use the metered chat endpoint for this grant')
+      fail(403, 'Use the metered chat endpoint for this agent access')
     const a = providers[c.provider].actions.find((x) => x.id === b.operation_id)!
     attribute(g, c, a.id)
     const revision = connectorRevision(c.provider, a.id)
@@ -3011,7 +3011,7 @@ function createService(
       a.id === c.provider + '.chat' &&
       get('SELECT grant_id FROM model_leases WHERE grant_id=?', g.id)
     )
-      fail(409, 'Use the lease-aware chat endpoint for this grant')
+      fail(409, 'Use the lease-aware chat endpoint for this agent access')
     const old = get(
       'SELECT * FROM runs WHERE actor=? AND conn=? AND idem=?',
       g.id,

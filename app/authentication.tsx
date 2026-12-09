@@ -95,7 +95,7 @@ export function ConsoleLogin({
   // A setup code stays available behind a link: some addresses cannot create the owner that way.
   const googleSetup = setup && !!status?.google_owner && !byCode
   const command = status?.setup_help ?? 'user'
-  // One way first: a fingerprint where one is set up, then a connected account. The password form is behind a link
+  // One way first: a passkey where one is set up, then a connected account. The password form is behind a link
   // whenever either exists.
   const otherWays = !!status && !status.setup && (status.passkey || status.providers.length > 0)
   const showForm = !!status && (status.setup || member || byPassword || !otherWays)
@@ -108,7 +108,7 @@ export function ConsoleLogin({
       sessionStorage.removeItem(laterKey)
       await done(false)
     } catch {
-      setError('Fingerprint sign-in did not complete.')
+      setError('Passkey sign-in did not complete.')
     } finally {
       setBusy(false)
     }
@@ -261,7 +261,7 @@ export function ConsoleLogin({
             )}
             {!status.setup && !member && status.passkey && (
               <button className="primary" disabled={busy} onClick={withFingerprint}>
-                Sign in with fingerprint
+                Sign in with passkey
               </button>
             )}
             {!status.setup &&
@@ -546,7 +546,7 @@ export function Profile({ request }: { request: Request }) {
       <p>Your role: {profile?.role}</p>
       {keys.map((k) => (
         <div className="signinRow" key={k.id}>
-          <strong>Fingerprint on {k.label}</strong>
+          <strong>Passkey on {k.label}</strong>
           <span>{k.added ? 'Added ' + new Date(k.added).toLocaleDateString() : ''}</span>
           <button
             aria-label={'Rename ' + k.label}
@@ -555,7 +555,7 @@ export function Profile({ request }: { request: Request }) {
             Rename
           </button>
           <button
-            aria-label={'Remove fingerprint on ' + k.label}
+            aria-label={'Remove passkey on ' + k.label}
             disabled={busy}
             onClick={() =>
               act(
@@ -596,10 +596,10 @@ export function Profile({ request }: { request: Request }) {
         ))}
       {!keys.length ? (
         <button className="primary" disabled={busy} onClick={() => act(setUpFirst, 'Done.')}>
-          Set up fingerprint
+          Set up a passkey
         </button>
       ) : !adding ? (
-        <button onClick={() => setAdding(true)}>Add fingerprint on another device</button>
+        <button onClick={() => setAdding(true)}>Add a passkey on another device</button>
       ) : (
         <div>
           <p>
@@ -622,7 +622,7 @@ export function Profile({ request }: { request: Request }) {
               disabled={busy}
               onClick={() => act(async () => setApproved(await beginPasskey(request)), 'Approved.')}
             >
-              Approve with your fingerprint on {names}
+              Approve with your passkey on {names}
             </button>
           )}
           <button
