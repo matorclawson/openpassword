@@ -83,8 +83,8 @@ export function serveProxy(
     } catch (error) {
       const { status } = error as { status?: number }
       return status === 401 || status === 403
-        ? refuse(response, 401, 'This grant is no longer available')
-        : refuse(response, 502, 'The grant’s access could not be renewed')
+        ? refuse(response, 401, 'This agent access is no longer available')
+        : refuse(response, 502, 'This agent access could not be renewed')
     }
     const gone = new AbortController()
     response.once('close', () => gone.abort())
