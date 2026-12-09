@@ -514,7 +514,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                       sealed,
                     })
                     await show(key, await request('profile/vault'))
-                    N('Gateway copy created. Issue a separate grant for each agent.')
+                    N('Gateway copy created. Give each agent its own agent access.')
                   })}
                 >
                   <h2>Delegate {selected.title}</h2>

@@ -13,7 +13,7 @@ type Created = {
 
 export async function submitBundle(client: OpenPassword, file: string, directory: string) {
   if (!process.env.OPENPASSWORD_HOST_SOCKET)
-    throw Error('Set OPENPASSWORD_HOST_SOCKET: only an enrolled host can ask for a bundle of grants')
+    throw Error('Set OPENPASSWORD_HOST_SOCKET: only an enrolled host can ask for agent access in a bundle')
   if (statSync(file).size > 262144) throw Error('The bundle file exceeds 256 KiB')
   let request: unknown
   try {
