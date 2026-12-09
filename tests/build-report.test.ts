@@ -1,16 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { service } from '../server/service.ts'
-import { buildHeader, readBuild } from '../server/build-info.ts'
+import { readBuild } from '../server/build-info.ts'
+import { buildProblem, reportsBuild } from '../deploy/upgrade.ts'
 
 const commit = 'a'.repeat(40)
 const tree = 'b'.repeat(40)
 
-function release(root: string, extra: object = {}) {
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '0.0.1' }))
+function release(root: string, extra: object = {}, version = '9.9.9') {
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ version }))
   writeFileSync(
     join(root, 'RELEASE.json'),
     JSON.stringify({
@@ -29,35 +30,49 @@ function release(root: string, extra: object = {}) {
     }),
   )
 }
+const packaged = { state: 'packaged', version: '9.9.9', commit, tree, source_epoch: 1760000000 }
 
-test('a packaged tree reports its version, commit, tree and epoch and nothing else of RELEASE.json', () => {
+test('a packaged tree reports version, commit, tree and epoch and nothing else of RELEASE.json', () => {
   const root = mkdtempSync(join(tmpdir(), 'op-build-'))
   try {
     release(root)
     const b = readBuild(root)
-    assert.deepEqual(b, { version: '9.9.9', commit, tree, source_epoch: 1760000000 })
-    assert.equal(buildHeader(b), '9.9.9+aaaaaaaa')
+    assert.deepEqual(b, packaged)
     assert.doesNotMatch(JSON.stringify(b), /secret-path|node_binary|lockfile|arm64/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('a checkout without RELEASE.json says it is unpackaged, a malformed one reports unknown', () => {
+test('no record is a checkout; an unreadable, malformed, mismatched or foreign record is invalid, never healthy', () => {
   const root = mkdtempSync(join(tmpdir(), 'op-build-'))
   try {
     writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '0.0.1' }))
-    assert.deepEqual(readBuild(root), { version: '0.0.1', commit: 'unpackaged', tree: null, source_epoch: null })
-    release(root, { commit: '../../etc/passwd', tree: 5, source_epoch: 'x' })
-    assert.deepEqual(readBuild(root), { version: '9.9.9', commit: 'unknown', tree: null, source_epoch: null })
+    assert.deepEqual(readBuild(root), { state: 'checkout', version: '0.0.1' })
+    release(root, { version: '9.9.8' }) // the record names another version than the package
+    assert.deepEqual(readBuild(root), { state: 'invalid', version: '9.9.9' })
+    release(root, { commit: '../../etc/passwd' })
+    assert.equal(readBuild(root).state, 'invalid')
+    release(root, { commit: 'A'.repeat(40) })
+    assert.equal(readBuild(root).state, 'invalid')
     release(root, { name: 'other' })
-    assert.equal(readBuild(root).commit, 'unpackaged')
+    assert.equal(readBuild(root).state, 'invalid')
+    writeFileSync(join(root, 'RELEASE.json'), '{ not json')
+    assert.equal(readBuild(root).state, 'invalid')
+    writeFileSync(join(root, 'RELEASE.json'), 'null')
+    assert.equal(readBuild(root).state, 'invalid')
+    rmSync(join(root, 'RELEASE.json'))
+    mkdirSync(join(root, 'RELEASE.json')) // present but not readable as a file
+    assert.equal(readBuild(root).state, 'invalid')
+    rmSync(join(root, 'RELEASE.json'), { recursive: true })
+    release(root, { tree: 5, source_epoch: 'x' }) // optional fields of the wrong shape are dropped, not trusted
+    assert.deepEqual(readBuild(root), { state: 'packaged', version: '9.9.9', commit, tree: null, source_epoch: null })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('/health and every reply carry the build, and the op names stay behind the owner session', async (t) => {
+test('/health carries the build, one release header names it, and the op names stay with the owner', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'op-test-'))
   const root = mkdtempSync(join(tmpdir(), 'op-build-'))
   release(root)
@@ -67,37 +82,66 @@ test('/health and every reply carry the build, and the op names stay behind the 
     rmSync(dir, { recursive: true, force: true })
     rmSync(root, { recursive: true, force: true })
   })
+  const protocol = { 'openpassword-protocol-version': '1' }
   const health = await app.inject('/health')
   assert.equal(health.statusCode, 200)
-  assert.deepEqual(health.json().build, { version: '9.9.9', commit, tree, source_epoch: 1760000000 })
-  assert.equal(health.headers['x-openpassword-build'], '9.9.9+aaaaaaaa')
+  assert.deepEqual(health.json().build, packaged)
   assert.equal(health.json().contract, undefined)
   assert.doesNotMatch(health.body, /secret-path|lockfile|node_binary/)
-  // An error reply and a refused request carry the header too.
-  const missing = await app.inject('/no-such-route')
-  assert.equal(missing.statusCode, 404)
-  assert.equal(missing.headers['x-openpassword-build'], '9.9.9+aaaaaaaa')
-  // Without a session the op names are refused.
-  const refused = await app.inject({ method: 'GET', url: '/admin/build', headers: { 'openpassword-protocol-version': '1' } })
-  assert.equal(refused.statusCode, 401)
-  assert.doesNotMatch(refused.body, /\.post|\.list|ops/)
-  // With the owner's session they are the connector registry's.
-  const login = await app.inject({
-    method: 'POST',
-    url: '/admin/login',
-    payload: { token: readFileSync(join(dir, 'operator.token'), 'utf8') },
-    headers: { 'openpassword-protocol-version': '1' },
-  })
-  assert.equal(login.statusCode, 200, login.body)
-  const cookie = String(login.headers['set-cookie']).split(';')[0]
-  const owner = await app.inject({ method: 'GET', url: '/admin/build', headers: { cookie, 'openpassword-protocol-version': '1' } })
-  assert.equal(owner.statusCode, 200, owner.body)
-  const { build, contract } = owner.json()
-  assert.equal(build.commit, commit)
+  // One canonical release identity: the existing header, and no second one.
+  assert.match(String(health.headers['openpassword-release']), /^\d+\.\d+\.\d+/)
+  assert.equal(health.headers['x-openpassword-build'], undefined)
+  // The op names need an owner session: not anonymous, not any member.
+  const path = '/admin/build'
+  assert.equal((await app.inject({ method: 'GET', url: path, headers: protocol })).statusCode, 401)
+  const login = async (token: string) => {
+    const res = await app.inject({ method: 'POST', url: '/admin/login', payload: { token }, headers: protocol })
+    assert.equal(res.statusCode, 200, res.body)
+    return String(res.headers['set-cookie']).split(';')[0]
+  }
+  const owner = await login(readFileSync(join(dir, 'operator.token'), 'utf8'))
+  const add = async (role: string) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/admin/members',
+      payload: { label: role, role },
+      headers: { ...protocol, cookie: owner, origin: 'http://localhost:3000' },
+    })
+    assert.equal(res.statusCode, 200, res.body)
+    return await login(res.json().token)
+  }
+  for (const role of ['viewer', 'editor']) {
+    const res = await app.inject({ method: 'GET', url: path, headers: { ...protocol, cookie: await add(role) } })
+    assert.equal(res.statusCode, 403, role + ' ' + res.body)
+    assert.doesNotMatch(res.body, /\.post|ops/)
+  }
+  const res = await app.inject({ method: 'GET', url: path, headers: { ...protocol, cookie: owner } })
+  assert.equal(res.statusCode, 200, res.body)
+  const { build, contract } = res.json()
+  assert.deepEqual(build, packaged)
   const { providers } = await import('../packages/connectors/index.ts')
-  assert.deepEqual(
-    contract.ops,
-    Object.values(providers).flatMap((p) => p.actions.map((a) => a.id)).sort(),
-  )
+  assert.deepEqual(contract.ops, Object.values(providers).flatMap((p) => p.actions.map((a) => a.id)).sort())
   assert.ok(contract.ops.length > 0)
+})
+
+test('an upgrade asks a release that reports its build for it, and an older one it does not', () => {
+  // First release that reports: 0.5.7. Recovery and rollback to 0.5.4 or 0.5.6 must not be refused for lacking it.
+  assert.equal(reportsBuild('0.5.6', '0.5.7'), false)
+  assert.equal(reportsBuild('0.4.1', '0.5.7'), false)
+  assert.equal(reportsBuild('0.5.7', '0.5.7'), true)
+  assert.equal(reportsBuild('0.5.10', '0.5.7'), true)
+  assert.equal(reportsBuild('1.0.0', '0.5.7'), true)
+  const legacy = { status: 'ok' }
+  assert.equal(buildProblem(legacy, '0.5.6', '0.5.7'), undefined)
+  assert.equal(buildProblem(legacy, '0.4.1', '0.5.7'), undefined)
+  const ok = { status: 'ok', build: { state: 'packaged', version: '0.5.7', commit, tree: null, source_epoch: null } }
+  assert.equal(buildProblem(ok, '0.5.7', '0.5.7'), undefined)
+  for (const bad of [
+    legacy, // a release that should report and does not
+    { build: { state: 'checkout', version: '0.5.7' } },
+    { build: { state: 'invalid', version: '0.5.7' } },
+    { build: { state: 'packaged', version: '0.5.6', commit, tree: null, source_epoch: null } }, // the link points elsewhere
+    undefined,
+  ])
+    assert.match(String(buildProblem(bad, '0.5.7', '0.5.7')), /packaged build 0\.5\.7/)
 })

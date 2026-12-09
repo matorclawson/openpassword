@@ -85,7 +85,7 @@ import {
 } from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
-import { buildHeader, readBuild } from './build-info.ts'
+import { readBuild } from './build-info.ts'
 
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
@@ -316,9 +316,6 @@ function createService(
     feed.wakeAll()
   })
   const build = readBuild(limits.buildRoot)
-  api.addHook('onSend', async (_r, reply) => {
-    reply.header('X-OpenPassword-Build', buildHeader(build))
-  })
   api.addHook('onRequest', async (r, reply) => {
     if (r.url.split('?')[0] === '/health') return
     // Nothing new is admitted once a release is asked for: it could still be running when the database turns read-only.
@@ -888,7 +885,7 @@ function createService(
   }))
   // The connector operations this build knows are shown to the owner only: the surface is not published.
   api.get('/admin/build', async (r) => {
-    session(r)
+    if (session(r).role !== 'owner') fail(403, 'Owner required')
     return {
       build,
       contract: {
