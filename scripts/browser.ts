@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { service } from '../server/service.ts'
+import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 const demo = process.argv.includes('--company')
@@ -408,33 +409,25 @@ try {
       const ticketArea = p.locator('section.connectionCode')
       const hostTicket = await ticketArea.locator('code.setupCommand').innerText()
       // The commands and the code each sit in their own box with a Copy button; hiding the code is not final. The
-      // commands run as they stand: the command installed pinned to the served digest, this broker filled in, the
-      // bridge socket set, and the bridge started (SOW 01, 3; install option C).
+      // commands run as they stand: the installer checked against its served digest, the command installed pinned to
+      // its own, this broker filled in, the bridge socket set, and the bridge started (SOW 01, 3; install option C).
       const brokerOrigin = new URL(p.url()).origin
-      const servedDigest = (
-        await (await p.request.get(brokerOrigin + '/openpassword-cli.sha256')).text()
-      ).trim()
-      assert.match(servedDigest, /^[0-9a-f]{64}$/)
+      const served = async (path: string) => (await (await p.request.get(brokerOrigin + path)).text()).trim()
+      const digests = { installer: await served('/update-client.sha256'), cli: await served('/openpassword-cli.sha256') }
+      assert.match(digests.installer, /^[0-9a-f]{64}$/)
+      assert.match(digests.cli, /^[0-9a-f]{64}$/)
+      // The served installer is the one its digest names.
       assert.equal(
-        await ticketArea.locator('pre.setupCommand').innerText(),
-        [
-          'installer=$(mktemp) &&',
-          'curl -fsS ' + brokerOrigin + '/update-client.sh -o "$installer" &&',
-          'OPENPASSWORD_BROKER=' +
-            brokerOrigin +
-            ' OPENPASSWORD_CLI_SHA256=' +
-            servedDigest +
-            ' sh "$installer" &&',
-          'rm -f "$installer" &&',
-          'export PATH="$HOME/.local/bin:$PATH" &&',
-          'export OPENPASSWORD_BROKER=' + brokerOrigin + ' &&',
-          'export OPENPASSWORD_HOST_SOCKET="$HOME/.config/openpassword/hosts/bridge.sock" &&',
-          'openpassword host connect && openpassword host serve',
-        ].join('\n'),
+        createHash('sha256')
+          .update(await (await p.request.get(brokerOrigin + '/update-client.sh')).body())
+          .digest('hex'),
+        digests.installer,
       )
-      // The same digest is shown beside a link to the release whose notes carry it.
+      assert.equal(await ticketArea.locator('pre.setupCommand').innerText(), hostCommands(brokerOrigin, digests))
+      // Both digests are shown beside a link to the release whose notes carry them.
       const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
-      assert.equal(await ticketArea.locator('.cliDigest code').innerText(), servedDigest)
+      assert.equal(await ticketArea.locator('.cliDigest code.installerDigest').innerText(), digests.installer)
+      assert.equal(await ticketArea.locator('.cliDigest code.commandDigest').innerText(), digests.cli)
       assert.equal(
         await ticketArea
           .getByRole('link', { name: 'v' + version + ' release page' })

@@ -255,9 +255,9 @@ Existing backup and restore scripts carry the opaque master.key file. Future sna
 
 For client updates, on each workstation as the account that uses the CLI (no sudo), run the installer from a verified release and set OPENPASSWORD_CLI_SHA256 to the CLI bundle digest from an independently authenticated release manifest. The installer checks this digest before executing the downloaded JavaScript. A checksum downloaded alongside a bundle from the same server only detects mismatched downloads.
 
-To first install the CLI on a computer, the owner copies one block from Workspace → Computers. It downloads this installer and runs it with OPENPASSWORD_CLI_SHA256 set to the console's CLI digest, then connects the computer. That pin is the console's claim, so the panel shows the digest and links the GitHub release for the version. The owner can compare it once there. The installer still refuses any other bundle.
+To first install the CLI on a computer, the owner copies one block from Workspace → Computers. It downloads this installer, checks it against the installer digest before running it, and runs it with OPENPASSWORD_CLI_SHA256 set to the CLI digest, then connects the computer. Both digests are the console's claim, so the panel shows them and links the GitHub release for the version. The owner can compare both once there. A substituted installer is refused before it runs, and the installer still refuses any other bundle. The downloaded installer is removed whether the install succeeds or not.
 
-**Releasing:** the GitHub release notes for each version carry the CLI digest: the contents of the release's `public/openpassword-cli.sha256`, which is the sha256 of `public/openpassword-cli.cjs` in the packaged archive. Write it as `CLI digest (sha256): <64 hex>` so that it matches what the Computers panel shows.
+**Releasing:** the GitHub release notes for each version carry both digests, from the packaged archive: `public/update-client.sha256` (the sha256 of `public/update-client.sh`) and `public/openpassword-cli.sha256` (the sha256 of `public/openpassword-cli.cjs`). Write them as `Installer digest (sha256): <64 hex>` and `CLI digest (sha256): <64 hex>` so that they match what the Computers panel shows.
 
 ## Enroll an agent host and approve its agents
 
