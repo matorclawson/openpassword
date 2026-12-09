@@ -1,4 +1,5 @@
 'use client'
+import { CopyableValue } from './copyable'
 import { useState } from 'react'
 import { ReadGroups } from './read-groups'
 import {
@@ -78,9 +79,10 @@ export function ReadSharing({ api, vault, tenant, profile, item, secret }: Props
         Show my recipient card
       </button>
       {card && (
-        <p>
-          Give this card to the owner over a channel where they know you. <code>{card}</code>
-        </p>
+        <>
+          <p>Give this card to the owner over a channel where they know you.</p>
+          <CopyableValue value={card} what="card" />
+        </>
       )}
       <ReadGroups
         api={api}
