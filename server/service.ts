@@ -731,6 +731,7 @@ function createService(
         '/auth/google/start',
         '/v1/vault/deposits',
         '/v1/hosts/enroll',
+        '/v1/hosts/enrollments',
         '/v1/bundles',
         '/v1/connections/deposits',
         '/v1/device/authorizations',

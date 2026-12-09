@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { enroll, serveHost, proof } from './host.js'
+import { enroll, requestConnection, serveHost, proof } from './host.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
 import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -8,7 +8,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { Writable } from 'node:stream'
 import { DatabaseSync } from 'node:sqlite'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 
 const [cmd, ...args] = process.argv.slice(2)
@@ -422,7 +422,7 @@ async function main() {
     if (process.stdin.isTTY)
       process.stderr.write(
         cmd === 'host'
-          ? 'Connection code from Workspace → Computers (hidden): '
+          ? 'Connection code from Workspace → Computers (hidden), or press Enter to ask the owner to approve: '
           : 'Agent enrollment token (hidden): ',
       )
     const input = createInterface({
@@ -442,14 +442,15 @@ async function main() {
       input.close()
       if (process.stdin.isTTY) process.stderr.write('\n')
     }
-    if (!ticket)
-      throw Error(
-        cmd === 'host'
-          ? 'Paste the connection code from Workspace → Computers.'
-          : 'An enrollment token is required.',
-      )
+    if (!ticket && cmd !== 'host') throw Error('An enrollment token is required.')
     if (cmd === 'host') {
-      await enroll(client.origin, ticket)
+      // No code: ask, and wait for the owner to approve from the printed link.
+      if (ticket) await enroll(client.origin, ticket)
+      else
+        await requestConnection(
+          client.origin,
+          (process.env.OPENPASSWORD_HOST_LABEL || hostname()).slice(0, 100),
+        )
       // The next step, named: without the bridge running, agents on this computer cannot ask for access.
       if (!process.env.OPENPASSWORD_HOST_SOCKET)
         console.error(

@@ -271,6 +271,8 @@ test('every high-impact console change needs approval once a passkey is enrolled
   assert.deepEqual(
     [...approvalExempt].sort(),
     [
+      // Reads a waiting computer's request for its link's page; approving it needs a passkey.
+      '/admin/host-requests/:id/view',
       '/admin/intake',
       '/admin/login',
       '/admin/logout',
