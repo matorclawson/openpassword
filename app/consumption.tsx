@@ -77,7 +77,7 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
           }}
         >
           <option value="credential">Credential</option>
-          <option value="agent">Agent grant</option>
+          <option value="agent">Agent access</option>
         </select>
       </label>
       <button
@@ -103,7 +103,7 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
                 · {report.groups.reduce((sum, g) => sum + g.requests - g.priced_requests, 0)}{' '}
                 requests without a settled cost
               </p>
-              <h2>Usage by {group === 'agent' ? 'agent grant' : 'credential'}</h2>
+              <h2>Usage by {group === 'agent' ? 'agent access' : 'credential'}</h2>
               {report.groups.map((g) => (
                 <article key={g.id}>
                   <div className="grow">
