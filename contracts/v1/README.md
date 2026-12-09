@@ -401,6 +401,12 @@ a status and a code, and a case in `ssh.lease.lifecycle` or a test where the cas
 needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_request_denied`, `ssh_request_expired`,
 `ssh_target_changed`, `ssh_grant_unbound`).
 
+A requester names the target in `POST /v1/ssh/requests` by its purpose name (`"target": "deploy-profrod-site"`) or by its
+id (`"target_id"`), never both. A name is unique in its workspace and is never a UUID. Under one idempotency key the two
+forms are one request, because the request is keyed on the target found. `GET /v1/ssh/targets` lists, by name, the active
+targets that list the calling grant: `id`, `name`, `gate`, `lease_max` (seconds, within its kind's cap) and `login_max`,
+and nothing about their hosts, sources or other grants. A name the grant is not listed on answers 404, as an unknown one.
+
 | code | status | meaning |
 | --- | --- | --- |
 | `ssh_grant_unbound` | 403 | The grant is not bound to an enrolled host. |

@@ -108,8 +108,15 @@ function leaseUser() {
   return 'op-' + name
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const targetFields = {
-  name: z.string().trim().min(1).max(100),
+  // The purpose name a requester may ask for instead of the id, such as deploy-profrod-site; never an id itself.
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .refine((name) => !UUID.test(name), 'A target name is not a UUID'),
   keeper_host: z.string().uuid(),
   sources: z.array(z.string().max(64)).min(1).max(4),
   grants: z.array(z.string().uuid()).max(100).default([]),
@@ -137,9 +144,11 @@ const targetInput = z
 const allowanceInput = z
   .object({ grant_id: z.string().uuid(), daily: z.number().int().min(1).max(ALLOWANCE_MAX) })
   .strict()
+// A target is asked for by its id or by its name, one of the two.
 const requestInput = z
   .object({
-    target_id: z.string().uuid(),
+    target_id: z.string().uuid().optional(),
+    target: z.string().trim().min(1).max(100).optional(),
     public_key: z.string().max(200),
     purpose: z.string().trim().min(1).max(200),
     lease_seconds: z.number().int().default(3600),
@@ -147,6 +156,7 @@ const requestInput = z
     idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/),
   })
   .strict()
+  .refine((b) => (b.target_id === undefined) !== (b.target === undefined), 'Give target_id or target, not both')
 const decision = z
   .object({
     decision: z.enum(['approve', 'deny']),
@@ -696,11 +706,29 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       ...(live ? { certificate: q.certificate } : {}),
     }
   }
+  // The targets this grant may ask for, by name; nothing about their hosts or other grants.
+  api.get('/v1/ssh/targets', async (r) => {
+    const { g } = bound(r)
+    return {
+      targets: all('SELECT * FROM ssh_targets WHERE tenant=? AND active=1 ORDER BY name', g.tenant)
+        .filter((t) => JSON.parse(t.grants).includes(g.id))
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          gate: !!t.gate,
+          lease_max: Math.min(Number(t.lease_max), leaseCap(t)),
+          login_max: Number(t.login_max),
+        })),
+    }
+  })
   api.post('/v1/ssh/requests', async (r) => {
     const { g, host } = bound(r),
       b = requestInput.parse(r.body)
     sweep()
-    const t = get('SELECT * FROM ssh_targets WHERE id=? AND tenant=? AND active=1', b.target_id, g.tenant)
+    const t =
+      b.target_id === undefined
+        ? get('SELECT * FROM ssh_targets WHERE name=? AND tenant=? AND active=1', b.target!, g.tenant)
+        : get('SELECT * FROM ssh_targets WHERE id=? AND tenant=? AND active=1', b.target_id, g.tenant)
     if (!t || !JSON.parse(t.grants).includes(g.id)) missing()
     const key = convert(() => publicKey(b.public_key))
     void key
@@ -714,7 +742,8 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
       b.login_seconds > b.lease_seconds
     )
       refuse('ssh_lifetime_invalid')
-    const content = sha256(canon([b.target_id, b.public_key, b.purpose, b.lease_seconds, b.login_seconds]))
+    // The target as found, so that asking by name and by id is one request under one key.
+    const content = sha256(canon([t!.id, b.public_key, b.purpose, b.lease_seconds, b.login_seconds]))
     const old = get('SELECT * FROM ssh_requests WHERE grant_id=? AND idem=?', g.id, b.idempotency_key)
     if (old) {
       if (old.idem_hash !== content) refuse('ssh_request_changed_under_key')

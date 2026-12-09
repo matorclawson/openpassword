@@ -1,7 +1,7 @@
 # Host packet: leased SSH access
 
 What an administrator runs, as root, to let a host take OpenPassword leases. Agents then reach the host only with
-`openpassword ssh run TARGET_ID HOST -- COMMAND`, as a fresh user made for that run and deleted after it.
+`openpassword ssh run TARGET HOST -- COMMAND`, as a fresh user made for that run and deleted after it.
 
 Nothing here is run by an agent. Every step names what it changes; each can be run again.
 
@@ -16,7 +16,8 @@ Below, `$ZEO_ROOT` stands for the host's root.
 1. **Enroll the keeper's host.** Workspace → CLI hosts → add a host named for the machine (`build-1-keeper`). Keep the
    enrollment token for step 3.
 2. **Make the target** after step 3 has enrolled the host: SSH targets → new target, keeper host = that host, source
-   prefixes = the addresses agents connect from, grants = each agent's host-bound grant. Note two values it shows:
+   prefixes = the addresses agents connect from, grants = each agent's host-bound grant. Name it for what agents use it
+   for (`deploy-profrod-site`, `gate-production-04`): they ask for it by that name. Note two values it shows:
    `authority` (the user CA public key line) and `snapshot_key` (the list key).
 
 ## On the host
@@ -74,9 +75,9 @@ Below, `$ZEO_ROOT` stands for the host's root.
 
 ## Canary (one lease, end to end)
 
-From an agent host with a grant on the target:
+From an agent host with a grant on the target (`openpassword ssh targets` lists the ones it may ask for):
 ```sh
-openpassword ssh run TARGET_ID HOST -- sh -c 'id; touch ~/canary /tmp/canary-$USER; sleep 1'
+openpassword ssh run TARGET HOST -- sh -c 'id; touch ~/canary /tmp/canary-$USER; sleep 1'
 ```
 The owner approves with a passkey. Expect `id` to print an `op-…` user with uid 45000–49999 and no admin groups. After
 it exits, the request shows `removed` with every count zero, and on the host `dscl . -list /Users | grep '^op-'`

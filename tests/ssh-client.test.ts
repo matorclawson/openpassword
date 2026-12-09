@@ -197,7 +197,9 @@ test('bad arguments are refused before anything is asked', async () => {
   const { client, calls, options } = broker(['ready'])
   for (const args of [
     ['run', target],
-    ['run', 'not-a-uuid', 'box1'],
+    ['run', '-deploy', 'box1'],
+    ['run', ' deploy-profrod-site', 'box1'],
+    ['run', 'x'.repeat(101), 'box1'],
     ['run', target, 'root@box1'],
     ['run', target, '-oProxyCommand=x'],
     ['run', target, 'box1', '--minutes', '4'],
@@ -225,4 +227,31 @@ test('the private key is a valid OpenSSH key for the public key that was sent', 
     throw e
   }
   assert.equal(derived.trim().split(' ').slice(0, 2).join(' '), calls[0].body.public_key)
+})
+
+test('a target named for its purpose is asked for by name, and the list prints what the grant may use', async () => {
+  const { client, calls, options } = broker(['ready'])
+  process.env.FAKE_SSH_EXIT = '0'
+  assert.equal(await sshCommand(client, ['run', 'deploy-profrod-site', 'box1', '--', 'true'], options), 0)
+  assert.equal(calls[0].body.target, 'deploy-profrod-site')
+  assert.equal(calls[0].body.target_id, undefined)
+
+  const printed: string[] = []
+  const log = console.log
+  console.log = (line: string) => void printed.push(line)
+  try {
+    const listing = {
+      async request<T>(path: string, body?: unknown): Promise<T> {
+        assert.equal(path, '/v1/ssh/targets')
+        assert.equal(body, undefined)
+        return {
+          targets: [{ name: 'gate-production-04', id: target, gate: true, lease_max: 10800, login_max: 900 }],
+        } as T
+      },
+    }
+    assert.equal(await sshCommand(listing, ['targets']), 0)
+  } finally {
+    console.log = log
+  }
+  assert.deepEqual(printed, ['gate-production-04\t' + target + '\tgate\tup to 180 min'])
 })
