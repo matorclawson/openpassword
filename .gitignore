@@ -175,5 +175,6 @@ dist-release/
 public/openpassword-cli.cjs
 public/openpassword-cli.sha256
 public/update-client.sh
+public/update-client.sha256
 __pycache__/
 /engine-bin/

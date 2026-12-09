@@ -7,7 +7,15 @@ import {
   createPrivateKey,
   createPublicKey,
 } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, statSync } from 'node:fs'
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  chmodSync,
+  statSync,
+  existsSync,
+  unlinkSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { OpenPassword } from '@openpassword/client'
@@ -22,7 +30,7 @@ const file = (origin: string) => join(home, hash(origin) + '.json')
 export async function enroll(origin: string, ticket: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   if (!/^[a-f0-9-]{36}\.[\w-]{43}$/.test(ticket))
-    throw Error('Enter a host enrollment token from Workspace → CLI hosts')
+    throw Error('That is not a connection code. Copy it from Workspace → Computers.')
   const id = ticket.slice(0, 36),
     path = file(origin)
   // Persist the complete identity before redemption, including for a lost HTTP response.
@@ -43,7 +51,11 @@ export async function enroll(origin: string, ticket: string) {
   const identity = readIdentity(origin)
   if (identity.id !== id)
     throw Error(
-      'A different host identity already exists. Revoke the old host before replacing its identity file.',
+      'This computer is already connected to ' +
+        origin +
+        ' as another computer. Remove that one under Workspace → Computers, delete ' +
+        path +
+        ', then run this again with a new code.',
     )
   const pub = createPublicKey(identity.key).export({ format: 'jwk' }).x
   const result = await new OpenPassword(origin).request<{ id: string }>('/v1/hosts/enroll', {
@@ -51,7 +63,131 @@ export async function enroll(origin: string, ticket: string) {
     key: pub,
   })
   if (result.id !== id) throw Error('Broker returned an unexpected host ID')
-  console.log('Host enrolled:', id)
+  console.log('Computer connected:', id)
+}
+// The code and the link are kept with the key, so that a computer whose first output was lost shows them again.
+type Pending = {
+  origin: string
+  key: string
+  request_id: string
+  poll_token: string
+  expires_at: string
+  code: string
+  approve_url: string
+}
+// The fingerprint of this computer's own public key, computed here and never taken from the server: the owner compares
+// it with the approval page, which shows the key the request holds. The same digest the server shows: sha256 of the raw
+// Ed25519 key, first 16 hex digits in groups of four.
+export const keyFingerprint = (key: string) =>
+  createHash('sha256')
+    .update(Buffer.from(key, 'base64url'))
+    .digest('hex')
+    .slice(0, 16)
+    .replace(/(.{4})(?!$)/g, '$1 ')
+const publicOf = (pem: string) => createPublicKey(pem).export({ format: 'jwk' }).x as string
+function showRequest(p: Pending) {
+  console.error(
+    [
+      'Ask the workspace owner to approve this computer. Open this link, signed in to OpenPassword:',
+      '  ' + p.approve_url,
+      'Check that the page shows the same code and key fingerprint:',
+      '  Code: ' + p.code,
+      '  Key fingerprint: ' + keyFingerprint(publicOf(p.key)),
+      'Waiting for approval until ' +
+        new Date(p.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
+        '…',
+    ].join('\n'),
+  )
+}
+type Asked = {
+  request_id: string
+  code: string
+  key_fingerprint: string
+  approve_url: string
+  poll_token: string
+  expires_at: string
+  interval_seconds: number
+}
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+// Connecting without a code: this computer asks, prints a short code and a link, and waits while the owner opens the
+// link, compares the code and the key fingerprint, and approves with a passkey. The key and the request are kept in a
+// private file until then, so running the command again goes on waiting for the same request instead of making
+// another; the identity file is written only once the owner has approved.
+export async function requestConnection(origin: string, label: string, wait = delay) {
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  const path = file(origin),
+    pendingPath = path + '.pending'
+  if (existsSync(path))
+    throw Error(
+      'This computer is already connected to ' +
+        origin +
+        '. To connect it again, remove it under Workspace → Computers, delete ' +
+        path +
+        ', then run this again.',
+    )
+  const client = new OpenPassword(origin)
+  let pending: Pending | undefined
+  if (existsSync(pendingPath)) {
+    if ((statSync(pendingPath).mode & 0o077) !== 0)
+      throw Error('Pending connection file must be private')
+    pending = JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending
+    if (Date.parse(pending.expires_at) <= Date.now() || !pending.code || !pending.approve_url) {
+      // Ended, or written without what it takes to show it again: ask anew.
+      unlinkSync(pendingPath)
+      pending = undefined
+    } else {
+      console.error('Still waiting for the owner to approve this computer.')
+      showRequest(pending)
+    }
+  }
+  let interval = 5
+  if (!pending) {
+    const { privateKey } = generateKeyPairSync('ed25519')
+    const key = privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
+    const pub = publicOf(key)
+    const asked = await client.request<Asked>('/v1/hosts/enrollments', { label, key: pub })
+    // The server's fingerprint must be this key's: one for another key means the request does not hold this computer's
+    // key, and the owner would be comparing against the wrong one.
+    if (asked.key_fingerprint !== keyFingerprint(pub))
+      throw Error('The server described a key other than this computer’s. Nothing was connected.')
+    pending = {
+      origin,
+      key,
+      request_id: asked.request_id,
+      poll_token: asked.poll_token,
+      expires_at: asked.expires_at,
+      code: asked.code,
+      approve_url: asked.approve_url,
+    }
+    writeFileSync(pendingPath, JSON.stringify(pending), { mode: 0o600, flag: 'wx', flush: true })
+    interval = asked.interval_seconds
+    showRequest(pending)
+  }
+  for (;;) {
+    const status = await client.request<{ state: string; host_id?: string }>(
+      '/v1/hosts/enrollments/' + pending.request_id + '/status',
+      { poll_token: pending.poll_token },
+    )
+    if (status.state === 'approved' && status.host_id) {
+      writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
+        mode: 0o600,
+        flag: 'wx',
+        flush: true,
+      })
+      unlinkSync(pendingPath)
+      console.log('Computer connected:', status.host_id)
+      return status.host_id
+    }
+    if (status.state === 'denied') {
+      unlinkSync(pendingPath)
+      throw Error('The owner refused to connect this computer.')
+    }
+    if (status.state !== 'waiting') {
+      unlinkSync(pendingPath)
+      throw Error('No one approved this computer in time. Run the command again for a new code.')
+    }
+    await wait(interval * 1000)
+  }
 }
 function readIdentity(origin: string) {
   const path = file(origin)

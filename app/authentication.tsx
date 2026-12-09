@@ -1,5 +1,6 @@
 'use client'
 import { usePasskey } from './passkeys-client'
+import { CopyableValue } from './copyable'
 import {
   beginPasskey,
   confirmedProvider,
@@ -50,7 +51,6 @@ export function ConsoleLogin({
   const [byCode, setByCode] = useState(false)
   const [code, setCode] = useState(''),
     [account, setAccount] = useState(false),
-    [copied, setCopied] = useState(false),
     [byPassword, setByPassword] = useState(false)
   useEffect(() => {
     setMember(new URLSearchParams(location.search).get('member') === '1')
@@ -61,7 +61,9 @@ export function ConsoleLogin({
         // A new installation owned through Google has no linked account or password to fall back on yet.
         if (failed && s.setup && s.google_owner) {
           setError(
-            'That did not work. Check that you chose ' + s.owner_hint + ' in Google, then try again.',
+            'That did not work. Check that you chose ' +
+              s.owner_hint +
+              ' in Google, then try again.',
           )
         }
       })
@@ -93,7 +95,7 @@ export function ConsoleLogin({
   // A setup code stays available behind a link: some addresses cannot create the owner that way.
   const googleSetup = setup && !!status?.google_owner && !byCode
   const command = status?.setup_help ?? 'user'
-  // One way first: a fingerprint where one is set up, then a connected account. The password form is behind a link
+  // One way first: a passkey where one is set up, then a connected account. The password form is behind a link
   // whenever either exists.
   const otherWays = !!status && !status.setup && (status.passkey || status.providers.length > 0)
   const showForm = !!status && (status.setup || member || byPassword || !otherWays)
@@ -106,7 +108,7 @@ export function ConsoleLogin({
       sessionStorage.removeItem(laterKey)
       await done(false)
     } catch {
-      setError('Fingerprint sign-in did not complete.')
+      setError('Passkey sign-in did not complete.')
     } finally {
       setBusy(false)
     }
@@ -168,22 +170,11 @@ export function ConsoleLogin({
                 }}
               >
                 <p>
-                  This step is for the person who installed this server. If that is not you, ask them
-                  for a setup code.
+                  This step is for the person who installed this server. If that is not you, ask
+                  them for a setup code.
                 </p>
                 <p>{setupCommands[command].where} Then paste the code it prints.</p>
-                <code className="setupCommand">{setupCommands[command].text}</code>
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigator.clipboard.writeText(setupCommands[command].text).then(
-                      () => setCopied(true),
-                      () => setError('Copying did not work. Select the command and copy it.'),
-                    )
-                  }
-                >
-                  {copied ? 'Copied' : 'Copy command'}
-                </button>
+                <CopyableValue value={setupCommands[command].text} what="command" />
                 <label>
                   Setup code (Required)
                   <input
@@ -270,7 +261,7 @@ export function ConsoleLogin({
             )}
             {!status.setup && !member && status.passkey && (
               <button className="primary" disabled={busy} onClick={withFingerprint}>
-                Sign in with fingerprint
+                Sign in with passkey
               </button>
             )}
             {!status.setup &&
@@ -381,10 +372,8 @@ export function Authentication({ request }: { request: Request }) {
                 </a>{' '}
                 and create a web sign-in app.
               </p>
-              <label>
-                2. Copy this into its callback address box
-                <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
-              </label>
+              <p>2. Copy this into its callback address box</p>
+              <CopyableValue value={p.callback} what="address" />
               <p>3. Paste what {labels[p.provider]} gives you.</p>
               <label>
                 {p.provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
@@ -484,11 +473,7 @@ function BootstrapSocial({
         </select>
       </label>
       <p>In the provider’s developer settings, set this as the callback address.</p>
-      <input
-        aria-label="Callback address to copy"
-        value={origin + '/api/auth/' + provider + '/callback'}
-        readOnly
-      />
+      <CopyableValue value={origin + '/api/auth/' + provider + '/callback'} what="address" />
       <label>
         {provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
         <input name="client" required />
@@ -561,7 +546,7 @@ export function Profile({ request }: { request: Request }) {
       <p>Your role: {profile?.role}</p>
       {keys.map((k) => (
         <div className="signinRow" key={k.id}>
-          <strong>Fingerprint on {k.label}</strong>
+          <strong>Passkey on {k.label}</strong>
           <span>{k.added ? 'Added ' + new Date(k.added).toLocaleDateString() : ''}</span>
           <button
             aria-label={'Rename ' + k.label}
@@ -570,7 +555,7 @@ export function Profile({ request }: { request: Request }) {
             Rename
           </button>
           <button
-            aria-label={'Remove fingerprint on ' + k.label}
+            aria-label={'Remove passkey on ' + k.label}
             disabled={busy}
             onClick={() =>
               act(
@@ -611,16 +596,17 @@ export function Profile({ request }: { request: Request }) {
         ))}
       {!keys.length ? (
         <button className="primary" disabled={busy} onClick={() => act(setUpFirst, 'Done.')}>
-          Set up fingerprint
+          Set up a passkey
         </button>
       ) : !adding ? (
-        <button onClick={() => setAdding(true)}>Add fingerprint on another device</button>
+        <button onClick={() => setAdding(true)}>Add a passkey on another device</button>
       ) : (
         <div>
           <p>
-            To add a phone or another computer, open {typeof location === 'undefined' ? '' : location.origin}{' '}
-            on it, sign in, and choose this button there. When your browser asks for approval it can
-            show a QR code, so that a device you already set up can approve.
+            To add a phone or another computer, open{' '}
+            {typeof location === 'undefined' ? '' : location.origin} on it, sign in, and choose this
+            button there. When your browser asks for approval it can show a QR code, so that a
+            device you already set up can approve.
           </p>
           {approved ? (
             <button
@@ -634,11 +620,9 @@ export function Profile({ request }: { request: Request }) {
             <button
               className="primary"
               disabled={busy}
-              onClick={() =>
-                act(async () => setApproved(await beginPasskey(request)), 'Approved.')
-              }
+              onClick={() => act(async () => setApproved(await beginPasskey(request)), 'Approved.')}
             >
-              Approve with your fingerprint on {names}
+              Approve with your passkey on {names}
             </button>
           )}
           <button

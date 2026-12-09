@@ -1,4 +1,5 @@
 'use client'
+import { CopyableValue } from './copyable'
 import { useState } from 'react'
 import { ReadGroups } from './read-groups'
 import {
@@ -78,9 +79,10 @@ export function ReadSharing({ api, vault, tenant, profile, item, secret }: Props
         Show my recipient card
       </button>
       {card && (
-        <p>
-          Give this card to the owner over a channel where they know you. <code>{card}</code>
-        </p>
+        <>
+          <p>Give this card to the owner over a channel where they know you.</p>
+          <CopyableValue value={card} what="card" />
+        </>
       )}
       <ReadGroups
         api={api}
@@ -132,7 +134,7 @@ export function ReadSharing({ api, vault, tenant, profile, item, secret }: Props
             Days of read access
             <input name="days" type="number" min="1" max="365" defaultValue="7" required />
           </label>
-          <button disabled={busy}>Grant read access</button>
+          <button disabled={busy}>Give read access</button>
         </form>
       )}
       <button disabled={busy} onClick={() => run(() => list())}>

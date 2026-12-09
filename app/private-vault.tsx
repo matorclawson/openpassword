@@ -1,4 +1,5 @@
 'use client'
+import { CopyableValue } from './copyable'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   newVaultKey,
@@ -144,9 +145,8 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
           )}
           {recovery && (
             <>
-              <label>
-                Save this private vault key<code>{recovery}</code>
-              </label>
+              <p>Save this private vault key</p>
+              <CopyableValue value={recovery} what="key" />
               <p>
                 OpenPassword cannot recover this key. Losing the last copy means losing access to
                 your private items.
@@ -264,9 +264,8 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                 Upgrading expires pending CLI deposits. Keep this page open until the vault locks,
                 then unlock with both new factors.
               </p>
-              <label>
-                New private vault key<code>{upgradeKey}</code>
-              </label>
+              <p>New private vault key</p>
+              <CopyableValue value={upgradeKey} what="key" />
               <label>
                 Confirm saved new key
                 <input disabled={busy} required name="saved" type="password" autoComplete="off" />
@@ -438,7 +437,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                     Give this receipt to the CLI operator. It can finish saving only this encrypted
                     item for five minutes. Keep this web session signed in.
                   </p>
-                  <code>{ticket}</code>
+                  <CopyableValue value={ticket} what="receipt" />
                   <button onClick={() => setTicket('')}>Hide receipt</button>
                 </section>
               )}
@@ -514,7 +513,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                       sealed,
                     })
                     await show(key, await request('profile/vault'))
-                    N('Gateway copy created. Issue a separate grant for each agent.')
+                    N('Gateway copy created. Give each agent its own agent access.')
                   })}
                 >
                   <h2>Delegate {selected.title}</h2>

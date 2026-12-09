@@ -23,13 +23,13 @@ type Principal = { tenant: string; role: string; member?: string | null }
 
 // Closed set of codes. Callers and contract cases compare the code, never the text.
 const refusals = {
-  ssh_grant_unbound: [403, 'SSH access needs a grant bound to an enrolled host'],
+  ssh_grant_unbound: [403, 'SSH access needs agent access bound to an enrolled host'],
   ssh_host_unavailable: [503, 'The host is not taking leases now'],
   ssh_host_not_ready: [409, 'The host has not made the user yet'],
   ssh_lease_invalid: [409, 'This lease cannot be used that way'],
   ssh_lease_ended: [410, 'The lease has ended'],
   ssh_request_changed_under_key: [409, 'That idempotency key was used for a different request'],
-  ssh_requests_open_limit: [429, 'Too many open requests for this grant'],
+  ssh_requests_open_limit: [429, 'Too many open requests for this agent access'],
   ssh_passkey_required: [403, 'Enroll a passkey before approving SSH access'],
   ssh_cleanup_unverified: [409, 'The keeper has not reported a verified cleanup of this lease'],
   ssh_sequence_exhausted: [409, 'The list numbers of this target are used up; the owner must replace its list key'],

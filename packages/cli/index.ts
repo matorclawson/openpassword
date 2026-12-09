@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { enroll, serveHost, proof } from './host.js'
+import { enroll, requestConnection, serveHost, proof } from './host.js'
 import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
@@ -9,12 +9,13 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { Writable } from 'node:stream'
 import { DatabaseSync } from 'node:sqlite'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 
 const [cmd, ...args] = process.argv.slice(2)
 const origin = process.env.OPENPASSWORD_BROKER || 'http://127.0.0.1:4141'
-const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword')),
+// The host bridge's earlier place, `hosts/`, sits inside the CLI's; an enrolled host is not CLI state.
+const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword'), process.env, ['hosts']),
   file = join(dir, Buffer.from(new URL(origin).origin).toString('base64url') + '.json')
 process.umask(0o077)
 const agentClient = (token?: string) => new OpenPassword(origin, token, proof)
@@ -89,7 +90,7 @@ async function collectGrant(client: OpenPassword) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw Error('Invalid code file')
   if (await identity(async (existing) => !!existing, true))
     throw Error(
-      'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke the existing grant first.',
+      'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke its agent access first.',
     )
   console.error('Waiting for the owner’s approval')
   // A bundle waits at most a day. The broker says when this one has ended.
@@ -102,7 +103,7 @@ async function collectGrant(client: OpenPassword) {
         if (previous) throw Error('Profile already paired; choose a dedicated OPENPASSWORD_AGENT')
         save(pair)
       })
-      console.log('Grant collected')
+      console.log('Agent access collected')
       return
     } catch (error) {
       const status = (error as { status?: number }).status
@@ -177,7 +178,7 @@ async function main() {
     }
     ticket = ticket.trim()
     if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw Error('Invalid deposit receipt')
-    await new OpenPassword(origin).request('/v1/vault/deposits', {ticket})
+    await new OpenPassword(origin).request('/v1/vault/deposits', { ticket })
     console.log('Private item saved')
     return
   }
@@ -198,7 +199,7 @@ async function main() {
     return
   }
   if (cmd === 'version') {
-    console.log('OpenPassword CLI 0.5.5 · protocol 1')
+    console.log('OpenPassword CLI 0.5.6 · protocol 1')
     return
   }
   if (cmd === 'setup-code') {
@@ -364,7 +365,8 @@ async function main() {
     const key = 'opx_' + randomBytes(32).toString('base64url')
     const publish = (bound: number) => {
       const keyFile =
-        process.env.OPENPASSWORD_PROXY_KEY_FILE || join(dir, 'proxy-' + named + '-' + bound + '.key')
+        process.env.OPENPASSWORD_PROXY_KEY_FILE ||
+        join(dir, 'proxy-' + named + '-' + bound + '.key')
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       rmSync(keyFile, { force: true })
       writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
@@ -420,7 +422,9 @@ async function main() {
       throw Error('Paste the enrollment token at the prompt or provide it on stdin.')
     if (process.stdin.isTTY)
       process.stderr.write(
-        cmd === 'host' ? 'Host enrollment token (hidden): ' : 'Agent enrollment token (hidden): ',
+        cmd === 'host'
+          ? 'Connection code from Workspace → Computers (hidden), or press Enter to ask the owner to approve: '
+          : 'Agent enrollment token (hidden): ',
       )
     const input = createInterface({
       input: process.stdin,
@@ -439,9 +443,20 @@ async function main() {
       input.close()
       if (process.stdin.isTTY) process.stderr.write('\n')
     }
-    if (!ticket) throw Error('An enrollment token is required.')
+    if (!ticket && cmd !== 'host') throw Error('An enrollment token is required.')
     if (cmd === 'host') {
-      await enroll(client.origin, ticket)
+      // No code: ask, and wait for the owner to approve from the printed link.
+      if (ticket) await enroll(client.origin, ticket)
+      else
+        await requestConnection(
+          client.origin,
+          (process.env.OPENPASSWORD_HOST_LABEL || hostname()).slice(0, 100),
+        )
+      // The next step, named: without the bridge running, agents on this computer cannot ask for access.
+      if (!process.env.OPENPASSWORD_HOST_SOCKET)
+        console.error(
+          'Next: set OPENPASSWORD_HOST_SOCKET to a socket path and run openpassword host serve; leave it running.',
+        )
       return
     }
     await identity(async (previous, save) => {
@@ -458,17 +473,20 @@ async function main() {
   }
   if (cmd === 'forget') {
     await identity(async (_previous, save) => save(null))
-    console.log('Local agent profile removed. Revoke any live grant in the web console.')
+    console.log('Local agent profile removed. Revoke its agent access in the web console.')
     return
   }
   if (cmd === 'pair') {
     if (await identity(async (existing) => !!existing, true))
       throw Error(
-        'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke the existing grant first.',
+        'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke its agent access first.',
       )
     const p = await client.pair(args[0] || process.env.OPENPASSWORD_AGENT || 'CLI')
     if (process.env.OPENPASSWORD_HOST_SOCKET)
-      console.log('Approve request', p.pairing_id, 'under Access grants at', client.origin)
+      console.log(
+        'Approve request ' + p.pairing_id + ' at ' + client.origin + '/agent-access:',
+        'Give access, then pick it under Which agent request',
+      )
     else console.log('Open', p.verification_url, 'and approve code', p.user_code)
     while (Date.now() < Date.parse(p.expires_at)) {
       await new Promise((r) => setTimeout(r, p.interval_seconds * 1000))
@@ -570,7 +588,7 @@ async function main() {
         operations: { id: string }[]
       }>('/v1/capabilities')
       if (!caps.operations.some((op) => op.id === args[0]))
-        throw Error('Operation is unavailable to this grant')
+        throw Error('Operation is unavailable to this agent access')
       payload = {
         operation_id: args[0],
         idempotency_key: args[1],
@@ -623,8 +641,7 @@ async function main() {
     return
   }
   if (cmd === 'artifact') {
-    if (args.length < 1 || args.length > 2)
-      throw Error('Usage: openpassword artifact ID [SHA256]')
+    if (args.length < 1 || args.length > 2) throw Error('Usage: openpassword artifact ID [SHA256]')
     const want = args[1]?.replace(/^sha256:/, '')
     if (want !== undefined && !/^[0-9a-f]{64}$/.test(want)) throw Error('Invalid SHA-256')
     const bytes = await bound.artifact(args[0])
