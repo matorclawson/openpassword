@@ -390,7 +390,10 @@ async function ready(v: string) {
   let last: unknown
   do {
     try {
-      ensure((await health()).status === 'ok', 'Broker is unavailable')
+      const h = await health()
+      ensure(h.status === 'ok', 'Broker is unavailable')
+      // The broker says which build it is: a link that points at another release is a failed switch, not a quiet one.
+      ensure(h.build?.version === v, 'Broker reports another build than ' + v)
       const r = await fetch(baseUrl() + '/', {
         signal: AbortSignal.timeout(2500),
         redirect: 'error',
@@ -476,7 +479,9 @@ async function proveBroker(v: string) {
   do {
     try {
       const r = await fetch('http://127.0.0.1:' + probePort + '/health', { signal: AbortSignal.timeout(2500) })
-      ensure(r.ok && (await r.json()).status === 'ok', 'Candidate broker is unavailable')
+      const h = r.ok ? await r.json() : undefined
+      ensure(h?.status === 'ok', 'Candidate broker is unavailable')
+      ensure(h.build?.version === v, 'Candidate broker reports another build than ' + v)
       const pid = run('systemctl', ['show', '-p', 'MainPID', '--value', units[0]])
       ensure(
         /^[1-9]\d*$/.test(pid) && fs.realpathSync('/proc/' + pid + '/cwd') === releasePath(v),
