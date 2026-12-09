@@ -424,16 +424,13 @@ try {
         digests.installer,
       )
       assert.equal(await ticketArea.locator('pre.setupCommand').innerText(), hostCommands(brokerOrigin, digests))
-      // Both digests are shown beside a link to the release whose notes carry them.
+      // Both digests are shown. This server runs from a checkout, not a packaged release, so no release page is linked
+      // (one that does not exist would be a dead link) and the caption says the digests are only this server's claim.
       const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
       assert.equal(await ticketArea.locator('.cliDigest code.installerDigest').innerText(), digests.installer)
       assert.equal(await ticketArea.locator('.cliDigest code.commandDigest').innerText(), digests.cli)
-      assert.equal(
-        await ticketArea
-          .getByRole('link', { name: 'v' + version + ' release page' })
-          .getAttribute('href'),
-        'https://github.com/rodriveracom/openpassword/releases/tag/v' + version,
-      )
+      assert.equal(await ticketArea.getByRole('link', { name: 'v' + version + ' release page' }).count(), 0)
+      await ticketArea.locator('.cliDigest .unpackaged').getByText(/source checkout, not a packaged release/).waitFor()
       assert.equal((await p.request.get(brokerOrigin + '/update-client.sh')).status(), 200)
       await ticketArea.getByRole('button', { name: 'Copy commands' }).waitFor()
       await ticketArea.getByRole('button', { name: 'Copy code' }).waitFor()

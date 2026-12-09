@@ -83,6 +83,7 @@ type Workspace = {
   hosts: { id: string; label: string; expires: number; revoked: number; enrolled: number }[]
   requests: { id: string; label: string; host: string }[]
   version: string
+  packaged: boolean
   directory: { id: string; label: string }[]
   operation_stops: string[]
   provider_stops: string[]
@@ -1164,6 +1165,7 @@ export default function Page() {
                         hosts={w.hosts}
                         managed={w.managed_hosts}
                         version={w.version}
+                        packaged={w.packaged}
                         request={request}
                         reload={load}
                       />

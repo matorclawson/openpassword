@@ -10,12 +10,16 @@ export function HostDirectory({
   hosts,
   managed,
   version,
+  packaged,
   request,
   reload,
 }: {
   hosts: Host[]
   managed: boolean
   version: string
+  // Whether this server runs a packaged release, whose GitHub release notes carry its digests. A source checkout has no
+  // release page to compare with, so none is linked.
+  packaged: boolean
   request: (path: string, body?: unknown, method?: string) => Promise<any>
   reload: () => Promise<unknown>
 }) {
@@ -105,12 +109,21 @@ export function HostDirectory({
                 <small>
                   These commands run only OpenPassword v{version}&apos;s installer, digest{' '}
                   <code className="installerDigest">{digest.installer}</code>, and it installs only that
-                  version&apos;s command, digest <code className="commandDigest">{digest.cli}</code>. To check
-                  them once, compare both with the digests on the{' '}
-                  <a href={releasePage(version)} target="_blank" rel="noreferrer">
-                    v{version} release page
-                  </a>
-                  .
+                  version&apos;s command, digest <code className="commandDigest">{digest.cli}</code>.{' '}
+                  {packaged ? (
+                    <>
+                      To check them once, compare both with the digests on the{' '}
+                      <a href={releasePage(version)} target="_blank" rel="noreferrer">
+                        v{version} release page
+                      </a>
+                      .
+                    </>
+                  ) : (
+                    <span className="unpackaged">
+                      This server runs from a source checkout, not a packaged release, so there is no release page
+                      to compare them with; they are only this server&apos;s claim.
+                    </span>
+                  )}
                 </small>
               </p>
             </>
