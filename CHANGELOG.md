@@ -11,6 +11,7 @@
 - **Adding a deposited key needs a passkey.** An owner who has not added a passkey to their profile cannot approve a key deposit until they do; nothing else changes for them.
 - **Gemini and Threads/Bluesky text refuse hidden characters.** A Gemini image prompt with direction-changing or zero-width characters is now refused, as approved Threads and Bluesky text already was.
 - **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
+- **If the host sets `ZEO_ROOT` and the broker has no `OPENPASSWORD_HOME`, look at where its data is.** The broker's default data directory becomes `$ZEO_ROOT/state/openpassword`, and the CLI's `$ZEO_ROOT/state/openpassword-cli`, unless the earlier place (for the CLI `~/.config/openpassword`) already holds state: then that place keeps being used and nothing is moved. State in both places is refused at start, with both named. The supplied systemd units set `OPENPASSWORD_HOME`, so they are not affected; anything you back up by path should be checked against where the broker really keeps its data. (#113, #125)
 
 ### Changes
 
