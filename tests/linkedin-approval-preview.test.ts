@@ -35,3 +35,14 @@ test('incomplete LinkedIn approvals and other operations retain the stored JSON 
   assert.doesNotMatch(render('linkedin.post', incomplete), /Requested author/)
   assert.doesNotMatch(render('other.post', request), /Requested author/)
 })
+
+test('literal LinkedIn approvals show caller backslashes without displaying stored format metadata', () => {
+  const html = render('linkedin.post', {
+    ...request,
+    commentary: 'Pre-escaped \\#topic',
+    commentary_format: 'linkedin-literal/1',
+  })
+  assert.ok(html.includes('<bdi>Pre-escaped \\#topic</bdi>'))
+  assert.match(html, /LinkedIn receives this as literal text/)
+  assert.doesNotMatch(html, /commentary_format/)
+})

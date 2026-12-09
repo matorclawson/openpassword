@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { enroll, serveHost, proof } from './host.js'
+import { enroll, requestConnection, serveHost, proof } from './host.js'
+import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
 import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -8,7 +9,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { Writable } from 'node:stream'
 import { DatabaseSync } from 'node:sqlite'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 
 const [cmd, ...args] = process.argv.slice(2)
@@ -422,7 +423,7 @@ async function main() {
     if (process.stdin.isTTY)
       process.stderr.write(
         cmd === 'host'
-          ? 'Connection code from Workspace → Computers (hidden): '
+          ? 'Connection code from Workspace → Computers (hidden), or press Enter to ask the owner to approve: '
           : 'Agent enrollment token (hidden): ',
       )
     const input = createInterface({
@@ -442,14 +443,15 @@ async function main() {
       input.close()
       if (process.stdin.isTTY) process.stderr.write('\n')
     }
-    if (!ticket)
-      throw Error(
-        cmd === 'host'
-          ? 'Paste the connection code from Workspace → Computers.'
-          : 'An enrollment token is required.',
-      )
+    if (!ticket && cmd !== 'host') throw Error('An enrollment token is required.')
     if (cmd === 'host') {
-      await enroll(client.origin, ticket)
+      // No code: ask, and wait for the owner to approve from the printed link.
+      if (ticket) await enroll(client.origin, ticket)
+      else
+        await requestConnection(
+          client.origin,
+          (process.env.OPENPASSWORD_HOST_LABEL || hostname()).slice(0, 100),
+        )
       // The next step, named: without the bridge running, agents on this computer cannot ask for access.
       if (!process.env.OPENPASSWORD_HOST_SOCKET)
         console.error(
@@ -522,7 +524,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined
@@ -554,6 +556,10 @@ async function main() {
   const t = await tokens(cmd === 'revoke')
   if (cmd === 'revoke') return
   const bound = agentClient(t.access_token)
+  if (cmd === 'ssh') {
+    process.exitCode = await sshCommand(bound, args)
+    return
+  }
   if (cmd === 'invoke-json' || cmd === 'operation') {
     if (process.stdin.isTTY || (cmd === 'invoke-json' ? args.length !== 0 : args.length !== 2))
       throw Error(

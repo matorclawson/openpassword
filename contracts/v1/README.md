@@ -20,7 +20,9 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers`, `as` (`requester` or `keeper`: speak with that enrolled host's proof, and the requester's bearer) (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body`. A successful `/v1/device/token` also returns `authorization` with the bearer header value. An invocation awaiting approval returns `approval_path`, the admin approval path for its execution. |
+| `linkedin_reply` | `how` (`created`, `lost`, `bad_receipt` or `wrong_status`) | The synthetic provider serves one reply on the next LinkedIn post attempt. |
+| `linkedin_requests` | | `requests`: JSON bodies sent to the fixture's LinkedIn Posts endpoint, in dispatch order, since this driver started. |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
@@ -34,6 +36,9 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
+| `ssh_setup` | | Enrolls a keeper host and a requester host and binds a grant to the second. `cookie`, `grant`, `requester`, `keeper` |
+| `later` | `seconds` | A time that many seconds from now, on a whole second: `at` (text) and `end` (seconds) |
+| `ssh_approve` | `id` | The request is approved, as the console does it for the owner after a passkey |
 | `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
 | `foreign_socket` | | hands a broker a socket away from the loopback address while a caller waits on it. `refused`: the broker's error code. `answered`: the caller received anything. `exit`: the exit status |
 
@@ -41,11 +46,17 @@ A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; th
 
 ## Case files
 
-`cases/NAME.json` holds `steps`. A step is a driver request with, optionally, `expect` (fields of the result, compared
+`cases/NAME.json` holds `steps`. A saved value may also stand inside a longer text as `${name}`, for example in a path. A step is a driver request with, optionally, `expect` (fields of the result, compared
 with their JSON type), `counts` (lengths of lists in the result) and `save` (name a field, used later as `"$name"`).
 A string that is `"$name"` becomes the saved value; `${name}` inside a longer string inserts it. A numeric part of a field
 name picks from a list.
 `{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
+
+## LinkedIn text posts
+
+`linkedin.post` takes literal commentary. The approval shows the caller's full string. Before a provider write, the broker escapes LinkedIn's reserved `little` characters, including input backslashes, and preserves line feeds and tabs. Empty or whitespace-only text, text made only of whitespace and zero-width joiners (a joiner alone shows nothing, so it is not content), control and format characters other than line feed, tab and zero-width joiner, lone surrogates, Unicode line and paragraph separators, and encoded text over 3,000 UTF-16 code units are refused with 422 before any approval is created. The 422 message names the rule that refused the text, and for a forbidden character it gives the code point. Zero-width non-joiners and the emoji tag characters (U+E0020 to U+E007F) are format characters, so they are refused too; this is deliberate, and only the joiner is allowed.
+
+After approval, HTTP 201 with a numeric LinkedIn share or UGC post URN in `x-restli-id` records `confirmed` with `result.stage: created` and `result.post_id`. A lost response, invalid receipt or other response status records `ambiguous`. The same request key replays the recorded outcome across broker restarts without a second provider call. A post created before this upgrade keeps its recorded outcome. An undecided or approved post awaiting dispatch from before this upgrade requires a fresh request key and approval.
 
 ## Refusal codes
 
@@ -380,6 +391,122 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   provider reports at the input rate. A grant with an embeddings tariff is refused (422) unless its connection's provider has embeddings and its model is one offered for them, and such a model there takes no other tariff. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
+
+## Leased SSH access
+
+A requester asks for a short-lived user on a target host with a public key it just made. The owner approves that exact
+request with a passkey, bound to the request's digest. The host's keeper reads a signed, complete list of the leases it
+should hold and reports each one ready or removed. One certificate is issued for one lease, once. Every refusal below has
+a status and a code, and a case in `ssh.lease.lifecycle` or a test where the case driver cannot reach it (a refusal that
+needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_request_denied`, `ssh_request_expired`,
+`ssh_target_changed`, `ssh_grant_unbound`).
+
+A requester names the target in `POST /v1/ssh/requests` by its purpose name (`"target": "deploy-profrod-site"`) or by its
+id (`"target_id"`), never both. A name is unique in its workspace and is never a UUID. Under one idempotency key the two
+forms are one request, because the request is keyed on the target found. `GET /v1/ssh/targets` lists, by name, the active
+targets that list the calling grant: `id`, `name`, `gate`, `lease_max` (seconds, within its kind's cap) and `login_max`,
+and nothing about their hosts, sources or other grants. A name the grant is not listed on answers 404, as an unknown one.
+
+| code | status | meaning |
+| --- | --- | --- |
+| `ssh_grant_unbound` | 403 | The grant is not bound to an enrolled host. |
+| `ssh_host_unavailable` | 503 | The keeper has not polled for 60 seconds, or the target holds as many leases as it may. |
+| `ssh_host_not_ready` | 409 | The lease is approved but the keeper has not reported it ready. |
+| `ssh_lease_invalid` | 409 | The call does not fit the lease's state: a second issue, or a keeper report out of order. |
+| `ssh_lease_ended` | 410 | The lease has ended, or is ending. |
+| `ssh_request_changed_under_key` | 409 | The idempotency key was used for a different request. |
+| `ssh_requests_open_limit` | 429 | The grant already has three open requests. |
+| `ssh_passkey_required` | 403 | The owner has no passkey enrolled, so nothing can be approved and no standing allowance set. |
+| `ssh_request_changed` | 409 | The digest shown to the owner is not the digest of the stored request. |
+| `ssh_request_denied` | 403 | The owner denied the request. |
+| `ssh_request_expired` | 410 | Nobody decided within 600 seconds. |
+| `ssh_request_not_approved` | 409 | The request is still waiting for the owner. |
+| `ssh_target_changed` | 409 | The target was edited or retired after the request was made, or an edit would move leases that are still on the host. |
+| `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable, its `lease_max` is past its kind's cap, or an allowance is asked for on a target that is not a gate target or for a grant it does not list. |
+| `ssh_public_key_invalid` | 422 | Expected exactly one `ssh-ed25519` public key. |
+| `ssh_sequence_exhausted` | 409 | The target's list numbers are used up until the owner replaces its list key. |
+| `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. A lease is at least 300 seconds, so that it outlasts the host's two minutes to make the user and leaves room to issue; a login window is at least 60 seconds and no longer than the lease. |
+| `ssh_cleanup_unverified` | 409 | The owner tried to clear an unclean lease before the keeper reported it removed with every count zero. |
+
+### Lifecycle rules the cases rely on
+
+- **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 3: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
+  holds the leases the host should hold, each `{lease, user, end, bytes, files}`: `bytes` and `files` are the lease
+  user's disk quota, fixed when the lease was asked for (see Gate targets). A keeper reads only its own version and a
+  version 2 keeper refuses this list whole, so the broker and its keepers are upgraded together (`keeper/README.md`,
+  "Moving to list version 3"). `cleanup` names, as `{lease, user}`, every lease the
+  host may still hold and no longer should (announced, not verified gone: ending, failed, expired or unclean), so that a
+  keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
+  `cleanup`. The sequence only rises: it is more than the last the broker gave, more than `seen`, and at least the
+  broker's clock in milliseconds. So a broker restored from an older copy, even onto a clock that is behind, numbers its
+  next list past what its keeper took, while the keeper never reads an older list again. No list number is above
+  4503599627370496 (2^52): a `seen` above it is refused as invalid, and when the next number would pass it the poll is
+  refused (`ssh_sequence_exhausted`). Numbers run that high only if one was claimed; the owner then replaces the target's
+  list key (`POST /admin/ssh/targets/{id}/list-key`), which starts the count again under a key no earlier list was signed
+  with, and pins the new key on the host.
+- **Reports.** `{lease_id, state, counts}`, with `state` `ready`, `failed`, `removed`, `unclean` or `enforced`.
+  `enforced` carries `end` (seconds): the keeper enforces that end or an earlier one; it may not be later than the end at
+  approval (`ssh_lifetime_invalid`), and only moves earlier. A `removed` for a lease still live and not past its end is
+  refused, except with `reason: "host_restarted"`, the `boot` that removed it, and a verified removal: a restart ends
+  every lease. A removal is verified only with counts for `accounts`, `processes`, `files`, `groups` and `ids`, every
+  count given being zero; anything less closes nothing. The boot is recorded for correlation (`restart_boot`); it is
+  the keeper's own word and proves nothing by itself. Repeating a report changes nothing.
+- **An earlier end.** The owner may `POST /admin/ssh/requests/{id}/shorten` `{end}` for a live lease, with a time in the
+  future earlier than the present end (a later one is refused, `ssh_lifetime_invalid`). The broker issues no certificate
+  past it from that moment; the keeper reads it in the list, enforces it and confirms with `enforced`. Until then the
+  request shows it as `requested_end`; what the host is known to enforce is `enforced_end`.
+- **Announced leases.** A lease is announced when a signed list the keeper fetched names it. One that ends before that
+  (the requester or owner ends it, or the target is retired) cannot be on the host: the broker closes it as `removed`
+  itself, and nothing waits for a report. An announced lease may be on the host, and stays so until the keeper reports it
+  `removed` with at least one count and every count zero (a verified removal). An `unclean` report, or a removal with a
+  non-zero or missing count, does not close it, and takes back any earlier verified removal.
+- **Approval checks again.** At approval, in the same transaction, the broker checks the requester's live authority: the
+  grant is still active and unexpired, still bound to the host that asked, that host is still enrolled and its issuer
+  still allowed (`ssh_grant_unbound` otherwise), and the broker is not paused. It checks the grant is still allowed on
+  the target, the keeper has polled within 60 seconds, and the host's limits hold: places (a lease that is made, in use,
+  or announced and not yet verified removed, whether `ending`, `failed`, `expired` or `unclean`, keeps its place), at most
+  four being made at once, and fewer than three `unclean` until the owner clears them. The three limits are counted
+  apart. A refusal is `ssh_target_changed` or `ssh_host_unavailable`. A paused broker makes no approved lease: it stays
+  approved and fails if the pause outlasts the two minutes to make it.
+- **Approved, not yet announced.** A lease approved against one revision of a target is made only under that revision:
+  an edit of the target closes every approved lease the keeper has not been told of (state `removed`, audit event
+  `SSH lease closed before it was made: the target changed`), and a poll closes any that an edit missed instead of
+  promoting it.
+- **Editing a target.** While announced leases are not yet verified removed, the keeper host, the source prefixes and the
+  grants of the target do not change, and a retired target is not brought back: the edit is refused with
+  `ssh_target_changed`. End the leases and wait for their removal first. A name or a limit may change.
+- **Retiring a target.** Its leases end. The old keeper keeps a restricted channel until every announced lease is
+  verified removed: `poll` answers with a signed, empty list (remove everything) and nothing new is made; `report` takes
+  only `removed` and `unclean`. After that the channel is closed.
+- **Unclean leases.** An `unclean` lease counts against its host's budget of three. When the keeper reports it `removed`
+  verified (as above), the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
+  `cleared`, no longer counts, and the audit trail records `SSH unclean lease cleared by owner`.
+- **Gate targets.** A target is a gate target when the owner sets `gate: true`. A gate target's leases may last up to
+  three hours (`lease_max` at most 10800, its default) and get a gate's quota by default (12 GiB and 1,500,000 files);
+  any other target's leases last at most one hour (`lease_max` at most 3600, its default) with 1 GiB and 100,000 files.
+  The owner may set `quota_bytes` (256 MiB to 64 GiB) and `quota_files` (10,000 to 10,000,000) on either kind; a real
+  gate's measured peak sets the numbers. The quota is copied into the request's intent when it is asked for, so the owner
+  approves it and a later edit applies only to new leases. A target set up before gate targets existed is an ordinary
+  one: its requests are held to one hour whatever its stored `lease_max`.
+- **Standing allowances.** On a gate target the owner may `POST /admin/ssh/targets/{id}/allowances`
+  `{grant_id, daily}` (1 to 50; a passkey is required, `ssh_passkey_required`) for a grant the target lists. Up to
+  `daily` requests a day (UTC) from that grant are approved as they are made, with every check an owner's approval makes,
+  in the same transaction; each is logged `SSH standing approval consumed` and shows `approved_by: "standing_allowance"`.
+  Past the number, each request waits for a tap again. A request repeated under its idempotency key uses nothing more.
+  `DELETE /admin/ssh/targets/{id}/allowances/{grant_id}` removes one; turning the target into an ordinary one, dropping
+  the grant from it, or retiring it removes them too, and so does an edit that changes the terms its leases run under
+  (`keeper_host`, `sources`, `lease_max`, `quota_bytes` or `quota_files`): the owner sets it again for the new terms.
+  An edit logs each it removes as `SSH standing allowance removed`. The target's view lists each with `used_today`.
+- **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
+  request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against
+  `SSH request expired undecided`.
+
+### An earlier build's database
+
+The lease tables are unreleased. A database made by an earlier build should be empty or drained before this one opens
+it. If it is not, the migration treats every lease that was ever approved as announced, so that none is closed without
+the keeper's report; leases that were already `ending`, `failed`, `expired` or `unclean` then keep their places until a
+verified removal is reported.
 
 ## Request digest
 

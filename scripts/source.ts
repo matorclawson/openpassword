@@ -37,7 +37,7 @@ function collect(dir: string) {
         collect(path)
     } else if (
       entry.isFile() &&
-      (/\.(ts|tsx|py|toml|yml|css|json|woff2|mjs|webp|png|txt|md|service|timer|conf|hujson|svg|sh)$/.test(entry.name) ||
+      (/\.(ts|tsx|py|toml|yml|css|json|woff2|mjs|webp|png|txt|md|service|timer|conf|plist|hujson|svg|sh)$/.test(entry.name) ||
         entry.name === 'LICENSE')
     )
       inputs.push(path)
