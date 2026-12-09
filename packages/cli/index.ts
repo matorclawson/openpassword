@@ -14,7 +14,8 @@ import { join } from 'node:path'
 
 const [cmd, ...args] = process.argv.slice(2)
 const origin = process.env.OPENPASSWORD_BROKER || 'http://127.0.0.1:4141'
-const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword')),
+// The host bridge's earlier place, `hosts/`, sits inside the CLI's; an enrolled host is not CLI state.
+const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword'), process.env, ['hosts']),
   file = join(dir, Buffer.from(new URL(origin).origin).toString('base64url') + '.json')
 process.umask(0o077)
 const agentClient = (token?: string) => new OpenPassword(origin, token, proof)
