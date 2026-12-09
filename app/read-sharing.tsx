@@ -134,7 +134,7 @@ export function ReadSharing({ api, vault, tenant, profile, item, secret }: Props
             Days of read access
             <input name="days" type="number" min="1" max="365" defaultValue="7" required />
           </label>
-          <button disabled={busy}>Grant read access</button>
+          <button disabled={busy}>Give read access</button>
         </form>
       )}
       <button disabled={busy} onClick={() => run(() => list())}>

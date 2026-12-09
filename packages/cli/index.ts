@@ -88,7 +88,7 @@ async function collectGrant(client: OpenPassword) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw Error('Invalid code file')
   if (await identity(async (existing) => !!existing, true))
     throw Error(
-      'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke the existing grant first.',
+      'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke its agent access first.',
     )
   console.error('Waiting for the owner’s approval')
   // A bundle waits at most a day. The broker says when this one has ended.
@@ -101,7 +101,7 @@ async function collectGrant(client: OpenPassword) {
         if (previous) throw Error('Profile already paired; choose a dedicated OPENPASSWORD_AGENT')
         save(pair)
       })
-      console.log('Grant collected')
+      console.log('Agent access collected')
       return
     } catch (error) {
       const status = (error as { status?: number }).status
@@ -470,17 +470,20 @@ async function main() {
   }
   if (cmd === 'forget') {
     await identity(async (_previous, save) => save(null))
-    console.log('Local agent profile removed. Revoke any live grant in the web console.')
+    console.log('Local agent profile removed. Revoke its agent access in the web console.')
     return
   }
   if (cmd === 'pair') {
     if (await identity(async (existing) => !!existing, true))
       throw Error(
-        'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke the existing grant first.',
+        'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke its agent access first.',
       )
     const p = await client.pair(args[0] || process.env.OPENPASSWORD_AGENT || 'CLI')
     if (process.env.OPENPASSWORD_HOST_SOCKET)
-      console.log('Approve request', p.pairing_id, 'under Access grants at', client.origin)
+      console.log(
+        'Approve request ' + p.pairing_id + ' at ' + client.origin + '/agent-access:',
+        'Give access, then pick it under Which agent request',
+      )
     else console.log('Open', p.verification_url, 'and approve code', p.user_code)
     while (Date.now() < Date.parse(p.expires_at)) {
       await new Promise((r) => setTimeout(r, p.interval_seconds * 1000))
@@ -578,7 +581,7 @@ async function main() {
         operations: { id: string }[]
       }>('/v1/capabilities')
       if (!caps.operations.some((op) => op.id === args[0]))
-        throw Error('Operation is unavailable to this grant')
+        throw Error('Operation is unavailable to this agent access')
       payload = {
         operation_id: args[0],
         idempotency_key: args[1],

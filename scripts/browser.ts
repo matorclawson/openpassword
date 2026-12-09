@@ -321,7 +321,7 @@ try {
       await p.getByRole('button', { name: 'Private synthetic credential' }).click()
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByLabel('Verified recipient card', { exact: true }).fill(card)
-      await p.getByRole('button', { name: 'Grant read access' }).click()
+      await p.getByRole('button', { name: 'Give read access' }).click()
       await p.getByText('Read access granted.').waitFor()
       await p.context().addCookies(memberCookies)
       await p.reload()
@@ -399,8 +399,8 @@ try {
       await p.getByText(/Could not verify unlock material/).waitFor()
       await p.goto(origin + '/workspace')
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
-      const offer = p.getByRole('dialog', { name: 'Fingerprint' })
-      await offer.getByRole('button', { name: 'Set up fingerprint' }).waitFor()
+      const offer = p.getByRole('dialog', { name: 'Passkey' })
+      await offer.getByRole('button', { name: 'Set up a passkey' }).waitFor()
       await captureBoth(p, 'fingerprint-offer', false)
       await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Computer name').fill('Synthetic build host')
@@ -539,8 +539,8 @@ try {
       await applicationRow.getByRole('button', { name: 'Hide details' }).click()
       assert.equal(await fields.count(), 0)
       // One click, no name and no password.
-      await p.getByRole('button', { name: 'Set up fingerprint' }).click()
-      await p.getByRole('button', { name: /^Remove fingerprint on / }).waitFor()
+      await p.getByRole('button', { name: 'Set up a passkey' }).click()
+      await p.getByRole('button', { name: /^Remove passkey on / }).waitFor()
       await captureBoth(p, 'how-you-sign-in')
       const blocked = await p.request.post(origin + '/api/admin/hosts', {
         data: { label: 'Unapproved host' },
@@ -580,11 +580,11 @@ try {
       await p.getByRole('button', { name: 'Hide code' }).waitFor()
       await p.request.post(origin + '/api/admin/logout', { data: {} })
       await p.goto(origin)
-      await p.getByRole('button', { name: 'Sign in with fingerprint' }).waitFor()
+      await p.getByRole('button', { name: 'Sign in with passkey' }).waitFor()
       await checkScreen(p, 'sign-in-fingerprint')
-      await p.getByRole('button', { name: 'Sign in with fingerprint' }).click()
+      await p.getByRole('button', { name: 'Sign in with passkey' }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
-      // The host connected above asks for several grants; one page, and the fingerprint set up above approves them.
+      // The host connected above asks for several grants; one page, and the passkey set up above approves them.
       await checkBundles(p, origin, dir)
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),
