@@ -58,13 +58,14 @@ function scan(file: string, src: string, pick: (line: string) => boolean = () =>
   return hits
 }
 
+// The broker's texts people read: errors, refusal reasons, entries of a refusal table (`code: [403, 'text']`, sent as
+// the detail) and the API's descriptions.
+export const shown = (line: string) =>
+  /\b(fail|refuse|Error|endpoint)\(|\b(reason|description|summary|message)\s*:|^\s*[\w$]+:\s*\[\d{3},/.test(line)
 export function retiredInSource(): Hit[] {
   const read = (f: string) => readFileSync(join(root, f), 'utf8')
   const console = walk('app', /\.tsx?$/).filter((f) => !f.endsWith('glossary.ts'))
   const cli = walk('packages/cli', /\.ts$/)
-  // The broker's texts people read: errors, refusal reasons and the API's descriptions.
-  const shown = (line: string) =>
-    /\b(fail|refuse|Error|endpoint)\(|\b(reason|description|summary|message)\s*:/.test(line)
   const contract = walk('server', /\.ts$/)
   return [
     ...console.flatMap((f) => scan(f, read(f))),
@@ -99,6 +100,10 @@ test('the check finds a retired term in console text, a CLI line and a broker er
     scan('server/x.ts', "  fail(403, 'Grant unavailable')\n", (l) => /fail\(/.test(l)).length,
     1,
   )
+  // The broker's own filter: a failure call, and an entry of a refusal table, whose text is sent as the detail.
+  assert.equal(scan('server/x.ts', "  fail(403, 'Grant unavailable')\n", shown).length, 1)
+  assert.equal(scan('server/x.ts', "  x_unbound: [403, 'Needs a grant bound to a host'],\n", shown).length, 1)
+  assert.equal(scan('server/x.ts', "  const limits = [403, 'grant']\n", shown).length, 0)
   // Not user-facing: identifiers, keys, API paths, SQL, comments, and other words.
   const quiet = [
     "if (modal === 'grant') x()",
