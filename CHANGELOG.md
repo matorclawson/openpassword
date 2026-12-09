@@ -5,6 +5,30 @@
 ### Changes
 
 - **The running build says which build it is.** `/health`, which answers without sign-in, carries a `build` object: `packaged` with the version, commit, tree and source epoch of the release record, `checkout` when there is no record, or `invalid` when the record is unreadable, malformed or names another version than the package. The existing `OpenPassword-Release` header stays the one release identity on every reply. The connector operation names are shown only to the workspace owner, on `/admin/build`. An upgrade to a release that carries this fails when the broker it switched to does not report itself as the packaged build of the version just installed; recovering or rolling back to a release that does not carry it is not asked for it.
+
+## 0.5.6 · 2026-12-09
+
+0.5.5 was prepared on 7 December but never tagged or published; everything in it is here, with what was merged after it.
+
+### Before you upgrade from 0.5.4
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.4.
+- **Adding a deposited key needs a passkey.** An owner who has not added a passkey to their profile cannot approve a key deposit until they do; nothing else changes for them.
+- **Gemini and Threads/Bluesky text refuse hidden characters.** A Gemini image prompt with direction-changing or zero-width characters is now refused, as approved Threads and Bluesky text already was.
+- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
+- **If the host sets `ZEO_ROOT` and the broker has no `OPENPASSWORD_HOME`, look at where its data is.** The broker's default data directory becomes `$ZEO_ROOT/state/openpassword`, and the CLI's `$ZEO_ROOT/state/openpassword-cli`, unless the earlier place (for the CLI `~/.config/openpassword`) already holds state: then that place keeps being used and nothing is moved. State in both places is refused at start, with both named. The supplied systemd units set `OPENPASSWORD_HOME`, so they are not affected; anything you back up by path should be checked against where the broker really keeps its data. (#113, #125)
+
+### Changes
+
+- **Install the command from the Computers block.** Workspace → Computers shows a block that first installs `openpassword`, pinned to the digest of this release's CLI (read from `/openpassword-cli.sha256`), and then connects the computer. The installer still refuses any bundle other than the pin. The panel shows the digest and the version with a link to the release page, so the owner can compare it once with the release notes; if the digest cannot be read, the panel says so and shows no block. Each release's GitHub notes carry a `CLI digest (sha256)` line. (#111)
+- **Connect a computer without a code.** At the `openpassword host connect` prompt a pasted connection code works as before; pressing Enter now asks instead. The computer sends its label and a new key, prints a link, a short code and the key's fingerprint, and waits for up to 10 minutes. The owner opens the link, checks the code and approves with a passkey (an owner without a passkey cannot approve until they add one) or refuses. Running the command again resumes the same request. (#114)
+- **Gate targets: longer leases, disk quotas, a standing daily allowance.** A target marked `gate` can be leased for up to 3 hours (any other target stays at 1 hour) and gets a per-lease disk quota (12 GiB and 1,500,000 files by default, 1 GiB and 100,000 for any other target; the owner can set both). The quota is fixed when the request is made, so the owner approves it. The owner can also give one agent's access to a gate target a standing daily allowance (1 to 50 requests a day, set with a passkey): requests within it are approved as they are made and logged as standing approvals, and past the day's number each request needs a tap again. Targets made before this release keep a 1-hour limit. The keeper's signed list moves to version 3. (#116)
+- **The running release is named in a response header.** Broker responses carry `OpenPassword-Release`: the package version, then `+` and the first 12 characters of the commit for an installed release, taken from its `RELEASE.json`. If that file disagrees with the package, no header is sent. The header is sent without sign-in. (#77)
+- **A read-only installation check.** `deploy/verify-install.sh` checks that both units are active, that every listener is on loopback on its configured port, that both health endpoints answer and that the state directory is closed to group and others; with `--outside` it also checks from another machine that only HTTPS answers. It changes nothing. (#74)
+- **Reverse proxy templates.** `deploy/edge/` has a Caddy site that forwards to the console on loopback, a drop-in that makes Caddy wait for a late network interface, an example private-network policy and a README. The corresponding-source download now carries every tracked file that ships, and `scripts/package.sh` stops if one is missing. (#72)
+- **State under `ZEO_ROOT`.** On a host that sets `ZEO_ROOT`, the broker's data directory, the CLI's tokens, the host identity and the operator token are kept under `$ZEO_ROOT/state/<tool>`. A tool whose state is only in its earlier place keeps using it and nothing is moved; state in both places is refused with both named. Without `ZEO_ROOT` nothing changes. (#113)
+- **An enrolled computer is not CLI state.** The CLI no longer counts a computer's host identity (the `hosts/` folder) as its own state when it chooses where to keep its files, so a computer enrolled as a host no longer stays in the home folder or refuses to start. (#125)
 - **Passkey, not fingerprint.** The console says passkey wherever it said fingerprint for signing in and approving, including the offer to add one after a sign-in. Key and recipient fingerprints keep their name. Nothing changes in behaviour.
 - **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its agent access may use. A target name can no longer be a UUID. See [the contract](contracts/v1/README.md#leased-ssh-access).
 - **An optional outbound address filter for the broker.** `deploy/egress/openpassword-broker-egress.conf` is a systemd drop-in that stops the broker unit exchanging traffic with link-local addresses, where cloud metadata services usually answer; a block for private ranges is included, commented out. Nothing installs or enables it, and it has not yet been proved on a systemd host. Check your DNS resolver first. See [the drop-in's README](deploy/egress/README.md).
@@ -19,22 +43,6 @@
 - **What the GitHub door admits is written down.** The checks the door routes make before answering that no door is enrolled now have language-neutral cases in the contract, run against the server. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#github-door-admission).
 - **A request still running is reported as running.** `GET /v1/approvals` no longer labels an in-flight request `executed` and tells it to fetch a result that is not recorded yet.
 - **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined, running or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
-
-### Before you upgrade
-
-- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
-
-## 0.5.5 · 2026-12-07
-
-### Before you upgrade from 0.5.4
-
-- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
-- **The updater still stops both services to switch releases,** as for 0.5.4.
-- **Adding a deposited key needs a passkey.** An owner who has not added a passkey to their profile cannot approve a key deposit until they do; nothing else changes for them.
-- **Gemini and Threads/Bluesky text refuse hidden characters.** A Gemini image prompt with direction-changing or zero-width characters is now refused, as approved Threads and Bluesky text already was.
-
-### Changes
-
 - **Key deposits.** A computer enrolled as a host can hand one service key to the owner with `openpassword key deposit PROVIDER NAME ID (ENV_FILE VARIABLE | --stdin) [--wait]`, without anyone pasting it. The key is sealed at once and never printed; the owner compares its fingerprint and adds it as an organization connection with a passkey approval, or refuses it. A deposit lasts a day. `openpassword key fingerprint` compares copies of a key across files without sending them. A new `stored_secret` provider keeps a key for a service OpenPassword does not call; no grant can use it. See [key deposits](docs/key-deposits.md).
 - **Gemini image editing.** A Gemini connection can make one edited image from up to eight PNG reference images uploaded first with `POST /v1/gemini/references`, at 1K or 2K, each call needing its own approval that shows every reference's digest and size. See [the contract](contracts/v1/README.md#gemini-image-editing).
 
