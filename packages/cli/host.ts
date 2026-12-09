@@ -22,7 +22,7 @@ const file = (origin: string) => join(home, hash(origin) + '.json')
 export async function enroll(origin: string, ticket: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   if (!/^[a-f0-9-]{36}\.[\w-]{43}$/.test(ticket))
-    throw Error('Enter a host enrollment token from Workspace → CLI hosts')
+    throw Error('That is not a connection code. Copy it from Workspace → Computers.')
   const id = ticket.slice(0, 36),
     path = file(origin)
   // Persist the complete identity before redemption, including for a lost HTTP response.
@@ -43,7 +43,11 @@ export async function enroll(origin: string, ticket: string) {
   const identity = readIdentity(origin)
   if (identity.id !== id)
     throw Error(
-      'A different host identity already exists. Revoke the old host before replacing its identity file.',
+      'This computer is already connected to ' +
+        origin +
+        ' as another computer. Remove that one under Workspace → Computers, delete ' +
+        path +
+        ', then run this again with a new code.',
     )
   const pub = createPublicKey(identity.key).export({ format: 'jwk' }).x
   const result = await new OpenPassword(origin).request<{ id: string }>('/v1/hosts/enroll', {
@@ -51,7 +55,7 @@ export async function enroll(origin: string, ticket: string) {
     key: pub,
   })
   if (result.id !== id) throw Error('Broker returned an unexpected host ID')
-  console.log('Host enrolled:', id)
+  console.log('Computer connected:', id)
 }
 function readIdentity(origin: string) {
   const path = file(origin)

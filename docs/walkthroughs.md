@@ -14,7 +14,7 @@ This walkthrough lets a coding agent read your GitHub profile. You need a GitHub
 
 These commands are for a trial on the machine that runs OpenPassword, from the project root. For a separate or shared agent machine, follow the [host instructions](operations.md#enroll-an-agent-host-and-approve-its-agents), which run the signing bridge as its own service account.
 
-In the web app, open **Workspace → Computers**, name the machine and choose **Create connection code**. Then:
+In the web app, open **Workspace → Computers**, name the machine and choose **Create connection code**. The page then shows the commands for an installed `openpassword` command, with this broker filled in, and the code with its own Copy button; the panel shows the computer as connected on its own. From the project root instead:
 
 **Run as:** your own account · **Where:** the project root, in a second terminal; leave `host serve` running · **sudo:** no
 
@@ -22,7 +22,7 @@ In the web app, open **Workspace → Computers**, name the machine and choose **
 export OPENPASSWORD_BROKER=http://localhost:3000
 export OPENPASSWORD_HOST_HOME="$HOME/.openpassword-host"
 export OPENPASSWORD_HOST_SOCKET="$HOME/.openpassword-host/bridge.sock"
-node public/openpassword-cli.cjs host connect   # paste the token at the hidden prompt
+node public/openpassword-cli.cjs host connect   # paste the connection code at the hidden prompt
 node public/openpassword-cli.cjs host serve
 ```
 

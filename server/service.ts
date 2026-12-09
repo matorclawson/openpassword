@@ -1054,6 +1054,8 @@ function createService(
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       version: releasePackage.version,
+      // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
+      packaged: !!identity?.includes('+'),
       operation_stops: all('SELECT op FROM operation_stops WHERE tenant=? ORDER BY op', t).map(
         (x) => x.op,
       ),
