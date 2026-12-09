@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Passkey, not fingerprint.** The console says passkey wherever it said fingerprint for signing in and approving, including the offer to add one after a sign-in. Key and recipient fingerprints keep their name. Nothing changes in behaviour.
 - **An optional outbound address filter for the broker.** `deploy/egress/openpassword-broker-egress.conf` is a systemd drop-in that stops the broker unit exchanging traffic with link-local addresses, where cloud metadata services usually answer; a block for private ranges is included, commented out. Nothing installs or enables it, and it has not yet been proved on a systemd host. Check your DNS resolver first. See [the drop-in's README](deploy/egress/README.md).
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.

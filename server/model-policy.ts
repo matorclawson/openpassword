@@ -201,7 +201,7 @@ export function evaluate(input: {
       ok: false,
       code: 'model_not_permitted',
       rule: g.denied,
-      reason: g.denied ? 'denied by a grant rule' : 'no grant rule allows this model',
+      reason: g.denied ? 'denied by an agent access rule' : 'no agent access rule allows this model',
     }
   let best = g.allows[0]
   let top = [best]

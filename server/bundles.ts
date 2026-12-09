@@ -337,7 +337,7 @@ export function bundles<S extends Principal>(
     nothing.parse(r.body)
     return tx(() => {
       const row = find(r, s.tenant)
-      if (row.state !== 'approved') fail(409, 'This request has no grants to stop')
+      if (row.state !== 'approved') fail(409, 'This request has no agent access to stop')
       const id = String(row.id)
       const active = db
         .prepare(
