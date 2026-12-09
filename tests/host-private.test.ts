@@ -193,6 +193,8 @@ test('fresh deployed policy requires hosts before the first enrollment and survi
       const cookie = String(login.headers['set-cookie']).split(';')[0]
       const ws = await api.inject({ url: '/admin/workspace', headers: { cookie } })
       assert.equal(ws.json().managed_hosts, true)
+      // A source checkout (no RELEASE.json) is not a packaged release, so the Computers panel links no release page.
+      assert.equal(ws.json().packaged, false)
     } finally {
       await api.close()
     }
