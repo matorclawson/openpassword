@@ -1,27 +1,9 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { CopyableValue } from './copyable'
+import { hostCommands, releasePage, servedDigests, type Digests } from './host-commands'
+export { releasePage }
 type Host = { id: string; label: string; revoked: number; enrolled: number; expires: number }
-// The bridge socket sits in the CLI's own host folder, which `host connect` creates private to this account, so the
-// command runs as it stands on a fresh computer. Agents on the computer need these same two settings.
-const socket = '"$HOME/.config/openpassword/hosts/bridge.sock"'
-// The block first installs the command with the client installer, pinned to this release's CLI digest: the installer
-// refuses any other bundle. The pin is this server's claim; the owner can compare it once with the GitHub release notes,
-// which carry the same digest. Every line is chained, so a failed download or a refused bundle stops the block there.
-const hostCommands = (origin: string, digest: string) =>
-  [
-    'installer=$(mktemp) &&',
-    'curl -fsS ' + origin + '/update-client.sh -o "$installer" &&',
-    'OPENPASSWORD_BROKER=' + origin + ' OPENPASSWORD_CLI_SHA256=' + digest + ' sh "$installer" &&',
-    'rm -f "$installer" &&',
-    'export PATH="$HOME/.local/bin:$PATH" &&',
-    'export OPENPASSWORD_BROKER=' + origin + ' &&',
-    'export OPENPASSWORD_HOST_SOCKET=' + socket + ' &&',
-    'openpassword host connect && openpassword host serve',
-  ].join('\n')
-// The release whose notes carry the same digest; tags are named v<version>.
-export const releasePage = (version: string) =>
-  'https://github.com/rodriveracom/openpassword/releases/tag/v' + version
 // While a code waits, the panel looks again this often, so the computer shows as connected without a reload.
 const waitPoll = 3000
 export function HostDirectory({
@@ -43,13 +25,12 @@ export function HostDirectory({
     [shown, V] = useState(true),
     [error, E] = useState(''),
     [busy, B] = useState(false),
-    // The served CLI's digest, '' while loading, or null when it could not be read: then no block is offered.
-    [digest, D] = useState<string | null>('')
+    // The served installer and CLI digests, '' while loading, or null when either could not be read: then no block.
+    [digest, D] = useState<Digests | null | ''>('')
   useEffect(() => {
     let live = true
-    fetch('/openpassword-cli.sha256', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.text() : ''))
-      .then((t) => live && D(/^[0-9a-f]{64}$/.test(t.trim()) ? t.trim() : null))
+    servedDigests((path) => fetch(path, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')))
+      .then((d) => live && D(d))
       .catch(() => live && D(null))
     return () => {
       live = false
@@ -122,8 +103,10 @@ export function HostDirectory({
               />
               <p className="cliDigest">
                 <small>
-                  The installer accepts only OpenPassword v{version}&apos;s command, digest{' '}
-                  <code>{digest}</code>. To check it once, compare it with the digest on the{' '}
+                  These commands run only OpenPassword v{version}&apos;s installer, digest{' '}
+                  <code className="installerDigest">{digest.installer}</code>, and it installs only that
+                  version&apos;s command, digest <code className="commandDigest">{digest.cli}</code>. To check
+                  them once, compare both with the digests on the{' '}
                   <a href={releasePage(version)} target="_blank" rel="noreferrer">
                     v{version} release page
                   </a>
@@ -133,7 +116,7 @@ export function HostDirectory({
             </>
           ) : digest === null ? (
             <p role="alert">
-              The digest of the openpassword command could not be read, so the commands are not
+              The digests of the installer and the openpassword command could not be read, so the commands are not
               shown. Reload the page to try again.
             </p>
           ) : (

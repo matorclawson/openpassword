@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { generateKeyPairSync } from 'node:crypto'
@@ -11,6 +11,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { service } from '../server/service.ts'
+import { hostCommands, installCommands, servedDigests } from '../app/host-commands.ts'
 import {
   newVaultKey,
   derivePrivateKey,
@@ -150,22 +151,27 @@ test('workstation update verifies a separately pinned signing key before executi
   await assert.rejects(run('sh', ['deploy/update-client.sh'], { env }))
   assert.deepEqual(readFileSync(join(bin, 'openpassword')), installed)
 })
-test('the Computers panel install lines refuse a bundle other than the pinned release digest', async (t) => {
+test('the Computers panel install lines run only the pinned installer, which installs only the pinned bundle', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cli-install-')),
-    bin = join(dir, 'bin')
+    bin = join(dir, 'bin'),
+    scratch = join(dir, 'tmp')
+  mkdirSync(scratch)
   const release = Buffer.from('#!/usr/bin/env node\nconsole.log("release fixture")\n')
-  // A server that serves another bundle with that bundle's own checksum: only the pin can tell.
+  const releasedInstaller = readFileSync('deploy/update-client.sh')
+  // A server that serves another bundle, or another installer, each with its own checksum: only the pins can tell.
   let bytes = Buffer.from('#!/usr/bin/env node\nconsole.log("substituted fixture")\n')
-  const installer = readFileSync('deploy/update-client.sh')
+  let installer = releasedInstaller
   const server = createServer((req, res) =>
     res.end(
       req.url === '/update-client.sh'
         ? installer
-        : req.url === '/openpassword-cli.sha256'
-          ? createHash('sha256').update(bytes).digest('hex') + '\n'
-          : req.url === '/openpassword-cli.cjs'
-            ? bytes
-            : ((res.statusCode = 404), ''),
+        : req.url === '/update-client.sha256'
+          ? createHash('sha256').update(installer).digest('hex') + '\n'
+          : req.url === '/openpassword-cli.sha256'
+            ? createHash('sha256').update(bytes).digest('hex') + '\n'
+            : req.url === '/openpassword-cli.cjs'
+              ? bytes
+              : ((res.statusCode = 404), ''),
     ),
   )
   server.listen(0, '127.0.0.1')
@@ -175,26 +181,43 @@ test('the Computers panel install lines refuse a bundle other than the pinned re
     rmSync(dir, { recursive: true, force: true })
   })
   const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port
-  const pin = createHash('sha256').update(release).digest('hex')
-  // The install part of the panel's block, as app/host-directory.tsx writes it.
-  const lines = [
-    'installer=$(mktemp) &&',
-    'curl -fsS ' + origin + '/update-client.sh -o "$installer" &&',
-    'OPENPASSWORD_BROKER=' + origin + ' OPENPASSWORD_CLI_SHA256=' + pin + ' sh "$installer" &&',
-    'rm -f "$installer" &&',
-    'echo installed',
-  ].join('\n')
-  const env = { ...process.env, OPENPASSWORD_BIN_DIR: bin, OPENPASSWORD_CLI_PUBLIC_KEY: '' }
+  const digests = {
+    installer: createHash('sha256').update(releasedInstaller).digest('hex'),
+    cli: createHash('sha256').update(release).digest('hex'),
+  }
+  // The install part of the panel's block, from the same generator the page uses.
+  const lines = installCommands(origin, digests) + '\necho installed'
+  const env = { ...process.env, OPENPASSWORD_BIN_DIR: bin, OPENPASSWORD_CLI_PUBLIC_KEY: '', TMPDIR: scratch }
   const run = promisify(execFile)
+  // The downloaded installer is removed whatever happened.
+  const clean = () => assert.deepEqual(readdirSync(scratch), [])
+  // Another bundle: the released installer refuses it.
   await assert.rejects(run('sh', ['-c', lines], { env }), /independently supplied release digest/)
   assert.ok(!existsSync(join(bin, 'openpassword')))
+  clean()
+  // Another installer, one that would install anything: refused before it runs.
   bytes = release
+  installer = Buffer.from('#!/bin/sh\necho ran > "$OPENPASSWORD_BIN_DIR.ran"\n')
+  await assert.rejects(run('sh', ['-c', lines], { env }), /not the one OpenPassword released/)
+  assert.ok(!existsSync(bin + '.ran'))
+  clean()
+  // The released installer and bundle: installed.
+  installer = releasedInstaller
   assert.match((await run('sh', ['-c', lines], { env })).stdout, /installed$/m)
   assert.deepEqual(readFileSync(join(bin, 'openpassword')), release)
+  clean()
   // A failed download stops the block before anything runs.
-  await assert.rejects(
-    run('sh', ['-c', lines.replace('/update-client.sh', '/missing.sh')], { env }),
-  )
+  await assert.rejects(run('sh', ['-c', lines.replace('/update-client.sh', '/missing.sh')], { env }))
+  clean()
+  // The page reads both digests as served, and offers no block if either is missing.
+  const get = async (path: string) => {
+    const r = await fetch(origin + path)
+    return r.ok ? r.text() : ''
+  }
+  assert.deepEqual(await servedDigests(get), digests)
+  assert.equal(await servedDigests(async (p) => (p === '/update-client.sha256' ? '' : get(p))), null)
+  // The full block is the install part, then the connection.
+  assert.ok(hostCommands(origin, digests).startsWith(installCommands(origin, digests) + '\n'))
 })
 
 test('revocation during a buffered model request suppresses the response', async (t) => {
