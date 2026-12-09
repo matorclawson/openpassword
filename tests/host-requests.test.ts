@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
+import { keyFingerprint } from '../packages/cli/host.ts'
 
 // A computer connects without a ticket: it asks with its label and key, the owner opens the printed link, compares
 // the code and key fingerprint, and approves with a passkey (release-056, Architect dacfb79b).
@@ -150,12 +151,20 @@ test('a computer asks to connect and the owner approves it from the link with a 
   })
   assert.equal(lateApprove.statusCode, 404)
 
-  // At most three waiting requests from one address.
+  // At most three waiting requests from one network (IPv4 /24, IPv6 /48), so a handful of addresses in one place
+  // cannot fill every slot; a refused computer is pointed at the connection code, which needs no slot.
   for (let i = 0; i < 3; i++)
-    assert.equal((await ask(hostKey(), 'Box ' + i, '198.51.100.4')).statusCode, 200)
-  const fourth = await ask(hostKey(), 'Box 4', '198.51.100.4')
+    assert.equal((await ask(hostKey(), 'Box ' + i, '198.51.100.' + (4 + i))).statusCode, 200)
+  const fourth = await ask(hostKey(), 'Box 4', '198.51.100.200')
   assert.equal(fourth.statusCode, 429, fourth.body)
-  assert.equal((await ask(hostKey(), 'Elsewhere', '198.51.100.5')).statusCode, 200)
+  assert.match(fourth.json().detail, /connection code/)
+  assert.equal((await ask(hostKey(), 'Elsewhere', '198.51.101.5')).statusCode, 200)
+  for (const ip of ['2001:db8:1:1::1', '2001:db8:1:ffff::2', '2001:0db8:0001::3'])
+    assert.equal((await ask(hostKey(), 'Six', ip)).statusCode, 200, ip)
+  assert.equal((await ask(hostKey(), 'Six', '2001:db8:1:2::9')).statusCode, 429)
+  assert.equal((await ask(hostKey(), 'Six', '2001:db8:2::1')).statusCode, 200)
+  // An IPv4 address written as IPv6 counts in its IPv4 network.
+  assert.equal((await ask(hostKey(), 'Mapped', '::ffff:198.51.100.9')).statusCode, 429)
 })
 
 test(
@@ -211,26 +220,40 @@ test(
       return post(url, payload, { cookie, 'openpassword-approval': String(proof.json().proof) })
     }
 
-    const child = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'connect'], {
-      env,
-    })
-    let out = '',
-      error = ''
-    child.stdout.on('data', (part) => (out += part))
-    const done = once(child, 'close')
     // Nothing typed at the prompt: the computer asks instead.
-    child.stdin.end('\n')
-    const printed = new Promise<string>((resolve, reject) => {
-      child.stderr.on('data', (part) => {
-        error += part
-        if (/Key fingerprint: .+\n/.test(error)) resolve(error)
+    function connect() {
+      const child = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'connect'], { env })
+      const run = { child, out: '', error: '', done: once(child, 'close'), printed: Promise.resolve('') }
+      child.stdout.on('data', (part) => (run.out += part))
+      child.stdin.end('\n')
+      run.printed = new Promise<string>((resolve, reject) => {
+        child.stderr.on('data', (part) => {
+          run.error += part
+          if (/Key fingerprint: .+\n/.test(run.error)) resolve(run.error)
+        })
+        child.once('close', (code) => reject(Error('host connect ended with ' + code + ': ' + run.error)))
       })
-      child.once('close', (code) => reject(Error('host connect ended with ' + code + ': ' + error)))
-    })
-    const shown = await printed
+      return run
+    }
+    const first = connect()
+    const shown = await first.printed
     const url = shown.match(/(http:\/\/\S+\/computers\/approve\/(\S+)#(\S+))/)!
     const code = shown.match(/Code: (\S+)/)![1]
+    const fingerprint = shown.match(/Key fingerprint: (.+)\n/)![1]
     assert.equal(url[1].startsWith(origin + '/computers/approve/'), true)
+    // The fingerprint is of this computer's own key, computed here: it is the one the request holds.
+    const asked = db.prepare('SELECT pub FROM host_requests WHERE id=?').get(url[2])!
+    assert.equal(fingerprint, keyFingerprint(String(asked.pub)))
+    // Its output lost (the terminal closed): run again, and the same request is shown again, not a new one.
+    first.child.kill('SIGTERM')
+    first.printed.catch(() => {})
+    await first.done
+    const resumed = connect()
+    const reshown = await resumed.printed
+    assert.match(reshown, /Still waiting for the owner/)
+    assert.equal(reshown.match(/(http:\/\/\S+\/computers\/approve\/(\S+)#(\S+))/)![1], url[1])
+    assert.equal(reshown.match(/Code: (\S+)/)![1], code)
+    assert.equal(reshown.match(/Key fingerprint: (.+)\n/)![1], fingerprint)
     // While it waits, its key is kept privately and no identity exists yet.
     const pendingFiles = readdirSync(hostHome)
     assert.equal(pendingFiles.length, 1)
@@ -249,8 +272,8 @@ test(
       shown_code: code,
     })
     assert.equal(approved.statusCode, 200, approved.body)
-    assert.equal((await done)[0], 0, error)
-    assert.match(out, new RegExp('Computer connected: ' + approved.json().host_id))
+    assert.equal((await resumed.done)[0], 0, resumed.error)
+    assert.match(resumed.out, new RegExp('Computer connected: ' + approved.json().host_id))
     const files = readdirSync(hostHome)
     assert.equal(files.length, 1)
     assert.match(files[0], /\.json$/)

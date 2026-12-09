@@ -65,12 +65,39 @@ export async function enroll(origin: string, ticket: string) {
   if (result.id !== id) throw Error('Broker returned an unexpected host ID')
   console.log('Computer connected:', id)
 }
+// The code and the link are kept with the key, so that a computer whose first output was lost shows them again.
 type Pending = {
   origin: string
   key: string
   request_id: string
   poll_token: string
   expires_at: string
+  code: string
+  approve_url: string
+}
+// The fingerprint of this computer's own public key, computed here and never taken from the server: the owner compares
+// it with the approval page, which shows the key the request holds. The same digest the server shows: sha256 of the raw
+// Ed25519 key, first 16 hex digits in groups of four.
+export const keyFingerprint = (key: string) =>
+  createHash('sha256')
+    .update(Buffer.from(key, 'base64url'))
+    .digest('hex')
+    .slice(0, 16)
+    .replace(/(.{4})(?!$)/g, '$1 ')
+const publicOf = (pem: string) => createPublicKey(pem).export({ format: 'jwk' }).x as string
+function showRequest(p: Pending) {
+  console.error(
+    [
+      'Ask the workspace owner to approve this computer. Open this link, signed in to OpenPassword:',
+      '  ' + p.approve_url,
+      'Check that the page shows the same code and key fingerprint:',
+      '  Code: ' + p.code,
+      '  Key fingerprint: ' + keyFingerprint(publicOf(p.key)),
+      'Waiting for approval until ' +
+        new Date(p.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
+        '…',
+    ].join('\n'),
+  )
 }
 type Asked = {
   request_id: string
@@ -104,48 +131,37 @@ export async function requestConnection(origin: string, label: string, wait = de
     if ((statSync(pendingPath).mode & 0o077) !== 0)
       throw Error('Pending connection file must be private')
     pending = JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending
-    if (Date.parse(pending.expires_at) <= Date.now()) {
+    if (Date.parse(pending.expires_at) <= Date.now() || !pending.code || !pending.approve_url) {
+      // Ended, or written without what it takes to show it again: ask anew.
       unlinkSync(pendingPath)
       pending = undefined
-    } else
-      console.error(
-        'Still waiting for the owner to approve this computer (request ' +
-          pending.request_id +
-          ').',
-      )
+    } else {
+      console.error('Still waiting for the owner to approve this computer.')
+      showRequest(pending)
+    }
   }
   let interval = 5
   if (!pending) {
     const { privateKey } = generateKeyPairSync('ed25519')
     const key = privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
-    const asked = await client.request<Asked>('/v1/hosts/enrollments', {
-      label,
-      key: createPublicKey(key).export({ format: 'jwk' }).x,
-    })
+    const pub = publicOf(key)
+    const asked = await client.request<Asked>('/v1/hosts/enrollments', { label, key: pub })
+    // The server's fingerprint must be this key's: one for another key means the request does not hold this computer's
+    // key, and the owner would be comparing against the wrong one.
+    if (asked.key_fingerprint !== keyFingerprint(pub))
+      throw Error('The server described a key other than this computer’s. Nothing was connected.')
     pending = {
       origin,
       key,
       request_id: asked.request_id,
       poll_token: asked.poll_token,
       expires_at: asked.expires_at,
+      code: asked.code,
+      approve_url: asked.approve_url,
     }
     writeFileSync(pendingPath, JSON.stringify(pending), { mode: 0o600, flag: 'wx', flush: true })
     interval = asked.interval_seconds
-    console.error(
-      [
-        'Ask the workspace owner to approve this computer. Open this link, signed in to OpenPassword:',
-        '  ' + asked.approve_url,
-        'Check that the page shows the same code and key fingerprint:',
-        '  Code: ' + asked.code,
-        '  Key fingerprint: ' + asked.key_fingerprint,
-        'Waiting for approval until ' +
-          new Date(asked.expires_at).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          }) +
-          '…',
-      ].join('\n'),
-    )
+    showRequest(pending)
   }
   for (;;) {
     const status = await client.request<{ state: string; host_id?: string }>(

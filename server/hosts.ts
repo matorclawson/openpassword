@@ -90,7 +90,19 @@ export function hosts(
     CREATE INDEX IF NOT EXISTS host_requests_waiting ON host_requests(state,expires);`)
   const requestLife = 600000,
     perSource = 3,
-    allWaiting = 50
+    allWaiting = 200
+  // Waiting requests are counted per network, not per address: an IPv4 /24 or an IPv6 /48, the smallest block one
+  // party is commonly given. A few addresses in one place cannot then fill every slot, and the connection code, which
+  // needs none, stays open to the owner whatever is waiting.
+  const network = (ip: string) => {
+    const bare = ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '')
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(bare)) return bare.split('.').slice(0, 3).join('.') + '.0/24'
+    const [head, tail] = bare.split('%')[0].toLowerCase().split('::')
+    const front = head ? head.split(':') : [],
+      back = tail ? tail.split(':') : []
+    const groups = [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill('0'), ...back]
+    return groups.slice(0, 3).map((g) => parseInt(g || '0', 16).toString(16)).join(':') + '::/48'
+  }
   // Letters and digits a person cannot mistake for one another when comparing by eye.
   const codeAlphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
   const shortCode = () =>
@@ -139,14 +151,14 @@ export function hosts(
             .prepare("SELECT COUNT(*) AS n FROM host_requests WHERE state='waiting'" + where)
             .get(...args)!.n,
         )
-      if (count(' AND source=?', r.ip) >= perSource || count('') >= allWaiting)
+      if (count(' AND source=?', network(r.ip)) >= perSource || count('') >= allWaiting)
         throw new Refusal(
           429,
-          'Too many computers are waiting for approval. Try again in a few minutes',
+          'Too many computers are waiting for approval. Try again in a few minutes, or connect this one with a connection code from Workspace → Computers',
         )
       db.prepare(
         'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires) VALUES(?,?,?,?,?,?,?,?)',
-      ).run(id, b.label, b.key, code, digest(link), digest(poll), r.ip, Date.now() + requestLife)
+      ).run(id, b.label, b.key, code, digest(link), digest(poll), network(r.ip), Date.now() + requestLife)
       db.exec('COMMIT')
     } catch (e) {
       db.exec('ROLLBACK')

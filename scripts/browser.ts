@@ -610,6 +610,10 @@ try {
       await p.goto(approveLink)
       await p.getByRole('heading', { name: 'Connect a computer' }).waitFor()
       assert.equal(await p.locator('dd code').first().innerText(), askedCode)
+      // The page says to approve only a computer the owner is connecting themselves, so a link sent by someone else is
+      // refused, and the fingerprint it shows is the one the terminal computed from its own key.
+      await p.getByText(/Approve only a computer you are connecting yourself/).waitFor()
+      assert.equal(await p.locator('dd code').nth(1).innerText(), asked.match(/Key fingerprint: (.+)\n/)?.[1])
       await captureBoth(p, 'connect-computer-approve')
       await p.getByRole('button', { name: 'Connect Synthetic asking host' }).click()
       await p

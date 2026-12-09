@@ -107,7 +107,14 @@ export function HostRequestPage({
           </dd>
         </dl>
         <p>
-          Approve only if the terminal shows the same code and key fingerprint. Nothing happens if
+          <strong>
+            Approve only a computer you are connecting yourself, now, at its terminal. If someone sent
+            you this link, or you did not just run <code>openpassword host connect</code>, refuse it:
+            an approved computer can ask for agent access in this workspace.
+          </strong>
+        </p>
+        <p>
+          Approve only if that terminal shows the same code and key fingerprint. Nothing happens if
           you leave it: the request ends at {until}.
         </p>
         <form
