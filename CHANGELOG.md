@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **The running build says which build it is.** `/health` carries the version, commit, tree and source epoch of the packaged release, and every reply carries an `X-OpenPassword-Build: <version>+<commit8>` header, so a deploy can be checked without a shell on the host. A checkout reports its commit as `unpackaged`. The connector operation names are shown only to the owner, on `/admin/build`. An upgrade now fails if the broker it switched to reports another version than the release it installed.
 - **Passkey, not fingerprint.** The console says passkey wherever it said fingerprint for signing in and approving, including the offer to add one after a sign-in. Key and recipient fingerprints keep their name. Nothing changes in behaviour.
 - **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its agent access may use. A target name can no longer be a UUID. See [the contract](contracts/v1/README.md#leased-ssh-access).
 - **An optional outbound address filter for the broker.** `deploy/egress/openpassword-broker-egress.conf` is a systemd drop-in that stops the broker unit exchanging traffic with link-local addresses, where cloud metadata services usually answer; a block for private ranges is included, commented out. Nothing installs or enables it, and it has not yet been proved on a systemd host. Check your DNS resolver first. See [the drop-in's README](deploy/egress/README.md).
