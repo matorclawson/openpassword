@@ -18,6 +18,10 @@
 - **A request still running is reported as running.** `GET /v1/approvals` no longer labels an in-flight request `executed` and tells it to fetch a result that is not recorded yet.
 - **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined, running or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
 
+### Before you upgrade
+
+- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
+
 ## 0.5.5 · 2026-12-07
 
 ### Before you upgrade from 0.5.4

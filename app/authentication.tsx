@@ -1,5 +1,6 @@
 'use client'
 import { usePasskey } from './passkeys-client'
+import { CopyableValue } from './copyable'
 import {
   beginPasskey,
   confirmedProvider,
@@ -50,7 +51,6 @@ export function ConsoleLogin({
   const [byCode, setByCode] = useState(false)
   const [code, setCode] = useState(''),
     [account, setAccount] = useState(false),
-    [copied, setCopied] = useState(false),
     [byPassword, setByPassword] = useState(false)
   useEffect(() => {
     setMember(new URLSearchParams(location.search).get('member') === '1')
@@ -61,7 +61,9 @@ export function ConsoleLogin({
         // A new installation owned through Google has no linked account or password to fall back on yet.
         if (failed && s.setup && s.google_owner) {
           setError(
-            'That did not work. Check that you chose ' + s.owner_hint + ' in Google, then try again.',
+            'That did not work. Check that you chose ' +
+              s.owner_hint +
+              ' in Google, then try again.',
           )
         }
       })
@@ -168,22 +170,11 @@ export function ConsoleLogin({
                 }}
               >
                 <p>
-                  This step is for the person who installed this server. If that is not you, ask them
-                  for a setup code.
+                  This step is for the person who installed this server. If that is not you, ask
+                  them for a setup code.
                 </p>
                 <p>{setupCommands[command].where} Then paste the code it prints.</p>
-                <code className="setupCommand">{setupCommands[command].text}</code>
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigator.clipboard.writeText(setupCommands[command].text).then(
-                      () => setCopied(true),
-                      () => setError('Copying did not work. Select the command and copy it.'),
-                    )
-                  }
-                >
-                  {copied ? 'Copied' : 'Copy command'}
-                </button>
+                <CopyableValue value={setupCommands[command].text} what="command" />
                 <label>
                   Setup code (Required)
                   <input
@@ -381,10 +372,8 @@ export function Authentication({ request }: { request: Request }) {
                 </a>{' '}
                 and create a web sign-in app.
               </p>
-              <label>
-                2. Copy this into its callback address box
-                <input value={p.callback} readOnly onFocus={(e) => e.target.select()} />
-              </label>
+              <p>2. Copy this into its callback address box</p>
+              <CopyableValue value={p.callback} what="address" />
               <p>3. Paste what {labels[p.provider]} gives you.</p>
               <label>
                 {p.provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
@@ -484,11 +473,7 @@ function BootstrapSocial({
         </select>
       </label>
       <p>In the provider’s developer settings, set this as the callback address.</p>
-      <input
-        aria-label="Callback address to copy"
-        value={origin + '/api/auth/' + provider + '/callback'}
-        readOnly
-      />
+      <CopyableValue value={origin + '/api/auth/' + provider + '/callback'} what="address" />
       <label>
         {provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
         <input name="client" required />
@@ -618,9 +603,10 @@ export function Profile({ request }: { request: Request }) {
       ) : (
         <div>
           <p>
-            To add a phone or another computer, open {typeof location === 'undefined' ? '' : location.origin}{' '}
-            on it, sign in, and choose this button there. When your browser asks for approval it can
-            show a QR code, so that a device you already set up can approve.
+            To add a phone or another computer, open{' '}
+            {typeof location === 'undefined' ? '' : location.origin} on it, sign in, and choose this
+            button there. When your browser asks for approval it can show a QR code, so that a
+            device you already set up can approve.
           </p>
           {approved ? (
             <button
@@ -634,9 +620,7 @@ export function Profile({ request }: { request: Request }) {
             <button
               className="primary"
               disabled={busy}
-              onClick={() =>
-                act(async () => setApproved(await beginPasskey(request)), 'Approved.')
-              }
+              onClick={() => act(async () => setApproved(await beginPasskey(request)), 'Approved.')}
             >
               Approve with your passkey on {names}
             </button>
