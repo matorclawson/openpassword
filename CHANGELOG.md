@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- **The running build says which build it is.** `/health`, which answers without sign-in, carries a `build` object: `packaged` with the version, commit, tree and source epoch of the release record, `checkout` when there is no record, or `invalid` when the record is unreadable, malformed or names another version than the package. The existing `OpenPassword-Release` header stays the one release identity on every reply. The connector operation names are shown only to the workspace owner, on `/admin/build`. An upgrade to a release that carries this fails when the broker it switched to does not report itself as the packaged build of the version just installed; recovering or rolling back to a release that does not carry it is not asked for it.
+
 ## 0.5.6 · 2026-12-09
 
 0.5.5 was prepared on 7 December but never tagged or published; everything in it is here, with what was merged after it.
