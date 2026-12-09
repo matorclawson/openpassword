@@ -78,6 +78,7 @@ import {
 } from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
+import { buildHeader, readBuild } from './build-info.ts'
 
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
@@ -151,6 +152,8 @@ export type Limits = {
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
   connectorReadClock?: () => number
+  // Where the installed tree's RELEASE.json is (a test points it at a fixture).
+  buildRoot?: string
 }
 export function service(
   dir: string,
@@ -304,6 +307,10 @@ function createService(
   api.decorate('beginDrain', () => {
     draining = true
     feed.wakeAll()
+  })
+  const build = readBuild(limits.buildRoot)
+  api.addHook('onSend', async (_r, reply) => {
+    reply.header('X-OpenPassword-Build', buildHeader(build))
   })
   api.addHook('onRequest', async (r, reply) => {
     if (r.url.split('?')[0] === '/health') return
@@ -851,7 +858,20 @@ function createService(
             : 'ok',
     drain_supported: true,
     in_flight: inFlight,
+    build,
   }))
+  // The connector operations this build knows are shown to the owner only: the surface is not published.
+  api.get('/admin/build', async (r) => {
+    session(r)
+    return {
+      build,
+      contract: {
+        ops: Object.values(providers)
+          .flatMap((p) => p.actions.map((a) => a.id))
+          .sort(),
+      },
+    }
+  })
   function startSession(reply: import('fastify').FastifyReply, member?: Row) {
     const s = opaque()
     tx(() => {
