@@ -218,8 +218,9 @@ export function sshBroker(api: FastifyInstance, db: DatabaseSync, deps: SshBroke
   if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'cleanup_verified'))
     db.exec('ALTER TABLE ssh_requests ADD COLUMN cleanup_verified INTEGER NOT NULL DEFAULT 0')
   // This broker is unreleased, so the columns above are added only to a database made by an earlier build of it. Such a
-  // database should be empty or drained; if it is not, every lease that was ever approved is taken to be possibly on its
-  // host (announced), so that nothing is closed without the keeper's word.
+  // database should be empty or drained; if it is not, and it predates the `announced` column, every lease that was ever
+  // approved is taken to be possibly on its host (announced), so that nothing is closed without the keeper's word. A
+  // database whose build already had the column keeps the values that build wrote; it is not backfilled.
   if (!(db.prepare('PRAGMA table_info(ssh_requests)').all() as Row[]).some((c) => c.name === 'announced')) {
     db.exec('ALTER TABLE ssh_requests ADD COLUMN announced INTEGER NOT NULL DEFAULT 0')
     db.exec('UPDATE ssh_requests SET announced=1 WHERE approved_at IS NOT NULL')

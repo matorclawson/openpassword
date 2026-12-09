@@ -496,9 +496,10 @@ and nothing about their hosts, sources or other grants. A name the grant is not 
 ### An earlier build's database
 
 The lease tables are unreleased. A database made by an earlier build should be empty or drained before this one opens
-it. If it is not, the migration treats every lease that was ever approved as announced, so that none is closed without
-the keeper's report; leases that were already `ending`, `failed`, `expired` or `unclean` then keep their places until a
-verified removal is reported.
+it. If it is not, and it was made by a build from before the `announced` column, the migration treats every lease that
+was ever approved as announced, so that none is closed without the keeper's report; leases that were already `ending`,
+`failed`, `expired` or `unclean` then keep their places until a verified removal is reported. A database from a build
+that already had the column keeps the values that build wrote: nothing is backfilled, so drain it before upgrading.
 
 ## Request digest
 
