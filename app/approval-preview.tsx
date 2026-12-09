@@ -14,6 +14,9 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
     'lifecycleState' in value &&
     typeof value.lifecycleState === 'string'
   ) {
+    const { commentary_format: format, ...request } = value as typeof value & {
+      commentary_format?: unknown
+    }
     return (
       <section>
         <dl className="[&>dt]:font-semibold [&>dd]:mb-3 [&>dd>pre]:mt-1">
@@ -38,11 +41,12 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
             <pre>
               <bdi>{value.commentary}</bdi>
             </pre>
+            {format === 'linkedin-literal/1' && <p>LinkedIn receives this as literal text.</p>}
           </dd>
         </dl>
         <details>
           <summary>Review exact request</summary>
-          <pre>{JSON.stringify(value, null, 2)}</pre>
+          <pre>{JSON.stringify(request, null, 2)}</pre>
         </details>
       </section>
     )

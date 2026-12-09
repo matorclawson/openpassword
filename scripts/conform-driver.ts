@@ -16,6 +16,20 @@ import { repeatedStop } from '../tests/fixtures/repeated-stop.ts'
 let api: ReturnType<typeof service> | undefined
 let home = ''
 let savedToken = ''
+let linkedinReply: 'created' | 'lost' | 'bad_receipt' | 'wrong_status' | undefined
+const linkedinRequests: unknown[] = []
+const linkedinTransport: typeof fetch = async (input, init) => {
+  if (String(input) !== 'https://api.linkedin.com/rest/posts' || init?.method !== 'POST')
+    throw Error('Unexpected provider request')
+  linkedinRequests.push(JSON.parse(String(init.body)))
+  const reply = linkedinReply
+  linkedinReply = undefined
+  if (!reply || reply === 'lost') throw Error('LinkedIn fixture lost the response')
+  return new Response(null, {
+    status: reply === 'wrong_status' ? 200 : 201,
+    headers: { 'x-restli-id': reply === 'bad_receipt' ? 'invalid' : 'urn:li:share:123' },
+  })
+}
 let connectorClock: number | undefined
 let connectorAuth: { connection: string; access: string } | undefined
 let connectorSequence = 0
@@ -47,6 +61,11 @@ const connectorTransport: typeof fetch = async (input, init) => {
   if (!response) throw Error('Unexpected provider request')
   return Response.json(response.body, { status: response.status })
 }
+// LinkedIn posts go to the LinkedIn fixture; every other provider request goes to the connector fixture.
+const transport: typeof fetch = async (input, init) =>
+  String(input) === 'https://api.linkedin.com/rest/posts'
+    ? linkedinTransport(input, init)
+    : connectorTransport(input, init)
 // Replies are the only thing on standard output.
 console.log = console.warn = (...parts: unknown[]) =>
   void process.stderr.write(parts.join(' ') + '\n')
@@ -54,10 +73,10 @@ console.log = console.warn = (...parts: unknown[]) =>
 // `handover` opens a broker that can hand over, with its directory beside the store.
 function start(how?: string) {
   if (how !== 'handover')
-    return service(home, undefined, connectorTransport, undefined, undefined, {
+    return service(home, undefined, transport, undefined, undefined, {
       connectorReadClock: () => connectorClock ?? Date.now(),
     })
-  return service(home, undefined, undefined, undefined, undefined, {
+  return service(home, undefined, transport, undefined, undefined, {
     held: true,
     handover: { dir: home + '-handover' },
   })
@@ -153,6 +172,13 @@ async function handle(q: any): Promise<any> {
     }
   }
   if (!api) throw Error('Nothing is open')
+  if (q.op === 'linkedin_reply') {
+    if (!['created', 'lost', 'bad_receipt', 'wrong_status'].includes(q.how))
+      throw Error('Unknown LinkedIn fixture reply')
+    linkedinReply = q.how
+    return {}
+  }
+  if (q.op === 'linkedin_requests') return { requests: linkedinRequests }
   if (q.op === 'sign_in') {
     const r = await api.inject({
       method: 'POST',
@@ -280,6 +306,12 @@ async function handle(q: any): Promise<any> {
       // A release is named as a version, with the commit appended for an installed release.
       release_named: /^\d+\.\d+\.\d+(\+[0-9a-f]{12})?$/.test(String(r.headers['openpassword-release'])),
       body,
+      ...(q.path === '/v1/device/token' && r.statusCode === 200
+        ? { authorization: 'Bearer ' + body.access_token }
+        : {}),
+      ...(body?.status === 'approval_required' && typeof body.execution_id === 'string'
+        ? { approval_path: '/admin/approvals/' + body.execution_id }
+        : {}),
     }
   }
   throw Error('Unknown operation')

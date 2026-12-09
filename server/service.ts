@@ -45,6 +45,12 @@ import { sourceOperation, readSource, ReadFailure } from './read-source.ts'
 import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
+import {
+  linkedinCommentary,
+  linkedinCommentaryProblem,
+  linkedinCreation,
+  linkedinLiteralFormat,
+} from './linkedin.ts'
 import { Readable } from 'node:stream'
 import {
   modelLease,
@@ -2189,9 +2195,15 @@ function createService(
         .parse(r.body)
     const result = tx(() => {
       const pending =
-        get('SELECT conn FROM runs WHERE id=? AND tenant=?', id(r), t) ??
+        get('SELECT conn,op,preview FROM runs WHERE id=? AND tenant=?', id(r), t) ??
         fail(409, 'Approval unavailable')
       own(r, pending.conn)
+      if (
+        approve &&
+        pending.op === 'linkedin.post' &&
+        open(pending.preview, id(r) + '/preview').commentary_format !== linkedinLiteralFormat
+      )
+        fail(409, 'Submit a new LinkedIn request for approval')
       const batch = get('SELECT * FROM batches WHERE tenant=? AND approval=?', t, id(r))
       if (batch) {
         const view = batchView(db, batch)
@@ -3047,6 +3059,15 @@ function createService(
     const ex = old?.id ?? 'exec_' + randomUUID(),
       effect = a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
+    let args = b.arguments
+    if (a.id === 'linkedin.post') {
+      if (old && open(old.preview, ex + '/preview').commentary_format !== linkedinLiteralFormat)
+        fail(409, 'Submit a new LinkedIn request for approval')
+      const problem = linkedinCommentaryProblem(b.arguments.commentary)
+      if (problem !== null) return fail(422, 'Invalid LinkedIn commentary: ' + problem)
+      const commentary = linkedinCommentary(b.arguments.commentary)!
+      args = { ...b.arguments, commentary }
+    }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
     // An edit's images are read from what this grant staged, and checked against the digests it
@@ -3083,7 +3104,7 @@ function createService(
         buildRequest(
           c.provider,
           a.id,
-          a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
+          a.id === 'google.gmail.messages.read_page' ? {} : args,
           secret,
           images,
         )
@@ -3287,6 +3308,8 @@ function createService(
                     size_bytes: x.size_bytes,
                   })),
                 }
+              if (a.id === 'linkedin.post')
+                return { ...b.arguments, commentary_format: linkedinLiteralFormat }
               const snapshot = approvalSnapshot(a.id, b.arguments, {
                 device_id: g.id,
                 device_name: g.label,
@@ -3326,7 +3349,7 @@ function createService(
         request = buildRequest(
           c.provider,
           a.id,
-          a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
+          a.id === 'google.gmail.messages.read_page' ? {} : args,
           secret,
           images,
         )
@@ -3714,6 +3737,19 @@ function createService(
           approval_url: null,
           normalized_error: null,
           receipt: { result_digest: sha, connector_revision: revision },
+        }
+      } else if (a.id === 'linkedin.post') {
+        const result = await linkedinCreation(await send(request.url, request.init))
+        if (result.post_id.includes(secret)) throw Error('Sensitive response')
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result,
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical(result)),
+          },
         }
       } else {
         const res =
