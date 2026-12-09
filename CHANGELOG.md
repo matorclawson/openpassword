@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its agent access may use. A target name can no longer be a UUID. A name or id it cannot use, and a malformed one, are refused with a pointer to that list. See [the contract](contracts/v1/README.md#leased-ssh-access).
+- **Lease removal finishes on its own.** A lease whose processes would not end is removed again by the keeper once they have, instead of waiting for the owner. On Linux a lease's timer now counts through suspend and wakes the host to end it; on macOS a timer file left by an earlier boot is no longer listed as armed.
+
 ## 0.5.6 · 2026-12-09
 
 0.5.5 was prepared on 7 December but never tagged or published; everything in it is here, with what was merged after it.
@@ -24,8 +31,7 @@
 - **State under `ZEO_ROOT`.** On a host that sets `ZEO_ROOT`, the broker's data directory, the CLI's tokens, the host identity and the operator token are kept under `$ZEO_ROOT/state/<tool>`. A tool whose state is only in its earlier place keeps using it and nothing is moved; state in both places is refused with both named. Without `ZEO_ROOT` nothing changes. (#113)
 - **An enrolled computer is not CLI state.** The CLI no longer counts a computer's host identity (the `hosts/` folder) as its own state when it chooses where to keep its files, so a computer enrolled as a host no longer stays in the home folder or refuses to start. (#125)
 - **Passkey, not fingerprint.** The console says passkey wherever it said fingerprint for signing in and approving, including the offer to add one after a sign-in. Key and recipient fingerprints keep their name. Nothing changes in behaviour.
-- **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its agent access may use. A target name can no longer be a UUID. A name or id it cannot use, and a malformed one, are refused with a pointer to that list. See [the contract](contracts/v1/README.md#leased-ssh-access).
-- **Lease removal finishes on its own.** A lease whose processes would not end is removed again by the keeper once they have, instead of waiting for the owner. On Linux a lease's timer now counts through suspend and wakes the host to end it; on macOS a timer file left by an earlier boot is no longer listed as armed.
+- **SSH targets by purpose.** An agent asks for a target by the name the owner gave it, such as `deploy-profrod-site`, with `openpassword ssh run deploy-profrod-site HOST`; `openpassword ssh targets` lists the ones its agent access may use. A target name can no longer be a UUID. See [the contract](contracts/v1/README.md#leased-ssh-access).
 - **An optional outbound address filter for the broker.** `deploy/egress/openpassword-broker-egress.conf` is a systemd drop-in that stops the broker unit exchanging traffic with link-local addresses, where cloud metadata services usually answer; a block for private ranges is included, commented out. Nothing installs or enables it, and it has not yet been proved on a systemd host. Check your DNS resolver first. See [the drop-in's README](deploy/egress/README.md).
 - **A test double for client code.** `@openpassword/client/double` answers pairing, tokens, connections and operations on loopback with the broker's statuses, returns the results your test gives it, and records what was asked. It holds no credential and calls nothing outside the process.
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
