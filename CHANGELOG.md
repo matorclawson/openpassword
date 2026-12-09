@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.5.6 · 2026-12-09
+
+0.5.5 was prepared on 7 December but never tagged or published; everything in it is here, with what was merged after it.
+
+### Before you upgrade from 0.5.4
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.4.
+- **Adding a deposited key needs a passkey.** An owner who has not added a passkey to their profile cannot approve a key deposit until they do; nothing else changes for them.
+- **Gemini and Threads/Bluesky text refuse hidden characters.** A Gemini image prompt with direction-changing or zero-width characters is now refused, as approved Threads and Bluesky text already was.
+- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
 
 ### Changes
 
@@ -18,22 +28,6 @@
 - **What the GitHub door admits is written down.** The checks the door routes make before answering that no door is enrolled now have language-neutral cases in the contract, run against the server. Nothing changes in behaviour. See [the contract](contracts/v1/README.md#github-door-admission).
 - **A request still running is reported as running.** `GET /v1/approvals` no longer labels an in-flight request `executed` and tells it to fetch a result that is not recorded yet.
 - **An agent can ask where its approvals stand.** `GET /v1/approvals` lists the requests of the calling grant as waiting, approved, declined, running or executed, with one plain line each. See [the contract](contracts/v1/README.md#approval-status).
-
-### Before you upgrade
-
-- **Send plain commentary to `linkedin.post`.** Remove any LinkedIn `little` escaping your client applies. OpenPassword now escapes the commentary for literal display, including any backslashes your client supplies. Resubmit any pending or approved LinkedIn post from before the upgrade with a fresh request key and approve it again. A refused commentary is answered 422 with the rule it breaks: no visible text, a control or format character (named by code point), or more than 3000 UTF-16 units after escaping.
-
-## 0.5.5 · 2026-12-07
-
-### Before you upgrade from 0.5.4
-
-- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
-- **The updater still stops both services to switch releases,** as for 0.5.4.
-- **Adding a deposited key needs a passkey.** An owner who has not added a passkey to their profile cannot approve a key deposit until they do; nothing else changes for them.
-- **Gemini and Threads/Bluesky text refuse hidden characters.** A Gemini image prompt with direction-changing or zero-width characters is now refused, as approved Threads and Bluesky text already was.
-
-### Changes
-
 - **Key deposits.** A computer enrolled as a host can hand one service key to the owner with `openpassword key deposit PROVIDER NAME ID (ENV_FILE VARIABLE | --stdin) [--wait]`, without anyone pasting it. The key is sealed at once and never printed; the owner compares its fingerprint and adds it as an organization connection with a passkey approval, or refuses it. A deposit lasts a day. `openpassword key fingerprint` compares copies of a key across files without sending them. A new `stored_secret` provider keeps a key for a service OpenPassword does not call; no grant can use it. See [key deposits](docs/key-deposits.md).
 - **Gemini image editing.** A Gemini connection can make one edited image from up to eight PNG reference images uploaded first with `POST /v1/gemini/references`, at 1K or 2K, each call needing its own approval that shows every reference's digest and size. See [the contract](contracts/v1/README.md#gemini-image-editing).
 
