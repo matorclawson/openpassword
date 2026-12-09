@@ -562,9 +562,16 @@ export function keeper(host: HostDriver, settings: { hostId: string; key: KeyObj
             if (found && ACTIVE.includes(found.step)) await enforce(held, found)
           })
         else if (record.step === 'unclean')
-          await locked(record.lease, async () => {
+          await locked(record.lease, async (held) => {
             const found = await store.lease(record.lease)
             if (found?.step !== 'unclean') return
+            // A lease this keeper made (its identity is recorded) is removed again once its processes have ended, since
+            // removal stops before the files and the account while any remain. While some still run it is only measured,
+            // so a turn never waits out the quiesce limit.
+            if (found.uid !== null && (await host.processCount(found.uid)) === 0) {
+              await removeLocked(host, store, held, found.lease)
+              return
+            }
             const remaining = await leftOf(host, store, found)
             if (!verified(remaining)) return
             Object.assign(found, { step: 'removed', counts: remaining })

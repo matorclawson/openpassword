@@ -19,7 +19,11 @@ const unit = (lease: string, until: number) => 'openpassword-lease-' + lease + '
 const unitPattern = /^openpassword-lease-([0-9a-f-]{36})-(\d+)\.timer$/
 const inRange = (id: number) => id >= limits.firstId && id <= limits.lastId
 
-export function linuxDriver(settings: LinuxSettings, runner: Runner = run): HostDriver {
+export function linuxDriver(
+  settings: LinuxSettings,
+  runner: Runner = run,
+  uptime: () => number = () => Math.floor(Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]) * 1000),
+): HostDriver {
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
   const principals = principalFiles(settings.principals)
   const ok = async (file: string, args: string[]) => (await runner(file, args)).code === 0
@@ -77,7 +81,7 @@ export function linuxDriver(settings: LinuxSettings, runner: Runner = run): Host
     files: recordFiles(join(settings.state, 'records')),
     now: () => Date.now(),
     // CLOCK_BOOTTIME, which keeps counting while the host is suspended; systemd's boot timers count on the same clock.
-    monotonic: () => Math.floor(Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]) * 1000),
+    monotonic: uptime,
     bootId: async () => readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
     sleep,
     lock: leaseLock(settings.state, sleep),
@@ -115,13 +119,17 @@ export function linuxDriver(settings: LinuxSettings, runner: Runner = run): Host
     writePrincipal: (user) => principals.write(user),
     removePrincipal: (user) => principals.remove(user),
 
-    // A transient timer on the boot clock: it fires at that value of it (at once if already past) and does not survive a
-    // boot. The service it starts runs the remover for the lease.
+    // A transient timer that fires after the time left on the boot clock (at once if already past) and does not survive a
+    // boot. The service it starts runs the remover for the lease. It is armed relative to now (--on-active), not to boot
+    // (--on-boot): systemd shifts a boot-relative time by the suspend that came before the timer was computed, so it
+    // would fire that much late, while a time relative to now is exact. WakeSystem makes systemd wait on
+    // CLOCK_BOOTTIME_ALARM, which counts through suspend like the keeper's clock (/proc/uptime); without it the timer waits
+    // on CLOCK_MONOTONIC, which stops in suspend. It also wakes a sleeping host to end the lease.
     armTimer: async (lease, until) => {
       const name = unit(lease, until)
       if ((await runner('systemctl', ['is-active', name + '.timer'])).out.trim() === 'active') return
-      await must(runner, 'systemd-run', ['--unit=' + name, '--on-boot=' + Math.ceil(until / 1000) + 's',
-        '--timer-property=AccuracySec=1s', '--property=Type=oneshot', '--property=UMask=0077',
+      await must(runner, 'systemd-run', ['--unit=' + name, '--on-active=' + Math.max(1, Math.ceil((until - uptime()) / 1000)) + 's',
+        '--timer-property=AccuracySec=1s', '--timer-property=WakeSystem=yes', '--property=Type=oneshot', '--property=UMask=0077',
         '--working-directory=' + settings.cwd,
         ...Object.entries(settings.env).map(([k, v]) => '--setenv=' + k + '=' + v),
         '--', ...settings.remover, lease])
