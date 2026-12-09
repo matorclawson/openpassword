@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- **Choose the release build directory.** `make package` still builds in `/tmp/openpassword-release-build`. On a host that keeps its scratch space elsewhere, set `OPENPASSWORD_BUILD_DIR` to an absolute path; every build you compare must use the same one. A relative path, one with `..`, `.`, `//` or a trailing slash, or one whose parent is missing is refused before anything is changed.
+
 ## 0.5.6 · 2026-12-09
 
 0.5.5 was prepared on 7 December but never tagged or published; everything in it is here, with what was merged after it.

@@ -57,7 +57,16 @@ out=$root/dist-release
 # removed, so every build locks the same inode. A directory left by a build that was killed still
 # refuses until someone removes it. Both are checked before anything else is changed and the lock
 # is held until exit, so a refused invocation touches nothing and a running build is not disturbed.
-build=/tmp/openpassword-release-build
+# OPENPASSWORD_BUILD_DIR names it for a host that keeps its scratch space elsewhere (for example under
+# its ZEO_ROOT). Every build that is to be compared must use the same value, because the path is part
+# of what Next embeds. The lock file sits beside it.
+build=${OPENPASSWORD_BUILD_DIR:-/tmp/openpassword-release-build}
+case "$build" in
+  /|*/|*//*|*/..|*/../*|*/.|*/./*) echo "package: OPENPASSWORD_BUILD_DIR must be a plain absolute path (no .., ., // or trailing slash): $build" >&2; exit 1 ;;
+  /*) ;;
+  *) echo "package: OPENPASSWORD_BUILD_DIR must be an absolute path: $build" >&2; exit 1 ;;
+esac
+[ -d "${build%/*}" ] || [ -d / -a "${build%/*}" = "" ] || { echo "package: the parent of $build does not exist" >&2; exit 1; }
 lock_file=$build.lock
 command -v flock >/dev/null || { echo "package: flock (util-linux) is required" >&2; exit 1; }
 [ ! -L "$lock_file" ] || { echo "package: $lock_file is a symbolic link" >&2; exit 1; }
