@@ -365,6 +365,17 @@ function baseUrl() {
   ensure(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid console port')
   return 'http://127.0.0.1:' + port
 }
+// A release reports its build on /health if its tree carries the reader (server/build-info.ts), the way a release is
+// known to enforce host proofs by carrying server/hosts.ts. An older release being recovered or rolled back to has no
+// such field and is not asked for it; a release that has the reader must say it is a packaged build of exactly the
+// version being activated (a record that is missing, unreadable or inconsistent is not a pass).
+export const reportsBuild = (releaseDir: string) => fs.existsSync(join(releaseDir, 'server/build-info.ts'))
+export function buildProblem(health: any, version: string, releaseDir = releasePath(version)): string | undefined {
+  if (!reportsBuild(releaseDir)) return
+  const b = health?.build
+  if (b?.state !== 'packaged' || b.version !== version)
+    return 'Broker does not report itself as the packaged build ' + version
+}
 async function health() {
   const res = await fetch(baseUrl() + '/api/health', {
     signal: AbortSignal.timeout(2500),
@@ -390,7 +401,10 @@ async function ready(v: string) {
   let last: unknown
   do {
     try {
-      ensure((await health()).status === 'ok', 'Broker is unavailable')
+      const h = await health()
+      ensure(h.status === 'ok', 'Broker is unavailable')
+      // A link that points at another release, or a build that cannot say what it is, is a failed switch, not a quiet one.
+      ensure(!buildProblem(h, v), buildProblem(h, v) ?? '')
       const r = await fetch(baseUrl() + '/', {
         signal: AbortSignal.timeout(2500),
         redirect: 'error',
@@ -476,7 +490,9 @@ async function proveBroker(v: string) {
   do {
     try {
       const r = await fetch('http://127.0.0.1:' + probePort + '/health', { signal: AbortSignal.timeout(2500) })
-      ensure(r.ok && (await r.json()).status === 'ok', 'Candidate broker is unavailable')
+      const h = r.ok ? await r.json() : undefined
+      ensure(h?.status === 'ok', 'Candidate broker is unavailable')
+      ensure(!buildProblem(h, v), 'Candidate: ' + (buildProblem(h, v) ?? ''))
       const pid = run('systemctl', ['show', '-p', 'MainPID', '--value', units[0]])
       ensure(
         /^[1-9]\d*$/.test(pid) && fs.realpathSync('/proc/' + pid + '/cwd') === releasePath(v),
