@@ -16,7 +16,8 @@ export const mintPermissions = {
 export type MintFailureCode =
   | 'installation_missing' // no usable installation of the App for that owner
   | 'permissions_differ' // the installation or the token would carry more or less than the read-only set
-  | 'refused' // GitHub refused the App's own credential or the request
+  | 'denied' // GitHub says the App's own credential is not accepted or not permitted (401, 403)
+  | 'refused' // GitHub refused the request for another reason
   | 'unreachable' // GitHub could not be reached in time
   | 'malformed' // GitHub's answer was not what it documents
 export class MintFailure extends Error {
@@ -86,7 +87,7 @@ export async function mintReadToken(
     }
     if (!res.ok) {
       await res.body?.cancel()
-      throw new MintFailure('refused', 'GitHub refused the request (' + res.status + ')')
+      throw new MintFailure(res.status === 401 || res.status === 403 ? 'denied' : 'refused', 'GitHub refused the request (' + res.status + ')')
     }
     const text = await res.text()
     if (text.length > 1_000_000) throw new MintFailure('malformed', 'GitHub answered with too much')

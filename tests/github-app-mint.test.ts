@@ -96,8 +96,10 @@ test('answers that are not what GitHub documents are malformed; refusals and out
   await refusal(mint(github({ mint: { token: SECRET_TOKEN } })), 'malformed')
   for (const expires_at of ['not a date', new Date(NOW - 1000).toISOString(), new Date(NOW + 3 * 3600000).toISOString()])
     await refusal(mint(github({ mint: { token: SECRET_TOKEN, expires_at, permissions: { ...mintPermissions } } })), 'malformed')
-  await refusal(mint(github({ listStatus: 401 })), 'refused')
-  await refusal(mint(github({ mintStatus: 403 })), 'refused')
+  await refusal(mint(github({ listStatus: 401 })), 'denied')
+  await refusal(mint(github({ mintStatus: 403 })), 'denied')
+  await refusal(mint(github({ listStatus: 500 })), 'refused')
+  await refusal(mint(github({ mintStatus: 422 })), 'refused')
   const down = (async () => {
     throw new Error('connect ECONNREFUSED')
   }) as unknown as typeof fetch
