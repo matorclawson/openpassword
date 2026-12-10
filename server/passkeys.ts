@@ -31,10 +31,12 @@ export const approvalExempt: ReadonlySet<string> = new Set([
   '/admin/host-requests/:id/view',
 ])
 // Changes that need a passkey approval even from a profile that has not enrolled one yet: they are refused until it
-// has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key. Moving a connection
-// to another workspace is another: it carries agent access and webhooks with it.
+// has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key. Setting or removing
+// where a stored key may be sent is another (the route serves both PUT and DELETE). Moving a connection to another
+// workspace is another: it carries agent access and webhooks with it.
 export const passkeyRequired: ReadonlySet<string> = new Set([
   '/admin/deposits/:id/approve',
+  '/admin/connections/:id/call-policy',
   '/admin/connections/:id/move',
   // Connecting a computer gives it its own identity in the workspace: a stolen session alone must not do it.
   '/admin/host-requests/:id/approve',

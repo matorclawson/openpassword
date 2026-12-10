@@ -612,6 +612,71 @@ Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.c
 - `youtube.playlist_items.insert` adds only to playlists the owner listed on the connection as `playlist:<id>`; any other playlist is refused as outside the connection. A listed playlist must also be private when the video is added: the broker reads the playlist's status with the connection's credential just before the insert, and nothing is sent to a public or unlisted one (a video in a public playlist is discoverable whatever its own setting). The privacy it acts on is the value observed at that read; the grant, dispatch policy and connection revision are checked again right after it and before the write, but the playlist can still change in between, so keep listed playlists private.
 - Making a video or playlist public is not offered here.
 
+## Calls with a stored key
+
+A stored secret connection (`stored_secret`) holds one key for a service OpenPassword has no fixed routes for. The
+operation `stored_secret.call` lets an agent call that service through the broker, which adds the key to one header; the
+agent never receives the key.
+
+- The connection's owner (or the member who manages it) first sets a call policy with
+  `PUT /admin/connections/{id}/call-policy` and removes it with `DELETE` on the same path. Both need a passkey
+  approval, and are refused (403) for a profile that has not enrolled a passkey. The body is
+  `{"origin","header","prefix","methods","paths","headers","max_request_bytes","max_response_bytes","opaque_writes"}`: `origin` is
+  `https://host` (or `https://host:port`) with no path, user or password, and an address written as the host must be
+  public (422 otherwise); `header` is the header the key goes in, such as
+  `Authorization` or `xi-api-key` (not a content, transport or cookie header); `prefix` is optional text put before the
+  key, such as `Bearer `; `methods` is a subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; `paths` is 1 to 20 path
+  prefixes starting with `/`, kept in the normal form described below; `headers` is up to 20 lower-case `x-` header names
+  a caller may send (none by default), never the key's header or one that names a method, an override or forwarding; `max_request_bytes` defaults to 1 MiB (at most 10 MiB) and `max_response_bytes` to
+  10 MiB (at most 50 MiB); `opaque_writes` (default `false`) is described below. Any other field is refused (422). Setting or removing a policy raises the connection's
+  revision, so a call prepared or approved under the earlier policy is refused as `connection_binding_changed` (400).
+- Without a policy, `stored_secret.call` is refused with 409 before anything is recorded.
+- `POST /v1/operations/stored_secret.call:invoke` must state `Content-Length` (411 otherwise, before any body is read).
+  A body over 64 KiB is read only when the headers alone show a live grant that names `stored_secret.call` on a stored
+  secret with a call policy, whose issuer may still use the connection (401 otherwise), that is within its request rate
+  (429 otherwise, the request counted once) and that is not bound to an enrolled host, and the stated length is at most
+  `max_request_bytes` × 4/3 plus 64 KiB; otherwise it is refused with 413 before the body is read. A host-bound grant's
+  proof covers the body, so it cannot be checked first: such a grant, and any grant in a workspace that requires host
+  binding, sends at most 64 KiB here. Every other operation keeps the 64 KiB limit. The grant is then checked in full,
+  host proof included, as for any call.
+- `arguments` is `{"method","path","query","headers","body"}` or with `body_base64` in place of `body` (one body at
+  most, none for `GET`). `method` must be in the policy. `path` is first put in one normal form: an encoded letter,
+  digit, `-`, `_` or `~` is decoded (`/v1/%74ext/x` becomes `/v1/text/x`); an encoded dot, slash, backslash, percent,
+  control character or other reserved character (`%2E`, `%2F`, `%5C`, `%25`, `%00`–`%1F`, `%3A`, …) is refused; any
+  other encoding is kept, in upper case. The normal form may hold no `..` or `.` segment, no `//`, no backslash and no
+  query or fragment, and must start with one of the policy's prefixes at a segment boundary, compared case-sensitively
+  (`/v1/text` admits `/v1/text/abc`, not `/v1/text-admin` or `/V1/text/abc`). That normal form is what the approval
+  shows and what is sent. The query goes in `query`, a map of strings with printable ASCII names. `headers` may name
+  only `content-type`, `accept`, `accept-language` and the `x-` headers the policy lists; the key's header is always
+  refused. The body must fit `max_request_bytes`.
+  Anything else is refused as invalid arguments (422) before the service is called.
+- At the moment of sending, the broker resolves the origin's host itself and refuses the call if any address it gives is
+  not public: loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7), shared (100.64/10), link-local (169.254/16,
+  fe80::/10), unspecified, multicast or reserved, in IPv4, IPv6 or an IPv6 form carrying IPv4, or an address the broker
+  listens on. The connection then goes to the address it checked, with the TLS name and certificate of the host. A
+  refused destination is never contacted: the outcome is `failed_safe` with `DESTINATION_REFUSED`, for a write too. Hosts
+  the operator lists in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` when the broker starts may resolve to private addresses,
+  never to one the broker listens on (or, when it listens on every address, to any address of its machine).
+- After the lookup and immediately before the request is handed over, the grant (still active and naming the
+  operation), dispatch stops, the connection (still active, same revision) and the call policy are read again. A change
+  refuses the call unsent: `failed_safe` with `GRANT_CHANGED`, `DISPATCH_PAUSED` or `CONNECTION_CHANGED`.
+- The broker sends to `origin` + `path` and never follows a redirect: a 3xx answer is refused. The answer is read under
+  `max_response_bytes` and refused whole if larger. An answer that contains the key literally is refused; an echo that is
+  encoded, split or otherwise transformed cannot be detected, so the service must be trusted with the key.
+- A confirmed call answers `result: {"status","headers","body_base64","body_bytes","body_sha256"}`, whatever the
+  service's status; `headers` holds only `content-type`, `content-length`, `retry-after`, `x-request-id` and
+  `request-id`. The body is not kept: a repeat of the call with the same idempotency key answers with the same result
+  without `body_base64`.
+- A `GET` is a read and runs at once. Any other method needs the owner's approval for that exact request, like other
+  operations that act on an account. The approval shows the method, origin and path, and then the query and header
+  values and the body exactly as they are sent, never reformatted, for as much as fits in 16 KiB together (names
+  included). A value or body that does not fit, or that is not UTF-8 text free of control characters other than tab and
+  line breaks and of characters that reorder text, is shown only as `{"bytes","sha256"}`; the body's size and sha256 are
+  always shown. A write with anything not shown is refused (422) unless the policy sets `opaque_writes: true`; with it
+  the owner approves such a write seeing only the size and digest of what is not shown. Query names are printable ASCII.
+  The key is never part of the approval. `GET /v1/capabilities` lists the operation with
+  `approval: "exact_unless_get"` and the connection's `call_policy`.
+
 ## Connector reads
 
 Connector cases use the normal operation route with a fresh connection and a scoped grant. They never contact a live provider. A driver can implement two additional requests.

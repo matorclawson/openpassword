@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { service } from '../server/service.ts'
-import { providers, buildRequest } from '../packages/connectors/index.ts'
+import { providers, buildRequest, callPolicy } from '../packages/connectors/index.ts'
 
 test('device lease, exact approval, replay, account isolation, rotation and restart', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'op-test-'))
@@ -200,6 +200,18 @@ for (const [id, p] of Object.entries(providers))
               ? { values: [[1]] }
               : {}),
         })
+      // A stored key is called only under its owner's policy, which names the origin and paths.
+      const policy =
+        a.id === 'stored_secret.call'
+          ? callPolicy.parse({
+              origin: 'https://api.example.com',
+              header: 'Authorization',
+              prefix: 'Bearer ',
+              methods: ['GET'],
+              paths: ['/v1'],
+            })
+          : undefined
+      if (policy) Object.assign(args, { method: 'GET', path: '/v1/sample' })
       const r = buildRequest(
         id,
         a.id,
@@ -210,11 +222,12 @@ for (const [id, p] of Object.entries(providers))
             ? 'AC' + '0'.repeat(32) + ':example'
             : 'example',
         a.id === 'gemini.image.edit' ? ['iVBORw0KGgo='] : undefined,
+        policy,
       )
       assert.equal(r.url.protocol, 'https:')
       assert.equal(r.init.redirect, 'error')
       assert.throws(() =>
-        buildRequest(id, a.id, { ...args, url: 'https://example.invalid' }, 'token'),
+        buildRequest(id, a.id, { ...args, url: 'https://example.invalid' }, 'token', undefined, policy),
       )
     }
   })
