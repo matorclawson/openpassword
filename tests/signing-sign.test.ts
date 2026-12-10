@@ -222,3 +222,17 @@ test('a signing repeated after its connection changed is refused and the refusal
   assert.match(events, /Signing refused[^"]*the connection changed/)
   assert.match(events, new RegExp(sha(document)))
 })
+
+test('a computer revoked after the owner approved gets no signature on the repeat (refused at the host proof)', async (t) => {
+  const b = await broker(t)
+  const k = await b.key()
+  const g = await b.grantFor(k.connection_id, [op], true)
+  await b.setState(k.connection_id, 'signing')
+  const asked = (await b.call(g.token, k.connection_id, 'gone', doc())).json()
+  assert.equal(asked.status, 'approval_required')
+  await b.approve(asked.execution_id)
+  b.dbRun('UPDATE cli_hosts SET revoked=1')
+  const late = await b.call(g.token, k.connection_id, 'gone', doc())
+  assert.notEqual(late.statusCode, 200, late.body)
+  assert.doesNotMatch(late.body, /signature/)
+})
