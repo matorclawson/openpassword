@@ -744,6 +744,9 @@ providers.github_read.actions.push(
   action('github.users.get', '/users/{login}'),
   action('github.pulls.list', '/repos/{owner}/{repo}/pulls', 'state page per_page'),
   action('github.issues.get', '/repos/{owner}/{repo}/issues/{number}'),
+  // What CI says about a commit: its check runs, and the combined status. {ref} is a branch, tag or commit.
+  action('github.checks.list', '/repos/{owner}/{repo}/commits/{ref}/check-runs', 'per_page page'),
+  action('github.status.get', '/repos/{owner}/{repo}/commits/{ref}/status', 'per_page page'),
 )
 providers.notion.actions.push(
   action('notion.users.list', '/v1/users', 'start_cursor page_size'),
