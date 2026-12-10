@@ -132,8 +132,8 @@ test('device lease, exact approval, replay, account isolation, rotation and rest
 for (const [id, p] of Object.entries(providers))
   test(id + ' builds all registered operations', () => {
     for (const a of p.actions) {
-      // A reveal sends nothing anywhere: the broker answers it itself, so there is no request to build.
-      if (a.id === 'stored_secret.reveal') {
+      // A reveal or a token mint sends nothing anywhere: the broker answers it itself, so there is no request to build.
+      if (a.id === 'stored_secret.reveal' || a.id === 'github.token.mint') {
         assert.throws(() => buildRequest(id, a.id, {}, 'example'), /no request/)
         continue
       }

@@ -61,6 +61,7 @@ export const actionWords: Record<string, string> = {
   'github.issues.get': 'Read one issue',
   'github.checks.list': 'List the check runs of a commit',
   'github.status.get': 'Read the combined status of a commit',
+  'github.token.mint': 'Make a short-lived, read-only GitHub token for one account',
   'github.pulls.list': 'List pull requests',
   'github.pulls.get': 'Read one pull request',
   'github.releases.list': 'List releases',

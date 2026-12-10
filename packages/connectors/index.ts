@@ -500,6 +500,15 @@ providers.google_sheets = provider(
 // A key for a service OpenPassword has no fixed routes for. It is kept sealed with its owner and account, so it is no
 // longer left in files. Its one operation calls the service through the broker, and only once the owner has set a call
 // policy for the connection; the origin, the key's header and the paths come from that policy, never from the agent.
+// A short-lived read-only GitHub token for one owner, made by the broker from a GitHub App's own key (GITHUB-READ-GRANT-GAP r3,
+// r7). Nothing is sent from here: the broker answers it itself.
+export const githubTokenMintOperation = 'github.token.mint'
+providers.github_app = provider(
+  'GitHub App',
+  'Developer tools',
+  'https://api.github.com',
+  action(githubTokenMintOperation, '/', 'owner', 'GET', '', 'owner'),
+)
 providers.stored_secret = provider(
   'Stored secret (agents never see it)',
   'Other',
@@ -1007,6 +1016,7 @@ export function buildRequest(
   const p = providers[providerId],
     a = p?.actions.find((x) => x.id === operation)
   if (providerId === 'google_sheets' && a) return sheetsRequest(operation, args, secret)
+  if (providerId === 'github_app' && a) throw Error('A token mint has no request')
   if (providerId === 'stored_secret' && a) {
     // A reveal sends nothing anywhere; it is answered by the broker itself.
     if (operation === secretRevealOperation) throw Error('A reveal has no request')

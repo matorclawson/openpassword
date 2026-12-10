@@ -38,6 +38,7 @@ import { billing, StreamUsage } from './billing.ts'
 import { keymaster } from './keymaster.ts'
 import { delegation } from './delegation.ts'
 import { scopedToken } from './provider-auth.ts'
+import { mintReadToken, MintFailure } from './github-app-mint.ts'
 import { consumption } from './consumption.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { intakeKeys, envelope } from './intake.ts'
@@ -79,6 +80,7 @@ import {
   opaqueWrite,
   secretCallOperation,
   secretRevealOperation,
+  githubTokenMintOperation,
   secretCallPreview,
   secretCallResponseHeaders,
   type CallPolicy,
@@ -190,6 +192,22 @@ export type Limits = {
   connectorReadClock?: () => number
   // Where the installed tree's RELEASE.json is (a test points it at a fixture).
   buildRoot?: string
+}
+// The GitHub App a token mint works from: its id and its private key, and nothing that would pin it to one installation.
+function githubAppCredentialRefusal(secret: string) {
+  let auth: { app_id?: unknown; private_key?: unknown } | undefined
+  try {
+    auth = JSON.parse(secret)
+  } catch {
+    auth = undefined
+  }
+  if (
+    typeof auth?.app_id !== 'string' ||
+    !/^\d+$/.test(auth.app_id) ||
+    typeof auth.private_key !== 'string' ||
+    Object.keys(auth).length !== 2
+  )
+    fail(422, 'Give the GitHub App as JSON: {"app_id": "…", "private_key": "…"} and nothing else')
 }
 export function service(
   dir: string,
@@ -1838,6 +1856,7 @@ function createService(
     )
       fail(422, 'Provide a scoped access token issued by the separate gateway')
     if (!Object.hasOwn(providers, b.provider)) fail(422, 'Unknown provider')
+    if (b.provider === 'github_app' && 'secret' in b) githubAppCredentialRefusal(String(b.secret))
     const c = 'con_' + randomUUID()
     tx(() => {
       if ('vault_item_id' in b) linkItem(principal, c, b.vault_item_id)
@@ -2183,6 +2202,7 @@ function createService(
         fail(422, 'The key does not have the shape Gemini uses')
       if (provider === 'twilio' && !/^AC[0-9a-f]{32}:[^:]+$/i.test(secret))
         fail(422, 'Give the Twilio account SID and auth token as SID:token')
+      if (provider === 'github_app') githubAppCredentialRefusal(secret)
       if (provider === 'supabase_data') {
         let auth: { project?: unknown; key?: unknown } | undefined
         try {
@@ -3250,10 +3270,11 @@ function createService(
     checkDispatch(g.tenant, c.provider, a.id)
     const secretCall = a.id === secretCallOperation,
       reveal = a.id === secretRevealOperation,
+      mint = a.id === githubTokenMintOperation,
       policy = secretCall ? secretPolicy(c.id) : undefined
     // A reveal always needs a grant bound to an enrolled host (so its proof is checked), even in a workspace that
     // does not require host binding, and a connection whose owner has allowed it.
-    const revealHost = reveal
+    const revealHost = reveal || mint
       ? get(
           'SELECT h.label AS label FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0',
           g.id,
@@ -3261,6 +3282,13 @@ function createService(
       : undefined
     if (reveal && Object.keys(b.arguments).length) fail(422, 'A reveal takes no arguments')
     if (reveal && !revealHost) fail(403, 'A reveal needs agent access bound to an enrolled computer')
+    // A mint is for one owner, named by the caller, and needs the same computer binding as a reveal.
+    if (mint && !revealHost) fail(403, 'A token mint needs agent access bound to an enrolled computer')
+    const mintArgs = mint
+      ? z.object({ owner: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/) }).strict().safeParse(b.arguments)
+      : undefined
+    if (mint && !mintArgs?.success) fail(422, 'Give the owner as {"owner": "<GitHub account or organization>"}')
+    let mintEvent: string | undefined
     if (reveal && !get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id))
       fail(409, 'Its owner has not allowed this stored key to be revealed')
     if (secretCall && !policy)
@@ -3292,7 +3320,9 @@ function createService(
       // A stored-key call is a read only when it is a GET; any other method waits for the owner each time.
       effect = reveal
         ? true
-        : secretCall
+        : mint
+          ? false
+          : secretCall
         ? b.arguments.method !== 'GET'
         : a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
@@ -3336,8 +3366,8 @@ function createService(
           secret,
           limits.connectorReadClock?.() ?? now(),
         )
-      // A reveal sends nothing: the broker answers it itself, so there is no request to build.
-      request = reveal
+      // A reveal or a mint sends nothing from here: the broker answers it itself, so there is no request to build.
+      request = reveal || mint
         ? (null as never)
         : (connectorRead ??
         buildRequest(
@@ -3773,25 +3803,56 @@ function createService(
             result_digest: 'sha256:' + digest(canonical(result)),
           },
         }
-      } else if (reveal) {
-        // What allowed this reveal is read again, with nothing awaited since the checks above.
+      } else if (reveal || mint) {
+        // What allowed this is read again, with nothing awaited since the checks above.
         grant(r)
         checkDispatch(g.tenant, c.provider, a.id)
         const live = conn(g.tenant, c.id)
         if (!live.active || live.revision !== c.revision) throw new ConnectionChanged()
-        if (!get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id)) throw new ConnectionChanged()
         if (!get('SELECT 1 FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0', g.id))
           throw new ConnectionChanged()
-        // Only the first twelve characters of the key's digest: enough to tell two keys apart, not to find one.
-        const fingerprint = digest(secret).slice(0, 12)
+        let answer: Record<string, unknown>,
+          shown: Record<string, unknown>
+        if (reveal) {
+          if (!get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id)) throw new ConnectionChanged()
+          // Only the first twelve characters of the key's digest: enough to tell two keys apart, not to find one.
+          const fingerprint = digest(secret).slice(0, 12)
+          answer = { secret, fingerprint }
+          shown = { fingerprint }
+        } else {
+          const owner = (mintArgs as { success: true; data: { owner: string } }).data.owner
+          let minted: { token: string; expires_at: string }
+          try {
+            minted = await mintReadToken(secret, owner, transport)
+          } catch (e) {
+            if (!(e instanceof MintFailure)) throw e
+            // The classes the command's exit codes are made from; none carries the token or the key.
+            throw new ReadFailure(
+              {
+                installation_missing: 'GITHUB_INSTALLATION_MISSING',
+                denied: 'GITHUB_NOT_PERMITTED',
+                permissions_differ: 'GITHUB_NOT_PERMITTED',
+                unreachable: 'PROVIDER_UNREACHABLE',
+                malformed: 'PROVIDER_MALFORMED',
+                refused: 'REQUEST_REFUSED',
+              }[e.code],
+              e.message,
+            )
+          }
+          // The owner and when it ends, never the token: that is what the record and a repeat of this call keep.
+          answer = { owner, expires_at: minted.expires_at, token: minted.token }
+          shown = { owner, expires_at: minted.expires_at }
+          // Written with the outcome below: if the record cannot be written, the token is never returned.
+          mintEvent = 'Read-only GitHub token minted for ' + owner + ', ends ' + minted.expires_at
+        }
         outcome = {
           status: 'confirmed',
           execution_id: ex,
-          result: { secret, fingerprint },
+          result: answer,
           receipt: {
             connector_revision: revision,
             request_digest: 'sha256:' + hash,
-            result_digest: 'sha256:' + digest(canonical({ fingerprint })),
+            result_digest: 'sha256:' + digest(canonical(shown)),
           },
         }
       } else if (secretCall && policy) {
@@ -4382,7 +4443,14 @@ function createService(
     // A body handed back is not kept: a repeat of the call answers with its status, headers and digest.
     const storedOutcome = reveal
       ? { ...outcome, result: outcome.result ? { fingerprint: outcome.result.fingerprint } : outcome.result }
-      : (sourceOperation(a.id) || secretCall) && outcome.result
+      : mint
+        ? {
+            ...outcome,
+            result: outcome.result
+              ? { owner: outcome.result.owner, expires_at: outcome.result.expires_at }
+              : outcome.result,
+          }
+        : (sourceOperation(a.id) || secretCall) && outcome.result
         ? {
             ...outcome,
             result: Object.fromEntries(
@@ -4421,6 +4489,7 @@ function createService(
             outcome.result.remote_id,
           )
       }
+      if (mintEvent && outcome.status === 'confirmed') event(g.tenant, mintEvent, c.id)
       run(
         'UPDATE runs SET state=?,outcome=? WHERE id=?',
         outcome.status,
