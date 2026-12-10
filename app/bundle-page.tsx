@@ -11,6 +11,7 @@ type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Line = BundleView['manifest']['lines'][number]
 
 const draftOperations = [
+  'stored_secret.reveal',
   'loops.newsletter.create_campaign',
   'hubspot.newsletter.update_draft',
   'loops.newsletter.update_email_message',
@@ -56,7 +57,9 @@ function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
           chat && line.model_lease
             ? 'Without asking you, within this line’s limits'
             : line.draft_limit && draftOperations.includes(op)
-              ? 'Up to ' + line.draft_limit + ' unsent drafts a day without asking you'
+              ? op === 'stored_secret.reveal'
+                ? 'Up to ' + line.draft_limit + ' times a day, the key itself, without asking you'
+                : 'Up to ' + line.draft_limit + ' unsent drafts a day without asking you'
               : action && asksEachTime(action)
                 ? 'Asks you before each one'
                 : ''

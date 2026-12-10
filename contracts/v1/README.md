@@ -694,7 +694,8 @@ daily allowance, and cannot be taken back; after revoking a grant or a computer,
 - `POST /v1/operations/stored_secret.reveal:invoke` takes `arguments` `{}`. Every reveal is a write in the approval
   sense: it answers `approval_required`, and the owner sees the connection and the computer, never the key. A grant given
   a `draft_limit` at creation (owner and passkey) sends that many reveals a day without asking, each recorded as an
-  event; the next waits. There is no allowance unless the owner sets one.
+  event; the next waits. There is no allowance unless the owner sets one, and a bundle line may not ask for one: the
+  owner sets it on the access itself.
 - The approved call answers `{"status":"confirmed","result":{"secret","fingerprint"}}` with `Cache-Control: no-store`.
   `fingerprint` is the first 12 hexadecimal characters of the key's SHA-256. The stored record holds the fingerprint
   only, so a repeat with the same `idempotency_key` answers the fingerprint, never the key. The key is in no event, run
@@ -704,8 +705,10 @@ daily allowance, and cannot be taken back; after revoking a grant or a computer,
   printed, and no key is in COMMAND's arguments. A `NAME` already set, a name twice, and names that change how programs
   are found or loaded (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `OPENPASSWORD_*` and similar) are refused before anything
   is asked. If a reveal is refused or fails, COMMAND is not started. While the owner has not answered, the command asks
-  again with the same key every 2 seconds for `OPENPASSWORD_SECRET_WAIT` seconds (default 120), then exits 75 without
-  starting COMMAND. Signals go to COMMAND and the CLI exits with its status.
+  again with the same key every 2 seconds for `OPENPASSWORD_SECRET_WAIT` seconds (0 to 3600, default 120), then exits 75
+  without starting COMMAND. An approval is for the run that asked: after a late approval, run the command again, which
+  asks again. Signals go to COMMAND and the CLI exits with its status. The MCP tools do not offer a reveal, so a key is
+  never returned into a model's context.
 - The key is in COMMAND's memory and environment; another process of the same account may read it. Run COMMAND under an
   account of its own.
 

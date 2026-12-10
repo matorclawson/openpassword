@@ -92,5 +92,17 @@ test(
     })
     assert.ok(!invoked.isError, JSON.stringify(invoked))
     assert.ok(!JSON.stringify(invoked).includes('private-upstream'))
+    // A reveal hands out the key itself, so it is never offered to a model, whatever the access says.
+    const reveal = await client.callTool({
+      name: 'invoke',
+      arguments: {
+        connection_id: connection,
+        operation_id: 'stored_secret.reveal',
+        arguments: {},
+        idempotency_key: 'reveal',
+      },
+    })
+    assert.ok(reveal.isError, JSON.stringify(reveal))
+    assert.match(JSON.stringify(reveal), /not offered to a model/)
   },
 )

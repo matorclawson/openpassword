@@ -79,7 +79,9 @@ class WaitExpired extends Error {
   // Read by the CLI's top level, which otherwise exits 1.
   readonly exitCode = secretWaitExit
   constructor() {
-    super('The owner has not approved the reveal yet; the command was not started')
+    super(
+      'The owner has not approved the reveal yet, so the command was not started. An approval is for one run: after approving, run the command again',
+    )
   }
 }
 
