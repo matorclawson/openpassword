@@ -14,6 +14,17 @@ const op = 'stored_secret.reveal'
 const origin = 'http://localhost:3000'
 const sha = (v: string) => createHash('sha256').update(v).digest('hex')
 
+// Fails when the key (or its fingerprint-less encodings) appears: used on every view the owner is shown.
+function assertKeyAbsent(text: string, where: string) {
+  for (const form of [key, Buffer.from(key).toString('base64'), Buffer.from(key).toString('hex'), encodeURIComponent(key)])
+    assert.ok(!text.includes(form), where + ' shows the key')
+}
+test('the check that a view hides the key does fail when the key is shown', () => {
+  assert.doesNotThrow(() => assertKeyAbsent('{"connection":"Supabase key"}', 'a view'))
+  for (const leaky of [key, Buffer.from(key).toString('base64'), Buffer.from(key).toString('hex'), encodeURIComponent(key)])
+    assert.throws(() => assertKeyAbsent('{"preview":{"secret":"' + leaky + '"}}', 'a view'), /shows the key/)
+})
+
 async function broker(t: { after: (fn: () => Promise<void>) => void }) {
   const dir = mkdtempSync(join(tmpdir(), 'op-reveal-'))
   const api = service(dir, origin)
@@ -167,8 +178,13 @@ test('an approved reveal answers the key once, with no-store; a repeat answers t
   assert.equal(first.json().status, 'approval_required')
   assert.doesNotMatch(first.body, new RegExp(key))
   // The owner sees which key goes to which computer, never the key.
-  const view = await b.send('GET', '/admin/approvals/' + first.json().execution_id, undefined, b.h)
-  assert.doesNotMatch(view.body, new RegExp(key))
+  // Pending approvals are listed, decoded, in the workspace view: that is what the owner's page renders.
+  const workspace = await b.send('GET', '/admin/workspace', undefined, b.h)
+  assert.equal(workspace.statusCode, 200, workspace.body)
+  const pending = workspace.json().approvals.find((x: { id: string }) => x.id === first.json().execution_id)
+  assert.ok(pending, 'the reveal is waiting in the owner\'s view')
+  assert.deepEqual(pending.preview, { schema: 'stored-secret-reveal/1', connection: 'Supabase key', host: 'App server' })
+  assertKeyAbsent(workspace.body, 'the workspace view')
   assert.equal((await b.send('POST', '/admin/approvals/' + first.json().execution_id, { approve: true }, b.h)).statusCode, 200)
   const revision = await b.revision()
   const done = await b.reveal(g.token!, 'once')
