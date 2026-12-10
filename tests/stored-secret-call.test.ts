@@ -841,3 +841,27 @@ test('a caller sends only the x- headers the policy names', async (t) => {
   assert.equal(b.sent.at(-1)!.headers.get('x-trace'), 't-2')
   assert.equal((await b.call({ method: 'GET', path: '/v1/voices', headers: { 'x-other': 'o' } }, 'hdr-4')).statusCode, 422)
 })
+
+test('allowing a key to be revealed needs a passkey, is off by default, and raises the revision', async (t) => {
+  const b = await broker(t, '', {}, { passkey: false })
+  const url = '/admin/connections/' + b.connection + '/reveal'
+  const before = await b.revision()
+  const refused = await b.send('PUT', url, { allowed: true }, b.h)
+  assert.equal(refused.statusCode, 403, refused.body)
+  assert.match(refused.body, /passkey/)
+  assert.equal((await b.send('DELETE', url, undefined, b.h)).statusCode, 403)
+  assert.equal(await b.revision(), before)
+  b.enroll()
+  // Only `allowed: true` is accepted, and nothing else in the body.
+  assert.equal((await b.send('PUT', url, { allowed: false }, b.h)).statusCode, 422)
+  assert.equal((await b.send('PUT', url, { allowed: true, extra: 1 }, b.h)).statusCode, 422)
+  const on = await b.send('PUT', url, { allowed: true }, b.h)
+  assert.equal(on.statusCode, 200, on.body)
+  assert.equal(await b.revision(), before + 1)
+  const off = await b.send('DELETE', url, undefined, b.h)
+  assert.equal(off.statusCode, 200, off.body)
+  assert.equal(await b.revision(), before + 2)
+  // Turning off what is already off says so and changes nothing.
+  assert.equal((await b.send('DELETE', url, undefined, b.h)).statusCode, 404)
+  assert.equal(await b.revision(), before + 2)
+})

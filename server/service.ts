@@ -413,7 +413,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh|call-policy))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh|call-policy|reveal))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -1901,6 +1901,8 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS secret_call_policies(conn TEXT PRIMARY KEY,policy TEXT NOT NULL)',
   )
+  // Connections whose owner allows the stored key itself to be revealed to an enrolled host (off by default).
+  db.exec('CREATE TABLE IF NOT EXISTS secret_reveal_allowed(conn TEXT PRIMARY KEY)')
   // The addresses this broker listens on, which a stored-key call may never reach.
   function ownAddresses() {
     try {
@@ -1962,6 +1964,25 @@ function createService(
         fail(404, 'No call policy')
       run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
       event(t, 'Call policy removed', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision) }
+  })
+  api.put('/admin/connections/:id/reveal', async (r) => {
+    const { t, c } = policyTarget(r),
+      body = z.object({ allowed: z.literal(true) }).strict().parse(r.body)
+    tx(() => {
+      run('INSERT OR IGNORE INTO secret_reveal_allowed VALUES(?)', c.id)
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Reveal allowed', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision), allowed: body.allowed }
+  })
+  api.delete('/admin/connections/:id/reveal', async (r) => {
+    const { t, c } = policyTarget(r)
+    tx(() => {
+      if (!run('DELETE FROM secret_reveal_allowed WHERE conn=?', c.id).changes) fail(404, 'Reveal is not allowed')
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Reveal turned off', c.id)
     })
     return { connection_id: c.id, revision: String(conn(t, c.id).revision) }
   })
