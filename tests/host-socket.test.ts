@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { join } from 'node:path'
@@ -63,6 +63,33 @@ test(
       bridge.kill()
     })
     await once(bridge.stderr, 'data')
+    // Only the account that runs the bridge can open its socket, unless the owner asked for group access.
+    assert.equal(statSync(socket).mode & 0o777, 0o600)
+    // Group access is a choice made on the command line, and it is the only way the socket is opened to a group.
+    const groupDir = mkdtempSync(join(tmpdir(), 'op-group-')),
+      groupSocket = join(groupDir, 'host.sock')
+    t.after(() => rmSync(groupDir, { recursive: true, force: true }))
+    chmodSync(groupDir, 0o770)
+    const grouped = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve', '--group-access'], {
+      env: { ...env, OPENPASSWORD_HOST_SOCKET: groupSocket },
+    })
+    t.after(() => {
+      grouped.kill()
+    })
+    await once(grouped.stderr, 'data')
+    assert.equal(statSync(groupSocket).mode & 0o777, 0o660)
+    // Without the flag the same directory is refused and the bridge does not start.
+    const loose = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve'], {
+      env: { ...env, OPENPASSWORD_HOST_SOCKET: join(groupDir, 'other.sock') },
+    })
+    t.after(() => {
+      loose.kill()
+    })
+    const ended = await Promise.race([
+      once(loose, 'exit').then(([code]) => ({ code })),
+      new Promise<{ code: 'still running' }>((done) => setTimeout(() => done({ code: 'still running' }), 5000)),
+    ])
+    assert.ok(typeof ended.code === 'number' && ended.code !== 0, 'a loose socket directory must stop the bridge, got ' + ended.code)
     const agent = cli('pair')
     t.after(() => {
       agent.kill()

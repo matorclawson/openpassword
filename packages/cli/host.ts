@@ -15,9 +15,10 @@ import {
   statSync,
   existsSync,
   unlinkSync,
+  lstatSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { OpenPassword } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
 
@@ -196,7 +197,28 @@ function readIdentity(origin: string) {
   if (identity.origin !== origin || !identity.id) throw Error('Host enrollment incomplete')
   return identity
 }
-export function serveHost(origin: string, socket: string) {
+// Where the bridge's socket may live. The signing key answers to whoever can open the socket, so by default only the account
+// that runs the bridge can: its directory is private to that account and the socket is too. Letting a group in is an explicit
+// choice (--group-access), never a side effect of a loose directory.
+export function checkBridgeLocation(socket: string, groupAccess = false, uid = process.getuid?.()) {
+  const dir = dirname(resolve(socket))
+  let st
+  try {
+    st = lstatSync(dir)
+  } catch {
+    throw Error('The socket directory does not exist: ' + dir)
+  }
+  if (!st.isDirectory()) throw Error('The socket directory is not a directory: ' + dir)
+  if (uid !== undefined && st.uid !== uid) throw Error('The socket directory must be owned by the account that runs the bridge: ' + dir)
+  const forbidden = groupAccess ? 0o007 : 0o077
+  if ((st.mode & forbidden) !== 0)
+    throw Error(
+      'The socket directory must be mode ' + (groupAccess ? '0770 or stricter, closed to other accounts' : '0700') + ': ' + dir,
+    )
+}
+export function serveHost(origin: string, socket: string, options: { groupAccess?: boolean } = {}) {
+  const groupAccess = options.groupAccess === true
+  checkBridgeLocation(socket, groupAccess)
   const identity = readIdentity(origin)
   const key = createPrivateKey(identity.key)
   const server = createServer((req, res) => {
@@ -215,8 +237,16 @@ export function serveHost(origin: string, socket: string) {
     process.exitCode = 1
   })
   server.listen(socket, () => {
-    chmodSync(socket, 0o660)
-    console.error('Host bridge ready:', socket)
+    const mode = groupAccess ? 0o660 : 0o600
+    chmodSync(socket, mode)
+    // Said back from the file, not assumed: a bridge that cannot make its socket private does not stay up.
+    if ((statSync(socket).mode & 0o777) !== mode) {
+      console.error('Host bridge could not set its socket mode.')
+      process.exitCode = 1
+      server.close()
+      return
+    }
+    console.error('Host bridge ready' + (groupAccess ? ' (group access)' : '') + ':', socket)
   })
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => server.close())
 }

@@ -339,10 +339,10 @@ async function main() {
     console.log(JSON.stringify(await client.request('/v1/hosts/self')))
     return
   }
-  if (cmd === 'host' && args[0] === 'serve' && args.length === 1) {
+  if (cmd === 'host' && args[0] === 'serve' && (args.length === 1 || (args.length === 2 && args[1] === '--group-access'))) {
     if (!process.env.OPENPASSWORD_HOST_SOCKET)
-      throw Error('Set OPENPASSWORD_HOST_SOCKET to a Unix socket in a service-owned directory')
-    serveHost(client.origin, process.env.OPENPASSWORD_HOST_SOCKET)
+      throw Error('Set OPENPASSWORD_HOST_SOCKET to a Unix socket in a directory only this account can open')
+    serveHost(client.origin, process.env.OPENPASSWORD_HOST_SOCKET, { groupAccess: args[1] === '--group-access' })
     return
   }
   if (cmd === 'host' && args[0] === 'proxy' && args.length <= 2) {
