@@ -95,6 +95,21 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
       </section>
     )
   }
+  if (value && typeof value === 'object' && 'schema' in value && value.schema === 'stored-secret-reveal/1') {
+    const reveal = value as unknown as { connection: string; host: string | null }
+    return (
+      <section>
+        <strong>
+          Give the key <em>{reveal.connection}</em> to the computer <em>{reveal.host ?? 'unknown'}</em>
+        </strong>
+        <p>
+          That computer receives the key itself, once, and its program keeps it. OpenPassword cannot take it back: if you
+          later remove this agent access or this computer, replace the key at the service it belongs to. Approve only for
+          a computer and a program you trust.
+        </p>
+      </section>
+    )
+  }
   if (value && typeof value === 'object' && 'schema' in value && value.schema === 'secret-call/1') {
     type Unshown = { bytes: number; sha256: string }
     const call = value as unknown as {

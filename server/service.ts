@@ -2056,7 +2056,7 @@ function createService(
       fail(422, 'Invalid agent access')
     // One purpose per grant: a key is either used through the broker or handed to a host, never both.
     if (b.operations.includes(secretRevealOperation) && b.operations.includes(secretCallOperation))
-      fail(422, 'A grant may name a reveal or a call, not both')
+      fail(422, 'An agent access may name a reveal or a call, not both')
     if (
       b.draft_limit &&
       !b.operations.some((x) =>

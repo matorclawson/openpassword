@@ -180,6 +180,8 @@ export const actionWords: Record<string, string> = {
   'briefing.rates': 'Read currency rates',
   'stored_secret.call':
     'Call this service through OpenPassword with the stored key (the agent never sees the key)',
+  'stored_secret.reveal':
+    'Give the stored key itself to one of your computers, which can then keep using it (it cannot be taken back; replace the key at the service afterwards)',
 }
 // Names the catalog no longer offers but older grants still carry.
 const earlierWords: Record<string, string> = {

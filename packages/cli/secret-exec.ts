@@ -40,7 +40,7 @@ export function parseSecretExec(args: string[], env: NodeJS.ProcessEnv) {
   for (let i = 0; i < options.length; i += 2) {
     if (options[i] !== '--env' || options[i + 1] === undefined) throw Error(secretExecUsage)
     const match = /^([A-Za-z_][A-Za-z0-9_]{0,127})=([^=\s][^\s]{0,99})$/.exec(options[i + 1])
-    if (!match) throw Error('Give each key as NAME=PROFILE: a variable name and the profile whose grant reveals it')
+    if (!match) throw Error('Give each key as NAME=PROFILE: a variable name and the profile whose agent access reveals it')
     const [, name, profile] = match
     if (reservedName.test(name)) throw Error(name + ' cannot hold a revealed key')
     if (wanted.some((w) => w.name === name)) throw Error(name + ' is named twice')
@@ -60,7 +60,7 @@ async function reveal(client: Revealing, key: string, waitMs: number, pollMs: nu
     operations: { id: string }[]
   }>('/v1/capabilities')
   if (!caps.operations.some((op) => op.id === revealOperation))
-    throw Error('This profile cannot reveal a key (its grant does not name ' + revealOperation + ')')
+    throw Error('This profile cannot reveal a key (its agent access does not name ' + revealOperation + ')')
   const expect = { external_identity: caps.external_identity, connection_revision: caps.connection_revision }
   const until = Date.now() + waitMs
   for (;;) {
