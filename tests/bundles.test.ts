@@ -374,6 +374,10 @@ test('requests are strict, and hold at most a hundred lines', async (t) => {
     ['foreign action', request({ ...base, operations: ['openai.chat', 'github.user.get'] })],
     ['lease without chat', request({ ...base, operations: ['openai.models'] })],
     ['drafts without a draft action', request({ ...base, draft_limit: 1 })],
+    [
+      'a reveal with a daily allowance',
+      request({ label: 'app key', provider: 'stored_secret', operations: ['stored_secret.reveal'], hours: 24, draft_limit: 2 }),
+    ],
     ['no lines', { name: 'Empty', lines: [] }],
     ['too many lines', request(...Array.from({ length: 101 }, (_, i) => line('agent-' + i)))],
   ]

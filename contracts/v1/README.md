@@ -677,6 +677,41 @@ agent never receives the key.
   The key is never part of the approval. `GET /v1/capabilities` lists the operation with
   `approval: "exact_unless_get"` and the connection's `call_policy`.
 
+## Revealing a stored key to a computer
+
+For a program that must hold a key itself (an SDK that signs its own requests, a sign-in library), `stored_secret.reveal`
+hands the key to one enrolled computer. It is the exception to the call route above: a revealed key is outside the
+broker from then on, so it is off until the owner allows it, needs the owner each time unless the owner gave the grant a
+daily allowance, and cannot be taken back; after revoking a grant or a computer, rotate the key at the service.
+
+- The owner allows it per connection with `PUT /admin/connections/{id}/reveal` and `{"allowed": true}` (no other field;
+  422 otherwise) and turns it off with `DELETE` on the same path (404 if it was off). Both need a passkey approval and are
+  refused (403) for a profile that has not enrolled one. Each change raises the connection's revision, so a reveal
+  prepared or approved under the earlier setting is refused as `connection_binding_changed`.
+- A grant that names `stored_secret.reveal` may not also name `stored_secret.call` (422). It must be bound to an enrolled
+  computer: without that computer's proof, or with a revoked computer, the call is refused (403) in every workspace,
+  including one with no computers. A connection whose owner has not allowed reveals answers 409.
+- `POST /v1/operations/stored_secret.reveal:invoke` takes `arguments` `{}`. Every reveal is a write in the approval
+  sense: it answers `approval_required`, and the owner sees the connection and the computer, never the key. A grant given
+  a `draft_limit` at creation (owner and passkey) sends that many reveals a day without asking, each recorded as an
+  event; the next waits. There is no allowance unless the owner sets one, and a bundle line may not ask for one: the
+  owner sets it on the access itself.
+- The approved call answers `{"status":"confirmed","result":{"secret","fingerprint"}}` with `Cache-Control: no-store`.
+  `fingerprint` is the first 12 hexadecimal characters of the key's SHA-256. The stored record holds the fingerprint
+  only, so a repeat with the same `idempotency_key` answers the fingerprint, never the key. The key is in no event, run
+  record, approval view or log of the broker. What allowed the reveal is read again just before the key is read out.
+- `openpassword secret exec --env NAME=PROFILE [--env ...] -- COMMAND [ARGS...]` reveals each key with the profile's
+  grant (one grant per key) and starts COMMAND with `NAME` set in its environment only: nothing is written to disk or
+  printed, and no key is in COMMAND's arguments. A `NAME` already set, a name twice, and names that change how programs
+  are found or loaded (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `OPENPASSWORD_*` and similar) are refused before anything
+  is asked. If a reveal is refused or fails, COMMAND is not started. While the owner has not answered, the command asks
+  again with the same key every 2 seconds for `OPENPASSWORD_SECRET_WAIT` seconds (0 to 3600, default 120), then exits 75
+  without starting COMMAND. An approval is for the run that asked: after a late approval, run the command again, which
+  asks again. Signals go to COMMAND and the CLI exits with its status. The MCP tools do not offer a reveal, so a key is
+  never returned into a model's context.
+- The key is in COMMAND's memory and environment; another process of the same account may read it. Run COMMAND under an
+  account of its own.
+
 ## Connector reads
 
 Connector cases use the normal operation route with a fresh connection and a scoped grant. They never contact a live provider. A driver can implement two additional requests.

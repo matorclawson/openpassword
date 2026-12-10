@@ -507,6 +507,17 @@ async function main() {
     }
     throw Error('Pairing expired')
   }
+  if (cmd === 'secret' && args[0] === 'exec') {
+    const { secretExec } = await import('./secret-exec.js')
+    process.exitCode = await secretExec(args.slice(1), {
+      client: async (profile) => {
+        // Each key's grant is its own profile: the profile names whose tokens are used for the call.
+        process.env.OPENPASSWORD_AGENT = profile
+        return agentClient((await tokens()).access_token)
+      },
+    })
+    return
+  }
   if (
     ![
       'connections',
@@ -524,7 +535,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host serve | host status | host proxy [PORT] | secret exec --env NAME=PROFILE -- COMMAND | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined
@@ -663,5 +674,5 @@ async function main() {
 }
 main().catch((e) => {
   console.error(e.message)
-  process.exitCode = 1
+  process.exitCode = typeof e.exitCode === 'number' ? e.exitCode : 1
 })

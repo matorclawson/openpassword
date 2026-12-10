@@ -132,6 +132,11 @@ test('device lease, exact approval, replay, account isolation, rotation and rest
 for (const [id, p] of Object.entries(providers))
   test(id + ' builds all registered operations', () => {
     for (const a of p.actions) {
+      // A reveal sends nothing anywhere: the broker answers it itself, so there is no request to build.
+      if (a.id === 'stored_secret.reveal') {
+        assert.throws(() => buildRequest(id, a.id, {}, 'example'), /no request/)
+        continue
+      }
       const params = Array.from(a.path.matchAll(/\{(\w+)\}/g), (m) => m[1])
       const args: Record<string, any> = Object.fromEntries(
         [...a.required, ...params].map((k) => [k, 'sample']),

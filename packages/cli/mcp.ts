@@ -58,7 +58,11 @@ export async function serve(client: () => Promise<OpenPassword>) {
     {
       description: 'Inspect authorized operations, resources and limits for the paired connection.',
     },
-    async () => result(await (await client()).request('/v1/capabilities')),
+    async () => {
+      const caps = (await (await client()).request('/v1/capabilities')) as { operations?: { id: string }[] }
+      // The model is not told of an operation it cannot use here.
+      return result({ ...caps, operations: caps.operations?.filter((o) => o.id !== 'stored_secret.reveal') })
+    },
   )
   server.registerTool(
     'invoke',
@@ -78,12 +82,16 @@ export async function serve(client: () => Promise<OpenPassword>) {
           ),
       },
     },
-    async (b) =>
-      result(
+    async (b) => {
+      // A reveal hands out the key itself; through this tool it would land in the model's context.
+      if (b.operation_id === 'stored_secret.reveal')
+        throw Error('This operation hands out a key and is not offered to a model: use openpassword secret exec')
+      return result(
         await (
           await client()
         ).invoke(b.connection_id, b.operation_id, b.arguments, b.idempotency_key, b.expect),
-      ),
+      )
+    },
   )
   await server.connect(new StdioServerTransport())
 }
