@@ -72,36 +72,36 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }) {
   const pair = generateKeyPairSync('ed25519')
   const x = String(pair.publicKey.export({ format: 'jwk' }).x)
   const hostId = 'host-' + randomBytes(4).toString('hex')
-  let hosted = false
+  const toBind: string[] = []
+  // The computer is enrolled after the grants exist: a workspace with a computer refuses a grant without one.
+  const bindAll = () => {
+    if (!toBind.length) return
+    const row = new DatabaseSync(join(dir, 'vault.sqlite'))
+      .prepare('SELECT tenant FROM connections WHERE id=?')
+      .get(connection) as { tenant: string }
+    dbRun('INSERT OR IGNORE INTO cli_hosts VALUES(?,?,?,NULL,?,?,0)', hostId, row.tenant, 'App server', Date.now() + 1e9, x)
+    for (const id of toBind.splice(0)) dbRun('INSERT INTO host_grants VALUES(?,?)', id, hostId)
+  }
   const dbRun = (sql: string, ...args: (string | number)[]) => {
     const db = new DatabaseSync(join(dir, 'vault.sqlite'))
     db.prepare(sql).run(...args)
     db.close()
   }
-  const grantFor = async (operations: string[], bind: boolean) => {
+  const grantFor = async (operations: string[], bind: boolean, draft_limit?: number) => {
     const res = await send(
       'POST',
       '/admin/grants',
-      { label: 'App', connection_id: connection, operations, hours: 1 },
+      { label: 'App', connection_id: connection, operations, hours: 1, ...(draft_limit ? { draft_limit } : {}) },
       h,
     )
     if (res.statusCode !== 200) return { res }
     const g = res.json()
-    if (bind) {
-      // The computer is enrolled after the grant exists: a workspace with a computer refuses a grant without one.
-      if (!hosted) {
-        const row = new DatabaseSync(join(dir, 'vault.sqlite'))
-          .prepare('SELECT tenant FROM connections WHERE id=?')
-          .get(connection) as { tenant: string }
-        dbRun('INSERT INTO cli_hosts VALUES(?,?,?,NULL,?,?,0)', hostId, row.tenant, 'App server', Date.now() + 1e9, x)
-        hosted = true
-      }
-      dbRun('INSERT INTO host_grants VALUES(?,?)', g.device_id, hostId)
-    }
+    if (bind) toBind.push(String(g.device_id))
     return { res, id: String(g.device_id), token: String(g.access_token) }
   }
   // The call, signed as the computer would sign it over the exact body, once per request.
   const reveal = async (token: string, idempotency_key: string, proved = true) => {
+    bindAll()
     const url = '/v1/operations/' + op + ':invoke'
     const payload = { connection_id: connection, operation_id: op, arguments: {}, idempotency_key }
     const authorization = 'Bearer ' + token
@@ -192,4 +192,30 @@ test('an approved reveal answers the key once, with no-store; a repeat answers t
     assert.doesNotMatch(text, new RegExp(key), table)
   }
   db.close()
+})
+
+test('a reveal allowance is off unless the owner sets it on the grant; within it reveals go out unasked and are events', async (t) => {
+  const b = await broker(t)
+  // No allowance by default: the first reveal waits.
+  const plain = await b.grantFor([op], true)
+  const limited = await b.grantFor([op], true, 2)
+  assert.equal(limited.res.statusCode, 200, limited.res.body)
+  b.enroll()
+  assert.equal((await b.allow()).statusCode, 200)
+  assert.equal((await b.reveal(plain.token!, 'p1')).json().status, 'approval_required')
+  // Two a day without asking, each answering the key and each an event; the third waits.
+  const one = await b.reveal(limited.token!, 'l1')
+  assert.equal(one.json().status, 'confirmed', one.body)
+  assert.equal(one.json().result.secret, key)
+  assert.equal(one.headers['cache-control'], 'no-store')
+  assert.equal((await b.reveal(limited.token!, 'l2')).json().result.secret, key)
+  assert.equal((await b.reveal(limited.token!, 'l3')).json().status, 'approval_required')
+  const db = new DatabaseSync(join(b.dir, 'vault.sqlite'))
+  const events = JSON.stringify(db.prepare('SELECT * FROM events').all())
+  db.close()
+  assert.equal((events.match(/Reveal sent without asking/g) ?? []).length, 2)
+  assert.doesNotMatch(events, new RegExp(key))
+  // An allowance on a grant that does not reveal is refused.
+  const other = await b.send('POST', '/admin/grants', { label: 'x', connection_id: b.connection, operations: ['stored_secret.call'], hours: 1, draft_limit: 3 }, b.h)
+  assert.equal(other.statusCode, 403, other.body)
 })

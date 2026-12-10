@@ -2064,6 +2064,8 @@ function createService(
           'loops.newsletter.create_campaign',
           'hubspot.newsletter.update_draft',
           'loops.newsletter.update_email_message',
+          // A standing allowance for reveals: off unless the owner sets it on this grant, with a passkey.
+          secretRevealOperation,
         ].includes(x),
       )
     )
@@ -3483,6 +3485,7 @@ function createService(
             ['loops.newsletter.create_campaign', 'loops.newsletter.update_email_message'].includes(
               a.id,
             ) ||
+            reveal ||
             (a.id === 'hubspot.newsletter.update_draft' &&
               !JSON.stringify(b.arguments).match(
                 /"(audience|audience_segment_id|audience_filter|mailing_list_id|mailing_list_ids|subscriber_filter|segment|segment_id|recipients|to)":/,
@@ -3492,9 +3495,12 @@ function createService(
         const blocked =
           limit &&
           get(
-            "SELECT id FROM runs WHERE conn=? AND hash=? AND state IN ('pending','denied')",
+            // A reveal is held back only by this grant's own earlier ask, not by another grant's.
+            "SELECT id FROM runs WHERE conn=? AND hash=? AND state IN ('pending','denied') AND (?=0 OR actor=?)",
             c.id,
             hash,
+            reveal ? 1 : 0,
+            g.id,
           )
         const used = limit
           ? get('SELECT used FROM draft_usage WHERE actor=? AND day=?', g.id, day)?.used || 0
@@ -3507,7 +3513,11 @@ function createService(
             g.id,
             day,
           )
-          event(g.tenant, 'Standing draft approval consumed', ex)
+          event(
+            g.tenant,
+            reveal ? 'Reveal sent without asking, within its daily allowance' : 'Standing draft approval consumed',
+            ex,
+          )
         }
         run(
           'INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,?)',
