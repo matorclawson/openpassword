@@ -1993,6 +1993,45 @@ function createService(
     })
     return { connection_id: c, ...signingView(get('SELECT * FROM signing_keys WHERE conn=?', c)!) }
   })
+  // The owner moves a key through its states, with a passkey. Only forward: a key id is never given a purpose, a mode
+  // or a standing it once lost (a change of any of those is a new key with a new id). Switching signing to a pending key
+  // makes the key that was signing verify-only in the same step, so there is never more than one key that signs.
+  const signingNext: Record<string, string[]> = {
+    pending: ['signing', 'revoked'],
+    signing: ['verify-only', 'revoked'],
+    'verify-only': ['revoked'],
+    revoked: [],
+  }
+  api.post('/admin/signing-keys/:id/state', async (r) => {
+    const principal = session(r)
+    if (principal.role !== 'owner') fail(403, 'Owner required')
+    const t = principal.tenant,
+      c = conn(t, id(r)),
+      b = z.object({ state: z.enum(['signing', 'verify-only', 'revoked']) }).strict().parse(r.body)
+    const key = get('SELECT * FROM signing_keys WHERE conn=?', c.id) ?? fail(404, 'No such signing key')
+    if (!signingNext[String(key.state)].includes(b.state))
+      fail(409, 'A ' + key.state + ' key cannot become ' + b.state)
+    tx(() => {
+      const at = now()
+      if (b.state === 'signing') {
+        const was = all(
+          "SELECT k.conn FROM signing_keys k JOIN connections n ON n.id=k.conn WHERE n.tenant=? AND k.purpose=? AND k.state='signing'",
+          t,
+          key.purpose,
+        )
+        for (const w of was) {
+          run("UPDATE signing_keys SET state='verify-only',disabled=? WHERE conn=?", at, w.conn)
+          run('UPDATE connections SET revision=revision+1 WHERE id=?', w.conn)
+          event(t, 'Signing key now verify-only', String(w.conn))
+        }
+        run('UPDATE signing_keys SET state=? WHERE conn=?', b.state, c.id)
+      } else run('UPDATE signing_keys SET state=?,disabled=COALESCE(disabled,?) WHERE conn=?', b.state, at, c.id)
+      // Anything prepared or approved under the earlier standing is refused.
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Signing key now ' + b.state, c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision), ...signingView(get('SELECT * FROM signing_keys WHERE conn=?', c.id)!) }
+  })
   api.put('/admin/connections/:id/call-policy', async (r) => {
     const { t, c } = policyTarget(r),
       policy = callPolicy.parse(r.body)

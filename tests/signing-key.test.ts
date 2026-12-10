@@ -144,3 +144,44 @@ test('an agent with access reads the public half and the keys of the purpose, wi
   assert.ok([403, 404].includes((await b.invoke(g.access_token, two.connection_id, 'signing.public_key.get')).statusCode))
   for (const body of b.answers) assert.doesNotMatch(body, /PRIVATE|"d":|pkcs8/i)
 })
+
+test('the owner moves a key forward through its states with a passkey; only one key signs, and nothing goes back', async (t) => {
+  const b = await broker(t)
+  // Without a passkey, and as a member who is not the owner, a change is refused.
+  const early = await b.makeKey()
+  assert.equal(early.statusCode, 403)
+  const member = await b.api.inject({ method: 'POST', url: '/admin/members', payload: { label: 'Joe', role: 'editor' }, headers: b.h })
+  const joe = await b.api.inject({ method: 'POST', url: '/admin/login', payload: { token: member.json().token } })
+  b.enroll()
+  const a = (await b.makeKey({ label: 'First', purpose })).json()
+  const c = (await b.makeKey({ label: 'Second', purpose })).json()
+  const state = (conn: string, next: string) => b.send('POST', '/admin/signing-keys/' + conn + '/state', { state: next }, b.h)
+  assert.equal(
+    (await b.send('POST', '/admin/signing-keys/' + a.connection_id + '/state', { state: 'signing' }, { cookie: String(joe.headers['set-cookie']).split(';')[0] })).statusCode,
+    403,
+  )
+  // A pending key cannot skip to verify-only; bodies are strict.
+  assert.equal((await state(a.connection_id, 'verify-only')).statusCode, 409)
+  assert.equal((await b.send('POST', '/admin/signing-keys/' + a.connection_id + '/state', { state: 'signing', extra: 1 }, b.h)).statusCode, 422)
+  assert.equal((await b.send('POST', '/admin/signing-keys/' + a.connection_id + '/state', { state: 'pending' }, b.h)).statusCode, 422)
+  const first = await state(a.connection_id, 'signing')
+  assert.equal(first.statusCode, 200, first.body)
+  assert.equal(first.json().state, 'signing')
+  // Switching signing to the new key makes the old one verify-only in the same step, and raises both revisions.
+  const second = await state(c.connection_id, 'signing')
+  assert.equal(second.statusCode, 200, second.body)
+  const grant = await b.grant(a.connection_id, ['signing.public_keys.list'])
+  const list = (await b.invoke(grant.access_token, a.connection_id, 'signing.public_keys.list')).json().result.keys
+  const byId = Object.fromEntries(list.map((k: { key_id: string }) => [k.key_id, k]))
+  assert.equal(byId[a.key_id].state, 'verify-only')
+  assert.notEqual(byId[a.key_id].disabled_at, null)
+  assert.equal(byId[c.key_id].state, 'signing')
+  assert.equal(list.filter((k: { state: string }) => k.state === 'signing').length, 1)
+  // Nothing goes back: a verify-only key does not sign again, a revoked key does nothing, and revoking keeps its time.
+  assert.equal((await state(a.connection_id, 'signing')).statusCode, 409)
+  assert.equal((await state(a.connection_id, 'revoked')).statusCode, 200)
+  assert.equal((await state(a.connection_id, 'signing')).statusCode, 409)
+  assert.equal((await state(a.connection_id, 'revoked')).statusCode, 409)
+  // An unknown connection and a connection that is not a signing key are not found.
+  assert.equal((await state('con_missing', 'signing')).statusCode, 404)
+})

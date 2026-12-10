@@ -41,6 +41,7 @@ export const passkeyRequired: ReadonlySet<string> = new Set([
   '/admin/connections/:id/reveal',
   // A key that signs for a workload is made here, and only with a passkey.
   '/admin/signing-keys',
+  '/admin/signing-keys/:id/state',
   '/admin/connections/:id/move',
   // Connecting a computer gives it its own identity in the workspace: a stolen session alone must not do it.
   '/admin/host-requests/:id/approve',
