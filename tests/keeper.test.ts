@@ -361,6 +361,29 @@ test('processes that will not end make the lease unclean; a cleanup finished by 
   assert.equal(b.sent.at(-1)!.state, 'removed')
 })
 
+test('an unclean lease the keeper made is removed again at a turn once its processes have ended', async () => {
+  const { w, k } = await running()
+  const uid = w.record(1).uid
+  w.state.stubborn.add(uid)
+  await k.apply(w.list([]))
+  assert.equal(w.record(1).step, 'unclean')
+  // While a process still runs, a turn only measures: the account and the files stay.
+  await k.tick()
+  assert.equal(w.record(1).step, 'unclean')
+  assert.equal(w.accounts.has(userName(1)), true)
+  assert.ok((w.owned.get(uid) ?? 0) > 0)
+  // The processes end on their own; nothing is cleaned by hand.
+  w.state.stubborn.delete(uid)
+  w.processes.set(uid, 0)
+  await k.tick()
+  assert.equal(w.record(1).step, 'removed')
+  assert.equal(w.accounts.has(userName(1)), false)
+  assert.equal(w.owned.get(uid) ?? 0, 0)
+  const b = collect()
+  await k.report(b.send)
+  assert.equal(b.sent.at(-1)!.state, 'removed')
+})
+
 test('the host refuses what its limits do not allow, and says so', async () => {
   const cases: [string, (w: ReturnType<typeof world>) => void][] = [
     ['no storage boundary', (w) => void (w.state.boundary = false)],

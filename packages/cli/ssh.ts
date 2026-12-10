@@ -54,7 +54,7 @@ function parse(args: string[]) {
   const [mode, target, destination, ...rest] = args
   if ((mode !== 'run' && mode !== 'shell') || !target || !destination) throw Error(usage)
   if (target.trim() !== target || target.length > 100 || target.startsWith('-'))
-    throw Error('TARGET is the target’s name or id')
+    throw Error('TARGET is the target’s name or id; `openpassword ssh targets` lists them')
   // A host name or an ssh_config alias only: no user, no URI, nothing ssh would read as an option.
   if (!/^[A-Za-z0-9_.:\[\]%-]+$/.test(destination) || destination.startsWith('-'))
     throw Error('DESTINATION is a host name or ssh_config alias, without a user')

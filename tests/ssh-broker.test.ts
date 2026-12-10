@@ -898,6 +898,11 @@ test('a target is asked for by its purpose name or its id, as one request under 
   // Both, neither, an unknown name or one the grant is not listed on.
   assert.equal((await f.ask(target.id, { target: 'deploy-profrod-site' }, 'o'.repeat(16))).status, 422)
   assert.equal((await f.ask('', { target_id: undefined }, 'o'.repeat(16))).status, 422)
-  assert.equal((await f.ask('', { target_id: undefined, target: 'nothing-here' }, 'o'.repeat(16))).status, 404)
-  assert.equal((await f.ask('', { target_id: undefined, target: 'gate-production-04' }, 'o'.repeat(16))).status, 404)
+  const unknown = await f.ask('', { target_id: undefined, target: 'nothing-here' }, 'o'.repeat(16))
+  const unlisted = await f.ask('', { target_id: undefined, target: 'gate-production-04' }, 'o'.repeat(16))
+  assert.equal(unknown.status, 404)
+  assert.equal(unlisted.status, 404)
+  // Both point at the list, and say the same thing, so neither tells the grant whether the other target exists.
+  assert.match(unknown.body.detail, /`openpassword ssh targets` lists them/)
+  assert.deepEqual(unlisted.body, unknown.body)
 })
