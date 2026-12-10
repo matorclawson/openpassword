@@ -39,6 +39,8 @@ export const passkeyRequired: ReadonlySet<string> = new Set([
   '/admin/connections/:id/call-policy',
   // Letting a computer receive the stored key itself is the strongest thing an owner can allow on a connection.
   '/admin/connections/:id/reveal',
+  // A key that signs for a workload is made here, and only with a passkey.
+  '/admin/signing-keys',
   '/admin/connections/:id/move',
   // Connecting a computer gives it its own identity in the workspace: a stolen session alone must not do it.
   '/admin/host-requests/:id/approve',

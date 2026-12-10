@@ -67,7 +67,7 @@ import {
 } from './models.ts'
 import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from './oauth.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
-import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomUUID, randomBytes, timingSafeEqual, createHash, generateKeyPairSync } from 'node:crypto'
 import { z } from 'zod'
 import {
   buildRequest,
@@ -80,6 +80,10 @@ import {
   secretCallOperation,
   secretRevealOperation,
   secretCallPreview,
+  signingProvider,
+  signingPublicKeyOperation,
+  signingPublicKeysOperation,
+  signingPurposes,
   secretCallResponseHeaders,
   type CallPolicy,
 } from '../packages/connectors/index.ts'
@@ -1838,6 +1842,7 @@ function createService(
     )
       fail(422, 'Provide a scoped access token issued by the separate gateway')
     if (!Object.hasOwn(providers, b.provider)) fail(422, 'Unknown provider')
+    if (b.provider === signingProvider) fail(422, 'A signing key is made inside OpenPassword, not added')
     const c = 'con_' + randomUUID()
     tx(() => {
       if ('vault_item_id' in b) linkItem(principal, c, b.vault_item_id)
@@ -1856,6 +1861,7 @@ function createService(
       c = conn(t, id(r))
     own(r, c.id)
     if (!c.active) fail(409, 'Connection revoked')
+    if (c.provider === signingProvider) fail(422, 'A signing key is replaced by making a new one')
     const input = intakeBody(r, 'secret')
     const source = z
       .union([
@@ -1940,6 +1946,53 @@ function createService(
     if (!c.active) fail(409, 'Connection revoked')
     return { t, c }
   }
+  // Signing keys: made here by the owner, never deposited, never read back. One row per key; the private half is the
+  // connection's sealed secret and is opened only to sign.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS signing_keys(conn TEXT PRIMARY KEY,key_id TEXT NOT NULL UNIQUE,purpose TEXT NOT NULL,mode TEXT NOT NULL,public_key TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,disabled INTEGER)',
+  )
+  const signingView = (k: Row) => ({
+    key_id: String(k.key_id),
+    purpose: String(k.purpose),
+    mode: String(k.mode),
+    algorithm: 'ed25519',
+    public_key: String(k.public_key),
+    state: String(k.state),
+    created_at: iso(Number(k.created)),
+    disabled_at: k.disabled === null ? null : iso(Number(k.disabled)),
+  })
+  api.post('/admin/signing-keys', async (r) => {
+    const principal = session(r)
+    if (principal.role !== 'owner') fail(403, 'Owner required')
+    const b = z.object({ label: name, purpose: z.string().max(100) }).strict().parse(r.body)
+    if (!Object.hasOwn(signingPurposes, b.purpose)) fail(422, 'Unknown purpose')
+    const pair = generateKeyPairSync('ed25519')
+    const x = String(pair.publicKey.export({ format: 'jwk' }).x)
+    const keyId = 'key_' + createHash('sha256').update(Buffer.from(x, 'base64url')).digest('hex').slice(0, 16)
+    const c = 'con_' + randomUUID()
+    const created = now()
+    tx(() => {
+      storeConnection(
+        principal,
+        c,
+        { provider: signingProvider, label: b.label, external_identity: keyId, ownership: 'organization' },
+        seal(pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'), c),
+      )
+      // A new key waits: the owner switches signing to it once the verifier knows its public half.
+      run(
+        'INSERT INTO signing_keys VALUES(?,?,?,?,?,?,?,NULL)',
+        c,
+        keyId,
+        b.purpose,
+        signingPurposes[b.purpose],
+        x,
+        'pending',
+        created,
+      )
+      event(principal.tenant, 'Signing key made', c)
+    })
+    return { connection_id: c, ...signingView(get('SELECT * FROM signing_keys WHERE conn=?', c)!) }
+  })
   api.put('/admin/connections/:id/call-policy', async (r) => {
     const { t, c } = policyTarget(r),
       policy = callPolicy.parse(r.body)
@@ -2177,6 +2230,7 @@ function createService(
     providerName: (provider) =>
       Object.hasOwn(providers, provider) ? providers[provider].name : undefined,
     checkSecret: (provider, secret) => {
+      if (provider === signingProvider) fail(422, 'A signing key is made inside OpenPassword, not added')
       if (/[\x00-\x1f\x7f]/.test(secret) || secret !== secret.trim())
         fail(422, 'The key holds spaces or control characters: check the file it came from')
       if (provider === 'google_gemini' && !/^[\x21-\x7e]{1,300}$/.test(secret))
@@ -3250,6 +3304,7 @@ function createService(
     checkDispatch(g.tenant, c.provider, a.id)
     const secretCall = a.id === secretCallOperation,
       reveal = a.id === secretRevealOperation,
+      signing = c.provider === signingProvider,
       policy = secretCall ? secretPolicy(c.id) : undefined
     // A reveal always needs a grant bound to an enrolled host (so its proof is checked), even in a workspace that
     // does not require host binding, and a connection whose owner has allowed it.
@@ -3263,6 +3318,8 @@ function createService(
     if (reveal && !revealHost) fail(403, 'A reveal needs agent access bound to an enrolled computer')
     if (reveal && !get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id))
       fail(409, 'Its owner has not allowed this stored key to be revealed')
+    // The public half of a signing key takes no arguments: what is asked is fixed by the connection and the operation.
+    if (signing && Object.keys(b.arguments).length) fail(422, 'This operation takes no arguments')
     if (secretCall && !policy)
       fail(409, 'This stored key has no call policy: its owner sets one in the console first')
     let unseen = false
@@ -3336,8 +3393,8 @@ function createService(
           secret,
           limits.connectorReadClock?.() ?? now(),
         )
-      // A reveal sends nothing: the broker answers it itself, so there is no request to build.
-      request = reveal
+      // A reveal or a signing operation sends nothing: the broker answers it itself, so there is no request to build.
+      request = reveal || signing
         ? (null as never)
         : (connectorRead ??
         buildRequest(
@@ -3773,25 +3830,46 @@ function createService(
             result_digest: 'sha256:' + digest(canonical(result)),
           },
         }
-      } else if (reveal) {
-        // What allowed this reveal is read again, with nothing awaited since the checks above.
+      } else if (reveal || signing) {
+        // What allowed this is read again, with nothing awaited since the checks above.
         grant(r)
         checkDispatch(g.tenant, c.provider, a.id)
         const live = conn(g.tenant, c.id)
         if (!live.active || live.revision !== c.revision) throw new ConnectionChanged()
-        if (!get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id)) throw new ConnectionChanged()
-        if (!get('SELECT 1 FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0', g.id))
-          throw new ConnectionChanged()
-        // Only the first twelve characters of the key's digest: enough to tell two keys apart, not to find one.
-        const fingerprint = digest(secret).slice(0, 12)
+        let answer: Record<string, unknown>,
+          shown: Record<string, unknown>
+        if (reveal) {
+          if (!get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id)) throw new ConnectionChanged()
+          if (!get('SELECT 1 FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0', g.id))
+            throw new ConnectionChanged()
+          // Only the first twelve characters of the key's digest: enough to tell two keys apart, not to find one.
+          const fingerprint = digest(secret).slice(0, 12)
+          answer = { secret, fingerprint }
+          shown = { fingerprint }
+        } else {
+          const key = get('SELECT * FROM signing_keys WHERE conn=?', c.id)
+          if (!key) throw new ConnectionChanged()
+          answer = shown =
+            a.id === signingPublicKeyOperation
+              ? signingView(key)
+              : {
+                  purpose: String(key.purpose),
+                  // Every key of this purpose in the workspace, so a verifier can pin all it must accept.
+                  keys: all(
+                    'SELECT k.* FROM signing_keys k JOIN connections n ON n.id=k.conn WHERE n.tenant=? AND k.purpose=? ORDER BY k.created,k.key_id',
+                    g.tenant,
+                    key.purpose,
+                  ).map(signingView),
+                }
+        }
         outcome = {
           status: 'confirmed',
           execution_id: ex,
-          result: { secret, fingerprint },
+          result: answer,
           receipt: {
             connector_revision: revision,
             request_digest: 'sha256:' + hash,
-            result_digest: 'sha256:' + digest(canonical({ fingerprint })),
+            result_digest: 'sha256:' + digest(canonical(shown)),
           },
         }
       } else if (secretCall && policy) {

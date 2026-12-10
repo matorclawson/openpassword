@@ -14,6 +14,12 @@ import {
   secretRevealOperation,
   type CallPolicy,
 } from './stored-secret.js'
+import {
+  signingProvider,
+  signingPublicKeyOperation,
+  signingPublicKeysOperation,
+} from './signing.js'
+export * from './signing.js'
 export {
   callPolicy,
   opaqueWrite,
@@ -506,6 +512,15 @@ providers.stored_secret = provider(
   '',
   action(secretCallOperation, '/', '', 'POST'),
   action(secretRevealOperation, '/', '', 'POST'),
+)
+// A key the broker made and keeps: it is asked for its public half, and (later) to sign. None of these sends anything
+// anywhere, so the broker answers them itself. `signing.sign` is added with its validator, not before.
+providers[signingProvider] = provider(
+  'Signing key (the key never leaves OpenPassword)',
+  'Other',
+  '',
+  action(signingPublicKeyOperation, '/', '', 'GET'),
+  action(signingPublicKeysOperation, '/', '', 'GET'),
 )
 providers.supabase_data = provider(
   'Supabase Database',
@@ -1004,6 +1019,7 @@ export function buildRequest(
   const p = providers[providerId],
     a = p?.actions.find((x) => x.id === operation)
   if (providerId === 'google_sheets' && a) return sheetsRequest(operation, args, secret)
+  if (providerId === signingProvider && a) throw Error('A signing operation has no request')
   if (providerId === 'stored_secret' && a) {
     // A reveal sends nothing anywhere; it is answered by the broker itself.
     if (operation === secretRevealOperation) throw Error('A reveal has no request')
