@@ -12,6 +12,7 @@ await build({
   bundle: true,
   alias: {
     '@openpassword/client/host-proof': resolve('packages/client/host-proof.ts'),
+    '@openpassword/client/paths': resolve('packages/client/paths.ts'),
     '@openpassword/client': resolve('packages/client/index.ts'),
   },
   legalComments: 'eof',
@@ -23,3 +24,8 @@ writeFileSync(
   createHash('sha256').update(bundle).digest('hex') + '\n',
 )
 copyFileSync('deploy/update-client.sh', 'public/update-client.sh')
+// The Computers panel checks the installer against this before running it (install option C, with the installer pinned).
+writeFileSync(
+  'public/update-client.sha256',
+  createHash('sha256').update(readFileSync('public/update-client.sh')).digest('hex') + '\n',
+)

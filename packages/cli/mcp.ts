@@ -4,20 +4,20 @@ import { z } from 'zod'
 import type { OpenPassword } from '@openpassword/client'
 
 export async function serve(client: () => Promise<OpenPassword>) {
-  const server = new McpServer({ name: 'openpassword', version: '0.5.5' })
+  const server = new McpServer({ name: 'openpassword', version: '0.5.6' })
   const result = (data: unknown) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(data) }],
   })
   server.registerTool(
     'models',
-    { description: 'List models available under this grant.' },
+    { description: 'List models available under this agent access.' },
     async () => result(await (await client()).request('/v1/models')),
   )
   server.registerTool(
     'chat',
     {
       description:
-        'Send a metered model request under this grant. Reuse the idempotency key when retrying the same request.',
+        'Send a metered model request under this agent access. Reuse the idempotency key when retrying the same request.',
       inputSchema: {
         model: z.string().min(1),
         prompt: z.string().max(64000),
@@ -30,13 +30,15 @@ export async function serve(client: () => Promise<OpenPassword>) {
   )
   server.registerTool(
     'whoami',
-    { description: 'Verify this profile against the broker and return its stable grant ID.' },
+    {
+      description: 'Verify this profile against the broker and return its stable agent access ID.',
+    },
     async () => result(await (await client()).request('/v1/whoami')),
   )
   server.registerTool(
     'activity',
     {
-      description: 'Read recent events for this grant, or continue after a cursor.',
+      description: 'Read recent events for this agent access, or continue after a cursor.',
       inputSchema: { after: z.number().int().nonnegative().optional() },
     },
     async ({ after }) =>
@@ -48,7 +50,7 @@ export async function serve(client: () => Promise<OpenPassword>) {
   )
   server.registerTool(
     'connections',
-    { description: 'List provider connections available under this agent grant.' },
+    { description: 'List provider connections available under this agent access.' },
     async () => result(await (await client()).connections()),
   )
   server.registerTool(

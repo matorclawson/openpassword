@@ -1,0 +1,217 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections",
+      "cookie": "$cookie",
+      "body": {
+        "provider": "linkedin",
+        "label": "Synthetic publisher",
+        "external_identity": "example",
+        "secret": "synthetic-token"
+      },
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "connection": "body.connection_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/authorizations",
+      "headers": {
+        "openpassword-protocol-version": "1"
+      },
+      "body": {
+        "device_name": "Synthetic editor"
+      },
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "device_code": "body.device_code",
+        "user_code": "body.user_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/grants",
+      "cookie": "$cookie",
+      "body": {
+        "label": "Synthetic editor",
+        "connection_id": "$connection",
+        "operations": [
+          "linkedin.post"
+        ],
+        "hours": 2,
+        "user_code": "$user_code"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token",
+      "headers": {
+        "openpassword-protocol-version": "1"
+      },
+      "body": {
+        "device_code": "$device_code"
+      },
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "bearer": "authorization"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/operations/linkedin.post:invoke",
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "$bearer"
+      },
+      "body": {
+        "connection_id": "$connection",
+        "operation_id": "linkedin.post",
+        "idempotency_key": "linkedin-post-example",
+        "arguments": {
+          "author": "urn:li:person:example",
+          "commentary": "First line\n<script> \\#topic",
+          "visibility": "PUBLIC",
+          "distribution": {
+            "feedDistribution": "MAIN_FEED"
+          },
+          "lifecycleState": "PUBLISHED"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body.status": "approval_required"
+      },
+      "save": {
+        "execution": "body.execution_id",
+        "approval_path": "approval_path"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      },
+      "counts": {
+        "body.approvals": 1
+      }
+    },
+    {
+      "op": "linkedin_requests",
+      "counts": {
+        "requests": 0
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "$approval_path",
+      "cookie": "$cookie",
+      "body": {
+        "approve": true
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "linkedin_reply",
+      "how": "lost"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/operations/linkedin.post:invoke",
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "$bearer"
+      },
+      "body": {
+        "connection_id": "$connection",
+        "operation_id": "linkedin.post",
+        "idempotency_key": "linkedin-post-example",
+        "arguments": {
+          "author": "urn:li:person:example",
+          "commentary": "First line\n<script> \\#topic",
+          "visibility": "PUBLIC",
+          "distribution": {
+            "feedDistribution": "MAIN_FEED"
+          },
+          "lifecycleState": "PUBLISHED"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body.status": "ambiguous",
+        "body.execution_id": "$execution"
+      }
+    },
+    {
+      "op": "linkedin_requests",
+      "counts": {
+        "requests": 1
+      }
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/operations/linkedin.post:invoke",
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "$bearer"
+      },
+      "body": {
+        "connection_id": "$connection",
+        "operation_id": "linkedin.post",
+        "idempotency_key": "linkedin-post-example",
+        "arguments": {
+          "author": "urn:li:person:example",
+          "commentary": "First line\n<script> \\#topic",
+          "visibility": "PUBLIC",
+          "distribution": {
+            "feedDistribution": "MAIN_FEED"
+          },
+          "lifecycleState": "PUBLISHED"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body.status": "ambiguous",
+        "body.execution_id": "$execution"
+      }
+    },
+    {
+      "op": "linkedin_requests",
+      "counts": {
+        "requests": 0
+      }
+    }
+  ]
+}

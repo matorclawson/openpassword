@@ -20,7 +20,9 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers` (all but `method` and `path` optional) | `status`, `code`, `replayed`, `body` |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers`, `as` (`requester` or `keeper`: speak with that enrolled host's proof, and the requester's bearer) (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body`. A successful `/v1/device/token` also returns `authorization` with the bearer header value. An invocation awaiting approval returns `approval_path`, the admin approval path for its execution. |
+| `linkedin_reply` | `how` (`created`, `lost`, `bad_receipt` or `wrong_status`) | The synthetic provider serves one reply on the next LinkedIn post attempt. |
+| `linkedin_requests` | | `requests`: JSON bodies sent to the fixture's LinkedIn Posts endpoint, in dispatch order, since this driver started. |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
 | `release` | | the broker hands over and finishes its calls. `refused`: a handover code, or null. `running`: calls it was still finishing |
 | `release_request` | `text` | `attempt`: the attempt a hold file with that text asks a serving broker to release for, or null |
@@ -34,6 +36,9 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | `writer` | `set` (optional) | `writer`: the recorded writer, after replacing it when `set` is given |
 | `operator_token` | `how` | `damage` makes the operator token unusable; `restore` puts it back |
 | `reopen` | `how` (optional) | closes and opens the store again; `handover` opens a broker that can hand over. `refused`: a store code, or null |
+| `ssh_setup` | | Enrolls a keeper host and a requester host and binds a grant to the second. `cookie`, `grant`, `requester`, `keeper` |
+| `later` | `seconds` | A time that many seconds from now, on a whole second: `at` (text) and `end` (seconds) |
+| `ssh_approve` | `id` | The request is approved, as the console does it for the owner after a passkey |
 | `repeated_stop` | | starts a broker process, stops it while a request is arriving and delivers further stop signals. `running_after_repeat`: the broker was still running after the further signals. `answered`: the arriving request then received its answer. `exit`: the exit status |
 | `foreign_socket` | | hands a broker a socket away from the loopback address while a caller waits on it. `refused`: the broker's error code. `answered`: the caller received anything. `exit`: the exit status |
 
@@ -41,11 +46,17 @@ A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; th
 
 ## Case files
 
-`cases/NAME.json` holds `steps`. A step is a driver request with, optionally, `expect` (fields of the result, compared
+`cases/NAME.json` holds `steps`. A saved value may also stand inside a longer text as `${name}`, for example in a path. A step is a driver request with, optionally, `expect` (fields of the result, compared
 with their JSON type), `counts` (lengths of lists in the result) and `save` (name a field, used later as `"$name"`).
 A string that is `"$name"` becomes the saved value; `${name}` inside a longer string inserts it. A numeric part of a field
 name picks from a list.
 `{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
+
+## LinkedIn text posts
+
+`linkedin.post` takes literal commentary. The approval shows the caller's full string. Before a provider write, the broker escapes LinkedIn's reserved `little` characters, including input backslashes, and preserves line feeds and tabs. Empty or whitespace-only text, text made only of whitespace and zero-width joiners (a joiner alone shows nothing, so it is not content), control and format characters other than line feed, tab and zero-width joiner, lone surrogates, Unicode line and paragraph separators, and encoded text over 3,000 UTF-16 code units are refused with 422 before any approval is created. The 422 message names the rule that refused the text, and for a forbidden character it gives the code point. Zero-width non-joiners and the emoji tag characters (U+E0020 to U+E007F) are format characters, so they are refused too; this is deliberate, and only the joiner is allowed.
+
+After approval, HTTP 201 with a numeric LinkedIn share or UGC post URN in `x-restli-id` records `confirmed` with `result.stage: created` and `result.post_id`. A lost response, invalid receipt or other response status records `ambiguous`. The same request key replays the recorded outcome across broker restarts without a second provider call. A post created before this upgrade keeps its recorded outcome. An undecided or approved post awaiting dispatch from before this upgrade requires a fresh request key and approval.
 
 ## Refusal codes
 
@@ -381,6 +392,217 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
 
+## Leased SSH access
+
+A requester asks for a short-lived user on a target host with a public key it just made. The owner approves that exact
+request with a passkey, bound to the request's digest. The host's keeper reads a signed, complete list of the leases it
+should hold and reports each one ready or removed. One certificate is issued for one lease, once. Every refusal below has
+a status and a code, and a case in `ssh.lease.lifecycle` or a test where the case driver cannot reach it (a refusal that
+needs a passkey assertion or the passing of time: `ssh_request_changed`, `ssh_request_denied`, `ssh_request_expired`,
+`ssh_target_changed`, `ssh_grant_unbound`).
+
+A requester names the target in `POST /v1/ssh/requests` by its purpose name (`"target": "deploy-profrod-site"`) or by its
+id (`"target_id"`), never both. A name is unique in its workspace and is never a UUID. Under one idempotency key the two
+forms are one request, because the request is keyed on the target found. `GET /v1/ssh/targets` lists, by name, the active
+targets that list the calling grant: `id`, `name`, `gate`, `lease_max` (seconds, within its kind's cap) and `login_max`,
+and nothing about their hosts, sources or other grants. A name the grant is not listed on answers 404, as an unknown one.
+
+| code | status | meaning |
+| --- | --- | --- |
+| `ssh_grant_unbound` | 403 | The grant is not bound to an enrolled host. |
+| `ssh_host_unavailable` | 503 | The keeper has not polled for 60 seconds, or the target holds as many leases as it may. |
+| `ssh_host_not_ready` | 409 | The lease is approved but the keeper has not reported it ready. |
+| `ssh_lease_invalid` | 409 | The call does not fit the lease's state: a second issue, or a keeper report out of order. |
+| `ssh_lease_ended` | 410 | The lease has ended, or is ending. |
+| `ssh_request_changed_under_key` | 409 | The idempotency key was used for a different request. |
+| `ssh_requests_open_limit` | 429 | The grant already has three open requests. |
+| `ssh_passkey_required` | 403 | The owner has no passkey enrolled, so nothing can be approved and no standing allowance set. |
+| `ssh_request_changed` | 409 | The digest shown to the owner is not the digest of the stored request. |
+| `ssh_request_denied` | 403 | The owner denied the request. |
+| `ssh_request_expired` | 410 | Nobody decided within 600 seconds. |
+| `ssh_request_not_approved` | 409 | The request is still waiting for the owner. |
+| `ssh_target_changed` | 409 | The target was edited or retired after the request was made, or an edit would move leases that are still on the host. |
+| `ssh_target_invalid` | 422 | The target's source prefixes or keeper host are not acceptable, its `lease_max` is past its kind's cap, or an allowance is asked for on a target that is not a gate target or for a grant it does not list. |
+| `ssh_public_key_invalid` | 422 | Expected exactly one `ssh-ed25519` public key. |
+| `ssh_sequence_exhausted` | 409 | The target's list numbers are used up until the owner replaces its list key. |
+| `ssh_lifetime_invalid` | 422 | A lease or login time outside what the target allows. A lease is at least 300 seconds, so that it outlasts the host's two minutes to make the user and leaves room to issue; a login window is at least 60 seconds and no longer than the lease. |
+| `ssh_cleanup_unverified` | 409 | The owner tried to clear an unclean lease before the keeper reported it removed with every count zero. |
+
+### Lifecycle rules the cases rely on
+
+- **The list.** `poll` takes `{seen}`, the number of the list the keeper last took, and answers with a signed list, version 3: `{v, host, sequence, issued, wanted, cleanup}`. `wanted`
+  holds the leases the host should hold, each `{lease, user, end, bytes, files}`: `bytes` and `files` are the lease
+  user's disk quota, fixed when the lease was asked for (see Gate targets). A keeper reads only its own version and a
+  version 2 keeper refuses this list whole, so the broker and its keepers are upgraded together (`keeper/README.md`,
+  "Moving to list version 3"). `cleanup` names, as `{lease, user}`, every lease the
+  host may still hold and no longer should (announced, not verified gone: ending, failed, expired or unclean), so that a
+  keeper reports each one whether or not it ever recorded it. A draining target's list has an empty `wanted` and its
+  `cleanup`. The sequence only rises: it is more than the last the broker gave, more than `seen`, and at least the
+  broker's clock in milliseconds. So a broker restored from an older copy, even onto a clock that is behind, numbers its
+  next list past what its keeper took, while the keeper never reads an older list again. No list number is above
+  4503599627370496 (2^52): a `seen` above it is refused as invalid, and when the next number would pass it the poll is
+  refused (`ssh_sequence_exhausted`). Numbers run that high only if one was claimed; the owner then replaces the target's
+  list key (`POST /admin/ssh/targets/{id}/list-key`), which starts the count again under a key no earlier list was signed
+  with, and pins the new key on the host.
+- **Reports.** `{lease_id, state, counts}`, with `state` `ready`, `failed`, `removed`, `unclean` or `enforced`.
+  `enforced` carries `end` (seconds): the keeper enforces that end or an earlier one; it may not be later than the end at
+  approval (`ssh_lifetime_invalid`), and only moves earlier. A `removed` for a lease still live and not past its end is
+  refused, except with `reason: "host_restarted"`, the `boot` that removed it, and a verified removal: a restart ends
+  every lease. A removal is verified only with counts for `accounts`, `processes`, `files`, `groups` and `ids`, every
+  count given being zero; anything less closes nothing. The boot is recorded for correlation (`restart_boot`); it is
+  the keeper's own word and proves nothing by itself. Repeating a report changes nothing.
+- **An earlier end.** The owner may `POST /admin/ssh/requests/{id}/shorten` `{end}` for a live lease, with a time in the
+  future earlier than the present end (a later one is refused, `ssh_lifetime_invalid`). The broker issues no certificate
+  past it from that moment; the keeper reads it in the list, enforces it and confirms with `enforced`. Until then the
+  request shows it as `requested_end`; what the host is known to enforce is `enforced_end`.
+- **Announced leases.** A lease is announced when a signed list the keeper fetched names it. One that ends before that
+  (the requester or owner ends it, or the target is retired) cannot be on the host: the broker closes it as `removed`
+  itself, and nothing waits for a report. An announced lease may be on the host, and stays so until the keeper reports it
+  `removed` with at least one count and every count zero (a verified removal). An `unclean` report, or a removal with a
+  non-zero or missing count, does not close it, and takes back any earlier verified removal.
+- **Approval checks again.** At approval, in the same transaction, the broker checks the requester's live authority: the
+  grant is still active and unexpired, still bound to the host that asked, that host is still enrolled and its issuer
+  still allowed (`ssh_grant_unbound` otherwise), and the broker is not paused. It checks the grant is still allowed on
+  the target, the keeper has polled within 60 seconds, and the host's limits hold: places (a lease that is made, in use,
+  or announced and not yet verified removed, whether `ending`, `failed`, `expired` or `unclean`, keeps its place), at most
+  four being made at once, and fewer than three `unclean` until the owner clears them. The three limits are counted
+  apart. A refusal is `ssh_target_changed` or `ssh_host_unavailable`. A paused broker makes no approved lease: it stays
+  approved and fails if the pause outlasts the two minutes to make it.
+- **Approved, not yet announced.** A lease approved against one revision of a target is made only under that revision:
+  an edit of the target closes every approved lease the keeper has not been told of (state `removed`, audit event
+  `SSH lease closed before it was made: the target changed`), and a poll closes any that an edit missed instead of
+  promoting it.
+- **Editing a target.** While announced leases are not yet verified removed, the keeper host, the source prefixes and the
+  grants of the target do not change, and a retired target is not brought back: the edit is refused with
+  `ssh_target_changed`. End the leases and wait for their removal first. A name or a limit may change.
+- **Retiring a target.** Its leases end. The old keeper keeps a restricted channel until every announced lease is
+  verified removed: `poll` answers with a signed, empty list (remove everything) and nothing new is made; `report` takes
+  only `removed` and `unclean`. After that the channel is closed.
+- **Unclean leases.** An `unclean` lease counts against its host's budget of three. When the keeper reports it `removed`
+  verified (as above), the owner may `POST /admin/ssh/leases/{id}/clear`: the lease becomes
+  `cleared`, no longer counts, and the audit trail records `SSH unclean lease cleared by owner`.
+- **Gate targets.** A target is a gate target when the owner sets `gate: true`. A gate target's leases may last up to
+  three hours (`lease_max` at most 10800, its default) and get a gate's quota by default (12 GiB and 1,500,000 files);
+  any other target's leases last at most one hour (`lease_max` at most 3600, its default) with 1 GiB and 100,000 files.
+  The owner may set `quota_bytes` (256 MiB to 64 GiB) and `quota_files` (10,000 to 10,000,000) on either kind; a real
+  gate's measured peak sets the numbers. The quota is copied into the request's intent when it is asked for, so the owner
+  approves it and a later edit applies only to new leases. A target set up before gate targets existed is an ordinary
+  one: its requests are held to one hour whatever its stored `lease_max`.
+- **Standing allowances.** On a gate target the owner may `POST /admin/ssh/targets/{id}/allowances`
+  `{grant_id, daily}` (1 to 50; a passkey is required, `ssh_passkey_required`) for a grant the target lists. Up to
+  `daily` requests a day (UTC) from that grant are approved as they are made, with every check an owner's approval makes,
+  in the same transaction; each is logged `SSH standing approval consumed` and shows `approved_by: "standing_allowance"`.
+  Past the number, each request waits for a tap again. A request repeated under its idempotency key uses nothing more.
+  `DELETE /admin/ssh/targets/{id}/allowances/{grant_id}` removes one; turning the target into an ordinary one, dropping
+  the grant from it, or retiring it removes them too, and so does an edit that changes the terms its leases run under
+  (`keeper_host`, `sources`, `lease_max`, `quota_bytes` or `quota_files`): the owner sets it again for the new terms.
+  An edit logs each it removes as `SSH standing allowance removed`. The target's view lists each with `used_today`.
+- **Withdrawal and timeout.** A request the requester ends before anyone decided ends as `expired`, the same state as a
+  request nobody decided on within 600 seconds. The audit trail tells them apart: `SSH request withdrawn` against
+  `SSH request expired undecided`.
+
+### An earlier build's database
+
+The lease tables are unreleased. A database made by an earlier build should be empty or drained before this one opens
+it. If it is not, and it was made by a build from before the `announced` column, the migration treats every lease that
+was ever approved as announced, so that none is closed without the keeper's report; leases that were already `ending`,
+`failed`, `expired` or `unclean` then keep their places until a verified removal is reported. A database from a build
+that already had the column keeps the values that build wrote: nothing is backfilled, so drain it before upgrading.
+
+## Request digest
+
+An answer from `POST /v1/operations/{operation_id}:invoke` that carries `receipt.request_digest` gives `sha256:`
+followed by 64 lower-case hexadecimal digits: SHA-256 over the UTF-8 bytes of the canonical text of this list of four,
+
+```
+[operation_id, arguments, expect or null, connector_revision or null]
+```
+
+- `operation_id` is taken without surrounding white space. `connection_id` and `idempotency_key` are not covered.
+- An omitted `expect` or `connector_revision` and an explicit null `connector_revision` are both `null`. An empty
+  `connector_revision` is `""`, which is different.
+- The values are the ones read from the request's JSON, not its bytes. Of a repeated member name the last counts. A
+  request with a member named `__proto__`, or a `constructor` member holding `prototype`, is refused before any digest.
+
+The canonical text has no white space between tokens.
+
+- Lists keep their order. `true`, `false` and `null` are written as such.
+- An object's members are written in this order, at every depth: first the names that are array indexes (`0`, or digits
+  without a leading zero, up to 4294967294) by numeric value; then all other names by their UTF-16 code units, compared
+  as unsigned numbers. Nothing is normalized. A character beyond U+FFFF therefore sorts by its surrogates, before
+  U+E000.
+- In a string, and in a member name, `"` and `\` are escaped with a backslash; U+0008, U+0009, U+000A, U+000C and
+  U+000D are `\b`, `\t`, `\n`, `\f` and `\r`; every other character below U+0020, and every unpaired surrogate, is `\u`
+  and four lower-case hexadecimal digits. All other characters stand for themselves, `/`, `<`, `>`, `&`, U+007F, U+2028
+  and U+2029 included.
+- A number is read as IEEE 754 binary64 and written as ECMAScript writes it: the shortest digits that read back as the
+  same value; plain notation from 1e-6 up to but not including 1e21, otherwise `d.ddde+n` or `d.ddde-n`; negative zero
+  is `0`. Digits beyond binary64's precision are lost, so such requests share a digest with the value they are read as. A caller
+  that needs exact large numbers sends them as strings. A number too large for binary64, such as `1e400`, is not
+  digested: see below.
+
+[`request-digest.json`](request-digest.json) holds cases: `request` is the text of a request body, `canonical` the text
+digested and `request_digest` the result. An implementation must produce both from `request`.
+
+A request body the server parses as JSON that holds a number too large for binary64 (`1e400`, `-1e400`), at any depth,
+in an object or a list, is refused with 400 before authentication, approval, digest or dispatch. It would otherwise be
+read as an infinite value and digested as `null`. The refusal has no code. The GitHub door routes read their body as
+text instead; there such a number fails the operation's schema and is answered 422, as in
+[GitHub door admission](#github-door-admission).
+
+## GitHub door admission
+
+The routes `POST /v1/operations/{operation_id}:invoke` for the `github.` operations that carry a door's request, and
+`GET /v1/github/receipts` and `GET /v1/github/topology`, first decide whether to admit a request. A request that is
+admitted is answered `503` with `{"code":"unavailable","reason":"not_enrolled"}`, because no door is enrolled in this
+release. [`github-admission.json`](github-admission.json) holds the cases for what comes before that answer. They are
+those of a caller already authenticated for a workspace; authentication is not part of them.
+
+A case has `name`, `paused` (the workspace's admission is stopped; default false), `request` and `expect`
+(`status` and `body`, compared whole). A request has `method`, `path`, `headers` and a body: `text` (sent as it is),
+or `json` (sent as JSON text without white space, in UTF-8, non-ASCII characters as themselves). `fill` replaces
+values in `json` before sending: `char` repeated `count` times, or `base64_of` a character repeated `bytes` times,
+encoded with padding.
+
+In this order:
+
+1. Without `github-keymaster` among the comma-separated, trimmed `OpenPassword-Capabilities` names: 422, `invalid_request`,
+   `capability_missing`.
+2. For a POST other than `github.git.reconcile` and `github.intent.resolve`, with admission stopped: 403, `stopped`,
+   control `admission`, scope `organization`. A GET is not stopped.
+3. A POST body is read as JSON without comments. A repeated member name at any depth, or text that is not JSON, is 422
+   `body_invalid`, as are an `operation_id` that differs from the path's, a body or `arguments` that does not match
+   the closed schema of the operation, and `state` in `github.pr.update` without the `github-pr-provider` capability.
+   An `on_behalf_of` that is not a principal, and a `door_request_id` that is not 8 to 128 letters, digits and `._:-`,
+   are 422 with the reasons `on_behalf_of_invalid` and `door_request_id_invalid`, in that order of checking.
+4. After the schemas: a title over 1,024 bytes, a body over 49,152 bytes, a message over 65,536 bytes or a change whose
+   content decodes to more than 1,048,576 bytes is 413 `request_too_large`. A title of more than 256 characters (code
+   points) is 422 `body_invalid`.
+5. A GET carries the principal in `OpenPassword-On-Behalf-Of`: the base64url, without padding, of the principal as
+   JSON without white space and with member names sorted at every depth. Any other spelling is 422 `on_behalf_of_invalid`.
+
+The request-size limit of the HTTP server (64 KiB, 8 MiB for `github.git.publish`) applies before any of this and is not
+part of the cases.
+
+## Approval status
+
+`GET /v1/approvals` authenticates as `GET /v1/connections` does, host proof included, and answers a list of the
+requests the calling grant itself made that waited for a person. Each line has `approval_id` (the `execution_id` of the
+invocation), `state`, `operation_id`, `connection_id`, `idempotency_key`, `decided_at` (a time, or null) and `line`, one
+plain sentence. It carries no preview, digest, account or payload. Newest request first, at most 50. `?key=` (1 to 200
+characters) answers only the request made under that idempotency key; any other query parameter is refused (422).
+
+| state | meaning |
+| --- | --- |
+| `waiting` | Not decided. `decided_at` is null. |
+| `approved` | Approved and not yet run. Invoke again with the same key. |
+| `declined` | Declined. It will not run. |
+| `running` | Approved and running now. No result is recorded yet; invoke again with the same key later. Until the run finishes, an invoke with that key answers status `ambiguous` with no receipt. |
+| `executed` | Approved and finished, whatever the outcome. Invoke again with the same key for the recorded result. When the provider did not confirm the effect, that result has status `ambiguous`. |
+
+Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
+earlier connection revision (it can no longer run), and a request withdrawn without being declined.
+
 ## YouTube playlists and video details
 
 Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.create`, `youtube.playlist_items.insert` and `youtube.videos.update` run through the Google connection like other fixed operations, with the connection's grant and the request-bound approval.
@@ -454,3 +676,20 @@ agent never receives the key.
   the owner approves such a write seeing only the size and digest of what is not shown. Query names are printable ASCII.
   The key is never part of the approval. `GET /v1/capabilities` lists the operation with
   `approval: "exact_unless_get"` and the connection's `call_policy`.
+
+## Connector reads
+
+Connector cases use the normal operation route with a fresh connection and a scoped grant. They never contact a live provider. A driver can implement two additional requests.
+
+| op | fields | result |
+| --- | --- | --- |
+| `connector_setup` | `setup` with grant `operations` and either `allowed_chat_ids` or Twilio `account_id`, `configured_sender` and fixed `now` | |
+| `connector_call` | `operation`, `arguments`, queued `provider_responses`, optional invocation `key` | `status`, `result`, `refusal`, `replayed`, `provider_requests` |
+
+The driver queues synthetic provider responses in order and fails if responses are left unused. Provider request expectations describe the HTTP method, path and parameters. Telegram uses the final action component so the credential never appears in case output. The case transport withholds credentials from all observations.
+
+Telegram's bounded update operation uses the connection's resource list as the set of allowed numeric chat IDs. Its provider POST does not carry an offset and never drains the queue. A truncated provider window or a detected reset cursor returns a refusal. Use a dedicated bot for this workflow. Offset-based consumers of the same bot, including the provider-style polling action, can remove updates before the bounded read sees them. A returned page cannot prove that another consumer did not already drain the queue. The selected page includes only the approved chat IDs and is bounded by count and bytes.
+
+Directional WhatsApp reads require one configured sender in the connection's resource list. Inbound list is bounded to a 15-minute window, includes the cursor second and refuses an incomplete provider window. Inbound get can reread an older message only to that configured sender. Outbound reads only project messages from the configured sender and expose a body digest. Incomplete outbound lists set `complete` to false.
+
+When an inbound page is incomplete, its cursor also carries the message IDs delivered at its last second in `seen_sids`. Pass the full cursor back to continue. That second is read again and only IDs already delivered at that second are skipped. A late message in the same second can therefore appear even if its ID sorts earlier. A complete page returns the two-field polling cursor so the next poll overlaps its last second. An inbound cursor older than the 15-minute window is refused with `inbound_cursor_expired`, so callers can recognize that the gap cannot be read. Provider pagination ends on a null next-page URI. Malformed pagination metadata refuses the read.

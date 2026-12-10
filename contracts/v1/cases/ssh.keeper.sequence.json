@@ -1,0 +1,103 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie",
+        "grant": "grant",
+        "keeper": "keeper"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets",
+      "body": {
+        "name": "one",
+        "keeper_host": "$keeper",
+        "sources": [
+          "192.0.2.0/29"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "target": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {
+        "seen": 4503599627370497
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 422
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {
+        "seen": 4503599627370495
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200,
+        "body.sequence": 4503599627370496
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {
+        "seen": 4503599627370496
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_sequence_exhausted"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_sequence_exhausted"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets/${target}/list-key",
+      "body": {},
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

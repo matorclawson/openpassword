@@ -1,8 +1,15 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
-import { captureBoth, checkDialog, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
+import {
+  captureBoth,
+  captureElement,
+  checkDialog,
+  checkGoogleSetup,
+  checkScreen,
+  checkWorkspace,
+} from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
-import { chromium } from 'playwright-core'
+import { chromium, type Page } from 'playwright-core'
 import { createServer as createTlsServer } from 'node:https'
 import { createHash } from 'node:crypto'
 import { spawn, execFile, execFileSync } from 'node:child_process'
@@ -12,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { service } from '../server/service.ts'
+import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 const demo = process.argv.includes('--company')
@@ -20,16 +28,21 @@ const probe = createServer()
 probe.listen(0, '127.0.0.1')
 await once(probe, 'listening')
 const port = (probe.address() as { port: number }).port
+// The value shown in the CopyableValue box right after the paragraph that introduces it.
+const copyableAfter = (p: Page, text: string) =>
+  p
+    .locator('p', { hasText: text })
+    .locator('xpath=following-sibling::div[@class="copyable"][1]/code')
+    .innerText()
 await new Promise<void>((ok) => probe.close(() => ok()))
 const origin = 'http://localhost:' + port
 const broker = service(dir, origin)
 try {
   await broker.listen({ host: '127.0.0.1', port: Number(process.env.OPENPASSWORD_PORT || 4141) })
-  const web = spawn(
-    process.execPath,
-    ['--import', 'tsx', 'server/console.ts'],
-    { stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', OPENPASSWORD_WEB_PORT: String(port) } },
-  )
+  const web = spawn(process.execPath, ['--import', 'tsx', 'server/console.ts'], {
+    stdio: 'ignore',
+    env: { ...process.env, NODE_ENV: 'production', OPENPASSWORD_WEB_PORT: String(port) },
+  })
   try {
     let ready = false
     for (let i = 0; i < 100; i++) {
@@ -103,7 +116,11 @@ try {
       await checkWorkspace(p)
       await p.getByText('Google · Not set up').click()
       assert.equal(
-        await p.locator('details[open]').getByLabel('callback address').inputValue(),
+        await p
+          .locator('details[open]')
+          .locator('p', { hasText: 'callback address box' })
+          .locator('xpath=following-sibling::div[@class="copyable"][1]/code')
+          .innerText(),
         origin + '/api/auth/google/callback',
       )
       await p.getByRole('link', { name: 'Connections', exact: true }).click()
@@ -118,6 +135,28 @@ try {
       await p.getByLabel('Key or password from the service').fill('synthetic-browser-only')
       await p.getByRole('button', { name: 'Save connection' }).click()
       await p.getByText('Engineering', { exact: true }).waitFor()
+      await p.getByRole('button', { name: 'Edit label' }).click()
+      const labelForm = p.getByRole('dialog', { name: 'Edit connection label' })
+      assert.equal(await labelForm.getByLabel('Connection label').inputValue(), 'Engineering')
+      await labelForm.getByLabel('Connection label').fill('Engineering reference')
+      await captureBoth(p, 'edit-connection-label', false)
+      await labelForm.getByRole('button', { name: 'Save label' }).click()
+      await p.getByText('Engineering reference', { exact: true }).waitFor()
+      await p.getByRole('button', { name: 'Edit label' }).click()
+      const field = labelForm.getByLabel('Connection label')
+      const maxLabel = 'x'.repeat(199) + '😀'
+      await field.clear()
+      await p.keyboard.insertText(maxLabel + 'x')
+      assert.equal(await field.inputValue(), maxLabel + 'x')
+      assert.ok(await field.evaluate((input: HTMLInputElement) => input.validity.customError))
+      await field.clear()
+      await p.keyboard.insertText(maxLabel)
+      assert.equal(await field.inputValue(), maxLabel)
+      assert.ok(await field.evaluate((input: HTMLInputElement) => input.validity.valid))
+      await labelForm.getByRole('button', { name: 'Save label' }).click()
+      await p.getByText(maxLabel, { exact: true }).waitFor()
+      await p.reload()
+      await p.getByText(maxLabel, { exact: true }).waitFor()
       await p.getByRole('button', { name: 'Edit access' }).click()
       await p.getByLabel('Who can use it').selectOption('organization')
       await p.getByRole('button', { name: 'Save changes' }).click()
@@ -208,11 +247,7 @@ try {
         await p.getByLabel('Private vault key', { exact: true }).fill(recovery)
       } else {
         await p.getByRole('button', { name: 'Create my private vault' }).click()
-        recovery = await p
-          .locator('label')
-          .filter({ hasText: 'Save this private vault key' })
-          .locator('code')
-          .innerText()
+        recovery = await copyableAfter(p, 'Save this private vault key')
         await p.getByLabel('Confirm your saved key').fill(recovery)
         await p.getByLabel('Vault passphrase').fill('synthetic browser passphrase')
       }
@@ -233,11 +268,7 @@ try {
       await p.getByText(/Gateway copy created/).waitFor()
       if (legacy) {
         await p.getByRole('button', { name: 'Upgrade vault protection' }).click()
-        recovery = await p
-          .locator('label')
-          .filter({ hasText: 'New private vault key' })
-          .locator('code')
-          .innerText()
+        recovery = await copyableAfter(p, 'New private vault key')
         await p.getByLabel('Confirm saved new key').fill(recovery)
         await p.getByLabel('New vault passphrase').fill('synthetic browser passphrase')
         await p.getByLabel('Confirm new passphrase').fill('synthetic browser passphrase')
@@ -265,11 +296,14 @@ try {
       const memberCookies = await p.context().cookies()
       await p.goto(origin + '/private-vault')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
-      const janeKey = await p
-        .locator('label')
-        .filter({ hasText: 'Save this private vault key' })
-        .locator('code')
-        .innerText()
+      const janeKey = await copyableAfter(p, 'Save this private vault key')
+      // A value converted to the copy box, captured in both color schemes.
+      await captureElement(
+        p
+          .locator('p', { hasText: 'Save this private vault key' })
+          .locator('xpath=following-sibling::div[@class="copyable"][1]'),
+        'copyable-vault-key',
+      )
       const unlock = async (key: string, creating = false) => {
         await p
           .getByLabel(creating ? 'Confirm your saved key' : 'Private vault key', { exact: true })
@@ -280,18 +314,14 @@ try {
       await unlock(janeKey, true)
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByRole('button', { name: 'Show my recipient card' }).click()
-      const card = await p
-        .locator('p')
-        .filter({ hasText: 'Give this card to the owner' })
-        .locator('code')
-        .innerText()
+      const card = await copyableAfter(p, 'Give this card to the owner')
       await p.context().addCookies(ownerCookies)
       await p.reload()
       await unlock(recovery)
       await p.getByRole('button', { name: 'Private synthetic credential' }).click()
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByLabel('Verified recipient card', { exact: true }).fill(card)
-      await p.getByRole('button', { name: 'Grant read access' }).click()
+      await p.getByRole('button', { name: 'Give read access' }).click()
       await p.getByText('Read access granted.').waitFor()
       await p.context().addCookies(memberCookies)
       await p.reload()
@@ -328,11 +358,7 @@ try {
       await p.getByRole('button', { name: 'Download recovery file' }).click()
       const kit = join(dir, 'synthetic-recovery.json')
       await (await download).saveAs(kit)
-      const code = await p
-        .locator('p')
-        .filter({ hasText: 'Save this recovery code separately' })
-        .locator('code')
-        .innerText()
+      const code = await copyableAfter(p, 'Save this recovery code separately')
       await p.getByRole('button', { name: 'Lock private vault' }).click()
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByLabel('Recovery file', { exact: true }).setInputFiles(kit)
@@ -373,23 +399,91 @@ try {
       await p.getByText(/Could not verify unlock material/).waitFor()
       await p.goto(origin + '/workspace')
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
-      const offer = p.getByRole('dialog', { name: 'Fingerprint' })
-      await offer.getByRole('button', { name: 'Set up fingerprint' }).waitFor()
+      const offer = p.getByRole('dialog', { name: 'Passkey' })
+      await offer.getByRole('button', { name: 'Set up a passkey' }).waitFor()
       await captureBoth(p, 'fingerprint-offer', false)
       await offer.getByRole('button', { name: 'Not now' }).click()
       await p.getByLabel('Computer name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
-      const ticketArea = p
-        .locator('section')
-        .filter({ has: p.getByRole('button', { name: 'Hide code' }) })
-      const hostTicket = await ticketArea.locator('code').last().innerText()
-      assert.match(await cli('host connect', hostTicket + '\n'), /Host enrolled/)
-      await p.reload()
+      // The connection code's own panel: the page around it also shows the sign-in callback addresses in copy boxes.
+      const ticketArea = p.locator('section.connectionCode')
+      const hostTicket = await ticketArea.locator('code.setupCommand').innerText()
+      // The commands and the code each sit in their own box with a Copy button; hiding the code is not final. The
+      // commands run as they stand: the installer checked against its served digest, the command installed pinned to
+      // its own, this broker filled in, the bridge socket set, and the bridge started (SOW 01, 3; install option C).
+      const brokerOrigin = new URL(p.url()).origin
+      const served = async (path: string) => (await (await p.request.get(brokerOrigin + path)).text()).trim()
+      const digests = { installer: await served('/update-client.sha256'), cli: await served('/openpassword-cli.sha256') }
+      assert.match(digests.installer, /^[0-9a-f]{64}$/)
+      assert.match(digests.cli, /^[0-9a-f]{64}$/)
+      // The served installer is the one its digest names.
+      assert.equal(
+        createHash('sha256')
+          .update(await (await p.request.get(brokerOrigin + '/update-client.sh')).body())
+          .digest('hex'),
+        digests.installer,
+      )
+      assert.equal(await ticketArea.locator('pre.setupCommand').innerText(), hostCommands(brokerOrigin, digests))
+      // Both digests are shown. This server runs from a checkout, not a packaged release, so no release page is linked
+      // (one that does not exist would be a dead link) and the caption says the digests are only this server's claim.
+      const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
+      assert.equal(await ticketArea.locator('.cliDigest code.installerDigest').innerText(), digests.installer)
+      assert.equal(await ticketArea.locator('.cliDigest code.commandDigest').innerText(), digests.cli)
+      assert.equal(await ticketArea.getByRole('link', { name: 'v' + version + ' release page' }).count(), 0)
+      await ticketArea.locator('.cliDigest .unpackaged').getByText(/source checkout, not a packaged release/).waitFor()
+      assert.equal((await p.request.get(brokerOrigin + '/update-client.sh')).status(), 200)
+      await ticketArea.getByRole('button', { name: 'Copy commands' }).waitFor()
+      await ticketArea.getByRole('button', { name: 'Copy code' }).waitFor()
+      await ticketArea.getByText(/cannot be shown again: remove the computer/).waitFor()
+      // Nothing overlaps the code at the narrowest and a wide width (usability rule 2).
+      for (const width of [320, 1440]) {
+        await p.setViewportSize({ width, height: 900 })
+        const codeBox = await ticketArea.locator('code.setupCommand').boundingBox(),
+          copyBox = await ticketArea.getByRole('button', { name: 'Copy code' }).boundingBox()
+        assert.ok(
+          codeBox && copyBox && copyBox.y >= codeBox.y + codeBox.height,
+          'the code runs into its buttons at ' + width,
+        )
+        assert.ok(codeBox.x + codeBox.width <= width, 'the code is cut off at ' + width)
+        // The whole Computers panel, down past the code, not only what fits in the window.
+        await captureElement(
+          p.getByRole('heading', { name: 'Computers', exact: true }).locator('xpath=..'),
+          'connection-code-' + width,
+        )
+      }
+      await p.setViewportSize({ width: 1280, height: 900 })
+      // Copy confirms; without the Clipboard API the button says so, and the code can still be selected by keyboard.
+      await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: new URL(p.url()).origin,
+      })
+      await ticketArea.getByRole('button', { name: 'Copy code' }).click()
+      await ticketArea.getByRole('button', { name: 'Copied' }).waitFor()
+      assert.equal(await p.evaluate(() => navigator.clipboard.readText()), hostTicket)
+      // A string, not a function: tsx keeps function names with an `__name` helper the page does not have, and a getter
+      // written as `get: () => ...` is named.
+      await p.evaluate(
+        "Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined, configurable: true })",
+      )
+      await ticketArea.getByRole('button', { name: 'Copy commands' }).click()
+      await ticketArea.getByRole('button', { name: 'Copy did not work: select it' }).waitFor()
+      await ticketArea.locator('code.setupCommand').focus()
+      assert.equal(await p.evaluate(() => String(window.getSelection())), hostTicket)
+      await ticketArea.getByRole('button', { name: 'Hide code' }).click()
+      assert.equal(await p.getByText(hostTicket).count(), 0)
+      await p.getByRole('button', { name: 'Show code' }).click()
+      assert.equal(await ticketArea.locator('code.setupCommand').innerText(), hostTicket)
+      assert.match(await cli('host connect', hostTicket + '\n'), /Computer connected/)
+      // No reload: the panel looks again while its code waits, and says so once the computer is connected.
+      await p
+        .getByRole('status')
+        .filter({ hasText: 'Synthetic build host is connected.' })
+        .waitFor({ timeout: 10000 })
       await p
         .locator('article')
         .filter({ hasText: 'Synthetic build host' })
         .getByText('Connected', { exact: true })
         .waitFor()
+      await captureBoth(p, 'computer-connected', false)
       // A real application callback on another origin, registered before step-up is required.
       const keyFile = join(dir, 'callback.key'),
         certFile = join(dir, 'callback.crt')
@@ -445,8 +539,8 @@ try {
       await applicationRow.getByRole('button', { name: 'Hide details' }).click()
       assert.equal(await fields.count(), 0)
       // One click, no name and no password.
-      await p.getByRole('button', { name: 'Set up fingerprint' }).click()
-      await p.getByRole('button', { name: /^Remove fingerprint on / }).waitFor()
+      await p.getByRole('button', { name: 'Set up a passkey' }).click()
+      await p.getByRole('button', { name: /^Remove passkey on / }).waitFor()
       await captureBoth(p, 'how-you-sign-in')
       const blocked = await p.request.post(origin + '/api/admin/hosts', {
         data: { label: 'Unapproved host' },
@@ -486,12 +580,48 @@ try {
       await p.getByRole('button', { name: 'Hide code' }).waitFor()
       await p.request.post(origin + '/api/admin/logout', { data: {} })
       await p.goto(origin)
-      await p.getByRole('button', { name: 'Sign in with fingerprint' }).waitFor()
+      await p.getByRole('button', { name: 'Sign in with passkey' }).waitFor()
       await checkScreen(p, 'sign-in-fingerprint')
-      await p.getByRole('button', { name: 'Sign in with fingerprint' }).click()
+      await p.getByRole('button', { name: 'Sign in with passkey' }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
-      // The host connected above asks for several grants; one page, and the fingerprint set up above approves them.
+      // The host connected above asks for several grants; one page, and the passkey set up above approves them.
       await checkBundles(p, origin, dir)
+      // A computer connects with nothing typed (release-056): it prints a link, code and key fingerprint; the owner
+      // opens the link, sees the same code, and approves with the passkey set up above. The CLI then says so.
+      const asking = spawn(process.execPath, ['public/openpassword-cli.cjs', 'host', 'connect'], {
+        env: {
+          ...process.env,
+          HOME: dir,
+          OPENPASSWORD_BROKER: origin,
+          OPENPASSWORD_HOST_HOME: join(dir, 'asking-host'),
+          OPENPASSWORD_HOST_LABEL: 'Synthetic asking host',
+        },
+      })
+      let asked = '',
+        askedOut = ''
+      asking.stderr!.on('data', (part) => (asked += part))
+      asking.stdout!.on('data', (part) => (askedOut += part))
+      const askingDone = once(asking, 'close')
+      asking.stdin!.end('\n')
+      for (let i = 0; i < 100 && !/Key fingerprint: .+\n/.test(asked); i++) await delay(100)
+      const approveLink = asked.match(/(https?:\/\/\S+\/computers\/approve\/\S+)/)?.[1]
+      const askedCode = asked.match(/Code: (\S+)/)?.[1]
+      assert.ok(approveLink && askedCode, 'host connect printed no link: ' + asked)
+      await p.goto(approveLink)
+      await p.getByRole('heading', { name: 'Connect a computer' }).waitFor()
+      assert.equal(await p.locator('dd code').first().innerText(), askedCode)
+      // The page says to approve only a computer the owner is connecting themselves, so a link sent by someone else is
+      // refused, and the fingerprint it shows is the one the terminal computed from its own key.
+      await p.getByText(/Approve only a computer you are connecting yourself/).waitFor()
+      assert.equal(await p.locator('dd code').nth(1).innerText(), asked.match(/Key fingerprint: (.+)\n/)?.[1])
+      await captureBoth(p, 'connect-computer-approve')
+      await p.getByRole('button', { name: 'Connect Synthetic asking host' }).click()
+      await p
+        .getByRole('status')
+        .filter({ hasText: 'Synthetic asking host is connected.' })
+        .waitFor()
+      assert.equal((await askingDone)[0], 0, asked)
+      assert.match(askedOut, /Computer connected: /)
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),
         state = 's'.repeat(43)
@@ -528,7 +658,9 @@ try {
       assert.equal(exchange.status, 200)
       application.closeAllConnections()
       application.close()
-      console.log('App sign-in consent reached the callback on another origin and the code was redeemed.')
+      console.log(
+        'App sign-in consent reached the callback on another origin and the code was redeemed.',
+      )
       console.log(
         'Recovery kit, passkey registration, approval challenge, authenticator-approved host and passwordless login passed.',
       )

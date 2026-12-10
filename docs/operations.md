@@ -180,7 +180,19 @@ Keep the reverse proxy's response timeout above 20 seconds. Each broker process 
 
 To reproduce the gateway load checks, in the project root on a development machine as an ordinary account (no sudo), run `node --import tsx scripts/gateway-load.ts --minute` for 3,000 scheduled chat requests over one minute or omit `--minute` for a 40-client burst. Both use loopback HTTP, a disposable SQLite vault and a simulated upstream. The check verifies dispatches, saved requests, consumption records and the grant's activity cursor.
 
+## Check an installation
+
+**Run as:** your own account through sudo · **Where:** the installed server · **sudo:** yes
+
+```sh
+sudo sh /opt/openpassword/current/deploy/verify-install.sh
+```
+
+It changes nothing. It checks that both units are active, that every TCP listener of either unit is on loopback and each listens on its configured port, that both health endpoints answer, and that the state directory is closed to group and others. It takes only the two ports and the broker's state directory path from the units' settings, and opens no file in that directory. If the broker unit reads an environment file, unsets the name, or names no directory, add `--state-dir DIR`, where DIR is the directory you have confirmed the running broker uses. It must agree with any value the unit itself sets. `--state-dir` does not help when the unit names the directory in a form the check cannot read with certainty: any quoted, escaped or spaced `Environment=` setting, even an unrelated one, beside a line that sets `OPENPASSWORD_HOME`, or an `UnsetEnvironment=` entry that names it with a value. Move such settings to an `EnvironmentFile=`, name the variable in `UnsetEnvironment=` only by itself, and then run the check with `--state-dir`. From a machine that must not reach the service ports, `sh deploy/verify-install.sh --outside vault.example.com 3000 4141` checks that HTTPS returns the health result there and that neither port accepts a connection. It ignores proxies and curl configuration files, and counts anything inconclusive as a failure. It does not cover a socket held by a systemd socket unit, UDP or Unix sockets, or a firewall.
+
 ## Upgrade a running systemd installation
+
+Broker responses carry an `OpenPassword-Release` header: the package version, followed by `+` and the first 12 characters of the commit when the broker runs from an installed release, taken from its `RELEASE.json`. If that file disagrees with the package or either value has an unexpected shape, no header is sent. After an upgrade or rollback, read it from the broker's `/health` to confirm which release is answering. The header is sent without sign-in, so anyone who can reach the broker can read the version.
 
 The release signer supplies the detached CLI signature as described in [SECURITY.md](../SECURITY.md). The Linux gate uses Node v24.19.0, runs the test suite, builds the exact commit with `make package COMMIT=<full-sha>`, then runs `make checksum`. Record the approved **archive digest, commit, version and architecture** independently of the file transfer. Keep the archive in gate custody.
 
@@ -227,7 +239,7 @@ On a systemd installation, `openpassword setup-code --ssh operator@host` uses th
 sudo cat /var/lib/openpassword/operator.token | /opt/openpassword/current/node/bin/node /opt/openpassword/current/public/openpassword-cli.cjs setup-code --operator-stdin
 ```
 
-A user installation can run `openpassword setup-code` on its host as its service owner (no sudo), with its existing OPENPASSWORD_HOME and OPENPASSWORD_PORT settings. A remote user installation can use `--ssh operator@host --user` when these settings and the executable are available to the noninteractive SSH shell. Enter the code only at your deployment's known console origin. Generating a new code invalidates the previous code. A canceled social enrollment needs a fresh code. Complete account setup, enroll the host under Workspace → Computers, then approve each agent request under Agent access.
+A user installation can run `openpassword setup-code` on its host as its service owner (no sudo), with its existing OPENPASSWORD_HOME (or ZEO_ROOT) and OPENPASSWORD_PORT settings, the same ones the broker runs with. A remote user installation can use `--ssh operator@host --user` when these settings and the executable are available to the noninteractive SSH shell. Enter the code only at your deployment's known console origin. Generating a new code invalidates the previous code. A canceled social enrollment needs a fresh code. Complete account setup, enroll the host under Workspace → Computers, then approve each agent request under Agent access.
 
 ## Vault threat boundary
 
@@ -244,6 +256,10 @@ For an existing vault, on the server, verify a recoverable backup first, then st
 Existing backup and restore scripts carry the opaque master.key file. Future snapshots contain the wrapped master key. Old backups may still contain the original unwrapped key and must retain their independent backup protection. A filesystem snapshot of the entire machine may include both credentials depending on how the external key is provisioned. A running broker still decrypts authorized values. Validate backup recovery with the separately held key before relying on this mode.
 
 For client updates, on each workstation as the account that uses the CLI (no sudo), run the installer from a verified release and set OPENPASSWORD_CLI_SHA256 to the CLI bundle digest from an independently authenticated release manifest. The installer checks this digest before executing the downloaded JavaScript. A checksum downloaded alongside a bundle from the same server only detects mismatched downloads.
+
+To first install the CLI on a computer, the owner copies one block from Workspace → Computers. It downloads this installer, checks it against the installer digest before running it, and runs it with OPENPASSWORD_CLI_SHA256 set to the CLI digest, then connects the computer. Both digests are the console's claim, so the panel shows them and links the GitHub release for the version. The owner can compare both once there. A substituted installer is refused before it runs, and the installer still refuses any other bundle. The downloaded installer is removed whether the install succeeds or not.
+
+**Releasing:** the GitHub release notes for each version carry both digests, from the packaged archive: `public/update-client.sha256` (the sha256 of `public/update-client.sh`) and `public/openpassword-cli.sha256` (the sha256 of `public/openpassword-cli.cjs`). Write them as `Installer digest (sha256): <64 hex>` and `CLI digest (sha256): <64 hex>` so that they match what the Computers panel shows. Publish the GitHub release with these notes before installing the archive on any server: a packaged server links that release page from the Computers panel, and an unpublished one is a dead link. A server run from a source checkout links no release page and says that its digests are only its own claim.
 
 ## Enroll an agent host and approve its agents
 

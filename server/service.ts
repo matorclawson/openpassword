@@ -6,12 +6,18 @@ import { consoleWrites } from './console-writes.ts'
 import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
+import { canonical, requestHash } from './request-digest.ts'
+import { approvalLines } from './approvals.ts'
+import { hasNonFinite } from './finite.ts'
 import { personalVault } from './personal-vault.ts'
+import { sshBroker } from './ssh-broker.ts'
 import { hosts } from './hosts.ts'
+import { connectionMove } from './connection-move.ts'
 import { bundles } from './bundles.ts'
 import { deposits } from './deposits.ts'
 import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
+import { releaseHeader, releaseIdentity } from './release-identity.ts'
 import { activity } from './activity.ts'
 import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
@@ -40,6 +46,12 @@ import { sourceOperation, readSource, ReadFailure } from './read-source.ts'
 import { project } from './projections.ts'
 import { uploadRequest } from './youtube.ts'
 import { gmailPage, GmailError } from './gmail.ts'
+import {
+  linkedinCommentary,
+  linkedinCommentaryProblem,
+  linkedinCreation,
+  linkedinLiteralFormat,
+} from './linkedin.ts'
 import { Readable } from 'node:stream'
 import {
   modelLease,
@@ -70,6 +82,13 @@ import {
   secretCallResponseHeaders,
   type CallPolicy,
 } from '../packages/connectors/index.ts'
+import {
+  ConnectorReadError,
+  telegramRead,
+  telegramReadPlan,
+  twilioReads,
+  twilioReadPlan,
+} from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 import { lookup as dnsLookup } from 'node:dns/promises'
@@ -81,6 +100,7 @@ import {
   vetDestination,
   type Lookup,
 } from './egress.ts'
+import { readBuild } from './build-info.ts'
 
 const fail = (statusCode: number, message: string): never => {
   throw new Refusal(statusCode, message)
@@ -100,18 +120,10 @@ class Unsent extends Error {
 }
 const now = () => Date.now(),
   iso = (n: number) => new Date(n).toISOString()
-const canonical = (v: unknown): string =>
-  JSON.stringify(v, (_k, x) =>
-    x && typeof x === 'object' && !Array.isArray(x)
-      ? Object.fromEntries(
-          Object.keys(x)
-            .sort()
-            .map((k) => [k, x[k]]),
-        )
-      : x,
-  )
 type Row = Record<string, any>
 function connectorRevision(provider: string, op: string) {
+  if (op === telegramRead) return 'telegram.bot@1'
+  if (twilioReads.some((read) => read === op)) return 'twilio.whatsapp@1'
   if (sourceOperation(op)) return provider + '.sources@1'
   if (provider === 'google_sheets') return 'google.sheets@1'
   if (['google.gmail.messages.read_page', 'google.gmail.labels.list'].includes(op))
@@ -174,6 +186,9 @@ export type Limits = {
   // address (default: OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS).
   lookup?: Lookup
   secretCallPrivateHosts?: string
+  connectorReadClock?: () => number
+  // Where the installed tree's RELEASE.json is (a test points it at a fixture).
+  buildRoot?: string
 }
 export function service(
   dir: string,
@@ -242,6 +257,11 @@ function createService(
     // With a held socket the next broker takes new connections, so a request that still reaches this one is answered.
     ...(limits.held ? { return503OnClosing: false } : {}),
     ...(proxies ? { trustProxy: proxies } : {}),
+  })
+  const identity = releaseIdentity()
+  // First, and on the raw response, so refusals and streamed answers carry it too.
+  api.addHook('onRequest', async (_r, reply) => {
+    if (identity) reply.raw.setHeader(releaseHeader, identity)
   })
   const update = releasing(api)
   const closer = limits.held ? heldClose(api) : undefined
@@ -327,6 +347,7 @@ function createService(
     draining = true
     feed.wakeAll()
   })
+  const build = readBuild(limits.buildRoot)
   api.addHook('onRequest', async (r, reply) => {
     if (r.url.split('?')[0] === '/health') return
     // Nothing new is admitted once a release is asked for: it could still be running when the database turns read-only.
@@ -392,7 +413,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh|call-policy))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh|call-policy))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -495,6 +516,24 @@ function createService(
         profileId(s)
     )
   }
+  api.post('/admin/connections/:id/label', async (r) => {
+    const { tenant } = session(r)
+    const c = conn(tenant, id(r))
+    own(r, c.id)
+    if (!c.active) fail(409, 'Connection revoked')
+    const { label } = z
+      .object({
+        label: z.string().refine((value) => !/\p{Cc}/u.test(value)).pipe(name),
+      })
+      .strict()
+      .parse(r.body)
+    if (label !== c.label)
+      tx(() => {
+        run('UPDATE connections SET label=? WHERE tenant=? AND id=?', label, tenant, c.id)
+        event(tenant, 'Connection label updated', c.id)
+      })
+    return { ok: true }
+  })
   api.post('/admin/connections/:id/sharing', async (r) => {
     const s = session(r),
       c = id(r)
@@ -564,6 +603,7 @@ function createService(
   }
   personalVault(api, db, session, event)
   const hostAccess = hosts(api, db, origin, session, event, initializeHostPolicy)
+  connectionMove(api, db, { session, event, tx, now })
   const grantWindows = new Map<string, { count: number; until: number }>()
   const counted = new WeakSet<FastifyRequest>()
   const swept = new WeakMap<object, number>()
@@ -603,6 +643,22 @@ function createService(
     actor(g.id)
     return g
   }
+  sshBroker(api, db, {
+    session,
+    grant,
+    identity: hostAccess.identity,
+    event,
+    seal,
+    open,
+    issuer: (g) => {
+      try {
+        checkIssuer(g)
+        return true
+      } catch {
+        return false
+      }
+    },
+  })
   for (const path of ['/admin/activity', '/v1/activity']) {
     api.get(path, async (r, reply) => {
       const q = z
@@ -707,6 +763,11 @@ function createService(
     )
       fail(415, 'Use JSON')
   })
+  // A number too large to hold would be read as an infinite value, which a re-written request or a digest turns into
+  // null. Every route that reads a JSON body refuses it; routes that keep the bytes parse them the same way first.
+  api.addHook('preValidation', async (r) => {
+    if (hasNonFinite(r.body)) fail(400, 'A number in the request is too large')
+  })
   api.addHook('preHandler', async (r) => {
     if (
       [
@@ -723,6 +784,7 @@ function createService(
         '/auth/google/start',
         '/v1/vault/deposits',
         '/v1/hosts/enroll',
+        '/v1/hosts/enrollments',
         '/v1/bundles',
         '/v1/connections/deposits',
         '/v1/device/authorizations',
@@ -753,6 +815,8 @@ function createService(
             : err.message,
       // Clients show agents only a detail marked public.
       ...(err instanceof Refusal && status < 500 ? { public: true } : {}),
+      // A closed-set code carries no detail, so it is safe to show with a 5xx refusal too.
+      ...(err instanceof Refusal && err.code ? { code: err.code } : {}),
     })
   })
   // What a finished model call leaves in the vault, whichever broker made it.
@@ -849,7 +913,20 @@ function createService(
             : 'ok',
     drain_supported: true,
     in_flight: inFlight,
+    build,
   }))
+  // The connector operations this build knows are shown to the owner only: the surface is not published.
+  api.get('/admin/build', async (r) => {
+    if (session(r).role !== 'owner') fail(403, 'Owner required')
+    return {
+      build,
+      contract: {
+        ops: Object.values(providers)
+          .flatMap((p) => p.actions.map((a) => a.id))
+          .sort(),
+      },
+    }
+  })
   function startSession(reply: import('fastify').FastifyReply, member?: Row) {
     const s = opaque()
     tx(() => {
@@ -1052,6 +1129,8 @@ function createService(
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       version: releasePackage.version,
+      // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
+      packaged: !!identity?.includes('+'),
       operation_stops: all('SELECT op FROM operation_stops WHERE tenant=? ORDER BY op', t).map(
         (x) => x.op,
       ),
@@ -1952,7 +2031,7 @@ function createService(
     b: Pick<GrantTerms, 'operations' | 'model_lease' | 'draft_limit'>,
   ) {
     if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
-      fail(422, 'Invalid grant')
+      fail(422, 'Invalid agent access')
     if (
       b.draft_limit &&
       !b.operations.some((x) =>
@@ -1989,7 +2068,7 @@ function createService(
     const t = s.tenant,
       c = conn(t, b.connection_id)
     if (!available(c.id, profileId(s))) fail(404, 'Connection unavailable')
-    if (!c.active) fail(422, 'Invalid grant')
+    if (!c.active) fail(422, 'Invalid agent access')
     if (b.provider !== undefined && c.provider !== b.provider)
       fail(422, 'The chosen service account belongs to a different service')
     checkTerms(c.provider, b)
@@ -2170,11 +2249,11 @@ function createService(
               receipt.grant_id,
               now(),
               now(),
-            ) ?? fail(403, 'Grant unavailable')
+            ) ?? fail(403, 'Agent access unavailable')
           hostAccess.bound(r, g.id, g.tenant)
           checkIssuer(g)
           const result = open(receipt.sealed, 'pair-receipt/' + fingerprint)
-          if (digest(result.access_token) !== g.access) fail(403, 'Grant unavailable')
+          if (digest(result.access_token) !== g.access) fail(403, 'Agent access unavailable')
           return result
         }
       }
@@ -2190,7 +2269,7 @@ function createService(
       }
       const g =
         get('SELECT * FROM grants WHERE id=? AND active=1 AND expires>?', p.grant_id, now()) ??
-        fail(403, 'Grant unavailable')
+        fail(403, 'Agent access unavailable')
       hostAccess.bound(r, g.id, g.tenant)
       checkIssuer(g)
       run('DELETE FROM pairs WHERE id=?', p.id)
@@ -2235,11 +2314,11 @@ function createService(
     const t = session(r).tenant
     const g =
       get('SELECT * FROM grants WHERE id=? AND tenant=?', id(r), t) ??
-      fail(404, 'Grant unavailable')
-    if (!grantManager(session(r), g)) fail(403, 'Grant unavailable')
+      fail(404, 'Agent access unavailable')
+    if (!grantManager(session(r), g)) fail(403, 'Agent access unavailable')
     tx(() => {
       if (!run('UPDATE grants SET active=0 WHERE id=? AND tenant=?', id(r), t).changes)
-        fail(404, 'Grant unavailable')
+        fail(404, 'Agent access unavailable')
       event(t, 'Access revoked', id(r))
     })
     return { ok: true }
@@ -2258,9 +2337,15 @@ function createService(
         .parse(r.body)
     const result = tx(() => {
       const pending =
-        get('SELECT conn FROM runs WHERE id=? AND tenant=?', id(r), t) ??
+        get('SELECT conn,op,preview FROM runs WHERE id=? AND tenant=?', id(r), t) ??
         fail(409, 'Approval unavailable')
       own(r, pending.conn)
+      if (
+        approve &&
+        pending.op === 'linkedin.post' &&
+        open(pending.preview, id(r) + '/preview').commentary_format !== linkedinLiteralFormat
+      )
+        fail(409, 'Submit a new LinkedIn request for approval')
       const batch = get('SELECT * FROM batches WHERE tenant=? AND approval=?', t, id(r))
       if (batch) {
         const view = batchView(db, batch)
@@ -2387,6 +2472,16 @@ function createService(
       },
     ]
   })
+  api.get('/v1/approvals', async (r) => {
+    const g = grant(r),
+      c = conn(g.tenant, g.connection_id),
+      { key } = z.object({ key: z.string().min(1).max(200).optional() }).strict().parse(r.query)
+    return approvalLines(
+      db,
+      { tenant: g.tenant, actor: g.id, connection: c.id, revision: Number(c.revision) },
+      key,
+    )
+  })
   api.get('/v1/models', async (r) => {
     const g = grant(r),
       lease = get('SELECT * FROM model_leases WHERE grant_id=? AND remaining>0', g.id)
@@ -2419,7 +2514,7 @@ function createService(
       !embeddingProviders.includes(c.provider) ||
       !JSON.parse(g.ops).includes(c.provider + '.chat')
     )
-      fail(403, 'Model grant required')
+      fail(403, 'Agent access to models required')
     const length = embeddingOffer.get(b.model)
     if (length === undefined) fail(403, 'Model is not offered for embeddings')
     // One entry for each vector asked for: texts, or arrays of token ids, whose count is then known exactly.
@@ -2612,7 +2707,7 @@ function createService(
       c = conn(g.tenant, g.connection_id),
       b = chat.parse(r.body)
     if (!c.active || !JSON.parse(g.ops).includes(c.provider + '.chat'))
-      fail(403, 'Model grant required')
+      fail(403, 'Agent access to models required')
     const remoteModel = c.provider === 'remote_gateway'
     if (
       remoteModel &&
@@ -2664,7 +2759,7 @@ function createService(
       b.stream_options?.include_usage === false &&
       get('SELECT 1 FROM model_budgets WHERE grant_id=?', g.id)
     )
-      fail(422, 'On a grant with a spending limit, leave include_usage out or make it true')
+      fail(422, 'On agent access with a spending limit, leave include_usage out or make it true')
     // A streamed reply is asked to end with its usage, unless the caller has already said.
     const askUsage = b.stream && !remoteModel && b.stream_options === undefined
     // What goes to the provider. On a grant with the length-limit setting, for a request with a response format, and
@@ -2986,14 +3081,14 @@ function createService(
         .strict()
         .parse(r.query)
       const g = grant(r)
-      if (q.connection_id !== g.connection_id) fail(403, 'Outside grant')
+      if (q.connection_id !== g.connection_id) fail(403, 'Outside this agent access')
       const c = conn(g.tenant, q.connection_id)
       if (
         c.provider !== 'google_gemini' ||
         !c.active ||
         !JSON.parse(g.ops).includes('gemini.image.edit')
       )
-        fail(403, 'Outside grant')
+        fail(403, 'Outside this agent access')
       checkDispatch(g.tenant, c.provider, 'gemini.image.edit')
       const type = String(r.headers['content-type'] ?? '')
       if (type.split(';')[0].trim().toLowerCase() !== 'image/png')
@@ -3049,14 +3144,14 @@ function createService(
       b = invocation.parse(r.body)
     if (operation !== b.operation_id + ':invoke') fail(400, 'Operation mismatch')
     if (b.connection_id !== g.connection_id || !JSON.parse(g.ops).includes(b.operation_id))
-      fail(403, 'Outside grant')
+      fail(403, 'Outside this agent access')
     const c = conn(g.tenant, b.connection_id)
     if (
       c.provider === 'remote_gateway' ||
       (b.operation_id === c.provider + '.chat' &&
         get('SELECT 1 FROM model_leases WHERE grant_id=?', g.id))
     )
-      fail(403, 'Use the metered chat endpoint for this grant')
+      fail(403, 'Use the metered chat endpoint for this agent access')
     const a = providers[c.provider].actions.find((x) => x.id === b.operation_id)!
     attribute(g, c, a.id)
     const revision = connectorRevision(c.provider, a.id)
@@ -3067,9 +3162,7 @@ function createService(
       !['google.gmail.messages.read_page', 'google.gmail.labels.list'].includes(a.id)
     if (b.connector_revision && b.connector_revision !== revision && !legacyOne)
       fail(400, 'Unknown connector revision')
-    const hash = digest(
-      canonical([b.operation_id, b.arguments, b.expect ?? null, b.connector_revision ?? null]),
-    )
+    const hash = requestHash(b)
     if (
       a.id.startsWith('loops.contacts.') &&
       ['loops.contacts.import_chunk', 'loops.contacts.inspect_batch'].includes(a.id)
@@ -3106,7 +3199,7 @@ function createService(
       a.id === c.provider + '.chat' &&
       get('SELECT grant_id FROM model_leases WHERE grant_id=?', g.id)
     )
-      fail(409, 'Use the lease-aware chat endpoint for this grant')
+      fail(409, 'Use the lease-aware chat endpoint for this agent access')
     const old = get(
       'SELECT * FROM runs WHERE actor=? AND conn=? AND idem=?',
       g.id,
@@ -3161,6 +3254,15 @@ function createService(
         ? b.arguments.method !== 'GET'
         : a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
+    let args = b.arguments
+    if (a.id === 'linkedin.post') {
+      if (old && open(old.preview, ex + '/preview').commentary_format !== linkedinLiteralFormat)
+        fail(409, 'Submit a new LinkedIn request for approval')
+      const problem = linkedinCommentaryProblem(b.arguments.commentary)
+      if (problem !== null) return fail(422, 'Invalid LinkedIn commentary: ' + problem)
+      const commentary = linkedinCommentary(b.arguments.commentary)!
+      args = { ...b.arguments, commentary }
+    }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
     // An edit's images are read from what this grant staged, and checked against the digests it
@@ -3176,17 +3278,39 @@ function createService(
       staged = references.resolve({ tenant: g.tenant, actor: g.id, conn: c.id }, named)
     }
     const images = staged?.map((x) => x.base64)
+    const connectorResources = () =>
+      JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels ?? '[]') as string[]
+    let connectorRead:
+      ReturnType<typeof telegramReadPlan> | ReturnType<typeof twilioReadPlan> | undefined
     let request: ReturnType<typeof buildRequest>
     try {
-      request = buildRequest(
-        c.provider,
-        a.id,
-        a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
-        secret,
-        images,
-        policy,
-      )
-    } catch {
+      if (a.id === telegramRead)
+        connectorRead = telegramReadPlan(b.arguments, connectorResources(), secret)
+      if (twilioReads.some((read) => read === a.id))
+        connectorRead = twilioReadPlan(
+          a.id,
+          b.arguments,
+          connectorResources(),
+          secret,
+          limits.connectorReadClock?.() ?? now(),
+        )
+      request =
+        connectorRead ??
+        buildRequest(
+          c.provider,
+          a.id,
+          a.id === 'google.gmail.messages.read_page' ? {} : args,
+          secret,
+          images,
+          policy,
+        )
+    } catch (error) {
+      if (error instanceof ConnectorReadError)
+        return {
+          status: 'failed_safe',
+          execution_id: ex,
+          normalized_error: { code: 'REQUEST_REFUSED', message: error.message },
+        }
       return fail(422, 'Invalid operation arguments')
     }
     pruneArtifacts()
@@ -3383,6 +3507,8 @@ function createService(
                     size_bytes: x.size_bytes,
                   })),
                 }
+              if (a.id === 'linkedin.post')
+                return { ...b.arguments, commentary_format: linkedinLiteralFormat }
               const snapshot = approvalSnapshot(a.id, b.arguments, {
                 device_id: g.id,
                 device_name: g.label,
@@ -3410,9 +3536,10 @@ function createService(
     let changed = false
     try {
       if (
-        typeof stored !== 'string' ||
-        (['bluesky', 'reddit_read', 'github_read'].includes(c.provider) &&
-          stored.trimStart().startsWith('{'))
+        !connectorRead &&
+        (typeof stored !== 'string' ||
+          (['bluesky', 'reddit_read', 'github_read'].includes(c.provider) &&
+            stored.trimStart().startsWith('{')))
       ) {
         secret = await credential(c)
         grant(r)
@@ -3421,7 +3548,7 @@ function createService(
         request = buildRequest(
           c.provider,
           a.id,
-          a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
+          a.id === 'google.gmail.messages.read_page' ? {} : args,
           secret,
           images,
           policy,
@@ -3547,7 +3674,24 @@ function createService(
         const current = conn(g.tenant, c.id)
         if (!current.active || current.revision !== c.revision) throw Error('Connection changed')
       }
-      if (scope && bundle) {
+      if (connectorRead) {
+        const result = await connectorRead.read(send, () => {
+          grant(r)
+          checkDispatch(g.tenant, c.provider, a.id)
+          const live = conn(g.tenant, c.id)
+          if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+        })
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result,
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical(result)),
+          },
+        }
+      } else if (scope && bundle) {
         const result = await issues.sendFiles(scope, bundle, ex, secret, send, () => {
           if (issueScope(r, c.id).revision !== scope.revision) fail(409, 'Connection changed')
         })
@@ -3854,6 +3998,19 @@ function createService(
           normalized_error: null,
           receipt: { result_digest: sha, connector_revision: revision },
         }
+      } else if (a.id === 'linkedin.post') {
+        const result = await linkedinCreation(await send(request.url, request.init))
+        if (result.post_id.includes(secret)) throw Error('Sensitive response')
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result,
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical(result)),
+          },
+        }
       } else {
         const res =
           c.provider === 'loops'
@@ -4128,19 +4285,21 @@ function createService(
         status: effect && !unsent ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
-          e instanceof ArtifactFull
-            ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
-            : e instanceof Unsent
-              ? { code: e.code, message: e.message }
-            : unsent
-              ? { code: 'DESTINATION_REFUSED', message: 'destination_refused' }
-            : e instanceof ConnectionChanged
-              ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
-              : e instanceof GmailError || e instanceof ReadFailure
+          e instanceof ConnectorReadError
+            ? { code: 'REQUEST_REFUSED', message: e.message }
+            : e instanceof ArtifactFull
+              ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
+              : e instanceof Unsent
                 ? { code: e.code, message: e.message }
-            : gmail
-              ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
-              : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
+                : unsent
+                  ? { code: 'DESTINATION_REFUSED', message: 'destination_refused' }
+                  : e instanceof ConnectionChanged
+                    ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
+                    : e instanceof GmailError || e instanceof ReadFailure
+                      ? { code: e.code, message: e.message }
+                      : gmail
+                        ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
+                        : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
       }
     }
     // A body handed back is not kept: a repeat of the call answers with its status, headers and digest.
