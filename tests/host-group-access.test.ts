@@ -83,7 +83,7 @@ test('a computer that asks says it may serve a group, the owner is shown that be
     assert.equal(shown.json().group_access, group === true)
     const approved = await b.admin('/admin/host-requests/' + req.request_id + '/approve', { link, shown_code: req.code })
     assert.equal(approved.statusCode, 200, approved.body)
-    assert.equal(Number(b.db.prepare('SELECT group_access FROM cli_hosts WHERE id=?').get(approved.json().host_id)!.group_access), group === true ? 1 : 0)
+    assert.equal(b.db.prepare('SELECT 1 FROM host_group WHERE host=?').get(approved.json().host_id) !== undefined, group === true)
   }
   assert.equal((b.events().match(/Host connected \(group access\)/g) ?? []).length, 1)
 })

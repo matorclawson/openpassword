@@ -1120,7 +1120,7 @@ function createService(
       role: s.role,
       managed_hosts: hostAccess.managed(t),
       hosts: all(
-        'SELECT id,label,revoked,expires,pub IS NOT NULL AS enrolled,group_access FROM cli_hosts WHERE tenant=? ORDER BY rowid DESC',
+        'SELECT id,label,revoked,expires,pub IS NOT NULL AS enrolled,EXISTS(SELECT 1 FROM host_group g WHERE g.host=cli_hosts.id) AS group_access FROM cli_hosts WHERE tenant=? ORDER BY rowid DESC',
         t,
       ),
       requests: all(

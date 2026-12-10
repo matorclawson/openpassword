@@ -20,10 +20,9 @@ export function hosts(
     CREATE TABLE IF NOT EXISTS host_grants(grant_id TEXT PRIMARY KEY,host TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_nonces(host TEXT,nonce TEXT,expires INTEGER,PRIMARY KEY(host,nonce));
     CREATE INDEX IF NOT EXISTS nonce_expiry ON host_nonces(expires);`)
-  // Whether the computer said, when it connected, that its bridge may serve a group of accounts. The owner sees it before
-  // approving a computer that asked, and on the list of computers after.
-  if (!(db.prepare('PRAGMA table_info(cli_hosts)').all() as { name: string }[]).some((c) => c.name === 'group_access'))
-    db.exec('ALTER TABLE cli_hosts ADD COLUMN group_access INTEGER NOT NULL DEFAULT 0')
+  // The computers that said, when they connected, that their bridge may serve a group of accounts. The owner sees it before
+  // approving a computer that asked, and on the list of computers after. A table of its own, so cli_hosts keeps its columns.
+  db.exec('CREATE TABLE IF NOT EXISTS host_group(host TEXT PRIMARY KEY)')
   db.exec(
     'CREATE TABLE IF NOT EXISTS standalone_workspaces(tenant TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS host_policy(version INTEGER PRIMARY KEY)',
   )
@@ -76,10 +75,11 @@ export function hosts(
       .parse(r.body)
     const host = db
       .prepare(
-        'UPDATE cli_hosts SET ticket=NULL,pub=?,group_access=? WHERE id=? AND ticket=? AND expires>? AND revoked=0 RETURNING id,tenant',
+        'UPDATE cli_hosts SET ticket=NULL,pub=? WHERE id=? AND ticket=? AND expires>? AND revoked=0 RETURNING id,tenant',
       )
-      .get(b.key, b.group_access ? 1 : 0, b.ticket.slice(0, 36), digest(b.ticket.slice(37)), Date.now())
+      .get(b.key, b.ticket.slice(0, 36), digest(b.ticket.slice(37)), Date.now())
     if (!host) deny()
+    if (b.group_access) db.prepare('INSERT OR REPLACE INTO host_group VALUES(?)').run(String(host.id))
     event(String(host.tenant), b.group_access ? 'Host connected (group access)' : 'Host connected', String(host.id))
     // Said back, so a computer talking to a broker that does not record it can tell.
     return { id: host.id, group_access: b.group_access === true }
@@ -238,8 +238,9 @@ export function hosts(
         throw new Refusal(409, 'A computer with this key is already connected')
       const host = randomUUID()
       db.prepare(
-        'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub,group_access) VALUES(?,?,?,NULL,?,?,?)',
-      ).run(host, s.tenant, String(row.label), Date.now(), String(row.pub), Number(row.group_access) === 1 ? 1 : 0)
+        'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub) VALUES(?,?,?,NULL,?,?)',
+      ).run(host, s.tenant, String(row.label), Date.now(), String(row.pub))
+      if (Number(row.group_access) === 1) db.prepare('INSERT INTO host_group VALUES(?)').run(host)
       db.prepare("UPDATE host_requests SET state='approved',host=?,tenant=? WHERE id=?").run(
         host,
         s.tenant,
