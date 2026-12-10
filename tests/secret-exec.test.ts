@@ -166,3 +166,13 @@ test('a refused reveal starts nothing and prints no key', async (t) => {
   assert.equal(existsSync(marker), false)
   assert.ok(!out.stdout.includes(keys.app) && !out.stderr.includes(keys.app))
 })
+
+test('a wait that is not a number of seconds is refused before anything is asked for', async (t) => {
+  const b = await setup(t)
+  for (const wait of ['soon', 'NaN', '-1', '99999', 'Infinity']) {
+    const out = await b.run({ OPENPASSWORD_SECRET_WAIT: wait }, 'secret', 'exec', '--env', 'APP_KEY=app', '--', ...child(0, 'APP_KEY'))
+    assert.notEqual(out.code, 0, wait)
+    assert.match(out.stderr, /OPENPASSWORD_SECRET_WAIT/)
+  }
+  assert.equal(b.seen.length, 0)
+})

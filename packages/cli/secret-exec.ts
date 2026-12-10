@@ -89,7 +89,11 @@ export async function secretExec(args: string[], deps: SecretExecDeps): Promise<
   const { wanted, command } = parseSecretExec(args, env)
   // The command's environment is this one as it was, plus the keys: asking sets the profile in the CLI's own.
   const base = { ...env }
-  const waitMs = (deps.waitSeconds ?? Number(env.OPENPASSWORD_SECRET_WAIT ?? 120)) * 1000
+  const seconds = deps.waitSeconds ?? Number(env.OPENPASSWORD_SECRET_WAIT ?? 120)
+  // Checked before anything is asked for: a value that is not a number would make the wait never end.
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 3600)
+    throw Error('OPENPASSWORD_SECRET_WAIT must be a number of seconds from 0 to 3600')
+  const waitMs = seconds * 1000
   const values: Record<string, string> = {}
   for (const { name, profile } of wanted) {
     try {

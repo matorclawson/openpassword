@@ -3259,6 +3259,7 @@ function createService(
           g.id,
         )
       : undefined
+    if (reveal && Object.keys(b.arguments).length) fail(422, 'A reveal takes no arguments')
     if (reveal && !revealHost) fail(403, 'A reveal needs agent access bound to an enrolled computer')
     if (reveal && !get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id))
       fail(409, 'Its owner has not allowed this stored key to be revealed')

@@ -100,10 +100,10 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }) {
     return { res, id: String(g.device_id), token: String(g.access_token) }
   }
   // The call, signed as the computer would sign it over the exact body, once per request.
-  const reveal = async (token: string, idempotency_key: string, proved = true) => {
+  const reveal = async (token: string, idempotency_key: string, proved = true, args: object = {}) => {
     bindAll()
     const url = '/v1/operations/' + op + ':invoke'
-    const payload = { connection_id: connection, operation_id: op, arguments: {}, idempotency_key }
+    const payload = { connection_id: connection, operation_id: op, arguments: args, idempotency_key }
     const authorization = 'Bearer ' + token
     const headers: Record<string, string> = { 'openpassword-protocol-version': '1', authorization }
     if (proved) {
@@ -218,4 +218,17 @@ test('a reveal allowance is off unless the owner sets it on the grant; within it
   // An allowance on a grant that does not reveal is refused.
   const other = await b.send('POST', '/admin/grants', { label: 'x', connection_id: b.connection, operations: ['stored_secret.call'], hours: 1, draft_limit: 3 }, b.h)
   assert.equal(other.statusCode, 403, other.body)
+})
+
+test('a reveal takes no arguments', async (t) => {
+  const b = await broker(t)
+  const g = await b.grantFor([op], true)
+  b.enroll()
+  assert.equal((await b.allow()).statusCode, 200)
+  const refused = await b.reveal(g.token!, 'with-args', true, { reason: 'please' })
+  assert.equal(refused.statusCode, 422, refused.body)
+  // Nothing was asked of the owner for it.
+  const db = new DatabaseSync(join(b.dir, 'vault.sqlite'))
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM runs WHERE op='stored_secret.reveal'").get() as { n: number }).n, 0)
+  db.close()
 })
