@@ -1,0 +1,117 @@
+{
+  "table_revision": "interim-1",
+  "source": "Hand-written from CONTRACT-pomar-result-v1.md (Pomar main 04c5311, 9 Dec 2026). To be replaced by the member table Pomar generates from its Go structs; a Pomar release that changes that table is not signed for until this copy is updated by a reviewed change.",
+  "schema": "pomar.result/v1",
+  "max_bytes": 65536,
+  "types": {
+    "top": {
+      "schema": { "t": "const:pomar.result/v1", "req": true },
+      "attempt": { "t": "string", "req": true },
+      "command": { "t": "strings", "req": true },
+      "state": { "t": "state", "req": true },
+      "exit_code": { "t": "exit", "req": true },
+      "host_condition": { "t": "string", "req": true },
+      "reason": { "t": "string", "req": true },
+      "created": { "t": "rfc3339", "req": true },
+      "ended": { "t": "rfc3339", "req": true },
+      "class": { "t": "obj:class", "req": true },
+      "peaks": { "t": "obj:peaks", "req": true },
+      "host": { "t": "hex64orEmpty", "req": true },
+      "env": { "t": "obj:env", "req": true },
+      "pomar_version": { "t": "string" },
+      "command_sha256": { "t": "hex64" },
+      "image_digest": { "t": "digest" },
+      "image_arm64": { "t": "digest" },
+      "kernel_sha256": { "t": "hex64" },
+      "vminit_digest": { "t": "digest" },
+      "host_bin_sha256": { "t": "hex64" },
+      "package_set": { "t": "hex64" },
+      "artifact_shim_sha256": { "t": "hex64" },
+      "rootfs_sha256": { "t": "hex64" },
+      "mirror": { "t": "string" },
+      "ref": { "t": "string" },
+      "sha": { "t": "string" },
+      "git": { "t": "string" },
+      "release_base": { "t": "string" },
+      "base_sha": { "t": "string" },
+      "repo": { "t": "string" },
+      "readonly_source": { "t": "const:true" },
+      "reach": { "t": "obj:reach" },
+      "started_by_uid": { "t": "int" },
+      "npm_lock": { "t": "obj:npm_lock" },
+      "inputs": { "t": "arr:input:16" },
+      "output_log": { "t": "obj:output_log" },
+      "outputs": { "t": "arr:output:16" },
+      "artifact_output_count": { "t": "int" }
+    },
+    "class": {
+      "name": { "t": "string", "req": true },
+      "vcpu": { "t": "int", "req": true },
+      "memory_bytes": { "t": "int", "req": true },
+      "vm_overhead_bytes": { "t": "int", "req": true },
+      "disk_peak_bytes": { "t": "int", "req": true },
+      "concurrency": { "t": "int", "req": true },
+      "measured": { "t": "bool", "req": true },
+      "time_limit_s": { "t": "int" },
+      "log_cap_bytes": { "t": "int" },
+      "output_cap_bytes": { "t": "int" },
+      "artifact_output": { "t": "obj:artifact_output" }
+    },
+    "artifact_output": {
+      "per_file_bytes": { "t": "int", "req": true },
+      "max_files": { "t": "int", "req": true },
+      "transfer_seconds": { "t": "int", "req": true },
+      "names": { "t": "strings", "req": true },
+      "provisional": { "t": "bool", "req": true },
+      "measured_bytes": { "t": "int", "req": true },
+      "margin_bytes": { "t": "int", "req": true },
+      "measurement_attempt": { "t": "string" },
+      "measurement_result_sha256": { "t": "string" }
+    },
+    "peaks": {
+      "vm_pid": { "t": "int" },
+      "vm_start": { "t": "string" },
+      "mem_peak_bytes": { "t": "int" },
+      "cpu_seconds": { "t": "float" },
+      "peak_cores": { "t": "float" },
+      "disk_peak_bytes": { "t": "int" },
+      "samples": { "t": "int" },
+      "link": { "t": "string" }
+    },
+    "env": {
+      "uid": { "t": "int" },
+      "gid": { "t": "int" },
+      "HOME": { "t": "string" },
+      "GOPROXY": { "t": "string" }
+    },
+    "reach": {
+      "head": { "t": "string", "req": true },
+      "head_refs": { "t": "strings:8", "req": true },
+      "head_ref_count": { "t": "int", "req": true },
+      "base": { "t": "string" },
+      "base_ref": { "t": "string" }
+    },
+    "npm_lock": {
+      "path": { "t": "string", "req": true },
+      "sha256": { "t": "hex64", "req": true },
+      "packages": { "t": "int", "req": true }
+    },
+    "input": {
+      "name": { "t": "name", "req": true },
+      "bytes": { "t": "int", "req": true },
+      "sha256": { "t": "hex64", "req": true }
+    },
+    "output_log": {
+      "bytes": { "t": "int", "req": true },
+      "served_bytes": { "t": "int", "req": true },
+      "sha256": { "t": "hex64", "req": true },
+      "truncated": { "t": "bool", "req": true }
+    },
+    "output": {
+      "name": { "t": "name", "req": true },
+      "status": { "t": "outputStatus", "req": true },
+      "bytes": { "t": "int" },
+      "sha256": { "t": "hex64" }
+    }
+  }
+}
