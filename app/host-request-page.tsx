@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
-type View = { id: string; label: string; code: string; key_fingerprint: string; expires_at: string }
+type View = { id: string; label: string; code: string; key_fingerprint: string; group_access?: boolean; expires_at: string }
 
 export function HostRequestPage({
   id,
@@ -105,6 +105,15 @@ export function HostRequestPage({
           <dd>
             <code>{view.key_fingerprint}</code>
           </dd>
+          {view.group_access && (
+            <>
+              <dt>Group access</dt>
+              <dd>
+                <strong>Other accounts in a group on this computer can use its key.</strong> Approve only if every account
+                in that group is yours or is trusted with what this computer can do.
+              </dd>
+            </>
+          )}
         </dl>
         <p>
           <strong>

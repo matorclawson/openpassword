@@ -65,31 +65,57 @@ test(
     await once(bridge.stderr, 'data')
     // Only the account that runs the bridge can open its socket, unless the owner asked for group access.
     assert.equal(statSync(socket).mode & 0o777, 0o600)
-    // Group access is a choice made on the command line, and it is the only way the socket is opened to a group.
+    // Group access is a choice made when the computer is connected and again when its bridge starts; only then is the socket
+    // opened to a group.
     const groupDir = mkdtempSync(join(tmpdir(), 'op-group-')),
       groupSocket = join(groupDir, 'host.sock')
     t.after(() => rmSync(groupDir, { recursive: true, force: true }))
     chmodSync(groupDir, 0o770)
-    const grouped = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve', '--group-access'], {
-      env: { ...env, OPENPASSWORD_HOST_SOCKET: groupSocket },
+    const exits = async (child: ReturnType<typeof spawn>, why: string) => {
+      t.after(() => {
+        child.kill()
+      })
+      const ended = await Promise.race([
+        once(child, 'exit').then(([code]) => ({ code })),
+        new Promise<{ code: 'still running' }>((done) => setTimeout(() => done({ code: 'still running' }), 5000)),
+      ])
+      assert.ok(typeof ended.code === 'number' && ended.code !== 0, why + ', got ' + ended.code)
+    }
+    // A computer connected without group access cannot start a group bridge, however loose or strict its directory.
+    await exits(
+      spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve', '--group-access'], {
+        env: { ...env, OPENPASSWORD_HOST_SOCKET: groupSocket },
+      }),
+      'a computer connected without group access must not serve a group',
+    )
+    // One connected with it says so to the broker, which lists it, and its bridge may serve the group.
+    const groupHome = join(groupDir, 'host-home'),
+      groupEnv = { ...env, OPENPASSWORD_HOST_HOME: groupHome, OPENPASSWORD_HOST_SOCKET: groupSocket }
+    const groupTicket = (await post('/admin/hosts', { label: 'group host' }, cookie)).json().ticket
+    const groupConnect = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'connect', '--group-access'], {
+      env: groupEnv,
     })
+    const groupConnected = once(groupConnect, 'exit')
+    groupConnect.stdin.end(groupTicket + '\n')
+    assert.equal((await groupConnected)[0], 0)
+    const listed = (await api.inject({ url: '/admin/workspace', headers: { cookie } })).json().hosts
+    assert.deepEqual(listed.map((h: { label: string; group_access: number }) => [h.label, h.group_access]).sort(), [
+      ['group host', 1],
+      ['test host', 0],
+    ])
+    const grouped = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve', '--group-access'], { env: groupEnv })
     t.after(() => {
       grouped.kill()
     })
     await once(grouped.stderr, 'data')
     assert.equal(statSync(groupSocket).mode & 0o777, 0o660)
     // Without the flag the same directory is refused and the bridge does not start.
-    const loose = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve'], {
-      env: { ...env, OPENPASSWORD_HOST_SOCKET: join(groupDir, 'other.sock') },
-    })
-    t.after(() => {
-      loose.kill()
-    })
-    const ended = await Promise.race([
-      once(loose, 'exit').then(([code]) => ({ code })),
-      new Promise<{ code: 'still running' }>((done) => setTimeout(() => done({ code: 'still running' }), 5000)),
-    ])
-    assert.ok(typeof ended.code === 'number' && ended.code !== 0, 'a loose socket directory must stop the bridge, got ' + ended.code)
+    await exits(
+      spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve'], {
+        env: { ...groupEnv, OPENPASSWORD_HOST_SOCKET: join(groupDir, 'other.sock') },
+      }),
+      'a loose socket directory must stop the bridge',
+    )
     const agent = cli('pair')
     t.after(() => {
       agent.kill()

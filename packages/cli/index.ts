@@ -417,7 +417,11 @@ async function main() {
     })
     return
   }
-  if (cmd === 'connect' || (cmd === 'host' && args.length === 1 && args[0] === 'connect')) {
+  if (
+    cmd === 'connect' ||
+    (cmd === 'host' && args[0] === 'connect' && (args.length === 1 || (args.length === 2 && args[1] === '--group-access')))
+  ) {
+    const groupAccess = cmd === 'host' && args[1] === '--group-access'
     if (cmd === 'connect' && args.length)
       throw Error('Paste the enrollment token at the prompt or provide it on stdin.')
     if (process.stdin.isTTY)
@@ -446,11 +450,13 @@ async function main() {
     if (!ticket && cmd !== 'host') throw Error('An enrollment token is required.')
     if (cmd === 'host') {
       // No code: ask, and wait for the owner to approve from the printed link.
-      if (ticket) await enroll(client.origin, ticket)
+      if (ticket) await enroll(client.origin, ticket, groupAccess)
       else
         await requestConnection(
           client.origin,
           (process.env.OPENPASSWORD_HOST_LABEL || hostname()).slice(0, 100),
+          undefined,
+          groupAccess,
         )
       // The next step, named: without the bridge running, agents on this computer cannot ask for access.
       if (!process.env.OPENPASSWORD_HOST_SOCKET)
@@ -535,7 +541,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host serve | host status | host proxy [PORT] | secret exec --env NAME=PROFILE -- COMMAND | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect [--group-access] | host serve [--group-access] | host status | host proxy [PORT] | secret exec --env NAME=PROFILE -- COMMAND | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

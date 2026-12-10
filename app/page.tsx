@@ -80,7 +80,7 @@ type Grant = {
 type Approval = { id: string; actor: string; conn: string; op: string; preview: unknown }
 type Workspace = {
   managed_hosts: boolean
-  hosts: { id: string; label: string; expires: number; revoked: number; enrolled: number }[]
+  hosts: { id: string; label: string; expires: number; revoked: number; enrolled: number; group_access?: number }[]
   requests: { id: string; label: string; host: string }[]
   version: string
   packaged: boolean

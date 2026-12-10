@@ -20,6 +20,10 @@ export function hosts(
     CREATE TABLE IF NOT EXISTS host_grants(grant_id TEXT PRIMARY KEY,host TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_nonces(host TEXT,nonce TEXT,expires INTEGER,PRIMARY KEY(host,nonce));
     CREATE INDEX IF NOT EXISTS nonce_expiry ON host_nonces(expires);`)
+  // Whether the computer said, when it connected, that its bridge may serve a group of accounts. The owner sees it before
+  // approving a computer that asked, and on the list of computers after.
+  if (!(db.prepare('PRAGMA table_info(cli_hosts)').all() as { name: string }[]).some((c) => c.name === 'group_access'))
+    db.exec('ALTER TABLE cli_hosts ADD COLUMN group_access INTEGER NOT NULL DEFAULT 0')
   db.exec(
     'CREATE TABLE IF NOT EXISTS standalone_workspaces(tenant TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS host_policy(version INTEGER PRIMARY KEY)',
   )
@@ -66,16 +70,19 @@ export function hosts(
       .object({
         ticket: z.string().regex(/^[a-f0-9-]{36}\.[\w-]{43}$/),
         key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+        group_access: z.boolean().optional(),
       })
+      .strict()
       .parse(r.body)
     const host = db
       .prepare(
-        'UPDATE cli_hosts SET ticket=NULL,pub=? WHERE id=? AND ticket=? AND expires>? AND revoked=0 RETURNING id,tenant',
+        'UPDATE cli_hosts SET ticket=NULL,pub=?,group_access=? WHERE id=? AND ticket=? AND expires>? AND revoked=0 RETURNING id,tenant',
       )
-      .get(b.key, b.ticket.slice(0, 36), digest(b.ticket.slice(37)), Date.now())
+      .get(b.key, b.group_access ? 1 : 0, b.ticket.slice(0, 36), digest(b.ticket.slice(37)), Date.now())
     if (!host) deny()
-    event(String(host.tenant), 'Host connected', String(host.id))
-    return { id: host.id }
+    event(String(host.tenant), b.group_access ? 'Host connected (group access)' : 'Host connected', String(host.id))
+    // Said back, so a computer talking to a broker that does not record it can tell.
+    return { id: host.id, group_access: b.group_access === true }
   })
 
   // Connecting a computer without a ticket (release-056, Architect dacfb79b). The computer asks with its label and
@@ -88,6 +95,8 @@ export function hosts(
     code TEXT NOT NULL,link TEXT NOT NULL,poll TEXT NOT NULL,source TEXT NOT NULL,expires INTEGER NOT NULL,
     state TEXT NOT NULL DEFAULT 'waiting',host TEXT,tenant TEXT);
     CREATE INDEX IF NOT EXISTS host_requests_waiting ON host_requests(state,expires);`)
+  if (!(db.prepare('PRAGMA table_info(host_requests)').all() as { name: string }[]).some((c) => c.name === 'group_access'))
+    db.exec('ALTER TABLE host_requests ADD COLUMN group_access INTEGER NOT NULL DEFAULT 0')
   const requestLife = 600000,
     perSource = 3,
     allWaiting = 200
@@ -133,7 +142,7 @@ export function hosts(
   }
   api.post('/v1/hosts/enrollments', async (r) => {
     const b = z
-      .object({ label: z.string().trim().min(1).max(100), key: hostKey })
+      .object({ label: z.string().trim().min(1).max(100), key: hostKey, group_access: z.boolean().optional() })
       .strict()
       .parse(r.body)
     const id = randomUUID(),
@@ -157,8 +166,8 @@ export function hosts(
           'Too many computers are waiting for approval. Try again in a few minutes, or connect this one with a connection code from Workspace → Computers',
         )
       db.prepare(
-        'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires) VALUES(?,?,?,?,?,?,?,?)',
-      ).run(id, b.label, b.key, code, digest(link), digest(poll), network(r.ip), Date.now() + requestLife)
+        'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires,group_access) VALUES(?,?,?,?,?,?,?,?,?)',
+      ).run(id, b.label, b.key, code, digest(link), digest(poll), network(r.ip), Date.now() + requestLife, b.group_access ? 1 : 0)
       db.exec('COMMIT')
     } catch (e) {
       db.exec('ROLLBACK')
@@ -167,6 +176,7 @@ export function hosts(
     return {
       request_id: id,
       code,
+      group_access: b.group_access === true,
       key_fingerprint: keyFingerprint(b.key),
       approve_url: origin + '/computers/approve/' + id + '#' + link,
       poll_token: poll,
@@ -204,6 +214,7 @@ export function hosts(
       label: row.label,
       code: row.code,
       key_fingerprint: keyFingerprint(String(row.pub)),
+      group_access: Number(row.group_access) === 1,
       expires_at: new Date(Number(row.expires)).toISOString(),
     }
   })
@@ -227,14 +238,14 @@ export function hosts(
         throw new Refusal(409, 'A computer with this key is already connected')
       const host = randomUUID()
       db.prepare(
-        'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub) VALUES(?,?,?,NULL,?,?)',
-      ).run(host, s.tenant, String(row.label), Date.now(), String(row.pub))
+        'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub,group_access) VALUES(?,?,?,NULL,?,?,?)',
+      ).run(host, s.tenant, String(row.label), Date.now(), String(row.pub), Number(row.group_access) === 1 ? 1 : 0)
       db.prepare("UPDATE host_requests SET state='approved',host=?,tenant=? WHERE id=?").run(
         host,
         s.tenant,
         id,
       )
-      event(s.tenant, 'Host connected', host)
+      event(s.tenant, Number(row.group_access) === 1 ? 'Host connected (group access)' : 'Host connected', host)
       db.exec('COMMIT')
       return { state: 'approved', host_id: host }
     } catch (e) {

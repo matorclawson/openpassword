@@ -23,12 +23,13 @@ import { OpenPassword } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
 
 const hash = (x: string | Uint8Array) => createHash('sha256').update(x).digest('hex')
-type Identity = { origin: string; id: string; key: string }
+// group_access: this computer was connected as one whose bridge may serve a group (the owner saw that when approving it).
+type Identity = { origin: string; id: string; key: string; group_access?: boolean }
 const home =
   process.env.OPENPASSWORD_HOST_HOME ||
   stateDir('openpassword-host', join(homedir(), '.config/openpassword/hosts'))
 const file = (origin: string) => join(home, hash(origin) + '.json')
-export async function enroll(origin: string, ticket: string) {
+export async function enroll(origin: string, ticket: string, groupAccess = false) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   if (!/^[a-f0-9-]{36}\.[\w-]{43}$/.test(ticket))
     throw Error('That is not a connection code. Copy it from Workspace → Computers.')
@@ -43,6 +44,7 @@ export async function enroll(origin: string, ticket: string) {
         id,
         origin,
         key: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+        ...(groupAccess ? { group_access: true } : {}),
       }),
       { mode: 0o600, flag: 'wx', flush: true },
     )
@@ -59,11 +61,19 @@ export async function enroll(origin: string, ticket: string) {
         ', then run this again with a new code.',
     )
   const pub = createPublicKey(identity.key).export({ format: 'jwk' }).x
-  const result = await new OpenPassword(origin).request<{ id: string }>('/v1/hosts/enroll', {
+  // What was written when the identity was made is what is declared, also when this is a retry.
+  const result = await new OpenPassword(origin).request<{ id: string; group_access?: boolean }>('/v1/hosts/enroll', {
     ticket,
     key: pub,
+    ...(identity.group_access ? { group_access: true } : {}),
   })
   if (result.id !== id) throw Error('Broker returned an unexpected host ID')
+  if ((result.group_access === true) !== (identity.group_access === true))
+    throw Error(
+      'The broker did not record that this computer may serve a group. Remove it under Workspace → Computers, delete ' +
+        path +
+        ', and connect again once the broker is updated.',
+    )
   console.log('Computer connected:', id)
 }
 // The code and the link are kept with the key, so that a computer whose first output was lost shows them again.
@@ -75,6 +85,7 @@ type Pending = {
   expires_at: string
   code: string
   approve_url: string
+  group_access?: boolean
 }
 // The fingerprint of this computer's own public key, computed here and never taken from the server: the owner compares
 // it with the approval page, which shows the key the request holds. The same digest the server shows: sha256 of the raw
@@ -94,6 +105,7 @@ function showRequest(p: Pending) {
       'Check that the page shows the same code and key fingerprint:',
       '  Code: ' + p.code,
       '  Key fingerprint: ' + keyFingerprint(publicOf(p.key)),
+      ...(p.group_access ? ['  Group access: the page must say that other accounts in a group can use this computer’s key'] : []),
       'Waiting for approval until ' +
         new Date(p.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
         '…',
@@ -103,6 +115,7 @@ function showRequest(p: Pending) {
 type Asked = {
   request_id: string
   code: string
+  group_access?: boolean
   key_fingerprint: string
   approve_url: string
   poll_token: string
@@ -114,7 +127,7 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // link, compares the code and the key fingerprint, and approves with a passkey. The key and the request are kept in a
 // private file until then, so running the command again goes on waiting for the same request instead of making
 // another; the identity file is written only once the owner has approved.
-export async function requestConnection(origin: string, label: string, wait = delay) {
+export async function requestConnection(origin: string, label: string, wait = delay, groupAccess = false) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
     pendingPath = path + '.pending'
@@ -146,11 +159,14 @@ export async function requestConnection(origin: string, label: string, wait = de
     const { privateKey } = generateKeyPairSync('ed25519')
     const key = privateKey.export({ format: 'pem', type: 'pkcs8' }).toString()
     const pub = publicOf(key)
-    const asked = await client.request<Asked>('/v1/hosts/enrollments', { label, key: pub })
+    const asked = await client.request<Asked>('/v1/hosts/enrollments', { label, key: pub, ...(groupAccess ? { group_access: true } : {}) })
     // The server's fingerprint must be this key's: one for another key means the request does not hold this computer's
     // key, and the owner would be comparing against the wrong one.
     if (asked.key_fingerprint !== keyFingerprint(pub))
       throw Error('The server described a key other than this computer’s. Nothing was connected.')
+    // A broker that does not know the flag would show the owner nothing about it: stop before the owner is asked.
+    if ((asked.group_access === true) !== groupAccess)
+      throw Error('The broker did not record that this computer may serve a group. Nothing was connected; update the broker first.')
     pending = {
       origin,
       key,
@@ -159,6 +175,7 @@ export async function requestConnection(origin: string, label: string, wait = de
       expires_at: asked.expires_at,
       code: asked.code,
       approve_url: asked.approve_url,
+      ...(groupAccess ? { group_access: true } : {}),
     }
     writeFileSync(pendingPath, JSON.stringify(pending), { mode: 0o600, flag: 'wx', flush: true })
     interval = asked.interval_seconds
@@ -170,7 +187,7 @@ export async function requestConnection(origin: string, label: string, wait = de
       { poll_token: pending.poll_token },
     )
     if (status.state === 'approved' && status.host_id) {
-      writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
+      writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key, ...(pending.group_access ? { group_access: true } : {}) }), {
         mode: 0o600,
         flag: 'wx',
         flush: true,
@@ -216,10 +233,18 @@ export function checkBridgeLocation(socket: string, groupAccess = false, uid = p
       'The socket directory must be mode ' + (groupAccess ? '0770 or stricter, closed to other accounts' : '0700') + ': ' + dir,
     )
 }
+// A bridge serves a group only for a computer the owner was told would. The flag on the command line alone is not enough.
+export function checkGroupEnrollment(enrolledForGroup: boolean | undefined, groupAccess: boolean) {
+  if (groupAccess && enrolledForGroup !== true)
+    throw Error(
+      'This computer was connected without group access, so the owner has not agreed to it. Connect it again with host connect --group-access, or leave the flag off.',
+    )
+}
 export function serveHost(origin: string, socket: string, options: { groupAccess?: boolean } = {}) {
   const groupAccess = options.groupAccess === true
   checkBridgeLocation(socket, groupAccess)
   const identity = readIdentity(origin)
+  checkGroupEnrollment(identity.group_access, groupAccess)
   const key = createPrivateKey(identity.key)
   const server = createServer((req, res) => {
     if (req.method !== 'GET' || !/^\/[a-f0-9]{64}$/.test(req.url || '')) {

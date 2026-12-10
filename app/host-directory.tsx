@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { hostCommands, releasePage, servedDigests, type Digests } from './host-commands'
 export { releasePage }
-type Host = { id: string; label: string; revoked: number; enrolled: number; expires: number }
+type Host = { id: string; label: string; revoked: number; enrolled: number; expires: number; group_access?: number }
 // While a code waits, the panel looks again this often, so the computer shows as connected without a reload.
 const waitPoll = 3000
 export function HostDirectory({
@@ -179,6 +179,7 @@ export function HostDirectory({
                 : h.expires > Date.now()
                   ? 'Waiting for the computer'
                   : 'Code expired'}
+            {!h.revoked && !!h.group_access && ' · other accounts in a group can use this computer’s key'}
           </small>
           {!h.revoked && (
             <button
