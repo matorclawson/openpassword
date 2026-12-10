@@ -8,11 +8,17 @@ import { buildDraft } from './newsletter.js'
 import { googleBatch } from './google-batch.js'
 export { googleBatch, slideObjectId } from './google-batch.js'
 import { sheetsRequest } from './sheets.js'
-import { secretCallOperation, secretCallRequest, type CallPolicy } from './stored-secret.js'
+import {
+  secretCallOperation,
+  secretCallRequest,
+  secretRevealOperation,
+  type CallPolicy,
+} from './stored-secret.js'
 export {
   callPolicy,
   opaqueWrite,
   secretCallOperation,
+  secretRevealOperation,
   secretCallPreview,
   secretCallResponseHeaders,
   type CallPolicy,
@@ -499,6 +505,7 @@ providers.stored_secret = provider(
   'Other',
   '',
   action(secretCallOperation, '/', '', 'POST'),
+  action(secretRevealOperation, '/', '', 'POST'),
 )
 providers.supabase_data = provider(
   'Supabase Database',
@@ -998,6 +1005,8 @@ export function buildRequest(
     a = p?.actions.find((x) => x.id === operation)
   if (providerId === 'google_sheets' && a) return sheetsRequest(operation, args, secret)
   if (providerId === 'stored_secret' && a) {
+    // A reveal sends nothing anywhere; it is answered by the broker itself.
+    if (operation === secretRevealOperation) throw Error('A reveal has no request')
     if (!policy) throw Error('No call policy')
     return secretCallRequest(args, secret, policy)
   }

@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto'
 // A stored key is used only through the broker: the owner names one HTTPS origin, the header the key goes in, the
 // methods and the path prefixes, and an agent's call is checked against them. The agent never receives the key.
 export const secretCallOperation = 'stored_secret.call'
+// The exception path: the key itself goes to one enrolled host, for a program that must hold it. Off per connection until
+// the owner allows it; every reveal is an event and, unless the grant has an allowance, waits for the owner.
+export const secretRevealOperation = 'stored_secret.reveal'
 export const secretCallMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 const MiB = 1048576
 // Headers the key may not be put in: the transport sets them, or a caller may set them itself.

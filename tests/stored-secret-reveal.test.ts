@@ -1,0 +1,195 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { service } from '../server/service.ts'
+import { authenticator } from './authenticator.ts'
+
+// Synthetic key only.
+const key = 'example-revealed-key-0123456789abcdef'
+const op = 'stored_secret.reveal'
+const origin = 'http://localhost:3000'
+const sha = (v: string) => createHash('sha256').update(v).digest('hex')
+
+async function broker(t: { after: (fn: () => Promise<void>) => void }) {
+  const dir = mkdtempSync(join(tmpdir(), 'op-reveal-'))
+  const api = service(dir, origin)
+  t.after(async () => {
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const answers: string[] = []
+  const made = authenticator('example-credential')
+  let enrolled = false
+  const send = async (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    payload?: object,
+    headers: Record<string, string> = {},
+  ) => {
+    let res = await api.inject({ method, url, payload, headers })
+    if (res.statusCode === 428 && enrolled) {
+      const { id, options } = res.json().approval
+      const proof = await api.inject({
+        method: 'POST',
+        url: '/profile/passkeys/approve',
+        payload: { id, response: made.assert(options.challenge) },
+        headers: { cookie: headers.cookie ?? '' },
+      })
+      assert.equal(proof.statusCode, 200, proof.body)
+      res = await api.inject({
+        method,
+        url,
+        payload,
+        headers: { ...headers, 'openpassword-approval': String(proof.json().proof) },
+      })
+    }
+    answers.push(res.body)
+    return res
+  }
+  const login = await send('POST', '/admin/login', {
+    token: readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith('.token'))!), 'utf8'),
+  })
+  const h = { cookie: String(login.headers['set-cookie']).split(';')[0] }
+  const connection = (
+    await send(
+      'POST',
+      '/admin/connections',
+      { provider: 'stored_secret', label: 'Supabase key', external_identity: 'supabase-1', secret: key },
+      h,
+    )
+  ).json().connection_id as string
+  const enroll = () => {
+    const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+    db.prepare('INSERT INTO passkeys VALUES(?,?,?,?,?,?)').run(made.id, 'owner', 'handle', made.cose, 0, 'fixture')
+    db.close()
+    enrolled = true
+  }
+  // A computer that holds its own key: enrolled straight into the vault, as an approved request would leave it.
+  const pair = generateKeyPairSync('ed25519')
+  const x = String(pair.publicKey.export({ format: 'jwk' }).x)
+  const hostId = 'host-' + randomBytes(4).toString('hex')
+  let hosted = false
+  const dbRun = (sql: string, ...args: (string | number)[]) => {
+    const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+    db.prepare(sql).run(...args)
+    db.close()
+  }
+  const grantFor = async (operations: string[], bind: boolean) => {
+    const res = await send(
+      'POST',
+      '/admin/grants',
+      { label: 'App', connection_id: connection, operations, hours: 1 },
+      h,
+    )
+    if (res.statusCode !== 200) return { res }
+    const g = res.json()
+    if (bind) {
+      // The computer is enrolled after the grant exists: a workspace with a computer refuses a grant without one.
+      if (!hosted) {
+        const row = new DatabaseSync(join(dir, 'vault.sqlite'))
+          .prepare('SELECT tenant FROM connections WHERE id=?')
+          .get(connection) as { tenant: string }
+        dbRun('INSERT INTO cli_hosts VALUES(?,?,?,NULL,?,?,0)', hostId, row.tenant, 'App server', Date.now() + 1e9, x)
+        hosted = true
+      }
+      dbRun('INSERT INTO host_grants VALUES(?,?)', g.device_id, hostId)
+    }
+    return { res, id: String(g.device_id), token: String(g.access_token) }
+  }
+  // The call, signed as the computer would sign it over the exact body, once per request.
+  const reveal = async (token: string, idempotency_key: string, proved = true) => {
+    const url = '/v1/operations/' + op + ':invoke'
+    const payload = { connection_id: connection, operation_id: op, arguments: {}, idempotency_key }
+    const authorization = 'Bearer ' + token
+    const headers: Record<string, string> = { 'openpassword-protocol-version': '1', authorization }
+    if (proved) {
+      const time = String(Date.now()),
+        nonce = randomBytes(16).toString('base64url'),
+        fingerprint = sha(JSON.stringify([origin, 'POST', url, sha(authorization), sha(JSON.stringify(payload))]))
+      const sig = sign(
+        null,
+        Buffer.from(['OpenPassword.host.1', hostId, time, nonce, fingerprint].join('.')),
+        pair.privateKey,
+      ).toString('base64url')
+      headers['openpassword-host'] = [hostId, time, nonce, sig].join('.')
+    }
+    return api.inject({ method: 'POST', url, payload, headers })
+  }
+  const allow = () => send('PUT', '/admin/connections/' + connection + '/reveal', { allowed: true }, h)
+  const revision = async () =>
+    (await send('GET', '/admin/workspace', undefined, h)).json().connections.find(
+      (c: { id: string }) => c.id === connection,
+    ).revision as number
+  return { api, send, h, connection, enroll, grantFor, reveal, allow, revision, answers, dir, dbRun, hostId }
+}
+
+test('a reveal is refused unless the grant is bound to an enrolled computer and the owner allowed it', async (t) => {
+  const b = await broker(t)
+  const unbound = await b.grantFor([op], false)
+  const bound = await b.grantFor([op], true)
+  assert.equal(bound.res.statusCode, 200, bound.res.body)
+  b.enroll()
+  await b.allow()
+  // Not bound to a computer: refused even though the owner allowed it (and no computer is needed to ask).
+  const a = await b.reveal(unbound.token!, 'unbound', false)
+  assert.equal(a.statusCode, 403, a.body)
+  assert.doesNotMatch(a.body, new RegExp(key))
+  // Bound, but the request carries no proof from that computer.
+  assert.equal((await b.reveal(bound.token!, 'no-proof', false)).statusCode, 403)
+  // Permission off: refused before any approval is asked for.
+  await b.send('DELETE', '/admin/connections/' + b.connection + '/reveal', undefined, b.h)
+  const off = await b.reveal(bound.token!, 'off')
+  assert.equal(off.statusCode, 409, off.body)
+  assert.doesNotMatch(off.body, new RegExp(key))
+  // A revoked computer is refused.
+  await b.allow()
+  b.dbRun('UPDATE cli_hosts SET revoked=1 WHERE id=?', b.hostId)
+  assert.ok([401, 403].includes((await b.reveal(bound.token!, 'revoked')).statusCode))
+})
+
+test('a grant may not name both a reveal and a call', async (t) => {
+  const b = await broker(t)
+  const both = await b.grantFor([op, 'stored_secret.call'], false)
+  assert.equal(both.res.statusCode, 422, both.res.body)
+})
+
+test('an approved reveal answers the key once, with no-store; a repeat answers the fingerprint only', async (t) => {
+  const b = await broker(t)
+  const g = await b.grantFor([op], true)
+  b.enroll()
+  assert.equal((await b.allow()).statusCode, 200)
+  const first = await b.reveal(g.token!, 'once')
+  assert.equal(first.statusCode, 200, first.body)
+  assert.equal(first.json().status, 'approval_required')
+  assert.doesNotMatch(first.body, new RegExp(key))
+  // The owner sees which key goes to which computer, never the key.
+  const view = await b.send('GET', '/admin/approvals/' + first.json().execution_id, undefined, b.h)
+  assert.doesNotMatch(view.body, new RegExp(key))
+  assert.equal((await b.send('POST', '/admin/approvals/' + first.json().execution_id, { approve: true }, b.h)).statusCode, 200)
+  const revision = await b.revision()
+  const done = await b.reveal(g.token!, 'once')
+  assert.equal(done.statusCode, 200, done.body)
+  assert.equal(done.headers['cache-control'], 'no-store')
+  const out = done.json()
+  assert.equal(out.status, 'confirmed')
+  assert.equal(out.result.secret, key)
+  assert.equal(out.result.fingerprint, sha(key).slice(0, 12))
+  assert.equal(await b.revision(), revision)
+  // The same key asked again is answered from the record: the fingerprint, never the key.
+  const again = await b.reveal(g.token!, 'once')
+  assert.equal(again.statusCode, 200, again.body)
+  assert.doesNotMatch(again.body, new RegExp(key))
+  assert.equal(again.json().result.fingerprint, sha(key).slice(0, 12))
+  // The key is in no other answer the broker gave, and in no run or event it stored.
+  for (const body of b.answers) assert.doesNotMatch(body, new RegExp(key))
+  const db = new DatabaseSync(join(b.dir, 'vault.sqlite'))
+  for (const table of ['runs', 'events']) {
+    const text = JSON.stringify(db.prepare('SELECT * FROM ' + table).all())
+    assert.doesNotMatch(text, new RegExp(key), table)
+  }
+  db.close()
+})

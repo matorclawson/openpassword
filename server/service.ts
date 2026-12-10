@@ -78,6 +78,7 @@ import {
   callPolicy,
   opaqueWrite,
   secretCallOperation,
+  secretRevealOperation,
   secretCallPreview,
   secretCallResponseHeaders,
   type CallPolicy,
@@ -2053,6 +2054,9 @@ function createService(
   ) {
     if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
       fail(422, 'Invalid agent access')
+    // One purpose per grant: a key is either used through the broker or handed to a host, never both.
+    if (b.operations.includes(secretRevealOperation) && b.operations.includes(secretCallOperation))
+      fail(422, 'A grant may name a reveal or a call, not both')
     if (
       b.draft_limit &&
       !b.operations.some((x) =>
@@ -3243,7 +3247,19 @@ function createService(
     if (old?.state === 'running') return { status: 'ambiguous', execution_id: old.id }
     checkDispatch(g.tenant, c.provider, a.id)
     const secretCall = a.id === secretCallOperation,
+      reveal = a.id === secretRevealOperation,
       policy = secretCall ? secretPolicy(c.id) : undefined
+    // A reveal always needs a grant bound to an enrolled host (so its proof is checked), even in a workspace that
+    // does not require host binding, and a connection whose owner has allowed it.
+    const revealHost = reveal
+      ? get(
+          'SELECT h.label AS label FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0',
+          g.id,
+        )
+      : undefined
+    if (reveal && !revealHost) fail(403, 'A reveal needs agent access bound to an enrolled computer')
+    if (reveal && !get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id))
+      fail(409, 'Its owner has not allowed this stored key to be revealed')
     if (secretCall && !policy)
       fail(409, 'This stored key has no call policy: its owner sets one in the console first')
     let unseen = false
@@ -3271,7 +3287,9 @@ function createService(
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
     const ex = old?.id ?? 'exec_' + randomUUID(),
       // A stored-key call is a read only when it is a GET; any other method waits for the owner each time.
-      effect = secretCall
+      effect = reveal
+        ? true
+        : secretCall
         ? b.arguments.method !== 'GET'
         : a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
@@ -3315,8 +3333,10 @@ function createService(
           secret,
           limits.connectorReadClock?.() ?? now(),
         )
-      request =
-        connectorRead ??
+      // A reveal sends nothing: the broker answers it itself, so there is no request to build.
+      request = reveal
+        ? (null as never)
+        : (connectorRead ??
         buildRequest(
           c.provider,
           a.id,
@@ -3324,7 +3344,7 @@ function createService(
           secret,
           images,
           policy,
-        )
+        ))
     } catch (error) {
       if (error instanceof ConnectorReadError)
         return {
@@ -3505,6 +3525,9 @@ function createService(
               // The owner sees the method, the origin, the path, the query and header names and the body's size;
               // never the key.
               if (secretCall && policy) return secretCallPreview(b.arguments, policy)
+              // The owner sees which key goes to which computer; never the key.
+              if (reveal)
+                return { schema: 'stored-secret-reveal/1', connection: c.label, host: revealHost?.label ?? null }
               if (scope && bundle)
                 return {
                   schema: 'hubspot-issue/1',
@@ -3737,6 +3760,27 @@ function createService(
             connector_revision: revision,
             request_digest: 'sha256:' + hash,
             result_digest: 'sha256:' + digest(canonical(result)),
+          },
+        }
+      } else if (reveal) {
+        // What allowed this reveal is read again, with nothing awaited since the checks above.
+        grant(r)
+        checkDispatch(g.tenant, c.provider, a.id)
+        const live = conn(g.tenant, c.id)
+        if (!live.active || live.revision !== c.revision) throw new ConnectionChanged()
+        if (!get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id)) throw new ConnectionChanged()
+        if (!get('SELECT 1 FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0', g.id))
+          throw new ConnectionChanged()
+        // Only the first twelve characters of the key's digest: enough to tell two keys apart, not to find one.
+        const fingerprint = digest(secret).slice(0, 12)
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result: { secret, fingerprint },
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical({ fingerprint })),
           },
         }
       } else if (secretCall && policy) {
@@ -4303,7 +4347,8 @@ function createService(
       const unsent = e instanceof DestinationRefused || e instanceof Unsent
       outcome = {
         // A refused destination was never contacted, so even a write is known not to have happened.
-        status: effect && !unsent ? 'ambiguous' : 'failed_safe',
+        // A reveal sends nothing anywhere, so a failed one is known not to have happened.
+        status: effect && !unsent && !reveal ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
           e instanceof ConnectorReadError
@@ -4324,8 +4369,9 @@ function createService(
       }
     }
     // A body handed back is not kept: a repeat of the call answers with its status, headers and digest.
-    const storedOutcome =
-      (sourceOperation(a.id) || secretCall) && outcome.result
+    const storedOutcome = reveal
+      ? { ...outcome, result: outcome.result ? { fingerprint: outcome.result.fingerprint } : outcome.result }
+      : (sourceOperation(a.id) || secretCall) && outcome.result
         ? {
             ...outcome,
             result: Object.fromEntries(
@@ -4376,9 +4422,12 @@ function createService(
     if (changed) fail(409, 'Connection changed')
     return outcome
   }
-  api.post('/v1/operations/:operation', async (r) =>
-    invokeOperation(r, (r.params as { operation: string }).operation),
-  )
+  api.post('/v1/operations/:operation', async (r, reply) => {
+    const operation = (r.params as { operation: string }).operation
+    // A revealed key is in this answer only: never cached, by a client or anything in between.
+    if (operation === secretRevealOperation + ':invoke') reply.header('Cache-Control', 'no-store')
+    return invokeOperation(r, operation)
+  })
   // The literal route wins over the one above, so only this operation can be admitted with a larger body.
   api.post(
     '/v1/operations/' + secretCallOperation + '::invoke',
