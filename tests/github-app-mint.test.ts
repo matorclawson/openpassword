@@ -8,7 +8,8 @@ const { publicKey, privateKey } = generateKeyPairSync('rsa', {
   publicKeyEncoding: { type: 'spki', format: 'pem' },
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
 })
-const stored = JSON.stringify({ app_id: '4242', private_key: privateKey })
+const owners = ['rodriveracom', 'matorclawson', 'zeroemployeeorg']
+const stored = JSON.stringify({ app_id: '4242', private_key: privateKey, owners })
 const NOW = Date.parse('2026-12-10T12:00:00Z')
 const SECRET_TOKEN = 'ghs_example_secret_token_value'
 const inst = (login: string, id: number, extra: object = {}) => ({
@@ -61,7 +62,8 @@ test('the App JWT is signed by the App key, names the App and lives ten minutes 
 
 test('the owner is found by name without regard to case; another owner or a suspended installation is not usable', async () => {
   assert.equal((await mint(github(), 'MatorClawson')).token, SECRET_TOKEN)
-  await refusal(mint(github(), 'someone-else'), 'installation_missing')
+  // On the list but not installed there: told apart from an owner that is off the list.
+  await refusal(mint(github({ list: [inst('rodriveracom', 11)] })), 'installation_missing')
   await refusal(mint(github({ list: [inst('matorclawson', 22, { suspended_at: '2026-12-01T00:00:00Z' })] })), 'installation_missing')
   const g = github()
   await refusal(mint(g, '../app'), 'installation_missing')
@@ -105,5 +107,17 @@ test('answers that are not what GitHub documents are malformed; refusals and out
   }) as unknown as typeof fetch
   await refusal(mintReadToken(stored, 'matorclawson', down, () => NOW), 'unreachable')
   await refusal(mintReadToken('{"app_id":"1","installation_id":"2","private_key":"x","repository_ids":[1]}', 'matorclawson', github().send, () => NOW), 'malformed')
+  // A credential without its list of owners is not usable.
+  await refusal(mintReadToken(JSON.stringify({ app_id: '4242', private_key: privateKey }), 'matorclawson', github().send, () => NOW), 'malformed')
+  await refusal(mintReadToken(JSON.stringify({ app_id: '4242', private_key: privateKey, owners: [] }), 'matorclawson', github().send, () => NOW), 'malformed')
   await refusal(mintReadToken('not json', 'matorclawson', github().send, () => NOW), 'malformed')
+})
+
+test('an owner that is not on the list is refused before GitHub is asked anything, whatever is installed there', async () => {
+  // The App is installed for this owner too (anyone may install a public App); the list is what decides.
+  const g = github({ list: [inst('rodriveracom', 11), inst('someone-else', 99)] })
+  await refusal(mint(g, 'someone-else'), 'owner_not_allowed')
+  assert.equal(g.seen.length, 0, 'not a single request is made for an owner off the list')
+  // The list is matched without regard to case, and each owner on it is served.
+  assert.equal((await mint(github({ list: [inst('zeroemployeeorg', 33)] }), 'ZeroEmployeeOrg')).token, SECRET_TOKEN)
 })

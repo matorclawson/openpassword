@@ -15,7 +15,7 @@ const sha = (v: string) => createHash('sha256').update(v).digest('hex')
 const NOW = () => Date.now()
 const TOKEN = 'ghs_example_minted_token_value_0123456789'
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
-const stored = JSON.stringify({ app_id: '4242', private_key: privateKey })
+const stored = JSON.stringify({ app_id: '4242', private_key: privateKey, owners: ['rodriveracom', 'matorclawson', 'zeroemployeeorg'] })
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
 
 // A GitHub that counts what it is asked and answers from what the test gives it.
@@ -95,7 +95,18 @@ const everything = (b: Awaited<ReturnType<typeof broker>>) =>
 
 test('a connection for the App takes its credential as JSON with an app id and a key, and nothing else', async (t) => {
   const b = await broker(t)
-  for (const secret of ['not json', '{"app_id":"x","private_key":"k"}', '{"app_id":"1"}', JSON.stringify({ app_id: '1', private_key: 'k', installation_id: '2' })]) {
+  const base = { app_id: '1', private_key: 'k', owners: ['matorclawson'] }
+  for (const secret of [
+    'not json',
+    '{"app_id":"x","private_key":"k","owners":["a"]}',
+    '{"app_id":"1"}',
+    JSON.stringify({ app_id: '1', private_key: 'k' }),
+    JSON.stringify({ ...base, owners: [] }),
+    JSON.stringify({ ...base, owners: ['a/b'] }),
+    JSON.stringify({ ...base, owners: ['Dup', 'dup'] }),
+    JSON.stringify({ ...base, owners: 'matorclawson' }),
+    JSON.stringify({ ...base, installation_id: '2' }),
+  ]) {
     const res = await b.send('POST', '/admin/connections', { provider: 'github_app', label: 'bad', external_identity: 'e', secret }, b.h)
     assert.equal(res.statusCode, 422, secret)
   }
@@ -178,4 +189,17 @@ test('in a workspace with no enrolled computer a mint is still refused: it never
   assert.equal(res.statusCode, 403, res.body)
   assert.match(res.body, /enrolled computer/)
   assert.equal(gh.seen.length, 0)
+})
+
+test('an owner that is not on the list is refused and recorded, and GitHub is not asked', async (t) => {
+  const gh = fakeGithub()
+  const b = await broker(t, gh)
+  const g = await b.grantFor([op], true)
+  const res = await b.mint(g.token!, 'off-list', { owner: 'someone-else' })
+  assert.equal(res.json().status, 'failed_safe', res.body)
+  assert.equal(res.json().normalized_error.code, 'GITHUB_NOT_PERMITTED')
+  assert.equal(gh.seen.length, 0)
+  assert.match(everything(b), /Read-only GitHub token refused for someone-else: not on the list/)
+  // An owner on the list is served.
+  assert.equal((await b.mint(g.token!, 'on-list', { owner: 'matorclawson' })).json().status, 'confirmed')
 })

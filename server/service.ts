@@ -38,7 +38,7 @@ import { billing, StreamUsage } from './billing.ts'
 import { keymaster } from './keymaster.ts'
 import { delegation } from './delegation.ts'
 import { scopedToken } from './provider-auth.ts'
-import { mintReadToken, MintFailure } from './github-app-mint.ts'
+import { mintReadToken, MintFailure, mintOwners } from './github-app-mint.ts'
 import { consumption } from './consumption.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { intakeKeys, envelope } from './intake.ts'
@@ -195,7 +195,7 @@ export type Limits = {
 }
 // The GitHub App a token mint works from: its id and its private key, and nothing that would pin it to one installation.
 function githubAppCredentialRefusal(secret: string) {
-  let auth: { app_id?: unknown; private_key?: unknown } | undefined
+  let auth: { app_id?: unknown; private_key?: unknown; owners?: unknown } | undefined
   try {
     auth = JSON.parse(secret)
   } catch {
@@ -205,9 +205,14 @@ function githubAppCredentialRefusal(secret: string) {
     typeof auth?.app_id !== 'string' ||
     !/^\d+$/.test(auth.app_id) ||
     typeof auth.private_key !== 'string' ||
-    Object.keys(auth).length !== 2
+    !mintOwners.safeParse(auth.owners).success ||
+    new Set((auth.owners as string[]).map((o) => o.toLowerCase())).size !== (auth.owners as string[]).length ||
+    Object.keys(auth).length !== 3
   )
-    fail(422, 'Give the GitHub App as JSON: {"app_id": "…", "private_key": "…"} and nothing else')
+    fail(
+      422,
+      'Give the GitHub App as JSON: {"app_id": "…", "private_key": "…", "owners": ["the accounts it may make tokens for"]} and nothing else',
+    )
 }
 export function service(
   dir: string,
@@ -3826,9 +3831,13 @@ function createService(
             minted = await mintReadToken(secret, owner, transport)
           } catch (e) {
             if (!(e instanceof MintFailure)) throw e
+            // An owner off the list is recorded as well as refused: someone asked for a token this key must not make.
+            if (e.code === 'owner_not_allowed')
+              event(g.tenant, 'Read-only GitHub token refused for ' + owner + ': not on the list this App may serve', c.id)
             // The classes the command's exit codes are made from; none carries the token or the key.
             throw new ReadFailure(
               {
+                owner_not_allowed: 'GITHUB_NOT_PERMITTED',
                 installation_missing: 'GITHUB_INSTALLATION_MISSING',
                 denied: 'GITHUB_NOT_PERMITTED',
                 permissions_differ: 'GITHUB_NOT_PERMITTED',

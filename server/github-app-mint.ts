@@ -14,6 +14,7 @@ export const mintPermissions = {
 
 // What went wrong, in the classes the command's exit codes are made from.
 export type MintFailureCode =
+  | 'owner_not_allowed' // the owner is not on the list of owners this App's key may make tokens for
   | 'installation_missing' // no usable installation of the App for that owner
   | 'permissions_differ' // the installation or the token would carry more or less than the read-only set
   | 'denied' // GitHub says the App's own credential is not accepted or not permitted (401, 403)
@@ -29,8 +30,13 @@ export class MintFailure extends Error {
   }
 }
 
-const appCredential = z.object({ app_id: z.string().regex(/^\d+$/), private_key: z.string().min(1) }).strict()
 const ownerName = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+// The owners a token may be made for, set by the workspace owner with the key (a registered App can be installed by anyone;
+// only these are served). Without a list the credential is not usable.
+export const mintOwners = z.array(z.string().regex(ownerName)).min(1).max(20)
+const appCredential = z
+  .object({ app_id: z.string().regex(/^\d+$/), private_key: z.string().min(1), owners: mintOwners })
+  .strict()
 const installations = z.array(
   z.object({
     id: z.number().int().positive(),
@@ -61,8 +67,11 @@ export async function mintReadToken(
   try {
     app = appCredential.parse(JSON.parse(stored))
   } catch {
-    throw new MintFailure('malformed', 'The stored App credential is not {app_id, private_key}')
+    throw new MintFailure('malformed', 'The stored App credential is not {app_id, private_key, owners}')
   }
+  // Before anything is sent: an owner that is not on the list never reaches GitHub, whatever is installed there.
+  if (!app.owners.some((o) => o.toLowerCase() === owner.toLowerCase()))
+    throw new MintFailure('owner_not_allowed', 'That owner is not one this GitHub App may make tokens for')
   const time = Math.floor(now() / 1000),
     enc = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url'),
     unsigned = enc({ alg: 'RS256', typ: 'JWT' }) + '.' + enc({ iat: time - 60, exp: time + 540, iss: app.app_id })
