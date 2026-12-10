@@ -108,7 +108,7 @@ async function broker(t: { after: (fn: () => Promise<void>) => void }) {
     return api.inject({ method: 'POST', url, payload, headers })
   }
   const approve = (execution: string) => send('POST', '/admin/approvals/' + execution, { approve: true }, h)
-  return { api, send, h, key, setState, grantFor, call, approve, answers, dbAll }
+  return { api, send, h, key, setState, grantFor, call, approve, answers, dbAll, dbRun }
 }
 const doc = (bytes: Buffer = document) => ({ document: bytes.toString('utf8') })
 
@@ -204,4 +204,21 @@ test('a daily allowance is off unless the owner sets it; within it signing goes 
   const events = JSON.stringify(b.dbAll('SELECT * FROM events'))
   assert.equal((events.match(/Signing sent without asking/g) ?? []).length, 2)
   assert.equal((events.match(/Signed \(/g) ?? []).length, 2)
+})
+
+test('a signing repeated after its connection changed is refused and the refusal is an event by digest', async (t) => {
+  const b = await broker(t)
+  const k = await b.key()
+  const g = await b.grantFor(k.connection_id, [op], true)
+  await b.setState(k.connection_id, 'signing')
+  const asked = (await b.call(g.token, k.connection_id, 'moved', doc())).json()
+  assert.equal(asked.status, 'approval_required')
+  await b.approve(asked.execution_id)
+  b.dbRun('UPDATE connections SET revision=revision+1 WHERE id=?', k.connection_id)
+  const late = await b.call(g.token, k.connection_id, 'moved', doc())
+  assert.equal(late.statusCode, 400, late.body)
+  assert.doesNotMatch(late.body, /signature/)
+  const events = JSON.stringify(b.dbAll('SELECT * FROM events'))
+  assert.match(events, /Signing refused[^"]*the connection changed/)
+  assert.match(events, new RegExp(sha(document)))
 })

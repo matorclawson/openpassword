@@ -3422,8 +3422,19 @@ function createService(
         (!fenced(r) ||
           b.expect.external_identity !== deviceIdentity(g, c) ||
           b.expect.connection_revision !== String(c.revision)))
-    )
+    ) {
+      if (signSign && signedBytes)
+        event(
+          g.tenant,
+          'Signing refused (' +
+            (get('SELECT key_id FROM signing_keys WHERE conn=?', c.id)?.key_id ?? 'no key') +
+            ', sha256:' +
+            createHash('sha256').update(signedBytes).digest('hex') +
+            '): the connection changed since the request was prepared',
+          c.id,
+        )
       fail(400, 'connection_binding_changed')
+    }
     const gmail =
       a.id.startsWith('google.gmail.') &&
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
