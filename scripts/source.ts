@@ -54,6 +54,7 @@ for (const dir of [
   'docs',
   'contracts',
   'registry',
+  'validator',
   'public/fonts',
   'public/brand',
   'brand',
