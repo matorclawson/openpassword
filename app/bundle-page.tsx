@@ -46,7 +46,7 @@ function ends(lines: Line[]) {
     : 'they end between ' + duration(least) + ' and ' + duration(most) + ' after you approve'
 }
 
-function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
+export function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
   const embeddings = line.model_lease?.tariff.kind === 'embedding'
   return (
     <>
