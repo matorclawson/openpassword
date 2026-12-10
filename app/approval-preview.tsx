@@ -110,6 +110,37 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
       </section>
     )
   }
+  if (value && typeof value === 'object' && 'schema' in value && value.schema === 'signing-request/1') {
+    const sign = value as unknown as {
+      key_id: string
+      purpose: string
+      computer: string | null
+      document_sha256: string
+      document_bytes: number
+      attempt: string
+      state: string
+      exit_code: number | null
+      command: string
+    }
+    return (
+      <section>
+        <strong>
+          Sign a <code>{sign.purpose}</code> result for attempt <code>{sign.attempt}</code> with key{' '}
+          <code>{sign.key_id}</code>
+        </strong>
+        <p>
+          Asked by the computer <em>{sign.computer ?? 'unknown'}</em>. The result says the state is{' '}
+          <code>{sign.state}</code> and the exit code is <code>{sign.exit_code === null ? 'none' : sign.exit_code}</code>;
+          the command is <code>{sign.command}</code>. The document is {sign.document_bytes.toLocaleString()} bytes, sha256{' '}
+          <code>{sign.document_sha256}</code>.
+        </p>
+        <p>
+          A signature shows that this key was used by an approved computer on exactly these bytes. It does not show
+          that the result is true.
+        </p>
+      </section>
+    )
+  }
   if (value && typeof value === 'object' && 'schema' in value && value.schema === 'secret-call/1') {
     type Unshown = { bytes: number; sha256: string }
     const call = value as unknown as {

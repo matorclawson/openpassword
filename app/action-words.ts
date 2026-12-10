@@ -180,6 +180,7 @@ export const actionWords: Record<string, string> = {
   'briefing.rates': 'Read currency rates',
   'signing.public_key.get': 'Read the public part of a signing key',
   'signing.public_keys.list': 'List the public parts of the signing keys for one purpose',
+  'signing.sign': 'Sign a document with the key (the key itself never leaves OpenPassword)',
   'stored_secret.call':
     'Call this service through OpenPassword with the stored key (the agent never sees the key)',
   'stored_secret.reveal':

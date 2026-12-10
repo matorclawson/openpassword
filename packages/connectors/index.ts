@@ -18,6 +18,7 @@ import {
   signingProvider,
   signingPublicKeyOperation,
   signingPublicKeysOperation,
+  signingSignOperation,
 } from './signing.js'
 export * from './signing.js'
 export {
@@ -514,13 +515,14 @@ providers.stored_secret = provider(
   action(secretRevealOperation, '/', '', 'POST'),
 )
 // A key the broker made and keeps: it is asked for its public half, and (later) to sign. None of these sends anything
-// anywhere, so the broker answers them itself. `signing.sign` is added with its validator, not before.
+// anywhere, so the broker answers them itself.
 providers[signingProvider] = provider(
   'Signing key (the key never leaves OpenPassword)',
   'Other',
   '',
   action(signingPublicKeyOperation, '/', '', 'GET'),
   action(signingPublicKeysOperation, '/', '', 'GET'),
+  action(signingSignOperation, '/', '', 'POST'),
 )
 providers.supabase_data = provider(
   'Supabase Database',

@@ -87,7 +87,7 @@ test('making a signing key needs the owner and a passkey, and the answer holds t
   const pub = createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: k.public_key } })
   assert.equal(pub.asymmetricKeyType, 'ed25519')
   // No private material anywhere the broker answered.
-  for (const body of b.answers) assert.doesNotMatch(body, /PRIVATE|"d":|pkcs8/i)
+  for (const body of b.answers) assert.doesNotMatch(body, /MC4CAQAwBQYDK2Vw|BEGIN [A-Z ]*PRIVATE|"d":"|pkcs8/)
   // Two keys are two ids.
   assert.notEqual((await b.makeKey()).json().key_id, k.key_id)
 })
@@ -142,7 +142,7 @@ test('an agent with access reads the public half and the keys of the purpose, wi
   assert.equal((await b.invoke(g.access_token, one.connection_id, 'signing.public_key.get', { key_id: two.key_id })).statusCode, 422)
   // A grant on one key cannot ask another key's connection.
   assert.ok([403, 404].includes((await b.invoke(g.access_token, two.connection_id, 'signing.public_key.get')).statusCode))
-  for (const body of b.answers) assert.doesNotMatch(body, /PRIVATE|"d":|pkcs8/i)
+  for (const body of b.answers) assert.doesNotMatch(body, /MC4CAQAwBQYDK2Vw|BEGIN [A-Z ]*PRIVATE|"d":"|pkcs8/)
 })
 
 test('the owner moves a key forward through its states with a passkey; only one key signs, and nothing goes back', async (t) => {

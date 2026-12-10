@@ -67,7 +67,16 @@ import {
 } from './models.ts'
 import { authorize, exchange, oauthConfig, notionAuthorize, notionToken } from './oauth.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
-import { randomUUID, randomBytes, timingSafeEqual, createHash, generateKeyPairSync } from 'node:crypto'
+import {
+  randomUUID,
+  randomBytes,
+  timingSafeEqual,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign as edSign,
+} from 'node:crypto'
 import { z } from 'zod'
 import {
   buildRequest,
@@ -84,6 +93,7 @@ import {
   signingPublicKeyOperation,
   signingPublicKeysOperation,
   signingPurposes,
+  signingSignOperation,
   secretCallResponseHeaders,
   type CallPolicy,
 } from '../packages/connectors/index.ts'
@@ -95,6 +105,7 @@ import {
   twilioReadPlan,
 } from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
+import { Refusal as ResultRefusal, pomarResultValidator, validatePomarResult } from './pomar-result.ts'
 import { store, digest, opaque } from './store.ts'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import {
@@ -2158,6 +2169,8 @@ function createService(
           'loops.newsletter.update_email_message',
           // A standing allowance for reveals: off unless the owner sets it on this grant, with a passkey.
           secretRevealOperation,
+          // A standing allowance for signing: off unless the owner sets it on this access, with a passkey.
+          signingSignOperation,
         ].includes(x),
       )
     )
@@ -3357,8 +3370,38 @@ function createService(
     if (reveal && !revealHost) fail(403, 'A reveal needs agent access bound to an enrolled computer')
     if (reveal && !get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id))
       fail(409, 'Its owner has not allowed this stored key to be revealed')
+    const signSign = a.id === signingSignOperation
     // The public half of a signing key takes no arguments: what is asked is fixed by the connection and the operation.
-    if (signing && Object.keys(b.arguments).length) fail(422, 'This operation takes no arguments')
+    if (signing && !signSign && Object.keys(b.arguments).length) fail(422, 'This operation takes no arguments')
+    let signedBytes: Buffer | undefined
+    let signingEvent: string | undefined
+    let signingHost: string | undefined
+    if (signSign) {
+      // Signing needs access bound to an enrolled computer (its proof is checked in every workspace), as a reveal does.
+      signingHost = get(
+        'SELECT h.label AS label FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0',
+        g.id,
+      )?.label as string | undefined
+      if (signingHost === undefined) fail(403, 'Signing needs agent access bound to an enrolled computer')
+      const parsed = z.object({ document: z.string().max(70000) }).strict().safeParse(b.arguments)
+      if (!parsed.success || !parsed.data.document.isWellFormed())
+        return fail(422, 'Give the document as {"document": "<the exact text to sign>"}')
+      signedBytes = Buffer.from(parsed.data.document, 'utf8')
+      const key = get('SELECT * FROM signing_keys WHERE conn=?', c.id)
+      if (!key || key.state !== 'signing') return fail(409, 'This key is not the one that signs')
+      try {
+        // Nothing is asked of the owner for a document that could never be signed.
+        validatePomarResult(signedBytes)
+      } catch (e) {
+        if (!(e instanceof ResultRefusal)) throw e
+        event(
+          g.tenant,
+          'Signing refused (' + key.key_id + ', sha256:' + createHash('sha256').update(signedBytes).digest('hex') + '): ' + e.message,
+          c.id,
+        )
+        fail(422, 'Refused: ' + e.message)
+      }
+    }
     if (secretCall && !policy)
       fail(409, 'This stored key has no call policy: its owner sets one in the console first')
     let unseen = false
@@ -3583,6 +3626,7 @@ function createService(
               a.id,
             ) ||
             reveal ||
+            signSign ||
             (a.id === 'hubspot.newsletter.update_draft' &&
               !JSON.stringify(b.arguments).match(
                 /"(audience|audience_segment_id|audience_filter|mailing_list_id|mailing_list_ids|subscriber_filter|segment|segment_id|recipients|to)":/,
@@ -3592,11 +3636,11 @@ function createService(
         const blocked =
           limit &&
           get(
-            // A reveal is held back only by this grant's own earlier ask, not by another grant's.
+            // A reveal or a signing is held back only by this grant's own earlier ask, not by another grant's.
             "SELECT id FROM runs WHERE conn=? AND hash=? AND state IN ('pending','denied') AND (?=0 OR actor=?)",
             c.id,
             hash,
-            reveal ? 1 : 0,
+            reveal || signSign ? 1 : 0,
             g.id,
           )
         const used = limit
@@ -3612,7 +3656,11 @@ function createService(
           )
           event(
             g.tenant,
-            reveal ? 'Reveal sent without asking, within its daily allowance' : 'Standing draft approval consumed',
+            reveal
+              ? 'Reveal sent without asking, within its daily allowance'
+              : signSign
+                ? 'Signing sent without asking, within its daily allowance'
+                : 'Standing draft approval consumed',
             ex,
           )
         }
@@ -3635,6 +3683,23 @@ function createService(
               // The owner sees which key goes to which computer; never the key.
               if (reveal)
                 return { schema: 'stored-secret-reveal/1', connection: c.label, host: revealHost?.label ?? null }
+              // The owner sees which result is being signed and by which key; never the key.
+              if (signSign && signedBytes) {
+                const doc = JSON.parse(signedBytes.toString('utf8'))
+                const key = get('SELECT key_id,purpose FROM signing_keys WHERE conn=?', c.id)!
+                return {
+                  schema: 'signing-request/1',
+                  key_id: key.key_id,
+                  purpose: key.purpose,
+                  computer: signingHost ?? null,
+                  document_sha256: createHash('sha256').update(signedBytes).digest('hex'),
+                  document_bytes: signedBytes.length,
+                  attempt: doc.attempt,
+                  state: doc.state,
+                  exit_code: doc.exit_code,
+                  command: (doc.command as string[]).join(' ').slice(0, 300),
+                }
+              }
               if (scope && bundle)
                 return {
                   schema: 'hubspot-issue/1',
@@ -3888,18 +3953,35 @@ function createService(
         } else {
           const key = get('SELECT * FROM signing_keys WHERE conn=?', c.id)
           if (!key) throw new ConnectionChanged()
-          answer = shown =
-            a.id === signingPublicKeyOperation
-              ? signingView(key)
-              : {
-                  purpose: String(key.purpose),
-                  // Every key of this purpose in the workspace, so a verifier can pin all it must accept.
-                  keys: all(
-                    'SELECT k.* FROM signing_keys k JOIN connections n ON n.id=k.conn WHERE n.tenant=? AND k.purpose=? ORDER BY k.created,k.key_id',
-                    g.tenant,
-                    key.purpose,
-                  ).map(signingView),
-                }
+          if (signSign) {
+            // Only a key that still signs, and whose private half still matches the public half on record.
+            if (key.state !== 'signing' || !signedBytes) throw new ConnectionChanged()
+            const priv = createPrivateKey({ key: Buffer.from(secret, 'base64'), format: 'der', type: 'pkcs8' })
+            if (createPublicKey(priv).export({ format: 'jwk' }).x !== key.public_key) throw new ConnectionChanged()
+            const digestHex = createHash('sha256').update(signedBytes).digest('hex')
+            answer = shown = {
+              key_id: String(key.key_id),
+              purpose: String(key.purpose),
+              algorithm: 'ed25519',
+              document_sha256: digestHex,
+              signature: edSign(null, signedBytes, priv).toString('base64url'),
+            }
+            // The record of this signing is written with the outcome below; if it cannot be written, the signature is
+            // never returned. It names the key, the bytes by digest and the rules that allowed it, never a key.
+            signingEvent = 'Signed (' + key.key_id + ', sha256:' + digestHex + ', rules ' + pomarResultValidator.revision + ' ' + pomarResultValidator.table_sha256.slice(0, 16) + ')'
+          } else
+            answer = shown =
+              a.id === signingPublicKeyOperation
+                ? signingView(key)
+                : {
+                    purpose: String(key.purpose),
+                    // Every key of this purpose in the workspace, so a verifier can pin all it must accept.
+                    keys: all(
+                      'SELECT k.* FROM signing_keys k JOIN connections n ON n.id=k.conn WHERE n.tenant=? AND k.purpose=? ORDER BY k.created,k.key_id',
+                      g.tenant,
+                      key.purpose,
+                    ).map(signingView),
+                  }
         }
         outcome = {
           status: 'confirmed',
@@ -4545,6 +4627,7 @@ function createService(
         ex,
       )
       event(g.tenant, a.id + ' · ' + outcome.status, ex)
+      if (signingEvent && outcome.status === 'confirmed') event(g.tenant, signingEvent, c.id)
     })
     // The record is kept, so a repeat of the call is answered alike; the caller is told the connection moved.
     if (changed) fail(409, 'Connection changed')
