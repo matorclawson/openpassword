@@ -22,11 +22,14 @@ mkdir -p engine-bin
 rust_out=$root/engines/rust-build
 rm -rf "$rust_out"
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
-flags="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rust_out=/target"
+# Cargo splits RUSTFLAGS at spaces, which a path may hold. The encoded form separates arguments with the unit
+# separator instead, and replaces any flags the caller exported.
+sep=$(printf '\037')
+flags="--remap-path-prefix=$cargo_home=/cargo$sep--remap-path-prefix=$rust_out=/target"
 # Static on Linux, so the release does not depend on the C library of the host that built it.
-[ "$(uname -s)" != Linux ] || flags="$flags -C target-feature=+crt-static"
+[ "$(uname -s)" != Linux ] || flags="$flags$sep-C${sep}target-feature=+crt-static"
 host=$(rustc -vV | sed -n 's/^host: //p')
-RUSTFLAGS="$flags" CARGO_TARGET_DIR="$rust_out/target" cargo install --locked --quiet --target "$host" \
+CARGO_ENCODED_RUSTFLAGS="$flags" CARGO_TARGET_DIR="$rust_out/target" cargo install --locked --quiet --target "$host" \
   --git https://github.com/rodriveracom/dostoevsky --rev "$DOSTOEVSKY_REV" \
   --root "$rust_out/root" --bin dostoevsky-gateway dostoevsky-cli
 install -m 0755 "$rust_out/root/bin/dostoevsky-gateway" engine-bin/dostoevsky-gateway
