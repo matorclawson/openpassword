@@ -69,6 +69,21 @@ esac
 [ -d "${build%/*}" ] || [ -d / -a "${build%/*}" = "" ] || { echo "package: the parent of $build does not exist" >&2; exit 1; }
 lock_file=$build.lock
 command -v flock >/dev/null || { echo "package: flock (util-linux) is required" >&2; exit 1; }
+# The output is replaced as a whole, so the scratch directory and its lock may not lie in it, by name or through a
+# symbolic link.
+scratch_real=$(cd -P "${build%/*}/" && pwd -P)
+checkout_real=$(pwd -P)
+out_real=$checkout_real/dist-release
+if [ -d "$out" ]; then out_real=$(cd -P "$out" && pwd -P); fi
+for place in "$build" "${scratch_real%/}/${build##*/}"; do
+  case "$place/" in
+    "$out"/* | "$out_real"/* | "$checkout_real"/dist-release/*) echo "package: the build directory must not be inside $out: $build" >&2; exit 1 ;;
+  esac
+done
+# One build per checkout, whatever scratch directory each was given: they share dist-release. The lock is on the
+# checkout directory itself, so it leaves no file behind.
+exec 8<"$root"
+flock -n 8 || { echo "package: another build is writing $out" >&2; exit 1; }
 [ ! -L "$lock_file" ] || { echo "package: $lock_file is a symbolic link" >&2; exit 1; }
 { exec 9>>"$lock_file"; } 2>/dev/null || { echo "package: cannot open $lock_file (does another account own it?)" >&2; exit 1; }
 flock -n 9 || { echo "package: another build holds $lock_file" >&2; exit 1; }
