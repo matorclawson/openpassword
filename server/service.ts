@@ -15,6 +15,7 @@ import { hosts } from './hosts.ts'
 import { connectionMove } from './connection-move.ts'
 import { bundles } from './bundles.ts'
 import { deposits } from './deposits.ts'
+import { secretAccess } from './secret-access.ts'
 import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { releaseHeader, releaseIdentity } from './release-identity.ts'
@@ -865,13 +866,14 @@ function createService(
         '/v1/hosts/enrollments',
         '/v1/bundles',
         '/v1/connections/deposits',
+        '/v1/secrets/requests',
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =
-        (r.url.startsWith('/v1/device/') || r.url.split('?')[0] === '/v1/bundles') &&
+        (r.url.startsWith('/v1/device/') || ['/v1/bundles', '/v1/secrets/requests'].includes(r.url.split('?')[0])) &&
         r.headers['openpassword-host']
           ? hostAccess.identity(r)
           : null
@@ -1206,6 +1208,7 @@ function createService(
         now(),
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
+      key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
       version: releasePackage.version,
       // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
       packaged: !!identity?.includes('+'),
@@ -2290,6 +2293,16 @@ function createService(
       storeConnection(s, c, { ...d, ownership: 'organization' }, seal(d.secret, c))
       return c
     },
+  })
+  const keyAccess = secretAccess(api, db, {
+    origin,
+    host: hostAccess.identity,
+    session,
+    actor,
+    event,
+    tx,
+    open,
+    paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
   })
   api.post('/admin/grants', async (r) => {
     const s = session(r),

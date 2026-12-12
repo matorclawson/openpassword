@@ -12,6 +12,7 @@ import { describeAction } from './action-words'
 import { BundlePage } from './bundle-page'
 import { DepositPage } from './deposit-page'
 import { HostRequestPage } from './host-request-page'
+import { KeyAccess } from './key-access'
 import type { DepositView } from '../server/deposits'
 import { budgetMicro, dollars, rateMicro } from './money'
 import { resourceFields } from './resource-words'
@@ -100,6 +101,7 @@ type Workspace = {
   grants: Grant[]
   approvals: Approval[]
   deposits: DepositView[]
+  key_requests?: unknown[]
   events: { action: string; subject: string; at: number; actor: string }[]
 }
 const tabs = [
@@ -683,8 +685,8 @@ export default function Page() {
               <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
                 <Icon size={18} />
                 {t}
-                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
-                  <b>{w.approvals.length + (w.deposits?.length ?? 0)}</b>
+                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0) > 0 && (
+                  <b>{w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)}</b>
                 )}
               </a>
             ))}
@@ -1086,6 +1088,9 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
+                {tab === 'Approvals' && w.role === 'owner' && (
+                  <KeyAccess busy={busy} request={request} work={work} reload={load} />
+                )}
                 {tab === 'Approvals' &&
                   (w.deposits ?? []).map((d) => (
                     <article key={d.id}>
@@ -1140,7 +1145,7 @@ export default function Page() {
                           </div>
                         </article>
                       ))
-                  ) : (
+                  ) : w.key_requests?.length ? null : (
                     <div className="empty">
                       <ShieldCheck />
                       <h3>No pending requests</h3>
