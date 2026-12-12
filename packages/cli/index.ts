@@ -199,7 +199,7 @@ async function main() {
     return
   }
   if (cmd === 'version') {
-    console.log('OpenPassword CLI 0.5.6 · protocol 1')
+    console.log('OpenPassword CLI 0.5.7 · protocol 1')
     return
   }
   if (cmd === 'setup-code') {

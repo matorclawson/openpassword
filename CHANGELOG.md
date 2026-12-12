@@ -1,9 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.5.7 · 2026-12-12
+
+### Before you upgrade from 0.5.6
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.6.
+- **0.5.7 adds tables to the database and alters none.**
+- **A client that matches `provider_unavailable` needs a look:** most such failures now answer with a more exact message (below).
 
 ### Changes
 
+- **An agent can use a stored key without receiving it.** The owner sets a call policy on a `stored_secret` connection (service origin, key header, methods and paths; passkey required) and allows `stored_secret.call`; the agent calls the service through OpenPassword, which adds the key. A `GET` runs at once and any other method waits for approval of that exact request. Calls go only to public addresses unless the operator lists the host in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS`, and the service receives the key, so set a policy only for a service you trust with it. See [using a stored key](docs/key-deposits.md#using-a-stored-key).
 - **An agent can ask for a key by name and receive it.** `openpassword secret exec --secret VARIABLE=NAME` puts it in one command's environment; `openpassword secret file` writes a mode 0600 `.env` file under `ZEO_ROOT` that is deleted at its end time or on revoke. Nothing is paired first: the request waits under Approvals, the owner picks the vault item and approves with a passkey, and may always allow that agent, computer and name. Requests, deliveries, deletions and revokes are events; the key is in none. Programs running under one operating system account can read each other's key files and environment: give a program its own account to keep its keys from the others (`secret exec`, which writes no file, is the stricter form). A key already read must be changed at its service. To start using it: upgrade the server, install the 0.5.7 client on each computer that will receive keys, connect it under Workspace → Computers and keep `openpassword host serve` running there; then approve the first request from each new agent key, optionally allowing it from then on. See [keys for agents](docs/key-access.md).
 - **Approve a number of calls once.** When giving an agent access, the owner may allow up to 1000 image generations, image edits or key reveals without a tap for each, until the access ends. Publishing and sending still ask every time.
 - **A failed provider call says what failed.** `provider_unavailable` is now `provider_rejected` or `provider_error` with the HTTP status and, where OpenPassword knows them, the provider's error code and type, `provider_timeout`, or `provider_unreachable`. The provider's free text is not passed on.
