@@ -165,6 +165,28 @@ test('the bridge takes over a socket left by a killed one, and nothing else', { 
   assert.match(await said(serve(socket)), /could not listen/)
   assert.equal(existsSync(socket), true)
   held.close()
+  // Told to stop while it is still asking whether anybody listens: it removes nothing and does not start serving.
+  const stopped = spawn(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '-e',
+      `import('./packages/cli/host.ts').then((m) => {
+        m.serveHost(${JSON.stringify(origin)}, ${JSON.stringify(socket)})
+        process.nextTick(() => process.emit('SIGTERM'))
+      })`,
+    ],
+    { env: { ...process.env, OPENPASSWORD_HOST_HOME: dir } },
+  )
+  t.after(() => {
+    stopped.kill('SIGKILL')
+  })
+  let output = ''
+  stopped.stderr.on('data', (chunk) => (output += chunk))
+  assert.equal((await once(stopped, 'close'))[0], 0, output)
+  assert.equal(output, '')
+  assert.equal(existsSync(socket), true)
   // A socket that cannot be removed ends with the same message, not a crash. The lock is kept elsewhere, so that the
   // bridge gets as far as the removal.
   const elsewhere = mkdtempSync(join(tmpdir(), 'op-lock-'))

@@ -272,7 +272,9 @@ export function serveHost(origin: string, socket: string) {
   } catch {
     return failed()
   }
-  server.on('close', () => lock.close())
+  // Never released sooner: closing the server does not end a recovery that is still being decided.
+  process.on('exit', () => lock.close())
+  let stopping = false
   // A bridge that was killed, or a computer that lost power, leaves its socket behind. One that refuses connections has
   // nobody listening and is removed, once; anything else at that path stays.
   let cleared = false
@@ -283,6 +285,8 @@ export function serveHost(origin: string, socket: string) {
       failed()
     })
     probe.on('error', (refused: NodeJS.ErrnoException) => {
+      // Told to stop while asking: the socket is left for the next start to judge.
+      if (stopping) return
       try {
         if (refused.code !== 'ENOENT') {
           if (refused.code !== 'ECONNREFUSED' || !lstatSync(socket).isSocket()) return failed()
@@ -300,6 +304,10 @@ export function serveHost(origin: string, socket: string) {
     chmodSync(socket, 0o660)
     console.error('Host bridge ready:', socket)
   })
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => server.close())
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.once(signal, () => {
+      stopping = true
+      server.close()
+    })
 }
 export { hostProof as proof } from '@openpassword/client/host-proof'
