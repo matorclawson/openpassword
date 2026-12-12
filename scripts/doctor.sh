@@ -117,6 +117,21 @@ else
 	missing "go $need or later (needed by make setup)"
 fi
 
+# The Rust version of the gateway, read from the script that builds it.
+rust=''
+if [ -r "$root/scripts/build-engines.sh" ]; then
+	while IFS='=' read -r key value; do
+		if [ "$key" = RUST_VERSION ]; then rust=$value; fi
+	done <"$root/scripts/build-engines.sh"
+fi
+if [ -n "$rust" ]; then
+	if have cargo && [ "$(cd / && RUSTUP_TOOLCHAIN=$rust rustc --version 2>/dev/null | cut -d' ' -f2)" = "$rust" ]; then
+		ok "rust $rust"
+	else
+		missing "rust $rust (needed by make setup)"
+	fi
+fi
+
 optional() {
 	if have "$1"; then ok "$1"; else note "$1 not found: $2"; fi
 }
