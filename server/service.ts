@@ -111,6 +111,83 @@ const fail = (statusCode: number, message: string): never => {
 const ARTIFACT_BYTES_MAX = 256 * 1048576
 class ArtifactFull extends Error {}
 class ConnectionChanged extends Error {}
+// The provider answered with a refusal or a failure. Its own text never goes further, since it can repeat part of a key
+// or of the request: only names on this list do, and anything else is told by the status alone.
+const providerNames: ReadonlySet<string> = new Set([
+  // Google APIs: the `status` of an error.
+  'INVALID_ARGUMENT',
+  'FAILED_PRECONDITION',
+  'UNAUTHENTICATED',
+  'PERMISSION_DENIED',
+  'NOT_FOUND',
+  'RESOURCE_EXHAUSTED',
+  'INTERNAL',
+  'UNAVAILABLE',
+  'DEADLINE_EXCEEDED',
+  // OpenAI-compatible APIs: the `type` and `code` of an error.
+  'invalid_request_error',
+  'authentication_error',
+  'permission_error',
+  'not_found_error',
+  'rate_limit_error',
+  'server_error',
+  'api_error',
+  'overloaded_error',
+  'insufficient_quota',
+  'invalid_api_key',
+  'model_not_found',
+  'rate_limit_exceeded',
+  'context_length_exceeded',
+  'billing_hard_limit_reached',
+  'content_policy_violation',
+])
+class ProviderAnswer extends Error {
+  constructor(
+    readonly status: number,
+    readonly names: { provider_code?: string; provider_type?: string },
+  ) {
+    super('Provider refused')
+  }
+}
+async function providerAnswer(response: Response) {
+  const names: { provider_code?: string; provider_type?: string } = {}
+  try {
+    const reader = response.body?.getReader(),
+      chunks: Buffer[] = []
+    let size = 0
+    while (reader && size <= 65536) {
+      const part = await reader.read()
+      if (part.done) break
+      size += part.value.length
+      chunks.push(Buffer.from(part.value))
+    }
+    await reader?.cancel()
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const error = typeof body?.error === 'object' && body.error ? body.error : body
+    const known = (v: unknown) => (typeof v === 'string' && providerNames.has(v) ? v : undefined)
+    const code = known(error?.code),
+      type = known(error?.status) ?? known(error?.type)
+    if (code) names.provider_code = code
+    if (type) names.provider_type = type
+  } catch {
+    // No readable error body: the status says what there is to say.
+  }
+  return new ProviderAnswer(response.status, names)
+}
+// What the caller is told about a call that failed for a reason on the provider's side.
+function providerFailure(e: unknown) {
+  if (e instanceof ProviderAnswer)
+    return {
+      code: 'REQUEST_REFUSED',
+      message: e.status >= 500 ? 'provider_error' : 'provider_rejected',
+      http_status: e.status,
+      ...e.names,
+    }
+  if (e instanceof Error && e.name === 'TimeoutError') return { code: 'REQUEST_REFUSED', message: 'provider_timeout' }
+  if (e instanceof TypeError && e.message === 'fetch failed')
+    return { code: 'REQUEST_REFUSED', message: 'provider_unreachable' }
+  return { code: 'REQUEST_REFUSED', message: 'provider_unavailable' }
+}
 // A call stopped before anything was handed to the transport.
 class Unsent extends Error {
   constructor(
@@ -2037,7 +2114,7 @@ function createService(
   // previous release writes.
   db.exec('CREATE TABLE IF NOT EXISTS model_lease_defaults(grant_id TEXT PRIMARY KEY)')
   db.exec(
-    'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
+    'CREATE TABLE IF NOT EXISTS call_budgets(grant_id TEXT PRIMARY KEY,total INTEGER NOT NULL,used INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
   const embeddingOffer = embeddingModels()
   type GrantTerms = {
@@ -2049,7 +2126,15 @@ function createService(
     hours: number
     model_lease?: z.infer<typeof modelLease>
     draft_limit?: number
+    call_budget?: number
   }
+  // Operations whose approval the owner may give once, for a number of calls, when giving the access. Nothing that
+  // publishes or sends is here: each of those is read and approved as it is.
+  const budgetOperations: ReadonlySet<string> = new Set([
+    'gemini.image.generate',
+    'gemini.image.edit',
+    secretRevealOperation,
+  ])
   // What a service can be asked for. A single grant and each line of a bundle pass the same checks.
   function checkTerms(
     provider: string,
@@ -2114,6 +2199,12 @@ function createService(
       expires,
     )
     run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(s))
+    if (b.call_budget) {
+      if (s.role !== 'owner') fail(403, 'Only the owner sets a number of calls without asking')
+      if (!b.operations.some((op) => budgetOperations.has(op)))
+        fail(422, 'A number of calls without asking is for image operations or revealing a stored key')
+      run('INSERT INTO call_budgets VALUES(?,?,0)', g, b.call_budget)
+    }
     if (b.draft_limit) {
       if (s.role !== 'owner') fail(403, 'Owner and unsent draft operation required')
       run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
@@ -2227,6 +2318,7 @@ function createService(
           host_request: z.string().uuid().optional(),
           model_lease: modelLease.optional(),
           draft_limit: z.number().int().min(1).max(100).optional(),
+          call_budget: z.number().int().min(1).max(1000).optional(),
         })
         .parse(r.body)
     return tx(() => {
@@ -3506,8 +3598,13 @@ function createService(
               ))
               ? get('SELECT daily FROM draft_limits WHERE actor=? AND until>?', g.id, now())
               : null
+        // The calls left of the number the owner approved for this access; a daily allowance, where set, rules first.
+        const budget =
+          !limit && budgetOperations.has(a.id)
+            ? get('SELECT total,used FROM call_budgets WHERE grant_id=?', g.id)
+            : null
         const blocked =
-          limit &&
+          (limit || budget) &&
           get(
             // A reveal is held back only by this grant's own earlier ask, not by another grant's.
             "SELECT id FROM runs WHERE conn=? AND hash=? AND state IN ('pending','denied') AND (?=0 OR actor=?)",
@@ -3520,6 +3617,11 @@ function createService(
           ? get('SELECT used FROM draft_usage WHERE actor=? AND day=?', g.id, day)?.used || 0
           : 0
         if (scope && bundle) issues.reserve(scope, bundle, ex)
+        const budgeted = !!budget && !blocked && budget.used < budget.total
+        if (budgeted) {
+          run('UPDATE call_budgets SET used=used+1 WHERE grant_id=?', g.id)
+          event(g.tenant, 'Call sent without asking, within the number approved for this access', ex)
+        }
         const reserve = !!limit && !blocked && used < limit.daily
         if (reserve) {
           run(
@@ -3543,7 +3645,7 @@ function createService(
           b.idempotency_key,
           hash,
           c.revision,
-          effect && !reserve ? 'pending' : 'running',
+          effect && !reserve && !budgeted ? 'pending' : 'running',
           seal(
             (() => {
               // The owner sees the method, the origin, the path, the query and header names and the body's size;
@@ -3590,7 +3692,7 @@ function createService(
           ),
           now(),
         )
-        return reserve
+        return reserve || budgeted
       })
     if (effect && !standing && (!old || old.state === 'pending'))
       return {
@@ -3900,10 +4002,8 @@ function createService(
         }
       } else if (a.id === 'gemini.image.generate' || a.id === 'gemini.image.edit') {
         const res = await send(request.url, request.init)
-        if (!res.ok || !res.body) {
-          await res.body?.cancel()
-          throw Error('Image unavailable')
-        }
+        if (!res.ok) throw await providerAnswer(res)
+        if (!res.body) throw Error('Image unavailable')
         // The answer carries the image as base64 inside JSON; it is read under a cap and never kept whole.
         const reader = res.body.getReader(),
           chunks: Buffer[] = []
@@ -4110,10 +4210,7 @@ function createService(
                 if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
               })
             : await send(request.url, request.init)
-        if (!res.ok) {
-          await res.body?.cancel()
-          throw Error('Provider refused')
-        }
+        if (!res.ok) throw await providerAnswer(res)
         const reader = res.body?.getReader()
         const chunks: Buffer[] = []
         let size = 0
@@ -4389,7 +4486,7 @@ function createService(
                       ? { code: e.code, message: e.message }
                       : gmail
                         ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
-                        : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
+                        : providerFailure(e),
       }
     }
     // A body handed back is not kept: a repeat of the call answers with its status, headers and digest.

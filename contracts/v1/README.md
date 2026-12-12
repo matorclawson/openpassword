@@ -208,6 +208,16 @@ the key travels only in the `x-goog-api-key` header, never in the address.
 - Making an image costs money, so each call needs the owner's approval, bound to the request, like any other operation
   that acts on the owner's account: the first call answers `approval_required` and the provider is not asked until it is
   approved. A call refused for its arguments (422) or because artifact storage is full (409) never reaches approval.
+  The owner may instead approve a number of calls when giving the access (`call_budget`, 1 to 1000): those calls are
+  made at once until the number is used or the access ends, each recorded as an event. The same applies to
+  `gemini.image.edit` and `stored_secret.reveal`, and to nothing that publishes or sends.
+- The provider has 180 seconds to answer an image call.
+
+**Provider failures.** A call the provider refused or failed answers `failed_safe` or `ambiguous` with
+`normalized_error` `{code: 'REQUEST_REFUSED', message}`, where `message` is `provider_rejected` (a 4xx answer),
+`provider_error` (5xx), `provider_timeout`, `provider_unreachable` or `provider_unavailable`. The first two add
+`http_status` and, when the provider's error body names a documented error that OpenPassword knows,
+`provider_code` and `provider_type`. No other provider text is passed on.
 - Artifacts that have expired are removed from the store by any broker request that handles artifacts, and by a timer, not
   only by a mail operation. A workspace may keep at most 256 MiB (sealed size) in artifacts that have not expired, whichever
   operation made them: every artifact, mail pages and receipts included, is stored through one routine that enforces
