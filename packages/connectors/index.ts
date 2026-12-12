@@ -1275,7 +1275,8 @@ export function buildRequest(
       headers,
       body,
       redirect: 'error' as const,
-      signal: AbortSignal.timeout(60000),
+      // Making an image can take minutes; every other call keeps the shorter limit.
+      signal: AbortSignal.timeout(a.id.startsWith('gemini.image.') ? 180000 : 60000),
     },
   }
 }
