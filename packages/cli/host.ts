@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { connect } from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import {
   randomBytes,
   createHash,
@@ -14,6 +16,7 @@ import {
   chmodSync,
   statSync,
   existsSync,
+  lstatSync,
   unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -256,14 +259,55 @@ export function serveHost(origin: string, socket: string) {
     const sig = sign(null, Buffer.from(message), key).toString('base64url')
     res.end([identity.id, time, nonce, sig].join('.'))
   })
-  server.on('error', () => {
+  const failed = () => {
     console.error('Host bridge could not listen. Check the socket directory and existing bridge.')
     process.exitCode = 1
+  }
+  // One bridge serves a socket: each holds this lock for as long as it runs, and the system releases it however the
+  // process ends. So only one at a time can decide that a socket was left behind, and remove it.
+  let lock: DatabaseSync
+  try {
+    lock = new DatabaseSync(socket + '.lock')
+    lock.exec('BEGIN EXCLUSIVE')
+  } catch {
+    return failed()
+  }
+  // Never released sooner: closing the server does not end a recovery that is still being decided.
+  process.on('exit', () => lock.close())
+  let stopping = false
+  // A bridge that was killed, or a computer that lost power, leaves its socket behind. One that refuses connections has
+  // nobody listening and is removed, once; anything else at that path stays.
+  let cleared = false
+  server.on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EADDRINUSE' || cleared) return failed()
+    const probe = connect(socket, () => {
+      probe.destroy()
+      failed()
+    })
+    probe.on('error', (refused: NodeJS.ErrnoException) => {
+      // Told to stop while asking: the socket is left for the next start to judge.
+      if (stopping) return
+      try {
+        if (refused.code !== 'ENOENT') {
+          if (refused.code !== 'ECONNREFUSED' || !lstatSync(socket).isSocket()) return failed()
+          unlinkSync(socket)
+        }
+      } catch (error) {
+        // Gone meanwhile is what was wanted; anything else is a bridge that cannot start.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return failed()
+      }
+      cleared = true
+      server.listen(socket)
+    })
   })
   server.listen(socket, () => {
     chmodSync(socket, 0o660)
     console.error('Host bridge ready:', socket)
   })
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => server.close())
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.once(signal, () => {
+      stopping = true
+      server.close()
+    })
 }
 export { hostProof as proof } from '@openpassword/client/host-proof'

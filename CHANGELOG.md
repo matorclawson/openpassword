@@ -9,6 +9,7 @@
 - **A release can be signed without the signing key leaving OpenPassword.** A release signer item holds the Ed25519 client key and the Apple signing material; `openpassword secret sign` gets one approval, has OpenPassword sign the file whose SHA-256 that approval names, and gives the Apple material to one command. See [a release signer](docs/key-access.md#a-release-signer).
 - **Computers can be connected without a click for each.** The owner registers a fleet enrollment key once (passkey), with an end date and a number of computers; its holder signs each computer's request and `openpassword host fleet` hands it in. The key does nothing else, can be revoked with or without the computers it connected, and each connection is an event. A computer so connected gets no API key without an approval.
 - **macOS daemons for the bridge and the keeper** (`deploy/macos/install-daemons.sh`): they run with no login session and come back after a restart.
+- **`openpassword host serve` starts again after a crash or power loss**: it removes a socket that nothing is listening on.
 
 ## 0.5.7 · 2026-12-12
 
