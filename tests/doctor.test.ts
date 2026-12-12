@@ -20,13 +20,21 @@ function doctor(tools: Record<string, string>, script = resolve('scripts/doctor.
   return { code: run.status, out: run.stdout }
 }
 
-const good = { node: 'v24.19.0', npm: '', make: '', go: 'go version go1.25.0 linux/arm64' }
+const good = {
+  node: 'v24.19.0',
+  npm: '',
+  make: '',
+  go: 'go version go1.25.0 linux/arm64',
+  cargo: '',
+  rustc: 'rustc 1.97.0 (stand-in)',
+}
 
 test('required tools that are present and new enough pass, and missing optional tools are notes', () => {
   const { code, out } = doctor(good)
   assert.equal(code, 0, out)
   assert.match(out, /^ok {7}node 24\.19\.0$/m)
   assert.match(out, /^ok {7}go 1\.25\.0$/m)
+  assert.match(out, /^ok {7}rust 1\.97\.0$/m)
   assert.match(out, /^note {5}borg not found/m)
   assert.doesNotMatch(out, /MISSING/)
 })
@@ -82,6 +90,8 @@ test('an old, unreadable, or absent required tool fails', () => {
     // A release candidate comes before the release the module asks for.
     [{ ...good, go: 'go version go1.25rc1 linux/arm64' }, /go 1\.25rc1 is older than 1\.25\.0/],
     [{ node: good.node, npm: '', make: '' }, /MISSING {2}go 1\.25\.0 or later/],
+    [{ ...good, rustc: 'rustc 1.96.0 (stand-in)' }, /MISSING {2}rust 1\.97\.0/],
+    [{ node: good.node, npm: '', make: '', go: good.go }, /MISSING {2}rust 1\.97\.0/],
   ]
   for (const [tools, line] of cases) {
     const { code, out } = doctor(tools)

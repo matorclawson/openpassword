@@ -125,11 +125,12 @@ if [ -r "$root/scripts/build-engines.sh" ]; then
 	done <"$root/scripts/build-engines.sh"
 fi
 if [ -n "$rust" ]; then
-	if have cargo && [ "$(cd / && RUSTUP_TOOLCHAIN=$rust rustc --version 2>/dev/null | cut -d' ' -f2)" = "$rust" ]; then
-		ok "rust $rust"
-	else
-		missing "rust $rust (needed by make setup)"
-	fi
+	found=''
+	if have cargo; then found=$(cd / && RUSTUP_TOOLCHAIN=$rust rustc --version 2>/dev/null); fi
+	case $found in
+	"rustc $rust "*) ok "rust $rust" ;;
+	*) missing "rust $rust (needed by make setup)" ;;
+	esac
 fi
 
 optional() {
