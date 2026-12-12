@@ -11,7 +11,7 @@ export const secretExecUsage = 'Usage: openpassword secret exec --env NAME=PROFI
 export const secretWaitExit = 75
 const revealOperation = 'stored_secret.reveal'
 // Names a key may not take: they change how the command, or the programs it starts, are found and loaded.
-const reservedName = /^(PATH|HOME|SHELL|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|RUBYOPT|PERL5OPT|LD_\w*|DYLD_\w*|OPENPASSWORD_\w*)$/
+export const reservedName = /^(PATH|HOME|SHELL|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|RUBYOPT|PERL5OPT|LD_\w*|DYLD_\w*|OPENPASSWORD_\w*)$/
 
 type Revealing = {
   request<T>(path: string): Promise<T>

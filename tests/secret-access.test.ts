@@ -1,0 +1,492 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { execFile } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { createServer as httpServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { DatabaseSync } from 'node:sqlite'
+import { createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { service } from '../server/service.ts'
+import { authenticator } from './authenticator.ts'
+import { envLine, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
+import type { SecretAccessDeps } from '../packages/cli/secret-access.ts'
+
+// Synthetic keys only.
+const key = 'example-openai-key-0123456789abcdefghij'
+const other = 'example-other-key-zyxwvutsrqponmlkji'
+
+function assertNoKey(text: string, where: string) {
+  for (const value of [key, other])
+    for (const form of [value, Buffer.from(value).toString('base64'), Buffer.from(value).toString('hex')])
+      assert.ok(!text.includes(form), where + ' shows a key')
+}
+test('the check that a text hides the keys does fail when one is shown', () => {
+  for (const leak of [key, Buffer.from(other).toString('base64'), Buffer.from(key).toString('hex')])
+    assert.throws(() => assertNoKey('x ' + leak, 'a text'), /shows a key/)
+})
+
+const freePort = () =>
+  new Promise<number>((done) => {
+    const s = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number }
+      s.close(() => done(port))
+    })
+  })
+
+async function world(t: { after: (fn: () => Promise<void>) => void }) {
+  // Short: a socket path has a small limit.
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'oa-')))
+  const data = join(base, 'data'),
+    root = join(base, 'root')
+  mkdirSync(data)
+  mkdirSync(root, { mode: 0o755 })
+  const port = await freePort(),
+    origin = 'http://localhost:' + port
+  const api = service(data, origin)
+  await api.listen({ host: '127.0.0.1', port })
+  const made = authenticator('example-credential', origin)
+  let passkey = false
+  const answers: string[] = []
+  const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
+    const headers: Record<string, string> = cookie ? { cookie } : {}
+    let res = await api.inject({ method, url, payload, headers })
+    if (res.statusCode === 428 && passkey) {
+      const { id, options } = res.json().approval
+      const proof = await api.inject({
+        method: 'POST',
+        url: '/profile/passkeys/approve',
+        payload: { id, response: made.assert(options.challenge) },
+        headers,
+      })
+      assert.equal(proof.statusCode, 200, proof.body)
+      res = await api.inject({
+        method,
+        url,
+        payload,
+        headers: { ...headers, 'openpassword-approval': String(proof.json().proof) },
+      })
+    }
+    answers.push(res.body)
+    return res
+  }
+  let cookie = ''
+  const login = await send('POST', '/admin/login', {
+    token: readFileSync(join(data, readdirSync(data).find((f) => f.endsWith('.token'))!), 'utf8'),
+  })
+  cookie = String(login.headers['set-cookie']).split(';')[0]
+  const item = async (title: string, value: string) =>
+    (await send('POST', '/admin/items', { title, username: 'agent@example.invalid', value })).json().id as string
+  const items = { openai: await item('OpenAI key', key), other: await item('Other key', other) }
+  const vault = (sql: string, ...args: (string | number)[]) => {
+    const db = new DatabaseSync(join(data, 'vault.sqlite'))
+    try {
+      return /^SELECT/.test(sql) ? db.prepare(sql).all(...args) : (db.prepare(sql).run(...args), [])
+    } finally {
+      db.close()
+    }
+  }
+  const tenant = String((vault('SELECT tenant FROM items LIMIT 1')[0] as { tenant: string }).tenant)
+  const addPasskey = () => {
+    vault('INSERT INTO passkeys VALUES(?,?,?,?,?,?)', made.id, 'owner', 'handle', made.cose as never, 0, 'fixture')
+    passkey = true
+  }
+  // An enrolled computer with its own bridge socket, as `openpassword host serve` answers it.
+  const computers: { close(): void }[] = []
+  async function computer(label: string) {
+    const pair = generateKeyPairSync('ed25519')
+    const id = 'host-' + randomBytes(4).toString('hex')
+    vault(
+      'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub) VALUES(?,?,?,NULL,?,?)',
+      id,
+      tenant,
+      label,
+      Date.now(),
+      String(pair.publicKey.export({ format: 'jwk' }).x),
+    )
+    const signing = createPrivateKey(pair.privateKey.export({ format: 'pem', type: 'pkcs8' }))
+    const socket = join(base, 'h' + computers.length)
+    const bridge = httpServer((req, res) => {
+      const time = String(Date.now()),
+        nonce = randomBytes(16).toString('base64url')
+      const message = ['OpenPassword.host.1', id, time, nonce, req.url!.slice(1)].join('.')
+      res.end([id, time, nonce, sign(null, Buffer.from(message), signing).toString('base64url')].join('.'))
+    })
+    await new Promise<void>((done) => bridge.listen(socket, done))
+    computers.push({ close: () => bridge.close() })
+    return { id, socket }
+  }
+  const first = await computer('Build host')
+  const output: string[] = []
+  let keepers = 0
+  const deps = (extra: Partial<SecretAccessDeps> & { state?: string } = {}): SecretAccessDeps => {
+    const state = extra.state ?? 'account'
+    process.env.OPENPASSWORD_HOST_SOCKET = first.socket
+    return {
+      origin,
+      env: {
+        ZEO_ROOT: root,
+        PATH: process.env.PATH,
+        ...(state === 'account' ? {} : { OPENPASSWORD_AGENT_HOME: join(base, state) }),
+      } as unknown as NodeJS.ProcessEnv,
+      pollMs: 20,
+      forbiddenRoots: [],
+      startKeeper: () => void keepers++,
+      say: (line) => void output.push(line),
+      ...extra,
+    }
+  }
+  const earlier = process.env.OPENPASSWORD_HOST_SOCKET
+  t.after(async () => {
+    process.env.OPENPASSWORD_HOST_SOCKET = earlier
+    computers.forEach((c) => c.close())
+    await api.close()
+    rmSync(base, { recursive: true, force: true })
+  })
+  const run = (verb: string, args: string[], extra?: Parameters<typeof deps>[0]) =>
+    secretAccessCommand(verb, args, deps(extra))
+  const file = (agent: string, name: string, to: string, wait = 0, variable = 'OPENAI_API_KEY') =>
+    run('file', ['--agent', agent, '--secret', variable + '=' + name, '--purpose', 'smoke tests', '--wait', String(wait), '--to', to])
+  const list = async () => (await send('GET', '/admin/secret-access')).json()
+  const waiting = async () => (await list()).requests.filter((r: { state: string }) => r.state === 'waiting')
+  // The owner approves the one waiting request.
+  const approve = async (item_id = items.openai, extra: object = {}) => {
+    const [request] = await waiting()
+    assert.ok(request, 'a request is waiting')
+    return send('POST', '/admin/secret-access/' + request.id + '/approve', {
+      item_id,
+      hours: 1,
+      shown_purpose: request.purpose,
+      ...extra,
+    })
+  }
+  const events = () => (vault('SELECT action FROM events') as { action: string }[]).map((e) => e.action)
+  return {
+    base, root, origin, data, api, send, items, vault, addPasskey, computer, first, deps, run, file, list, waiting,
+    approve, events, output, answers, keepers: () => keepers,
+  }
+}
+const waitExit = (e: unknown) => (e as { exitCode?: number }).exitCode === 75
+
+test('an agent asks by name, waits for one owner tap with a passkey, and gets a 0600 file that ends with a revoke', async (t) => {
+  const w = await world(t)
+  const to = 'state/bench/openai.env',
+    path = join(w.root, to)
+  await assert.rejects(w.file('bench', 'OpenAI key', to), waitExit)
+  assert.ok(!existsSync(path), 'nothing is written while it waits')
+  assert.equal((await w.waiting()).length, 1)
+  assert.equal((await w.send('GET', '/admin/workspace')).json().key_requests[0].agent, 'bench')
+  // A stolen session alone cannot approve: a passkey is needed.
+  assert.equal((await w.approve()).statusCode, 403)
+  w.addPasskey()
+  assert.equal((await w.approve()).statusCode, 200)
+  // The same command again picks up the same request; no second one appears.
+  assert.equal(await w.file('bench', 'OpenAI key', to), 0)
+  assert.equal((await w.list()).requests.length, 1)
+  assert.equal(readFileSync(path, 'utf8'), 'OPENAI_API_KEY=' + key + '\n')
+  assert.equal(statSync(path).mode & 0o777, 0o600)
+  assert.equal(statSync(path).uid, process.getuid!())
+  assert.equal(w.keepers(), 1)
+  // While it stands, a pass leaves it alone; running the command again replaces its own file.
+  await sweep(w.deps())
+  assert.ok(existsSync(path))
+  assert.equal(await w.file('bench', 'OpenAI key', to), 0)
+
+  const [access] = (await w.list()).requests
+  const revoked = await w.send('POST', '/admin/secret-access/' + access.id + '/revoke', {})
+  assert.deepEqual(revoked.json(), { state: 'revoked', rule_removed: false, delivered: true })
+  await sweep(w.deps())
+  assert.ok(!existsSync(path), 'a revoked file is gone')
+  assert.ok(w.events().includes('Key file deleted: revoked'))
+  // Nothing comes back without a new approval.
+  await assert.rejects(w.file('bench', 'OpenAI key', to), waitExit)
+  for (const action of ['Key requested', 'Key request approved', 'Key delivered to a file', 'Key access revoked'])
+    assert.ok(w.events().includes(action), action)
+
+  const rows = ['events', 'secret_access', 'secret_rules'].map((n) => JSON.stringify(w.vault('SELECT * FROM ' + n)))
+  assertNoKey(rows.join('\n'), 'a stored record')
+  assertNoKey(w.output.join('\n'), 'CLI output')
+  assertNoKey(w.answers.join('\n'), 'an owner view')
+})
+
+test('another agent or computer cannot read an agent’s key, even under the same name', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  assert.equal((await w.approve(undefined, { always: true })).statusCode, 200)
+  const [mine] = (await w.list()).requests
+
+  // Same agent name, another account's key: the rule does not match, and it waits.
+  await assert.rejects(
+    w.run('file', ['--agent', 'bench', '--secret', 'K=OpenAI key', '--purpose', 'p', '--wait', '0', '--to', 'intruder/b.env'], {
+      state: 'another-account',
+    }),
+    waitExit,
+  )
+  assert.ok(!existsSync(join(w.root, 'intruder/b.env')))
+  // Another agent name with the first account's state is another agent too.
+  await assert.rejects(w.file('other-agent', 'OpenAI key', 'other/a.env'), waitExit)
+
+  // And the first agent's request is not answered to anyone else, whatever they sign with.
+  const stranger = generateKeyPairSync('ed25519')
+  const second = await w.computer('Another computer')
+  const ask = async (socket: string, path: string, body: object, agentPrivate?: ReturnType<typeof createPrivateKey>) => {
+    process.env.OPENPASSWORD_HOST_SOCKET = socket
+    const { hostProof } = await import('@openpassword/client/host-proof')
+    const text = JSON.stringify(body)
+    const headers = await hostProof(w.origin, 'POST', path, '', text)
+    if (agentPrivate) {
+      const { createHash } = await import('node:crypto')
+      const message = ['OpenPassword.agent.1', w.origin, 'POST', path, createHash('sha256').update(text).digest('hex'), headers['OpenPassword-Host']].join('\n')
+      headers['OpenPassword-Agent'] = sign(null, Buffer.from(message), agentPrivate).toString('base64url')
+    }
+    const r = await fetch(w.origin + path, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json', 'openpassword-protocol-version': '1' },
+      body: text,
+    })
+    const answer = await r.text()
+    assertNoKey(answer, 'a refusal')
+    return r.status
+  }
+  for (const [path, body] of [
+    ['/v1/secrets/requests/' + mine.id + '/issue', { delivery: 'command' }],
+    ['/v1/secrets/requests/' + mine.id + '/status', {}],
+    ['/v1/secrets/requests/' + mine.id + '/release', { reason: 'dropped' }],
+  ] as const) {
+    assert.equal(await ask(w.first.socket, path, body, stranger.privateKey), 404, 'another agent key: ' + path)
+    assert.equal(await ask(second.socket, path, body, stranger.privateKey), 404, 'another computer: ' + path)
+    assert.equal(await ask(w.first.socket, path, body), 404, 'no agent signature: ' + path)
+    assert.equal(await ask('', path, body, stranger.privateKey), 403, 'no computer proof: ' + path)
+  }
+  assert.ok(!w.events().includes('Key file deleted: dropped'))
+})
+
+test('a standing rule approves its agent and name by itself, and only those', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve(undefined, { always: true })
+  const [approved] = (await w.list()).requests
+  // A second name set up by the owner before the agent ever asks for it.
+  const added = await w.send('POST', '/admin/secret-rules', {
+    access_id: approved.id,
+    name: 'spare',
+    item_id: w.items.other,
+    hours: 2,
+  })
+  assert.equal(added.statusCode, 200, added.body)
+  assert.equal(await w.file('bench', 'spare', 'bench/spare.env'), 0)
+  assert.equal(readFileSync(join(w.root, 'bench/spare.env'), 'utf8'), 'OPENAI_API_KEY=' + other + '\n')
+  assert.ok(w.events().includes('Key request approved by a standing rule'))
+  await assert.rejects(w.file('bench', 'something else', 'bench/c.env'), waitExit)
+
+  // Removing the rule with `revoke` ends what it approved.
+  const removed = await w.send('DELETE', '/admin/secret-rules/' + added.json().id + '?revoke=true')
+  assert.equal(removed.statusCode, 200, removed.body)
+  await sweep(w.deps())
+  assert.ok(!existsSync(join(w.root, 'bench/spare.env')))
+  await assert.rejects(w.file('bench', 'spare', 'bench/spare.env'), waitExit)
+
+  // Revoking an access takes its own rule with it, so the next ask cannot undo the revoke.
+  const revoke = await w.send('POST', '/admin/secret-access/' + approved.id + '/revoke', {})
+  assert.equal(revoke.json().rule_removed, true)
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+})
+
+test('a file ends at its time without the broker, and soon after the broker cannot be asked', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  await w.file('bench', 'OpenAI key', 'bench/a.env')
+  await assert.rejects(w.file('bench', 'spare', 'bench/b.env'), waitExit)
+  await w.approve(w.items.other)
+  await w.file('bench', 'spare', 'bench/b.env')
+  await w.api.close()
+  const a = join(w.root, 'bench/a.env'),
+    b = join(w.root, 'bench/b.env')
+  await sweep({ ...w.deps(), now: () => Date.now() + unreachableLimitMs - 5000 })
+  assert.ok(existsSync(a) && existsSync(b), 'a short outage keeps the files')
+  await sweep({ ...w.deps(), now: () => Date.now() + unreachableLimitMs + 5000 })
+  assert.ok(!existsSync(a) && !existsSync(b), 'a long outage removes them: a revoke could not be heard')
+})
+
+test('an expired file is gone', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  await w.file('bench', 'OpenAI key', 'bench/a.env')
+  await sweep({ ...w.deps(), now: () => Date.now() + 3600000 + 1000 })
+  assert.ok(!existsSync(join(w.root, 'bench/a.env')))
+  assert.ok(w.events().includes('Key file deleted: expired'))
+})
+
+test('a removed computer, a deleted item and `secret drop` each end a file', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  const path = join(w.root, 'bench/a.env')
+  const deliver = async (item = w.items.openai) => {
+    try {
+      await w.file('bench', 'OpenAI key', 'bench/a.env')
+    } catch (e) {
+      if (!waitExit(e)) throw e
+      await w.approve(item)
+      await w.file('bench', 'OpenAI key', 'bench/a.env')
+    }
+    assert.ok(existsSync(path))
+  }
+  await deliver()
+  assert.equal(await w.run('drop', ['--agent', 'bench']), 0)
+  assert.ok(!existsSync(path))
+  assert.ok(w.events().includes('Key file deleted: dropped'))
+
+  await deliver()
+  assert.equal((await w.send('DELETE', '/admin/items/' + w.items.openai)).statusCode, 200)
+  await sweep(w.deps())
+  assert.ok(!existsSync(path), 'deleting the item ends it')
+
+  await deliver(w.items.other)
+  w.vault('UPDATE cli_hosts SET revoked=1 WHERE id=?', w.first.id)
+  await sweep(w.deps())
+  assert.ok(!existsSync(path), 'removing the computer ends it')
+})
+
+test('`secret exec --secret` puts the key in the command’s environment and nowhere else', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  const seen = join(w.base, 'seen')
+  const command = [process.execPath, '-e', 'require("fs").writeFileSync(process.argv[1], process.env.OPENAI_API_KEY)', seen]
+  const args = ['--agent', 'bench', '--secret', 'OPENAI_API_KEY=OpenAI key', '--purpose', 'smoke', '--wait', '10', '--', ...command]
+  const running = w.run('exec', args)
+  for (let i = 0; i < 200 && !(await w.waiting()).length; i++) await new Promise((done) => setTimeout(done, 20))
+  await w.approve()
+  assert.equal(await running, 0)
+  assert.equal(readFileSync(seen, 'utf8'), key)
+  const written = readdirSync(w.root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())
+  for (const f of written) assertNoKey(readFileSync(join(f.parentPath, f.name), 'latin1'), 'a file under ZEO_ROOT')
+  assert.ok(w.events().includes('Key delivered to a command'))
+  assertNoKey(w.output.join('\n'), 'CLI output')
+})
+
+test('the places a key file may not be', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  const refused = async (to: string, reason: RegExp) => {
+    await assert.rejects(w.file('bench', 'OpenAI key', to), reason)
+  }
+  await refused('../outside.env', /under ZEO_ROOT/)
+  await refused(join(w.base, 'outside.env'), /under ZEO_ROOT/)
+  mkdirSync(join(w.base, 'elsewhere'))
+  symlinkSync(join(w.base, 'elsewhere'), join(w.root, 'link'))
+  await refused('link/a.env', /not a plain directory/)
+  mkdirSync(join(w.root, 'repo/.git'), { recursive: true })
+  await refused('repo/deeper/a.env', /git repository/)
+  mkdirSync(join(w.root, 'open'))
+  chmodSync(join(w.root, 'open'), 0o777)
+  await refused('open/a.env', /not be writable by others/)
+  // A file someone else wrote is neither replaced nor later deleted.
+  mkdirSync(join(w.root, 'bench'), { recursive: true })
+  writeFileSync(join(w.root, 'bench/credentials.env'), 'MINE=1\n', { mode: 0o600 })
+  await refused('bench/credentials.env', /left as it is/)
+  await w.run('drop', ['--agent', 'bench'])
+  assert.equal(readFileSync(join(w.root, 'bench/credentials.env'), 'utf8'), 'MINE=1\n')
+  assert.deepEqual(readdirSync(join(w.base, 'elsewhere')), [])
+  // A file put in the place of one this tool wrote is left too.
+  await w.file('bench', 'OpenAI key', 'bench/a.env')
+  writeFileSync(join(w.root, 'bench/new'), 'MINE=2\n', { mode: 0o600 })
+  renameSync(join(w.root, 'bench/new'), join(w.root, 'bench/a.env'))
+  await w.run('drop', ['--agent', 'bench'])
+  assert.equal(readFileSync(join(w.root, 'bench/a.env'), 'utf8'), 'MINE=2\n')
+
+  assert.throws(() => zeoRoot({} as NodeJS.ProcessEnv), /ZEO_ROOT/)
+  assert.throws(() => zeoRoot({ ZEO_ROOT: '/' } as unknown as NodeJS.ProcessEnv), /may not be/)
+  assert.throws(() => zeoRoot({ ZEO_ROOT: w.root } as unknown as NodeJS.ProcessEnv, [w.base]), /may not be/)
+  assert.throws(() => keyFilePath(w.root, 'x/a.env', process.getuid!() + 1), /belong to this account/)
+  assert.equal(envLine('A', 'ab/c+d='), 'A=ab/c+d=\n')
+  assert.equal(envLine('A', '{"k": "$v"}'), 'A=\'{"k": "$v"}\'\n')
+  assert.throws(() => envLine('A', 'two\nlines'), /more than one line/)
+  assert.throws(() => envLine('A', "it's"), /quote/)
+})
+
+test(
+  'the built command writes the file, and its keeper deletes it after a revoke',
+  { skip: tmpdir().startsWith('/tmp') && 'ZEO_ROOT may not be under /tmp, which is this host’s temporary directory' },
+  async (t) => {
+    const w = await world(t)
+    w.addPasskey()
+    const env = {
+      PATH: process.env.PATH,
+      HOME: join(w.base, 'built'),
+      ZEO_ROOT: w.root,
+      OPENPASSWORD_BROKER: w.origin,
+      OPENPASSWORD_HOST_SOCKET: w.first.socket,
+    }
+    mkdirSync(env.HOME)
+    const cli = () =>
+      promisify(execFile)(
+        process.execPath,
+        ['packages/cli/dist/index.js', 'secret', 'file', '--agent', 'bench', '--secret', 'K=OpenAI key', '--purpose', 'p', '--wait', '0', '--to', 'built/a.env'],
+        { env: env as unknown as NodeJS.ProcessEnv },
+      )
+    await assert.rejects(cli(), (e: { code: number; stderr: string; stdout: string }) => {
+      assertNoKey(e.stderr + e.stdout, 'output')
+      return e.code === 75
+    })
+    await w.approve()
+    const { stdout, stderr } = await cli()
+    assertNoKey(stdout + stderr, 'output')
+    const path = join(w.root, 'built/a.env')
+    assert.ok(existsSync(path))
+    const [access] = (await w.list()).requests
+    await w.send('POST', '/admin/secret-access/' + access.id + '/revoke', {})
+    // The keeper started by the command looks every 5 seconds.
+    for (let i = 0; i < 150 && existsSync(path); i++) await new Promise((done) => setTimeout(done, 100))
+    assert.ok(!existsSync(path), 'the keeper removed it')
+    const log = join(w.root, 'state/openpassword-keeper-' + process.getuid!(), 'keeper.log')
+    if (existsSync(log)) assertNoKey(readFileSync(log, 'utf8'), 'the keeper log')
+  },
+)
+
+test('a paused workspace sends no key, and an unanswered request lapses and frees its place', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  assert.equal((await w.send('POST', '/admin/dispatch', { paused: true })).statusCode, 200)
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), /423/)
+  assert.ok(!existsSync(join(w.root, 'bench/a.env')))
+  await w.send('POST', '/admin/dispatch', { paused: false })
+  assert.equal(await w.file('bench', 'OpenAI key', 'bench/a.env'), 0)
+
+  for (let i = 0; i < 20; i++) await assert.rejects(w.file('bench', 'spare ' + i, 'bench/b.env'), waitExit)
+  await assert.rejects(w.file('bench', 'one more', 'bench/b.env'), /429/)
+  const [old] = await w.waiting()
+  w.vault("UPDATE secret_access SET created=created-86400000 WHERE state='waiting'")
+  assert.deepEqual(await w.waiting(), [])
+  const late = await w.send('POST', '/admin/secret-access/' + old.id + '/approve', {
+    item_id: w.items.openai,
+    hours: 1,
+    shown_purpose: old.purpose,
+  })
+  assert.equal(late.statusCode, 409)
+  await assert.rejects(w.file('bench', 'one more', 'bench/b.env'), waitExit)
+})
