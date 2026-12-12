@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.5.8 · 2026-12-12
+
+### Before you upgrade from 0.5.7
+
+- **Take an encrypted backup and prove that it restores first** (the two steps are in the 0.5.0 notes below).
+- **The updater still stops both services to switch releases,** as for 0.5.7.
+- **0.5.8 adds tables to the database and alters none.** A computer key stored in a non-canonical base64url spelling is rewritten to the canonical one; it is the same key.
+- **Before going back to 0.5.7,** delete any release signing item: 0.5.7 ignores its rules. A computer connected by a fleet key stays connected under 0.5.7; remove it under Workspace → Computers if it should not.
 
 ### Changes
 
