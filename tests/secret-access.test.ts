@@ -577,3 +577,53 @@ test('a broker that does not answer delays no deadline', async (t) => {
   clock += 86400000
   await watching
 })
+
+test('a first write that is killed is cleared up by the keeper already running, with no further command', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  const module = JSON.stringify(join(process.cwd(), 'packages/cli/secret-access.ts'))
+  const watcher = join(w.base, 'watcher.mts'),
+    writer = join(w.base, 'writer.mts')
+  writeFileSync(
+    watcher,
+    'import { keeper } from ' + module + '\n' +
+      'await keeper({ origin: process.argv[2], env: process.env, pollMs: 100, stagingLimitMs: 500 }, 0)\n',
+  )
+  const tsx = import.meta.resolve('tsx')
+  writeFileSync(
+    writer,
+    "import { spawn } from 'node:child_process'\nimport { secretAccessCommand } from " + module + '\n' +
+      "await secretAccessCommand('file', ['--agent','bench','--secret','OPENAI_API_KEY=OpenAI key','--purpose','p','--wait','0','--to','bench/a.env']," +
+      '{ origin: process.argv[2], env: process.env, forbiddenRoots: [], say: () => {}, ' +
+      'startKeeper: () => spawn(process.execPath, ["--import", ' + JSON.stringify(tsx) + ', ' + JSON.stringify(watcher) + ", process.argv[2]], { detached: true, stdio: 'ignore' }).unref(), " +
+      "beforePublish: () => process.kill(process.pid, 'SIGKILL') })\n",
+  )
+  await assert.rejects(
+    promisify(execFile)(process.execPath, ['--import', tsx, writer, w.origin], {
+      env: { ...w.deps().env, OPENPASSWORD_HOST_SOCKET: w.first.socket } as NodeJS.ProcessEnv,
+    }),
+    (e: { signal: string }) => e.signal === 'SIGKILL',
+  )
+  const left = () => readdirSync(join(w.root, 'bench'))
+  for (let i = 0; i < 200 && left().length; i++) await new Promise((done) => setTimeout(done, 100))
+  assert.deepEqual(left(), [])
+})
+
+test('a file whose agent key is gone is removed after the unconfirmed limit', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  await w.file('bench', 'OpenAI key', 'bench/a.env')
+  const keys_ = join(w.root, 'state/openpassword-agents-' + process.getuid!())
+  rmSync(keys_, { recursive: true })
+  const at = Date.now(),
+    path = join(w.root, 'bench/a.env')
+  await sweep({ ...w.deps(), now: () => at })
+  assert.ok(existsSync(path))
+  await sweep({ ...w.deps(), now: () => at + unreachableLimitMs + 1000 })
+  assert.ok(!existsSync(path))
+  assert.ok(!existsSync(keys_), 'the keeper makes no new key')
+})

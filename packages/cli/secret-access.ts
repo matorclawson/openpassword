@@ -46,6 +46,8 @@ export type SecretAccessDeps = {
   pollMs?: number
   // Places a ZEO_ROOT may not be, or be inside.
   forbiddenRoots?: string[]
+  // How long a file may stay at its staging place before it counts as left by a stopped write.
+  stagingLimitMs?: number
   // Starts the keeper in the background, if one is not already running.
   startKeeper?: () => void
   say?: (line: string) => void
@@ -232,7 +234,7 @@ export function expire(deps: SecretAccessDeps) {
       else if (holds(entry, entry.path)) {
         if (holds(entry, entry.staged)) unlinkSync(entry.staged)
       } else if (holds(entry, entry.staged)) {
-        if (now() - entry.made >= stagingLimitMs) erase(db, entry, 'dropped')
+        if (now() - entry.made >= (deps.stagingLimitMs ?? stagingLimitMs)) erase(db, entry, 'dropped')
       } else if (entries(db).some((other) => other.path === entry.path && !other.gone && holds(other, other.path)))
         // A later write of this tool's took its place; there is nothing to report.
         forget(db, entry)
@@ -246,23 +248,25 @@ export function expire(deps: SecretAccessDeps) {
 // ---- The agent and the broker ----
 
 type Agent = { key: string; public: string }
-function agentKey(env: NodeJS.ProcessEnv, origin: string, agent: string): Agent {
+// Made on first use by a command that asks; the keeper only reads it.
+function agentKey(env: NodeJS.ProcessEnv, origin: string, agent: string, make = true): Agent {
   const dir = agentsDir(env)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (make) mkdirSync(dir, { recursive: true, mode: 0o700 })
   const held = statSync(dir)
   if (held.uid !== process.getuid!() || held.mode & 0o077) throw Error('The agent key directory must be private: ' + dir)
   const path = join(dir, createHash('sha256').update(origin).digest('hex').slice(0, 16) + '-' + agent + '.pem')
-  try {
-    const { privateKey } = generateKeyPairSync('ed25519')
-    const fd = openSync(path, 'wx', 0o600)
+  if (make)
     try {
-      writeSync(fd, privateKey.export({ format: 'pem', type: 'pkcs8' }).toString())
-    } finally {
-      closeSync(fd)
+      const { privateKey } = generateKeyPairSync('ed25519')
+      const fd = openSync(path, 'wx', 0o600)
+      try {
+        writeSync(fd, privateKey.export({ format: 'pem', type: 'pkcs8' }).toString())
+      } finally {
+        closeSync(fd)
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
     }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-  }
   if (statSync(path).mode & 0o077) throw Error('The agent key must be private: ' + path)
   const key = readFileSync(path, 'utf8')
   return { key, public: createPublicKey(key).export({ format: 'jwk' }).x as string }
@@ -301,17 +305,19 @@ async function confirm(deps: SecretAccessDeps) {
     await Promise.all(
       entries(db).map(async (entry) => {
         const ids = JSON.parse(entry.requests) as string[]
-        // Without the agent's key there is nothing to ask with; `expire` still applies.
+        // The count starts when a question is due, not while nothing was running or the computer slept, and before
+        // anything that can fail: a file that cannot be asked about is as unconfirmed as one with no answer.
+        if (!entry.gone) db.prepare('UPDATE files SET silent=COALESCE(silent,?) WHERE ' + which).run(now(), ...keys(entry))
         let client: OpenPassword
         try {
-          client = agentClient(entry.origin, agentKey(env, entry.origin, entry.agent))
+          client = agentClient(entry.origin, agentKey(env, entry.origin, entry.agent, false))
         } catch {
+          // Without the agent's key there is nothing to ask or tell the broker with; `expire` removes the file.
+          if (entry.gone && now() >= entry.expires + 86400000) forget(db, entry)
           return
         }
         if (!entry.gone)
           try {
-            // The count starts when a question is asked, not while nothing was running or the computer slept.
-            db.prepare('UPDATE files SET silent=COALESCE(silent,?) WHERE ' + which).run(now(), ...keys(entry))
             for (const id of ids) {
               const { state } = await client.request<Answer>('/v1/secrets/requests/' + id + '/status', {})
               if (state !== 'approved') {
@@ -509,6 +515,8 @@ async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: Secr
         expires,
         JSON.stringify(answers.map((a) => a.id)),
       )
+      // Watching before the key is in any file: a write killed here or later is still cleared up.
+      ;(deps.startKeeper ?? (() => {}))()
       writeSync(fd, text)
     } finally {
       closeSync(fd)
@@ -521,8 +529,6 @@ async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: Secr
   } finally {
     if (exists(temporary)) unlinkSync(temporary)
     db.close()
-    // Also after a failure: what was written or left behind is watched.
-    ;(deps.startKeeper ?? (() => {}))()
   }
   ;(deps.say ?? console.error)(
     'Wrote ' + answers.map((a) => a.variable).join(', ') + ' to ' + path + ', deleted at ' + new Date(expires).toISOString(),
