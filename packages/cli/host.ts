@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import {
   randomBytes,
   createHash,
@@ -262,6 +263,16 @@ export function serveHost(origin: string, socket: string) {
     console.error('Host bridge could not listen. Check the socket directory and existing bridge.')
     process.exitCode = 1
   }
+  // One bridge serves a socket: each holds this lock for as long as it runs, and the system releases it however the
+  // process ends. So only one at a time can decide that a socket was left behind, and remove it.
+  let lock: DatabaseSync
+  try {
+    lock = new DatabaseSync(socket + '.lock')
+    lock.exec('BEGIN EXCLUSIVE')
+  } catch {
+    return failed()
+  }
+  server.on('close', () => lock.close())
   // A bridge that was killed, or a computer that lost power, leaves its socket behind. One that refuses connections has
   // nobody listening and is removed, once; anything else at that path stays.
   let cleared = false
@@ -272,9 +283,16 @@ export function serveHost(origin: string, socket: string) {
       failed()
     })
     probe.on('error', (refused: NodeJS.ErrnoException) => {
-      if (refused.code !== 'ECONNREFUSED' || !lstatSync(socket).isSocket()) return failed()
+      try {
+        if (refused.code !== 'ENOENT') {
+          if (refused.code !== 'ECONNREFUSED' || !lstatSync(socket).isSocket()) return failed()
+          unlinkSync(socket)
+        }
+      } catch (error) {
+        // Gone meanwhile is what was wanted; anything else is a bridge that cannot start.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return failed()
+      }
       cleared = true
-      unlinkSync(socket)
       server.listen(socket)
     })
   })

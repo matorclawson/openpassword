@@ -2,7 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { connect, createServer } from 'node:net'
 import { once } from 'node:events'
 import { createHash, generateKeyPairSync } from 'node:crypto'
@@ -145,6 +146,35 @@ test('the bridge takes over a socket left by a killed one, and nothing else', { 
   assert.match(await said(third), /could not listen/)
   assert.equal((await ended)[0], 1)
   assert.equal(await answers(), true)
+  // Several starting together over a left socket: one serves, and no other removes what it bound.
+  const stop = async (child: ReturnType<typeof serve>) => {
+    const ended = once(child, 'exit')
+    child.kill('SIGKILL')
+    await ended
+  }
+  await stop(second)
+  const together = [serve(socket), serve(socket), serve(socket), serve(socket)]
+  const heard = await Promise.all(together.map(said))
+  assert.equal(heard.filter((line) => /ready/.test(line)).length, 1, heard.join(''))
+  assert.equal(heard.filter((line) => /could not listen/.test(line)).length, 3, heard.join(''))
+  assert.equal(await answers(), true)
+  await stop(together[heard.findIndex((line) => /ready/.test(line))])
+  // While another holds the lock, a left socket is not touched.
+  const held = new DatabaseSync(socket + '.lock')
+  held.exec('BEGIN EXCLUSIVE')
+  assert.match(await said(serve(socket)), /could not listen/)
+  assert.equal(existsSync(socket), true)
+  held.close()
+  // A socket that cannot be removed ends with the same message, not a crash. The lock is kept elsewhere, so that the
+  // bridge gets as far as the removal.
+  const elsewhere = mkdtempSync(join(tmpdir(), 'op-lock-'))
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }))
+  rmSync(socket + '.lock')
+  symlinkSync(join(elsewhere, 'lock'), socket + '.lock')
+  chmodSync(dir, 0o500)
+  const stuck = await said(serve(socket))
+  chmodSync(dir, 0o700)
+  assert.match(stuck, /^Host bridge could not listen/)
   // A file that is not a socket is left as it is.
   const file = join(dir, 'kept')
   writeFileSync(file, 'kept')
