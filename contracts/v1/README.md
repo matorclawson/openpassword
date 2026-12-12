@@ -216,8 +216,8 @@ the key travels only in the `x-goog-api-key` header, never in the address.
 **Provider failures.** A call the provider refused or failed answers `failed_safe` or `ambiguous` with
 `normalized_error` `{code: 'REQUEST_REFUSED', message}`, where `message` is `provider_rejected` (a 4xx answer),
 `provider_error` (5xx), `provider_timeout`, `provider_unreachable` or `provider_unavailable`. The first two add
-`http_status` and, when the provider's error body holds short names, `provider_code` and `provider_type`. No other
-provider text is passed on.
+`http_status` and, when the provider's error body names a documented error that OpenPassword knows,
+`provider_code` and `provider_type`. No other provider text is passed on.
 - Artifacts that have expired are removed from the store by any broker request that handles artifacts, and by a timer, not
   only by a mail operation. A workspace may keep at most 256 MiB (sealed size) in artifacts that have not expired, whichever
   operation made them: every artifact, mail pages and receipts included, is stored through one routine that enforces

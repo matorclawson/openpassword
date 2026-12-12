@@ -110,8 +110,36 @@ const fail = (statusCode: number, message: string): never => {
 const ARTIFACT_BYTES_MAX = 256 * 1048576
 class ArtifactFull extends Error {}
 class ConnectionChanged extends Error {}
-// The provider answered with a refusal or a failure. Only its status and its short error names are kept: its free text
-// can repeat part of a key.
+// The provider answered with a refusal or a failure. Its own text never goes further, since it can repeat part of a key
+// or of the request: only names on this list do, and anything else is told by the status alone.
+const providerNames: ReadonlySet<string> = new Set([
+  // Google APIs: the `status` of an error.
+  'INVALID_ARGUMENT',
+  'FAILED_PRECONDITION',
+  'UNAUTHENTICATED',
+  'PERMISSION_DENIED',
+  'NOT_FOUND',
+  'RESOURCE_EXHAUSTED',
+  'INTERNAL',
+  'UNAVAILABLE',
+  'DEADLINE_EXCEEDED',
+  // OpenAI-compatible APIs: the `type` and `code` of an error.
+  'invalid_request_error',
+  'authentication_error',
+  'permission_error',
+  'not_found_error',
+  'rate_limit_error',
+  'server_error',
+  'api_error',
+  'overloaded_error',
+  'insufficient_quota',
+  'invalid_api_key',
+  'model_not_found',
+  'rate_limit_exceeded',
+  'context_length_exceeded',
+  'billing_hard_limit_reached',
+  'content_policy_violation',
+])
 class ProviderAnswer extends Error {
   constructor(
     readonly status: number,
@@ -120,7 +148,7 @@ class ProviderAnswer extends Error {
     super('Provider refused')
   }
 }
-async function providerAnswer(response: Response, secret: string) {
+async function providerAnswer(response: Response) {
   const names: { provider_code?: string; provider_type?: string } = {}
   try {
     const reader = response.body?.getReader(),
@@ -135,27 +163,15 @@ async function providerAnswer(response: Response, secret: string) {
     await reader?.cancel()
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     const error = typeof body?.error === 'object' && body.error ? body.error : body
-    // A short name of letters, digits and separators, sharing nothing with the credential.
-    const short = (v: unknown) => {
-      const text = typeof v === 'number' ? String(v) : v
-      return typeof text === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(text) && !sharesRun(text, secret)
-        ? text
-        : undefined
-    }
-    const code = short(error?.code),
-      type = short(error?.status) ?? short(error?.type)
+    const known = (v: unknown) => (typeof v === 'string' && providerNames.has(v) ? v : undefined)
+    const code = known(error?.code),
+      type = known(error?.status) ?? known(error?.type)
     if (code) names.provider_code = code
     if (type) names.provider_type = type
   } catch {
     // No readable error body: the status says what there is to say.
   }
   return new ProviderAnswer(response.status, names)
-}
-// Whether any eight characters of `text` in a row are part of the credential.
-function sharesRun(text: string, secret: string) {
-  if (text.length < 8) return text.length > 3 && secret.includes(text)
-  for (let i = 0; i + 8 <= text.length; i++) if (secret.includes(text.slice(i, i + 8))) return true
-  return false
 }
 // What the caller is told about a call that failed for a reason on the provider's side.
 function providerFailure(e: unknown) {
@@ -3616,7 +3632,7 @@ function createService(
           b.idempotency_key,
           hash,
           c.revision,
-          effect && !reserve ? 'pending' : 'running',
+          effect && !reserve && !budgeted ? 'pending' : 'running',
           seal(
             (() => {
               // The owner sees the method, the origin, the path, the query and header names and the body's size;
@@ -3973,7 +3989,7 @@ function createService(
         }
       } else if (a.id === 'gemini.image.generate' || a.id === 'gemini.image.edit') {
         const res = await send(request.url, request.init)
-        if (!res.ok) throw await providerAnswer(res, secret)
+        if (!res.ok) throw await providerAnswer(res)
         if (!res.body) throw Error('Image unavailable')
         // The answer carries the image as base64 inside JSON; it is read under a cap and never kept whole.
         const reader = res.body.getReader(),
@@ -4181,7 +4197,7 @@ function createService(
                 if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
               })
             : await send(request.url, request.init)
-        if (!res.ok) throw await providerAnswer(res, secret)
+        if (!res.ok) throw await providerAnswer(res)
         const reader = res.body?.getReader()
         const chunks: Buffer[] = []
         let size = 0

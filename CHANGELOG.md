@@ -5,7 +5,7 @@
 ### Changes
 
 - **Approve a number of calls once.** When giving an agent access, the owner may allow up to 1000 image generations, image edits or key reveals without a tap for each, until the access ends. Publishing and sending still ask every time.
-- **A failed provider call says what failed.** `provider_unavailable` is now `provider_rejected` or `provider_error` with the HTTP status and the provider's short error code and type, `provider_timeout`, or `provider_unreachable`. The provider's free text is not passed on.
+- **A failed provider call says what failed.** `provider_unavailable` is now `provider_rejected` or `provider_error` with the HTTP status and, where OpenPassword knows them, the provider's error code and type, `provider_timeout`, or `provider_unreachable`. The provider's free text is not passed on.
 - **Image calls get three minutes,** not one, through the broker, the console's proxy and the client.
 - **Approvals refresh by themselves** every three seconds while the page is on screen.
 - **A stored key can be revealed to one enrolled computer, and `openpassword secret exec` starts a program with it.** For a program that must hold a key itself, the owner allows `stored_secret.reveal` on that connection (off by default, passkey required); the grant must be bound to an enrolled computer, the owner approves each reveal unless the grant has a daily allowance, and the key is in the one answer only (`no-store`), never in a record. `openpassword secret exec --env NAME=PROFILE -- COMMAND` puts it in COMMAND's environment and nowhere else. A revealed key cannot be taken back: rotate it at the service after revoking.

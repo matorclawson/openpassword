@@ -435,10 +435,9 @@ test('a provider failure says what failed, without the provider’s free text', 
     code: 'REQUEST_REFUSED',
     message: 'provider_rejected',
     http_status: 429,
-    provider_code: '429',
     provider_type: 'RESOURCE_EXHAUSTED',
   })
-  // A name that carries part of the key is dropped, whatever field it arrives in.
+  // Only known names pass: part of the key, or any other string, does not, whatever field it arrives in.
   answer = () => Response.json({ error: { code: key.slice(8, 24), type: 'server_error' } }, { status: 503 })
   assert.deepEqual(await failure('echo'), {
     code: 'REQUEST_REFUSED',
@@ -446,6 +445,9 @@ test('a provider failure says what failed, without the provider’s free text', 
     http_status: 503,
     provider_type: 'server_error',
   })
+  answer = () =>
+    Response.json({ error: { code: 'user_alice_example', status: 'sk-live-0123456789', type: 'x y' } }, { status: 403 })
+  assert.deepEqual(await failure('unknown'), { code: 'REQUEST_REFUSED', message: 'provider_rejected', http_status: 403 })
   answer = () => new Response('<html>no</html>', { status: 400 })
   assert.deepEqual(await failure('html'), { code: 'REQUEST_REFUSED', message: 'provider_rejected', http_status: 400 })
   answer = () => Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
@@ -464,4 +466,34 @@ test('an image request is given three minutes', () => {
     AbortSignal.timeout = original
   }
   assert.deepEqual(made, [180000])
+})
+
+test('a call sent within the approved number is running, not waiting for the owner, while the provider answers', async (t) => {
+  let during: { state: string }[] = []
+  let dir = ''
+  const b = await broker(t, () => {
+    const db = new DatabaseSync(join(dir, 'vault.sqlite'), { readOnly: true })
+    during = db.prepare('SELECT state FROM runs').all() as { state: string }[]
+    db.close()
+    return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png.toString('base64') } }] } }] })
+  })
+  dir = b.dir
+  const login = await b.api.inject({ method: 'POST', url: '/admin/login', payload: { token: readFileSync(tokenFile(b.dir), 'utf8') } })
+  const cookie = String(login.headers['set-cookie']).split(';')[0]
+  const access = await b.api.inject({
+    method: 'POST',
+    url: '/admin/grants',
+    headers: { cookie },
+    payload: { label: 'Batch', connection_id: b.connection, operations: [op], hours: 1, call_budget: 1 },
+  })
+  const made = await b.api.inject({
+    method: 'POST',
+    url: '/v1/operations/' + op + ':invoke',
+    payload: { connection_id: b.connection, operation_id: op, arguments: { model, prompt: 'x' }, idempotency_key: 'a' },
+    headers: { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + access.json().access_token },
+  })
+  assert.equal(made.json().status, 'confirmed', made.body)
+  assert.deepEqual(during.map((r) => r.state), ['running'])
+  const workspace = await b.api.inject({ method: 'GET', url: '/admin/workspace', headers: { cookie } })
+  assert.deepEqual(workspace.json().approvals, [])
 })
