@@ -28,6 +28,7 @@ mkdir -p "$2/bin" && : > "$2/bin/dostoevsky-gateway"`,
   const record = join(base, 'flags')
   const run = spawnSync('/bin/sh', [join(root, 'scripts/build-engines.sh')], {
     env: {
+      ...process.env,
       PATH: tools + ':/usr/bin:/bin',
       HOME: base,
       CARGO_HOME: cargoHome,
