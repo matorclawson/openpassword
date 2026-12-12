@@ -31,13 +31,20 @@ export const approvalExempt: ReadonlySet<string> = new Set([
   '/admin/host-requests/:id/view',
 ])
 // Changes that need a passkey approval even from a profile that has not enrolled one yet: they are refused until it
-// has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key. Moving a connection
-// to another workspace is another: it carries agent access and webhooks with it.
+// has. Adding a key someone else handed over is one, so a stolen session alone cannot accept a key. Setting or removing
+// where a stored key may be sent is another (the route serves both PUT and DELETE). Moving a connection to another
+// workspace is another: it carries agent access and webhooks with it.
 export const passkeyRequired: ReadonlySet<string> = new Set([
   '/admin/deposits/:id/approve',
+  '/admin/connections/:id/call-policy',
+  // Letting a computer receive the stored key itself is the strongest thing an owner can allow on a connection.
+  '/admin/connections/:id/reveal',
   '/admin/connections/:id/move',
   // Connecting a computer gives it its own identity in the workspace: a stolen session alone must not do it.
   '/admin/host-requests/:id/approve',
+  // Approving a key request, or a standing rule for one, sends a stored value to a computer.
+  '/admin/secret-access/:id/approve',
+  '/admin/secret-rules',
 ])
 // Approval for a page that posts a plain form: the challenge goes out with the page and the assertion comes back in it.
 export type StepUp = {

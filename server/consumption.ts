@@ -38,9 +38,10 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
     'UPDATE consumption_events SET outcome=?,input_tokens=?,output_tokens=? WHERE execution=?',
   )
   const statusOnce = db.prepare('UPDATE consumption_events SET status=COALESCE(status,?) WHERE execution=?')
-  const send: typeof fetch = async (input, init) => {
+  // The same record for a call made through another transport, such as one pinned to a checked address.
+  async function sendVia(via: typeof fetch, input: Parameters<typeof fetch>[0], init?: RequestInit) {
     const a = context.getStore()?.attribution
-    if (!a) return transport(input, init)
+    if (!a) return via(input, init)
     const id = insert.run(
       Date.now(),
       a.tenant,
@@ -56,7 +57,7 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
       a.model ?? null,
     ).lastInsertRowid
     try {
-      const result = await transport(input, init)
+      const result = await via(input, init)
       if (writable())
         response.run(
           result.status,
@@ -73,6 +74,7 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
       throw error
     }
   }
+  const send: typeof fetch = (input, init) => sendVia(transport, input, init)
   function report(tenant: string, profile: string, admin: boolean, query: unknown) {
     const q = z
       .object({
@@ -126,6 +128,7 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
   }
   return {
     send,
+    sendVia,
     report,
     limitAdded(execution: string, tokens: number) {
       addLimit.run(execution, tokens)

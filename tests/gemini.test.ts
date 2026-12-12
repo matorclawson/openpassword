@@ -130,7 +130,7 @@ async function broker(
   }
   const artifact = (id: string) => api.inject({ method: 'GET', url: '/v1/artifacts/' + id, headers })
   const db = () => new DatabaseSync(join(dir, 'vault.sqlite'))
-  return { calls, call, invoke, artifact, dir, db, connection: String(c.connection_id) }
+  return { calls, call, invoke, artifact, dir, db, api, connection: String(c.connection_id) }
 }
 
 const answerWith = (...parts: object[]) => () => Response.json({ candidates: [{ content: { parts } }] })
@@ -394,4 +394,106 @@ test('the artifact limit applies to a mail page as it does to an image', async (
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   t.after(() => db.close())
   assert.equal(db.prepare('SELECT count(*) AS n FROM artifacts').get()!.n, 0)
+})
+
+test('a number of calls approved with the access is spent without asking, and then each call asks', async (t) => {
+  const b = await broker(t, () =>
+    Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png.toString('base64') } }] } }] }),
+  )
+  const login = await b.api.inject({ method: 'POST', url: '/admin/login', payload: { token: readFileSync(tokenFile(b.dir), 'utf8') } })
+  const cookie = String(login.headers['set-cookie']).split(';')[0]
+  const admin = (payload: object) => b.api.inject({ method: 'POST', url: '/admin/grants', payload, headers: { cookie } })
+  const access = await admin({ label: 'Batch', connection_id: b.connection, operations: [op], hours: 1, call_budget: 2 })
+  assert.equal(access.statusCode, 200, access.body)
+  const call = (key_: string, prompt: string) =>
+    b.api.inject({
+      method: 'POST',
+      url: '/v1/operations/' + op + ':invoke',
+      payload: { connection_id: b.connection, operation_id: op, arguments: { model, prompt }, idempotency_key: key_ },
+      headers: { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + access.json().access_token },
+    })
+  assert.equal((await call('a', 'one')).json().status, 'confirmed')
+  // A repeat of a call is its stored answer and spends nothing.
+  assert.equal((await call('a', 'one')).json().status, 'confirmed')
+  assert.equal((await call('b', 'two')).json().status, 'confirmed')
+  assert.equal((await call('c', 'three')).json().status, 'approval_required')
+  assert.equal(b.calls.length, 2)
+  // The number is only for image calls and reveals.
+  const other = await admin({ label: 'x', connection_id: b.connection, operations: [op], hours: 1, call_budget: 1001 })
+  assert.equal(other.statusCode, 422)
+})
+
+test('a provider failure says what failed, without the provider’s free text', async (t) => {
+  let answer: () => Response | Promise<Response> = () =>
+    Response.json(
+      { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'quota for key ' + key.slice(0, 12) } },
+      { status: 429 },
+    )
+  const b = await broker(t, () => answer())
+  const failure = async (idempotency: string) => (await b.invoke({ model, prompt: idempotency }, idempotency)).json().normalized_error
+  assert.deepEqual(await failure('quota'), {
+    code: 'REQUEST_REFUSED',
+    message: 'provider_rejected',
+    http_status: 429,
+    provider_type: 'RESOURCE_EXHAUSTED',
+  })
+  // Only known names pass: part of the key, or any other string, does not, whatever field it arrives in.
+  answer = () => Response.json({ error: { code: key.slice(8, 24), type: 'server_error' } }, { status: 503 })
+  assert.deepEqual(await failure('echo'), {
+    code: 'REQUEST_REFUSED',
+    message: 'provider_error',
+    http_status: 503,
+    provider_type: 'server_error',
+  })
+  answer = () =>
+    Response.json({ error: { code: 'user_alice_example', status: 'sk-live-0123456789', type: 'x y' } }, { status: 403 })
+  assert.deepEqual(await failure('unknown'), { code: 'REQUEST_REFUSED', message: 'provider_rejected', http_status: 403 })
+  answer = () => new Response('<html>no</html>', { status: 400 })
+  assert.deepEqual(await failure('html'), { code: 'REQUEST_REFUSED', message: 'provider_rejected', http_status: 400 })
+  answer = () => Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))
+  assert.equal((await failure('slow')).message, 'provider_timeout')
+  answer = () => Promise.reject(new TypeError('fetch failed'))
+  assert.equal((await failure('down')).message, 'provider_unreachable')
+})
+
+test('an image request is given three minutes', () => {
+  const made: number[] = []
+  const original = AbortSignal.timeout
+  AbortSignal.timeout = (ms: number) => (made.push(ms), original(ms))
+  try {
+    build({ model, prompt: 'x' })
+  } finally {
+    AbortSignal.timeout = original
+  }
+  assert.deepEqual(made, [180000])
+})
+
+test('a call sent within the approved number is running, not waiting for the owner, while the provider answers', async (t) => {
+  let during: { state: string }[] = []
+  let dir = ''
+  const b = await broker(t, () => {
+    const db = new DatabaseSync(join(dir, 'vault.sqlite'), { readOnly: true })
+    during = db.prepare('SELECT state FROM runs').all() as { state: string }[]
+    db.close()
+    return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png.toString('base64') } }] } }] })
+  })
+  dir = b.dir
+  const login = await b.api.inject({ method: 'POST', url: '/admin/login', payload: { token: readFileSync(tokenFile(b.dir), 'utf8') } })
+  const cookie = String(login.headers['set-cookie']).split(';')[0]
+  const access = await b.api.inject({
+    method: 'POST',
+    url: '/admin/grants',
+    headers: { cookie },
+    payload: { label: 'Batch', connection_id: b.connection, operations: [op], hours: 1, call_budget: 1 },
+  })
+  const made = await b.api.inject({
+    method: 'POST',
+    url: '/v1/operations/' + op + ':invoke',
+    payload: { connection_id: b.connection, operation_id: op, arguments: { model, prompt: 'x' }, idempotency_key: 'a' },
+    headers: { 'openpassword-protocol-version': '1', authorization: 'Bearer ' + access.json().access_token },
+  })
+  assert.equal(made.json().status, 'confirmed', made.body)
+  assert.deepEqual(during.map((r) => r.state), ['running'])
+  const workspace = await b.api.inject({ method: 'GET', url: '/admin/workspace', headers: { cookie } })
+  assert.deepEqual(workspace.json().approvals, [])
 })

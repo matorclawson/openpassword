@@ -15,6 +15,7 @@ import { hosts } from './hosts.ts'
 import { connectionMove } from './connection-move.ts'
 import { bundles } from './bundles.ts'
 import { deposits } from './deposits.ts'
+import { secretAccess } from './secret-access.ts'
 import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { releaseHeader, releaseIdentity } from './release-identity.ts'
@@ -75,6 +76,13 @@ import {
   hiddenCharacters,
   providers as builtins,
   sheetsResult,
+  callPolicy,
+  opaqueWrite,
+  secretCallOperation,
+  secretRevealOperation,
+  secretCallPreview,
+  secretCallResponseHeaders,
+  type CallPolicy,
 } from '../packages/connectors/index.ts'
 import {
   ConnectorReadError,
@@ -85,6 +93,15 @@ import {
 } from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import {
+  DestinationRefused,
+  pinnedFetch,
+  privateAddress,
+  privateHosts,
+  vetDestination,
+  type Lookup,
+} from './egress.ts'
 import { readBuild } from './build-info.ts'
 
 const fail = (statusCode: number, message: string): never => {
@@ -94,6 +111,92 @@ const fail = (statusCode: number, message: string): never => {
 const ARTIFACT_BYTES_MAX = 256 * 1048576
 class ArtifactFull extends Error {}
 class ConnectionChanged extends Error {}
+// The provider answered with a refusal or a failure. Its own text never goes further, since it can repeat part of a key
+// or of the request: only names on this list do, and anything else is told by the status alone.
+const providerNames: ReadonlySet<string> = new Set([
+  // Google APIs: the `status` of an error.
+  'INVALID_ARGUMENT',
+  'FAILED_PRECONDITION',
+  'UNAUTHENTICATED',
+  'PERMISSION_DENIED',
+  'NOT_FOUND',
+  'RESOURCE_EXHAUSTED',
+  'INTERNAL',
+  'UNAVAILABLE',
+  'DEADLINE_EXCEEDED',
+  // OpenAI-compatible APIs: the `type` and `code` of an error.
+  'invalid_request_error',
+  'authentication_error',
+  'permission_error',
+  'not_found_error',
+  'rate_limit_error',
+  'server_error',
+  'api_error',
+  'overloaded_error',
+  'insufficient_quota',
+  'invalid_api_key',
+  'model_not_found',
+  'rate_limit_exceeded',
+  'context_length_exceeded',
+  'billing_hard_limit_reached',
+  'content_policy_violation',
+])
+class ProviderAnswer extends Error {
+  constructor(
+    readonly status: number,
+    readonly names: { provider_code?: string; provider_type?: string },
+  ) {
+    super('Provider refused')
+  }
+}
+async function providerAnswer(response: Response) {
+  const names: { provider_code?: string; provider_type?: string } = {}
+  try {
+    const reader = response.body?.getReader(),
+      chunks: Buffer[] = []
+    let size = 0
+    while (reader && size <= 65536) {
+      const part = await reader.read()
+      if (part.done) break
+      size += part.value.length
+      chunks.push(Buffer.from(part.value))
+    }
+    await reader?.cancel()
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const error = typeof body?.error === 'object' && body.error ? body.error : body
+    const known = (v: unknown) => (typeof v === 'string' && providerNames.has(v) ? v : undefined)
+    const code = known(error?.code),
+      type = known(error?.status) ?? known(error?.type)
+    if (code) names.provider_code = code
+    if (type) names.provider_type = type
+  } catch {
+    // No readable error body: the status says what there is to say.
+  }
+  return new ProviderAnswer(response.status, names)
+}
+// What the caller is told about a call that failed for a reason on the provider's side.
+function providerFailure(e: unknown) {
+  if (e instanceof ProviderAnswer)
+    return {
+      code: 'REQUEST_REFUSED',
+      message: e.status >= 500 ? 'provider_error' : 'provider_rejected',
+      http_status: e.status,
+      ...e.names,
+    }
+  if (e instanceof Error && e.name === 'TimeoutError') return { code: 'REQUEST_REFUSED', message: 'provider_timeout' }
+  if (e instanceof TypeError && e.message === 'fetch failed')
+    return { code: 'REQUEST_REFUSED', message: 'provider_unreachable' }
+  return { code: 'REQUEST_REFUSED', message: 'provider_unavailable' }
+}
+// A call stopped before anything was handed to the transport.
+class Unsent extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
 const now = () => Date.now(),
   iso = (n: number) => new Date(n).toISOString()
 type Row = Record<string, any>
@@ -158,6 +261,10 @@ export type Limits = {
   held?: boolean
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
+  // How a stored-key call resolves its host (a test answers without DNS), and the hosts it may reach at a private
+  // address (default: OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS).
+  lookup?: Lookup
+  secretCallPrivateHosts?: string
   connectorReadClock?: () => number
   // Where the installed tree's RELEASE.json is (a test points it at a fixture).
   buildRoot?: string
@@ -195,6 +302,10 @@ function createService(
       'OPENPASSWORD_GRANT_RATE must be a whole number of requests per minute (0 disables it)',
     )
   const proxies = trustedProxies(limits.trustProxy ?? process.env.OPENPASSWORD_TRUST_PROXY)
+  const egressHosts = privateHosts(
+    limits.secretCallPrivateHosts ?? process.env.OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS,
+  )
+  const resolveHost: Lookup = limits.lookup ?? ((host) => dnsLookup(host, { all: true }))
   const web = new URL(origin)
   if (
     web.origin !== origin ||
@@ -381,7 +492,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh|call-policy|reveal))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -755,13 +866,14 @@ function createService(
         '/v1/hosts/enrollments',
         '/v1/bundles',
         '/v1/connections/deposits',
+        '/v1/secrets/requests',
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =
-        (r.url.startsWith('/v1/device/') || r.url.split('?')[0] === '/v1/bundles') &&
+        (r.url.startsWith('/v1/device/') || ['/v1/bundles', '/v1/secrets/requests'].includes(r.url.split('?')[0])) &&
         r.headers['openpassword-host']
           ? hostAccess.identity(r)
           : null
@@ -1096,6 +1208,7 @@ function createService(
         now(),
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
+      key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
       version: releasePackage.version,
       // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
       packaged: !!identity?.includes('+'),
@@ -1172,6 +1285,8 @@ function createService(
               : undefined,
             identity: manage ? c.identity : '',
             manage,
+            call_policy:
+              manage && c.provider === 'stored_secret' ? (secretPolicy(c.id) ?? null) : undefined,
             visibility: a.visibility,
             source:
               a.owner === 'org'
@@ -1372,7 +1487,9 @@ function createService(
         .map((a) => ({
           ...a,
           connector_revision: connectorRevision(c.provider, a.id),
-          approval: a.method === 'GET' ? 'none' : 'exact',
+          approval:
+            a.id === secretCallOperation ? 'exact_unless_get' : a.method === 'GET' ? 'none' : 'exact',
+          ...(a.id === secretCallOperation ? { call_policy: secretPolicy(c.id) ?? null } : {}),
         })),
       resources: JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]'),
       model_lease:
@@ -1860,6 +1977,96 @@ function createService(
     })
     return { ok: true }
   })
+  // What an agent may call with a stored key. A change raises the connection's revision, so a call approved or
+  // prepared under the earlier policy is refused rather than sent under the new one.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS secret_call_policies(conn TEXT PRIMARY KEY,policy TEXT NOT NULL)',
+  )
+  // Connections whose owner allows the stored key itself to be revealed to an enrolled host (off by default).
+  db.exec('CREATE TABLE IF NOT EXISTS secret_reveal_allowed(conn TEXT PRIMARY KEY)')
+  // The addresses this broker listens on, which a stored-key call may never reach.
+  function ownAddresses() {
+    try {
+      // A Unix socket path names no address a call could reach.
+      return api.addresses().flatMap((a) => (typeof a === 'string' ? [] : [a.address]))
+    } catch {
+      return []
+    }
+  }
+  function recheckSecretCall(grantId: string, op: string, c: Row, policy: CallPolicy) {
+    const g = get('SELECT * FROM grants WHERE id=? AND active=1 AND expires>?', grantId, now())
+    if (!g || g.connection_id !== c.id || !JSON.parse(g.ops).includes(op))
+      throw new Unsent('GRANT_CHANGED', 'grant_changed')
+    try {
+      checkDispatch(g.tenant, c.provider, op)
+    } catch {
+      throw new Unsent('DISPATCH_PAUSED', 'dispatch_paused')
+    }
+    const live = get('SELECT active,revision FROM connections WHERE tenant=? AND id=?', g.tenant, c.id)
+    if (!live || !live.active || live.revision !== c.revision)
+      throw new Unsent('CONNECTION_CHANGED', 'connection_changed')
+    if (JSON.stringify(secretPolicy(c.id) ?? null) !== JSON.stringify(policy))
+      throw new Unsent('CONNECTION_CHANGED', 'connection_changed')
+  }
+  function secretPolicy(c: string): CallPolicy | undefined {
+    const row = get('SELECT policy FROM secret_call_policies WHERE conn=?', c)
+    return row ? callPolicy.parse(JSON.parse(String(row.policy))) : undefined
+  }
+  function policyTarget(r: FastifyRequest) {
+    const t = session(r).tenant,
+      c = conn(t, id(r))
+    own(r, c.id)
+    if (c.provider !== 'stored_secret') fail(422, 'Only a stored secret takes a call policy')
+    if (!c.active) fail(409, 'Connection revoked')
+    return { t, c }
+  }
+  api.put('/admin/connections/:id/call-policy', async (r) => {
+    const { t, c } = policyTarget(r),
+      policy = callPolicy.parse(r.body)
+    // An address written into the policy is checked now; a name is checked each time it is resolved.
+    const host = new URL(policy.origin).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (isIP(host) && privateAddress(host) && !egressHosts.has(host))
+      fail(422, 'A stored key may be sent only to a public address')
+    tx(() => {
+      run(
+        'INSERT INTO secret_call_policies VALUES(?,?) ON CONFLICT(conn) DO UPDATE SET policy=excluded.policy',
+        c.id,
+        JSON.stringify(policy),
+      )
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Call policy set', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision), policy }
+  })
+  api.delete('/admin/connections/:id/call-policy', async (r) => {
+    const { t, c } = policyTarget(r)
+    tx(() => {
+      if (!run('DELETE FROM secret_call_policies WHERE conn=?', c.id).changes)
+        fail(404, 'No call policy')
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Call policy removed', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision) }
+  })
+  api.put('/admin/connections/:id/reveal', async (r) => {
+    const { t, c } = policyTarget(r),
+      body = z.object({ allowed: z.literal(true) }).strict().parse(r.body)
+    tx(() => {
+      run('INSERT OR IGNORE INTO secret_reveal_allowed VALUES(?)', c.id)
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Reveal allowed', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision), allowed: body.allowed }
+  })
+  api.delete('/admin/connections/:id/reveal', async (r) => {
+    const { t, c } = policyTarget(r)
+    tx(() => {
+      if (!run('DELETE FROM secret_reveal_allowed WHERE conn=?', c.id).changes) fail(404, 'Reveal is not allowed')
+      run('UPDATE connections SET revision=revision+1 WHERE id=?', c.id)
+      event(t, 'Reveal turned off', c.id)
+    })
+    return { connection_id: c.id, revision: String(conn(t, c.id).revision) }
+  })
   function issue(g: Row) {
     const access = opaque(),
       refresh = opaque(),
@@ -1907,7 +2114,7 @@ function createService(
   // previous release writes.
   db.exec('CREATE TABLE IF NOT EXISTS model_lease_defaults(grant_id TEXT PRIMARY KEY)')
   db.exec(
-    'CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
+    'CREATE TABLE IF NOT EXISTS call_budgets(grant_id TEXT PRIMARY KEY,total INTEGER NOT NULL,used INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
   const embeddingOffer = embeddingModels()
   type GrantTerms = {
@@ -1919,7 +2126,15 @@ function createService(
     hours: number
     model_lease?: z.infer<typeof modelLease>
     draft_limit?: number
+    call_budget?: number
   }
+  // Operations whose approval the owner may give once, for a number of calls, when giving the access. Nothing that
+  // publishes or sends is here: each of those is read and approved as it is.
+  const budgetOperations: ReadonlySet<string> = new Set([
+    'gemini.image.generate',
+    'gemini.image.edit',
+    secretRevealOperation,
+  ])
   // What a service can be asked for. A single grant and each line of a bundle pass the same checks.
   function checkTerms(
     provider: string,
@@ -1927,6 +2142,9 @@ function createService(
   ) {
     if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
       fail(422, 'Invalid agent access')
+    // One purpose per grant: a key is either used through the broker or handed to a host, never both.
+    if (b.operations.includes(secretRevealOperation) && b.operations.includes(secretCallOperation))
+      fail(422, 'An agent access may name a reveal or a call, not both')
     if (
       b.draft_limit &&
       !b.operations.some((x) =>
@@ -1934,6 +2152,8 @@ function createService(
           'loops.newsletter.create_campaign',
           'hubspot.newsletter.update_draft',
           'loops.newsletter.update_email_message',
+          // A standing allowance for reveals: off unless the owner sets it on this grant, with a passkey.
+          secretRevealOperation,
         ].includes(x),
       )
     )
@@ -1979,6 +2199,12 @@ function createService(
       expires,
     )
     run('INSERT INTO grant_issuers VALUES(?,?)', g, profileId(s))
+    if (b.call_budget) {
+      if (s.role !== 'owner') fail(403, 'Only the owner sets a number of calls without asking')
+      if (!b.operations.some((op) => budgetOperations.has(op)))
+        fail(422, 'A number of calls without asking is for image operations or revealing a stored key')
+      run('INSERT INTO call_budgets VALUES(?,?,0)', g, b.call_budget)
+    }
     if (b.draft_limit) {
       if (s.role !== 'owner') fail(403, 'Owner and unsent draft operation required')
       run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
@@ -2068,6 +2294,16 @@ function createService(
       return c
     },
   })
+  const keyAccess = secretAccess(api, db, {
+    origin,
+    host: hostAccess.identity,
+    session,
+    actor,
+    event,
+    tx,
+    open,
+    paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
+  })
   api.post('/admin/grants', async (r) => {
     const s = session(r),
       t = s.tenant,
@@ -2082,6 +2318,7 @@ function createService(
           host_request: z.string().uuid().optional(),
           model_lease: modelLease.optional(),
           draft_limit: z.number().int().min(1).max(100).optional(),
+          call_budget: z.number().int().min(1).max(1000).optional(),
         })
         .parse(r.body)
     return tx(() => {
@@ -2998,10 +3235,45 @@ function createService(
     const q = z.object({ connection_id: name }).strict().parse(r.query)
     return issues.inspect(issueScope(r, q.connection_id), id(r))
   })
-  api.post('/v1/operations/:operation', async (r) => {
+  const operationBody = 65536,
+    // Room for the JSON around a stored-key call's body: method, path, query, headers and the invocation's own fields.
+    envelopeBytes = 65536
+  // A stored-key call over 64 KiB is admitted from its headers alone, before any of its body is read: a live grant that
+  // names the operation, whose issuer may still use the connection, that is within its request rate and is not bound to
+  // a host (a host's proof covers the body, so it cannot be checked first), on a stored secret with a call policy whose
+  // size the stated length fits. Anyone else keeps the usual limit. The handler still checks the grant in full.
+  async function admitSecretCall(r: FastifyRequest) {
+    // A body of unstated length could only be judged by reading it, so this route takes none.
+    if (r.headers['content-length'] === undefined) fail(411, 'Send this call with a Content-Length')
+    const declared = Number(r.headers['content-length'])
+    if (!(declared > operationBody)) return
+    const tooLarge = () => fail(413, 'Request body is too large')
+    const token = /^Bearer ([A-Za-z0-9_-]+)$/.exec(r.headers.authorization || '')?.[1]
+    if (!token) return tooLarge()
+    const g =
+      get(
+        'SELECT * FROM grants WHERE access=? AND active=1 AND access_until>? AND expires>?',
+        digest(token),
+        now(),
+        now(),
+      ) ?? tooLarge()
+    if (!JSON.parse(g.ops).includes(secretCallOperation)) tooLarge()
+    if (
+      get('SELECT host FROM host_grants WHERE grant_id=?', g.id) ||
+      hostAccess.managed(g.tenant) ||
+      r.headers['openpassword-host']
+    )
+      tooLarge()
+    checkIssuer(g)
+    const c = get('SELECT provider,active FROM connections WHERE tenant=? AND id=?', g.tenant, g.connection_id)
+    const p = c?.active && c.provider === 'stored_secret' ? secretPolicy(g.connection_id) : undefined
+    if (!p || declared > Math.ceil(p.max_request_bytes / 3) * 4 + envelopeBytes) tooLarge()
+    // Counted here, once for the request: the handler's own grant check does not count it again.
+    countGrant(r, g.id)
+  }
+  async function invokeOperation(r: FastifyRequest, operation: string) {
     const g = grant(r),
-      b = invocation.parse(r.body),
-      operation = (r.params as { operation: string }).operation
+      b = invocation.parse(r.body)
     if (operation !== b.operation_id + ':invoke') fail(400, 'Operation mismatch')
     if (b.connection_id !== g.connection_id || !JSON.parse(g.ops).includes(b.operation_id))
       fail(403, 'Outside this agent access')
@@ -3081,6 +3353,34 @@ function createService(
     }
     if (old?.state === 'running') return { status: 'ambiguous', execution_id: old.id }
     checkDispatch(g.tenant, c.provider, a.id)
+    const secretCall = a.id === secretCallOperation,
+      reveal = a.id === secretRevealOperation,
+      policy = secretCall ? secretPolicy(c.id) : undefined
+    // A reveal always needs a grant bound to an enrolled host (so its proof is checked), even in a workspace that
+    // does not require host binding, and a connection whose owner has allowed it.
+    const revealHost = reveal
+      ? get(
+          'SELECT h.label AS label FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0',
+          g.id,
+        )
+      : undefined
+    if (reveal && Object.keys(b.arguments).length) fail(422, 'A reveal takes no arguments')
+    if (reveal && !revealHost) fail(403, 'A reveal needs agent access bound to an enrolled computer')
+    if (reveal && !get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id))
+      fail(409, 'Its owner has not allowed this stored key to be revealed')
+    if (secretCall && !policy)
+      fail(409, 'This stored key has no call policy: its owner sets one in the console first')
+    let unseen = false
+    try {
+      unseen = !!policy && opaqueWrite(b.arguments, policy)
+    } catch {
+      fail(422, 'Invalid operation arguments')
+    }
+    if (unseen)
+      fail(
+        422,
+        'This write cannot be shown in full for approval (a body that is not plain text, or over 16 KiB of query, headers and body); the owner allows such writes with opaque_writes in the call policy',
+      )
     if (
       !c.active ||
       (old && old.revision !== c.revision) ||
@@ -3094,7 +3394,12 @@ function createService(
       a.id.startsWith('google.gmail.') &&
       ['google.gmail.labels.list', 'google.gmail.messages.read_page'].includes(a.id)
     const ex = old?.id ?? 'exec_' + randomUUID(),
-      effect = a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
+      // A stored-key call is a read only when it is a GET; any other method waits for the owner each time.
+      effect = reveal
+        ? true
+        : secretCall
+        ? b.arguments.method !== 'GET'
+        : a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
     let args = b.arguments
     if (a.id === 'linkedin.post') {
@@ -3136,15 +3441,18 @@ function createService(
           secret,
           limits.connectorReadClock?.() ?? now(),
         )
-      request =
-        connectorRead ??
+      // A reveal sends nothing: the broker answers it itself, so there is no request to build.
+      request = reveal
+        ? (null as never)
+        : (connectorRead ??
         buildRequest(
           c.provider,
           a.id,
           a.id === 'google.gmail.messages.read_page' ? {} : args,
           secret,
           images,
-        )
+          policy,
+        ))
     } catch (error) {
       if (error instanceof ConnectorReadError)
         return {
@@ -3283,23 +3591,37 @@ function createService(
             ['loops.newsletter.create_campaign', 'loops.newsletter.update_email_message'].includes(
               a.id,
             ) ||
+            reveal ||
             (a.id === 'hubspot.newsletter.update_draft' &&
               !JSON.stringify(b.arguments).match(
                 /"(audience|audience_segment_id|audience_filter|mailing_list_id|mailing_list_ids|subscriber_filter|segment|segment_id|recipients|to)":/,
               ))
               ? get('SELECT daily FROM draft_limits WHERE actor=? AND until>?', g.id, now())
               : null
+        // The calls left of the number the owner approved for this access; a daily allowance, where set, rules first.
+        const budget =
+          !limit && budgetOperations.has(a.id)
+            ? get('SELECT total,used FROM call_budgets WHERE grant_id=?', g.id)
+            : null
         const blocked =
-          limit &&
+          (limit || budget) &&
           get(
-            "SELECT id FROM runs WHERE conn=? AND hash=? AND state IN ('pending','denied')",
+            // A reveal is held back only by this grant's own earlier ask, not by another grant's.
+            "SELECT id FROM runs WHERE conn=? AND hash=? AND state IN ('pending','denied') AND (?=0 OR actor=?)",
             c.id,
             hash,
+            reveal ? 1 : 0,
+            g.id,
           )
         const used = limit
           ? get('SELECT used FROM draft_usage WHERE actor=? AND day=?', g.id, day)?.used || 0
           : 0
         if (scope && bundle) issues.reserve(scope, bundle, ex)
+        const budgeted = !!budget && !blocked && budget.used < budget.total
+        if (budgeted) {
+          run('UPDATE call_budgets SET used=used+1 WHERE grant_id=?', g.id)
+          event(g.tenant, 'Call sent without asking, within the number approved for this access', ex)
+        }
         const reserve = !!limit && !blocked && used < limit.daily
         if (reserve) {
           run(
@@ -3307,7 +3629,11 @@ function createService(
             g.id,
             day,
           )
-          event(g.tenant, 'Standing draft approval consumed', ex)
+          event(
+            g.tenant,
+            reveal ? 'Reveal sent without asking, within its daily allowance' : 'Standing draft approval consumed',
+            ex,
+          )
         }
         run(
           'INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,NULL,?)',
@@ -3319,9 +3645,15 @@ function createService(
           b.idempotency_key,
           hash,
           c.revision,
-          effect && !reserve ? 'pending' : 'running',
+          effect && !reserve && !budgeted ? 'pending' : 'running',
           seal(
             (() => {
+              // The owner sees the method, the origin, the path, the query and header names and the body's size;
+              // never the key.
+              if (secretCall && policy) return secretCallPreview(b.arguments, policy)
+              // The owner sees which key goes to which computer; never the key.
+              if (reveal)
+                return { schema: 'stored-secret-reveal/1', connection: c.label, host: revealHost?.label ?? null }
               if (scope && bundle)
                 return {
                   schema: 'hubspot-issue/1',
@@ -3360,7 +3692,7 @@ function createService(
           ),
           now(),
         )
-        return reserve
+        return reserve || budgeted
       })
     if (effect && !standing && (!old || old.state === 'pending'))
       return {
@@ -3389,6 +3721,7 @@ function createService(
           a.id === 'google.gmail.messages.read_page' ? {} : args,
           secret,
           images,
+          policy,
         )
       }
       if (inspect || structure) request.url.pathname += '/' + boundId
@@ -3555,6 +3888,87 @@ function createService(
             result_digest: 'sha256:' + digest(canonical(result)),
           },
         }
+      } else if (reveal) {
+        // What allowed this reveal is read again, with nothing awaited since the checks above.
+        grant(r)
+        checkDispatch(g.tenant, c.provider, a.id)
+        const live = conn(g.tenant, c.id)
+        if (!live.active || live.revision !== c.revision) throw new ConnectionChanged()
+        if (!get('SELECT conn FROM secret_reveal_allowed WHERE conn=?', c.id)) throw new ConnectionChanged()
+        if (!get('SELECT 1 FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0', g.id))
+          throw new ConnectionChanged()
+        // Only the first twelve characters of the key's digest: enough to tell two keys apart, not to find one.
+        const fingerprint = digest(secret).slice(0, 12)
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result: { secret, fingerprint },
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical({ fingerprint })),
+          },
+        }
+      } else if (secretCall && policy) {
+        // The address is resolved and checked here, at the moment of sending, and the connection goes to that address
+        // only. A transport given to the broker (a test's) is used as it is, after the same check.
+        const target = await vetDestination(request.url.hostname, resolveHost, egressHosts, ownAddresses())
+        // The lookup was awaited: what allowed this call is read again, with nothing awaited between this and the send.
+        recheckSecretCall(g.id, a.id, c, policy)
+        const limit = policy.max_response_bytes,
+          res = await usageLedger.sendVia(
+            transport === fetch ? pinnedFetch(target) : transport,
+            request.url,
+            request.init,
+          )
+        // A redirect is never followed, and where it would have led is not handed back.
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel()
+          throw new ReadFailure('REQUEST_REFUSED', 'redirect refused')
+        }
+        if (Number(res.headers.get('content-length') ?? 0) > limit) {
+          await res.body?.cancel()
+          throw new ReadFailure('REQUEST_REFUSED', 'answer exceeds size cap')
+        }
+        const reader = res.body?.getReader(),
+          chunks: Buffer[] = []
+        let size = 0
+        if (reader)
+          for (;;) {
+            const v = await reader.read()
+            if (v.done) break
+            size += v.value.length
+            if (size > limit) {
+              await reader.cancel()
+              throw new ReadFailure('REQUEST_REFUSED', 'answer exceeds size cap')
+            }
+            chunks.push(Buffer.from(v.value))
+          }
+        const bytes = Buffer.concat(chunks)
+        // A service that echoes the key back does not get it to the agent.
+        if (bytes.includes(secret)) throw new ReadFailure('REQUEST_REFUSED', 'sensitive response')
+        const headers: Record<string, string> = {}
+        for (const n of secretCallResponseHeaders) {
+          const v = res.headers.get(n)
+          if (v !== null && !v.includes(secret)) headers[n] = v
+        }
+        const sha = digest(bytes)
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result: {
+            status: res.status,
+            headers,
+            body_base64: bytes.toString('base64'),
+            body_bytes: bytes.length,
+            body_sha256: sha,
+          },
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + sha,
+          },
+        }
       } else if (sourceOperation(a.id)) {
         const result = await readSource(
           a.id,
@@ -3588,10 +4002,8 @@ function createService(
         }
       } else if (a.id === 'gemini.image.generate' || a.id === 'gemini.image.edit') {
         const res = await send(request.url, request.init)
-        if (!res.ok || !res.body) {
-          await res.body?.cancel()
-          throw Error('Image unavailable')
-        }
+        if (!res.ok) throw await providerAnswer(res)
+        if (!res.body) throw Error('Image unavailable')
         // The answer carries the image as base64 inside JSON; it is read under a cap and never kept whole.
         const reader = res.body.getReader(),
           chunks: Buffer[] = []
@@ -3798,10 +4210,7 @@ function createService(
                 if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
               })
             : await send(request.url, request.init)
-        if (!res.ok) {
-          await res.body?.cancel()
-          throw Error('Provider refused')
-        }
+        if (!res.ok) throw await providerAnswer(res)
         const reader = res.body?.getReader()
         const chunks: Buffer[] = []
         let size = 0
@@ -4056,25 +4465,34 @@ function createService(
       }
     } catch (e) {
       changed = e instanceof ConnectionChanged
+      const unsent = e instanceof DestinationRefused || e instanceof Unsent
       outcome = {
-        status: effect ? 'ambiguous' : 'failed_safe',
+        // A refused destination was never contacted, so even a write is known not to have happened.
+        // A reveal sends nothing anywhere, so a failed one is known not to have happened.
+        status: effect && !unsent && !reveal ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
           e instanceof ConnectorReadError
             ? { code: 'REQUEST_REFUSED', message: e.message }
             : e instanceof ArtifactFull
               ? { code: 'ARTIFACT_STORAGE_FULL', message: 'artifact_storage_full' }
-              : e instanceof ConnectionChanged
-                ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
-                : e instanceof GmailError || e instanceof ReadFailure
-                  ? { code: e.code, message: e.message }
-                  : gmail
-                    ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
-                    : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
+              : e instanceof Unsent
+                ? { code: e.code, message: e.message }
+                : unsent
+                  ? { code: 'DESTINATION_REFUSED', message: 'destination_refused' }
+                  : e instanceof ConnectionChanged
+                    ? { code: 'CONNECTION_CHANGED', message: 'connection_changed' }
+                    : e instanceof GmailError || e instanceof ReadFailure
+                      ? { code: e.code, message: e.message }
+                      : gmail
+                        ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
+                        : providerFailure(e),
       }
     }
-    const storedOutcome =
-      sourceOperation(a.id) && outcome.result
+    // A body handed back is not kept: a repeat of the call answers with its status, headers and digest.
+    const storedOutcome = reveal
+      ? { ...outcome, result: outcome.result ? { fingerprint: outcome.result.fingerprint } : outcome.result }
+      : (sourceOperation(a.id) || secretCall) && outcome.result
         ? {
             ...outcome,
             result: Object.fromEntries(
@@ -4124,7 +4542,19 @@ function createService(
     // The record is kept, so a repeat of the call is answered alike; the caller is told the connection moved.
     if (changed) fail(409, 'Connection changed')
     return outcome
+  }
+  api.post('/v1/operations/:operation', async (r, reply) => {
+    const operation = (r.params as { operation: string }).operation
+    // A revealed key is in this answer only: never cached, by a client or anything in between.
+    if (operation === secretRevealOperation + ':invoke') reply.header('Cache-Control', 'no-store')
+    return invokeOperation(r, operation)
   })
+  // The literal route wins over the one above, so only this operation can be admitted with a larger body.
+  api.post(
+    '/v1/operations/' + secretCallOperation + '::invoke',
+    { bodyLimit: Math.ceil((10 * 1048576) / 3) * 4 + envelopeBytes, onRequest: admitSecretCall },
+    async (r) => invokeOperation(r, secretCallOperation + ':invoke'),
+  )
   inbound(
     api,
     db,

@@ -208,6 +208,16 @@ the key travels only in the `x-goog-api-key` header, never in the address.
 - Making an image costs money, so each call needs the owner's approval, bound to the request, like any other operation
   that acts on the owner's account: the first call answers `approval_required` and the provider is not asked until it is
   approved. A call refused for its arguments (422) or because artifact storage is full (409) never reaches approval.
+  The owner may instead approve a number of calls when giving the access (`call_budget`, 1 to 1000): those calls are
+  made at once until the number is used or the access ends, each recorded as an event. The same applies to
+  `gemini.image.edit` and `stored_secret.reveal`, and to nothing that publishes or sends.
+- The provider has 180 seconds to answer an image call.
+
+**Provider failures.** A call the provider refused or failed answers `failed_safe` or `ambiguous` with
+`normalized_error` `{code: 'REQUEST_REFUSED', message}`, where `message` is `provider_rejected` (a 4xx answer),
+`provider_error` (5xx), `provider_timeout`, `provider_unreachable` or `provider_unavailable`. The first two add
+`http_status` and, when the provider's error body names a documented error that OpenPassword knows,
+`provider_code` and `provider_type`. No other provider text is passed on.
 - Artifacts that have expired are removed from the store by any broker request that handles artifacts, and by a timer, not
   only by a mail operation. A workspace may keep at most 256 MiB (sealed size) in artifacts that have not expired, whichever
   operation made them: every artifact, mail pages and receipts included, is stored through one routine that enforces
@@ -611,6 +621,106 @@ Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.c
 - `youtube.playlists.create` makes a private playlist (`part` is `snippet,status`, `privacyStatus` is `private`).
 - `youtube.playlist_items.insert` adds only to playlists the owner listed on the connection as `playlist:<id>`; any other playlist is refused as outside the connection. A listed playlist must also be private when the video is added: the broker reads the playlist's status with the connection's credential just before the insert, and nothing is sent to a public or unlisted one (a video in a public playlist is discoverable whatever its own setting). The privacy it acts on is the value observed at that read; the grant, dispatch policy and connection revision are checked again right after it and before the write, but the playlist can still change in between, so keep listed playlists private.
 - Making a video or playlist public is not offered here.
+
+## Calls with a stored key
+
+A stored secret connection (`stored_secret`) holds one key for a service OpenPassword has no fixed routes for. The
+operation `stored_secret.call` lets an agent call that service through the broker, which adds the key to one header; the
+agent never receives the key.
+
+- The connection's owner (or the member who manages it) first sets a call policy with
+  `PUT /admin/connections/{id}/call-policy` and removes it with `DELETE` on the same path. Both need a passkey
+  approval, and are refused (403) for a profile that has not enrolled a passkey. The body is
+  `{"origin","header","prefix","methods","paths","headers","max_request_bytes","max_response_bytes","opaque_writes"}`: `origin` is
+  `https://host` (or `https://host:port`) with no path, user or password, and an address written as the host must be
+  public (422 otherwise); `header` is the header the key goes in, such as
+  `Authorization` or `xi-api-key` (not a content, transport or cookie header); `prefix` is optional text put before the
+  key, such as `Bearer `; `methods` is a subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; `paths` is 1 to 20 path
+  prefixes starting with `/`, kept in the normal form described below; `headers` is up to 20 lower-case `x-` header names
+  a caller may send (none by default), never the key's header or one that names a method, an override or forwarding; `max_request_bytes` defaults to 1 MiB (at most 10 MiB) and `max_response_bytes` to
+  10 MiB (at most 50 MiB); `opaque_writes` (default `false`) is described below. Any other field is refused (422). Setting or removing a policy raises the connection's
+  revision, so a call prepared or approved under the earlier policy is refused as `connection_binding_changed` (400).
+- Without a policy, `stored_secret.call` is refused with 409 before anything is recorded.
+- `POST /v1/operations/stored_secret.call:invoke` must state `Content-Length` (411 otherwise, before any body is read).
+  A body over 64 KiB is read only when the headers alone show a live grant that names `stored_secret.call` on a stored
+  secret with a call policy, whose issuer may still use the connection (401 otherwise), that is within its request rate
+  (429 otherwise, the request counted once) and that is not bound to an enrolled host, and the stated length is at most
+  `max_request_bytes` × 4/3 plus 64 KiB; otherwise it is refused with 413 before the body is read. A host-bound grant's
+  proof covers the body, so it cannot be checked first: such a grant, and any grant in a workspace that requires host
+  binding, sends at most 64 KiB here. Every other operation keeps the 64 KiB limit. The grant is then checked in full,
+  host proof included, as for any call.
+- `arguments` is `{"method","path","query","headers","body"}` or with `body_base64` in place of `body` (one body at
+  most, none for `GET`). `method` must be in the policy. `path` is first put in one normal form: an encoded letter,
+  digit, `-`, `_` or `~` is decoded (`/v1/%74ext/x` becomes `/v1/text/x`); an encoded dot, slash, backslash, percent,
+  control character or other reserved character (`%2E`, `%2F`, `%5C`, `%25`, `%00`–`%1F`, `%3A`, …) is refused; any
+  other encoding is kept, in upper case. The normal form may hold no `..` or `.` segment, no `//`, no backslash and no
+  query or fragment, and must start with one of the policy's prefixes at a segment boundary, compared case-sensitively
+  (`/v1/text` admits `/v1/text/abc`, not `/v1/text-admin` or `/V1/text/abc`). That normal form is what the approval
+  shows and what is sent. The query goes in `query`, a map of strings with printable ASCII names. `headers` may name
+  only `content-type`, `accept`, `accept-language` and the `x-` headers the policy lists; the key's header is always
+  refused. The body must fit `max_request_bytes`.
+  Anything else is refused as invalid arguments (422) before the service is called.
+- At the moment of sending, the broker resolves the origin's host itself and refuses the call if any address it gives is
+  not public: loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7), shared (100.64/10), link-local (169.254/16,
+  fe80::/10), unspecified, multicast or reserved, in IPv4, IPv6 or an IPv6 form carrying IPv4, or an address the broker
+  listens on. The connection then goes to the address it checked, with the TLS name and certificate of the host. A
+  refused destination is never contacted: the outcome is `failed_safe` with `DESTINATION_REFUSED`, for a write too. Hosts
+  the operator lists in `OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS` when the broker starts may resolve to private addresses,
+  never to one the broker listens on (or, when it listens on every address, to any address of its machine).
+- After the lookup and immediately before the request is handed over, the grant (still active and naming the
+  operation), dispatch stops, the connection (still active, same revision) and the call policy are read again. A change
+  refuses the call unsent: `failed_safe` with `GRANT_CHANGED`, `DISPATCH_PAUSED` or `CONNECTION_CHANGED`.
+- The broker sends to `origin` + `path` and never follows a redirect: a 3xx answer is refused. The answer is read under
+  `max_response_bytes` and refused whole if larger. An answer that contains the key literally is refused; an echo that is
+  encoded, split or otherwise transformed cannot be detected, so the service must be trusted with the key.
+- A confirmed call answers `result: {"status","headers","body_base64","body_bytes","body_sha256"}`, whatever the
+  service's status; `headers` holds only `content-type`, `content-length`, `retry-after`, `x-request-id` and
+  `request-id`. The body is not kept: a repeat of the call with the same idempotency key answers with the same result
+  without `body_base64`.
+- A `GET` is a read and runs at once. Any other method needs the owner's approval for that exact request, like other
+  operations that act on an account. The approval shows the method, origin and path, and then the query and header
+  values and the body exactly as they are sent, never reformatted, for as much as fits in 16 KiB together (names
+  included). A value or body that does not fit, or that is not UTF-8 text free of control characters other than tab and
+  line breaks and of characters that reorder text, is shown only as `{"bytes","sha256"}`; the body's size and sha256 are
+  always shown. A write with anything not shown is refused (422) unless the policy sets `opaque_writes: true`; with it
+  the owner approves such a write seeing only the size and digest of what is not shown. Query names are printable ASCII.
+  The key is never part of the approval. `GET /v1/capabilities` lists the operation with
+  `approval: "exact_unless_get"` and the connection's `call_policy`.
+
+## Revealing a stored key to a computer
+
+For a program that must hold a key itself (an SDK that signs its own requests, a sign-in library), `stored_secret.reveal`
+hands the key to one enrolled computer. It is the exception to the call route above: a revealed key is outside the
+broker from then on, so it is off until the owner allows it, needs the owner each time unless the owner gave the grant a
+daily allowance, and cannot be taken back; after revoking a grant or a computer, rotate the key at the service.
+
+- The owner allows it per connection with `PUT /admin/connections/{id}/reveal` and `{"allowed": true}` (no other field;
+  422 otherwise) and turns it off with `DELETE` on the same path (404 if it was off). Both need a passkey approval and are
+  refused (403) for a profile that has not enrolled one. Each change raises the connection's revision, so a reveal
+  prepared or approved under the earlier setting is refused as `connection_binding_changed`.
+- A grant that names `stored_secret.reveal` may not also name `stored_secret.call` (422). It must be bound to an enrolled
+  computer: without that computer's proof, or with a revoked computer, the call is refused (403) in every workspace,
+  including one with no computers. A connection whose owner has not allowed reveals answers 409.
+- `POST /v1/operations/stored_secret.reveal:invoke` takes `arguments` `{}`. Every reveal is a write in the approval
+  sense: it answers `approval_required`, and the owner sees the connection and the computer, never the key. A grant given
+  a `draft_limit` at creation (owner and passkey) sends that many reveals a day without asking, each recorded as an
+  event; the next waits. There is no allowance unless the owner sets one, and a bundle line may not ask for one: the
+  owner sets it on the access itself.
+- The approved call answers `{"status":"confirmed","result":{"secret","fingerprint"}}` with `Cache-Control: no-store`.
+  `fingerprint` is the first 12 hexadecimal characters of the key's SHA-256. The stored record holds the fingerprint
+  only, so a repeat with the same `idempotency_key` answers the fingerprint, never the key. The key is in no event, run
+  record, approval view or log of the broker. What allowed the reveal is read again just before the key is read out.
+- `openpassword secret exec --env NAME=PROFILE [--env ...] -- COMMAND [ARGS...]` reveals each key with the profile's
+  grant (one grant per key) and starts COMMAND with `NAME` set in its environment only: nothing is written to disk or
+  printed, and no key is in COMMAND's arguments. A `NAME` already set, a name twice, and names that change how programs
+  are found or loaded (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `OPENPASSWORD_*` and similar) are refused before anything
+  is asked. If a reveal is refused or fails, COMMAND is not started. While the owner has not answered, the command asks
+  again with the same key every 2 seconds for `OPENPASSWORD_SECRET_WAIT` seconds (0 to 3600, default 120), then exits 75
+  without starting COMMAND. An approval is for the run that asked: after a late approval, run the command again, which
+  asks again. Signals go to COMMAND and the CLI exits with its status. The MCP tools do not offer a reveal, so a key is
+  never returned into a model's context.
+- The key is in COMMAND's memory and environment; another process of the same account may read it. Run COMMAND under an
+  account of its own.
 
 ## Connector reads
 

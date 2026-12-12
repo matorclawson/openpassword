@@ -12,6 +12,7 @@ import { describeAction } from './action-words'
 import { BundlePage } from './bundle-page'
 import { DepositPage } from './deposit-page'
 import { HostRequestPage } from './host-request-page'
+import { KeyAccess } from './key-access'
 import type { DepositView } from '../server/deposits'
 import { budgetMicro, dollars, rateMicro } from './money'
 import { resourceFields } from './resource-words'
@@ -100,6 +101,7 @@ type Workspace = {
   grants: Grant[]
   approvals: Approval[]
   deposits: DepositView[]
+  key_requests?: unknown[]
   events: { action: string; subject: string; at: number; actor: string }[]
 }
 const tabs = [
@@ -135,9 +137,13 @@ const draftActions = [
   'hubspot.newsletter.update_draft',
 ]
 // What the person is told about waiting for their approval. Reading never waits, and the two TikTok calls only read.
+// The same operations the server accepts a number of calls for.
+const budgetActions = ['gemini.image.generate', 'gemini.image.edit', 'stored_secret.reveal']
 function approvalWords(a: { id: string; method: string }, owner: boolean) {
   if (a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)) return ''
   if (a.id.endsWith('.chat')) return 'Asks you before each one, unless you name a model below · '
+  if (owner && budgetActions.includes(a.id))
+    return 'Asks you before each one, unless you allow a number of calls below · '
   if (owner && draftActions.includes(a.id))
     return 'Asks you before each one, unless you allow unsent drafts below · '
   return 'Asks you before each one · '
@@ -308,6 +314,15 @@ export default function Page() {
         E('Social sign-in failed. Check the callback URL and try linking again.')
     }
   }, [])
+  // The review queue reads itself again while it is on screen, so a new request appears without a reload.
+  const signedIn = !!w
+  useEffect(() => {
+    if (!signedIn || pathname !== '/approvals') return
+    const timer = setInterval(() => {
+      if (!document.hidden) load().catch(() => {})
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [signedIn, pathname])
   useEffect(() => {
     if (w && location.hash) {
       const target = document.getElementById(location.hash.slice(1))
@@ -509,6 +524,7 @@ export default function Page() {
           enrollment: f.delivery === 'enroll' && !f.user_code,
           ...(f.user_code ? { user_code: f.user_code } : {}),
           ...(f.draft_limit ? { draft_limit: Number(f.draft_limit) } : {}),
+          ...(f.call_budget ? { call_budget: Number(f.call_budget) } : {}),
           ...(f.model
             ? {
                 model_lease: {
@@ -669,8 +685,8 @@ export default function Page() {
               <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
                 <Icon size={18} />
                 {t}
-                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
-                  <b>{w.approvals.length + (w.deposits?.length ?? 0)}</b>
+                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0) > 0 && (
+                  <b>{w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)}</b>
                 )}
               </a>
             ))}
@@ -1072,6 +1088,9 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
+                {tab === 'Approvals' && w.role === 'owner' && (
+                  <KeyAccess busy={busy} request={request} work={work} reload={load} />
+                )}
                 {tab === 'Approvals' &&
                   (w.deposits ?? []).map((d) => (
                     <article key={d.id}>
@@ -1126,7 +1145,7 @@ export default function Page() {
                           </div>
                         </article>
                       ))
-                  ) : (
+                  ) : w.key_requests?.length ? null : (
                     <div className="empty">
                       <ShieldCheck />
                       <h3>No pending requests</h3>
@@ -1770,6 +1789,16 @@ export default function Page() {
                     <small>
                       Up to this many a day (UTC) are made without asking you; a HubSpot change that
                       names an audience still asks. Leave empty to be asked every time.
+                    </small>
+                  </label>
+                )}
+                {w.role === 'owner' && checked.some((op) => budgetActions.includes(op)) && (
+                  <label>
+                    Calls it may make without asking, until this access ends (Optional)
+                    <input name="call_budget" type="number" min="1" max="1000" />
+                    <small>
+                      Up to this many image calls or key reveals are made without asking you. Leave empty to be asked
+                      every time.
                     </small>
                   </label>
                 )}
