@@ -49,6 +49,8 @@ export type SecretAccessDeps = {
   // Starts the keeper in the background, if one is not already running.
   startKeeper?: () => void
   say?: (line: string) => void
+  // Called with the staged file written and not yet in place. Tests stop a write here.
+  beforePublish?: () => void
 }
 
 // Whether this is the form that asks by name. `secret exec --env` is the older one, and what follows `--` belongs to
@@ -165,20 +167,27 @@ export function envLine(variable: string, value: string) {
 
 // ---- What the keeper must delete ----
 
+// One row for each file this tool has made, keyed by the file itself. It is written before the key is, naming both the
+// place the file is staged and the place it is published, so a write stopped at any point leaves nothing untracked.
 type Entry = {
   path: string
+  staged: string
   origin: string
   agent: string
   dev: string
   ino: string
+  made: number
   expires: number
   requests: string
-  contacted: number
+  // Since when the broker has been asked about this file without answering; null while it answers.
+  silent: number | null
   // Set once the file is gone, until the broker has recorded why.
   gone: string | null
 }
-// Each account keeps its own, even where a whole host shares one ZEO_ROOT: an agent key another account could use would
-// not be an agent key.
+// A file still at its staging place after this long was left by a write that stopped.
+const stagingLimitMs = 60000
+// Each account keeps its own, even where a whole host shares one ZEO_ROOT: a key another account could use would not
+// be an agent's own key.
 const accountDir = (env: NodeJS.ProcessEnv, tool: string) =>
   stateDir(tool + '-' + process.getuid!(), join(homedir(), '.config/openpassword', tool), env)
 const keeperDir = (env: NodeJS.ProcessEnv) => env.OPENPASSWORD_KEEPER_HOME || accountDir(env, 'openpassword-keeper')
@@ -189,23 +198,49 @@ function ledger(env: NodeJS.ProcessEnv) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(dir, 'files.sqlite'))
   db.exec(
-    'PRAGMA busy_timeout=10000; CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,origin TEXT NOT NULL,agent TEXT NOT NULL,dev TEXT NOT NULL,ino TEXT NOT NULL,expires INTEGER NOT NULL,requests TEXT NOT NULL,contacted INTEGER NOT NULL,gone TEXT)',
+    'PRAGMA busy_timeout=10000; CREATE TABLE IF NOT EXISTS files(path TEXT NOT NULL,staged TEXT NOT NULL,origin TEXT NOT NULL,agent TEXT NOT NULL,dev TEXT NOT NULL,ino TEXT NOT NULL,made INTEGER NOT NULL,expires INTEGER NOT NULL,requests TEXT NOT NULL,silent INTEGER,gone TEXT,PRIMARY KEY(dev,ino,path))',
   )
   return db
 }
 const entries = (db: DatabaseSync) => db.prepare('SELECT * FROM files').all() as unknown as Entry[]
-// Whether what is at the path is still the file this tool wrote.
-function ours(entry: Entry) {
+// Whether what is at `place` is still the file this row was written for.
+function holds(entry: Entry, place: string) {
   try {
-    const found = lstatSync(entry.path, { bigint: true })
+    const found = lstatSync(place, { bigint: true })
     return found.isFile() && String(found.dev) === entry.dev && String(found.ino) === entry.ino
   } catch {
     return false
   }
 }
+const which = 'dev=? AND ino=? AND path=?'
+const keys = (e: Entry) => [e.dev, e.ino, e.path] as const
+const forget = (db: DatabaseSync, e: Entry) => db.prepare('DELETE FROM files WHERE ' + which).run(...keys(e))
 function erase(db: DatabaseSync, entry: Entry, reason: string) {
-  if (ours(entry)) unlinkSync(entry.path)
-  db.prepare('UPDATE files SET gone=? WHERE path=?').run(reason, entry.path)
+  for (const place of [entry.path, entry.staged]) if (holds(entry, place)) unlinkSync(place)
+  db.prepare('UPDATE files SET gone=? WHERE ' + which).run(reason, ...keys(entry))
+}
+// Deletes what is due by this computer's own knowledge: no call to the broker, so a slow one delays nothing here.
+export function expire(deps: SecretAccessDeps) {
+  const env = deps.env ?? process.env,
+    now = deps.now ?? Date.now
+  const db = ledger(env)
+  try {
+    for (const entry of entries(db)) {
+      if (entry.gone) continue
+      if (now() >= entry.expires) erase(db, entry, 'expired')
+      else if (entry.silent !== null && now() - entry.silent >= unreachableLimitMs) erase(db, entry, 'unreachable')
+      else if (holds(entry, entry.path)) {
+        if (holds(entry, entry.staged)) unlinkSync(entry.staged)
+      } else if (holds(entry, entry.staged)) {
+        if (now() - entry.made >= stagingLimitMs) erase(db, entry, 'dropped')
+      } else if (entries(db).some((other) => other.path === entry.path && !other.gone && holds(other, other.path)))
+        // A later write of this tool's took its place; there is nothing to report.
+        forget(db, entry)
+      else erase(db, entry, 'dropped')
+    }
+  } finally {
+    db.close()
+  }
 }
 
 // ---- The agent and the broker ----
@@ -255,29 +290,28 @@ function agentClient(origin: string, agent: Agent) {
 }
 type Answer = { id: string; state: string; expires_at: string | null; approve_url: string }
 
-// ---- Deleting when due ----
+// ---- Asking the broker ----
 
-// One pass over the files: delete what is past its end, revoked, or unconfirmable for too long, then tell the broker.
-export async function sweep(deps: SecretAccessDeps) {
+// Learns of revokes, and tells the broker what has been deleted. Each file is asked about on its own.
+async function confirm(deps: SecretAccessDeps) {
   const env = deps.env ?? process.env,
     now = deps.now ?? Date.now
   const db = ledger(env)
   try {
-    for (const entry of entries(db)) {
-      const ids = JSON.parse(entry.requests) as string[]
-      // Without the agent key there is nothing to ask with; the end time still applies.
-      let client: OpenPassword | undefined
-      try {
-        client = agentClient(entry.origin, agentKey(env, entry.origin, entry.agent))
-      } catch {
-        client = undefined
-      }
-      if (!entry.gone) {
-        if (now() >= entry.expires) erase(db, entry, 'expired')
-        else if (!exists(entry.path)) erase(db, entry, 'dropped')
-        else {
+    await Promise.all(
+      entries(db).map(async (entry) => {
+        const ids = JSON.parse(entry.requests) as string[]
+        // Without the agent's key there is nothing to ask with; `expire` still applies.
+        let client: OpenPassword
+        try {
+          client = agentClient(entry.origin, agentKey(env, entry.origin, entry.agent))
+        } catch {
+          return
+        }
+        if (!entry.gone)
           try {
-            if (!client) throw Error('No agent key')
+            // The count starts when a question is asked, not while nothing was running or the computer slept.
+            db.prepare('UPDATE files SET silent=COALESCE(silent,?) WHERE ' + which).run(now(), ...keys(entry))
             for (const id of ids) {
               const { state } = await client.request<Answer>('/v1/secrets/requests/' + id + '/status', {})
               if (state !== 'approved') {
@@ -285,31 +319,35 @@ export async function sweep(deps: SecretAccessDeps) {
                 break
               }
             }
-            db.prepare('UPDATE files SET contacted=? WHERE path=?').run(now(), entry.path)
+            db.prepare('UPDATE files SET silent=NULL WHERE ' + which).run(...keys(entry))
           } catch (e) {
             const status = (e as { status?: number }).status
             // The broker answered that this computer or agent no longer has it.
             if (status === 403 || status === 404) erase(db, entry, 'revoked')
-            else if (now() - entry.contacted >= unreachableLimitMs) erase(db, entry, 'unreachable')
           }
+        const gone = db.prepare('SELECT gone FROM files WHERE ' + which).get(...keys(entry))?.gone
+        if (!gone) return
+        try {
+          for (const id of ids) await client.request('/v1/secrets/requests/' + id + '/release', { reason: gone })
+          forget(db, entry)
+        } catch (e) {
+          const status = (e as { status?: number }).status
+          // Nothing can be told to a broker that no longer knows this computer; otherwise it is told later.
+          if (status === 403 || status === 404 || now() >= entry.expires + 86400000) forget(db, entry)
         }
-      }
-      const gone = db.prepare('SELECT gone FROM files WHERE path=?').get(entry.path)?.gone
-      if (!gone) continue
-      try {
-        if (!client) throw Error('No agent key')
-        for (const id of ids) await client.request('/v1/secrets/requests/' + id + '/release', { reason: gone })
-        db.prepare('DELETE FROM files WHERE path=? AND gone IS NOT NULL').run(entry.path)
-      } catch (e) {
-        const status = (e as { status?: number }).status
-        // Nothing can be told to a broker that no longer knows this computer; otherwise it is told on a later pass.
-        if (status === 403 || status === 404 || now() >= entry.expires + 86400000)
-          db.prepare('DELETE FROM files WHERE path=? AND gone IS NOT NULL').run(entry.path)
-      }
-    }
+      }),
+    )
   } finally {
     db.close()
   }
+}
+
+// One pass: what is due here goes first, then the broker is asked.
+export async function sweep(deps: SecretAccessDeps) {
+  expire(deps)
+  await confirm(deps)
+  // An outage that has now lasted too long.
+  expire(deps)
 }
 
 // Runs until there has been nothing to watch for a while. One per account: a second one finds the lock held and ends.
@@ -324,30 +362,47 @@ export async function keeper(deps: SecretAccessDeps, idleMs = 60000) {
     lock.close()
     return
   }
-  let idleSince: number | undefined
-  for (;;) {
-    try {
-      await sweep(deps)
-    } catch (e) {
-      appendFileSync(join(dir, 'keeper.log'), new Date().toISOString() + ' ' + (e as Error).message + '\n', {
-        mode: 0o600,
-      })
-    }
-    const db = ledger(env)
-    try {
-      // Held while deciding to end, so a file added meanwhile waits, and its own keeper then finds the lock free.
-      db.exec('BEGIN IMMEDIATE')
-      if (entries(db).length) idleSince = undefined
-      else if ((idleSince ??= Date.now()) + idleMs <= Date.now()) {
-        lock.close()
-        db.exec('COMMIT')
-        return
+  const note = (e: unknown) =>
+    appendFileSync(join(dir, 'keeper.log'), new Date().toISOString() + ' ' + (e as Error).message + '\n', {
+      mode: 0o600,
+    })
+  // Deadlines run on their own timer, whatever a call to the broker is doing.
+  const deadlines = setInterval(
+    () => {
+      try {
+        expire(deps)
+      } catch (e) {
+        note(e)
       }
-      db.exec('COMMIT')
-    } finally {
-      db.close()
+    },
+    Math.min(deps.pollMs ?? 1000, 1000),
+  )
+  let idleSince: number | undefined
+  try {
+    for (;;) {
+      try {
+        await sweep(deps)
+      } catch (e) {
+        note(e)
+      }
+      const db = ledger(env)
+      try {
+        // Held while deciding to end, so a file added meanwhile waits, and its own keeper then finds the lock free.
+        db.exec('BEGIN IMMEDIATE')
+        if (entries(db).length) idleSince = undefined
+        else if ((idleSince ??= Date.now()) + idleMs <= Date.now()) {
+          lock.close()
+          db.exec('COMMIT')
+          return
+        }
+        db.exec('COMMIT')
+      } finally {
+        db.close()
+      }
+      await new Promise((done) => setTimeout(done, deps.pollMs ?? 5000))
     }
-    await new Promise((done) => setTimeout(done, deps.pollMs ?? 5000))
+  } finally {
+    clearInterval(deadlines)
   }
 }
 
@@ -413,18 +468,19 @@ async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: Secr
     uid = deps.uid ?? process.getuid!()
   // Every check on the place comes before anything is asked for.
   const path = keyFilePath(zeoRoot(env, deps.forbiddenRoots), o.to!, uid)
-  const earlier = () => {
+  // The rows for files of this tool's now at the path. Anything else there is someone's own, and is left.
+  const ourRows = () => {
     const db = ledger(env)
     try {
-      const entry = db.prepare('SELECT * FROM files WHERE path=?').get(path) as unknown as Entry | undefined
-      if (exists(path) && !(entry && ours(entry)))
+      const rows = entries(db).filter((e) => e.path === path && holds(e, path))
+      if (exists(path) && !rows.length)
         throw Error(path + ' already exists and was not written by this tool; it is left as it is')
-      return entry
+      return rows
     } finally {
       db.close()
     }
   }
-  earlier()
+  ourRows()
   const answers = await approved(client, agent, o, deps)
   let text = '',
     expires = Infinity
@@ -433,37 +489,41 @@ async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: Secr
     text += envLine(a.variable, key.value)
     expires = Math.min(expires, key.expires)
   }
-  const replaced = earlier()
+  const replaced = ourRows()
   const temporary = path + '.' + randomBytes(6).toString('hex') + '.part'
   const db = ledger(env)
   try {
     const fd = openSync(temporary, 'wx', 0o600)
-    let made: { dev: bigint; ino: bigint }
     try {
-      made = lstatSync(temporary, { bigint: true })
-      // Recorded before the key is in it, so that whatever is written is also deleted.
-      db.prepare('INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,NULL)').run(
+      const made = lstatSync(temporary, { bigint: true }),
+        at = (deps.now ?? Date.now)()
+      // Recorded before the key is in it, under both names; the file it replaces keeps its own row until it is gone.
+      db.prepare('INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL)').run(
         path,
+        temporary,
         client.origin,
         o.agent,
         String(made.dev),
         String(made.ino),
+        at,
         expires,
         JSON.stringify(answers.map((a) => a.id)),
-        (deps.now ?? Date.now)(),
       )
       writeSync(fd, text)
     } finally {
       closeSync(fd)
     }
+    deps.beforePublish?.()
     // A new file is linked into place, which fails rather than replace something that appeared meanwhile.
-    if (replaced && exists(path)) renameSync(temporary, path)
+    if (replaced.length && exists(path)) renameSync(temporary, path)
     else linkSync(temporary, path)
+    for (const old of replaced) forget(db, old)
   } finally {
     if (exists(temporary)) unlinkSync(temporary)
     db.close()
+    // Also after a failure: what was written or left behind is watched.
+    ;(deps.startKeeper ?? (() => {}))()
   }
-  ;(deps.startKeeper ?? (() => {}))()
   ;(deps.say ?? console.error)(
     'Wrote ' + answers.map((a) => a.variable).join(', ') + ' to ' + path + ', deleted at ' + new Date(expires).toISOString(),
   )

@@ -24,7 +24,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
-import { asksByName, envLine, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
+import { asksByName, envLine, keeper, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
 import type { SecretAccessDeps } from '../packages/cli/secret-access.ts'
 
 // Synthetic keys only.
@@ -321,9 +321,13 @@ test('a file ends at its time without the broker, and soon after the broker cann
   await w.api.close()
   const a = join(w.root, 'bench/a.env'),
     b = join(w.root, 'bench/b.env')
-  await sweep({ ...w.deps(), now: () => Date.now() + unreachableLimitMs - 5000 })
+  const at = Date.now()
+  // Nothing was asking for a while (a sleep, a stopped keeper): that is not an outage.
+  await sweep({ ...w.deps(), now: () => at + unreachableLimitMs * 2 })
+  assert.ok(existsSync(a) && existsSync(b), 'the first unanswered question keeps the files')
+  await sweep({ ...w.deps(), now: () => at + unreachableLimitMs * 3 - 5000 })
   assert.ok(existsSync(a) && existsSync(b), 'a short outage keeps the files')
-  await sweep({ ...w.deps(), now: () => Date.now() + unreachableLimitMs + 5000 })
+  await sweep({ ...w.deps(), now: () => at + unreachableLimitMs * 3 + 5000 })
   assert.ok(!existsSync(a) && !existsSync(b), 'a long outage removes them: a revoke could not be heard')
 })
 
@@ -496,4 +500,80 @@ test('an argument of the command being run does not change which `secret exec` t
   assert.equal(asksByName(['exec', '--agent', 'a', '--secret', 'A=name', '--', 'tool']), true)
   assert.equal(asksByName(['exec', '--env', 'A=profile']), false)
   assert.equal(asksByName(['file', '--secret', 'A=name']), true)
+})
+
+test('a write stopped or failed part way leaves nothing untracked', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  const path = join(w.root, 'bench/a.env')
+  const files = () => readdirSync(join(w.root, 'bench')).sort()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+
+  // The process is killed with the key staged and not yet in place.
+  const script = join(w.base, 'killed.mts')
+  const module = join(process.cwd(), 'packages/cli/secret-access.ts')
+  writeFileSync(
+    script,
+    "import { secretAccessCommand } from " + JSON.stringify(module) + "\n" +
+      "await secretAccessCommand('file', ['--agent','bench','--secret','OPENAI_API_KEY=OpenAI key','--purpose','p','--wait','0','--to','bench/a.env']," +
+      "{ origin: process.argv[2], env: process.env, forbiddenRoots: [], say: () => {}, beforePublish: () => process.kill(process.pid, 'SIGKILL') })\n",
+  )
+  await assert.rejects(
+    promisify(execFile)(process.execPath, ['--import', 'tsx', script, w.origin], {
+      env: { ...w.deps().env, OPENPASSWORD_HOST_SOCKET: w.first.socket } as NodeJS.ProcessEnv,
+    }),
+    (e: { signal: string }) => e.signal === 'SIGKILL',
+  )
+  assert.equal(files().length, 1)
+  assert.match(files()[0], /^a\.env\..*\.part$/)
+  await sweep({ ...w.deps(), now: () => Date.now() + 61000 })
+  assert.deepEqual(files(), [], 'the staged key is removed')
+
+  // A replacement that fails keeps the earlier file, still tracked, so a revoke removes it.
+  assert.equal(await w.file('bench', 'OpenAI key', 'bench/a.env'), 0)
+  await assert.rejects(
+    w.run('file', ['--agent', 'bench', '--secret', 'OPENAI_API_KEY=OpenAI key', '--purpose', 'p', '--wait', '0', '--to', 'bench/a.env'], {
+      beforePublish: () => {
+        throw Error('stopped before the replacement')
+      },
+    }),
+    /stopped before/,
+  )
+  assert.deepEqual(files(), ['a.env'])
+  const access = (await w.list()).requests.find((r: { state: string }) => r.state === 'approved')
+  await w.send('POST', '/admin/secret-access/' + access.id + '/revoke', {})
+  await sweep(w.deps())
+  assert.ok(!existsSync(path), 'the earlier file was still tracked')
+})
+
+test('a broker that does not answer delays no deadline', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('bench', 'OpenAI key', 'bench/a.env'), waitExit)
+  await w.approve()
+  await w.file('bench', 'OpenAI key', 'bench/a.env')
+  await w.api.close()
+  // The same address, taking calls and never answering them.
+  let asked = 0
+  const held: { destroy(): void }[] = []
+  const silent = httpServer((req) => {
+    asked++
+    held.push(req.socket)
+  })
+  await new Promise<void>((done) => silent.listen(Number(new URL(w.origin).port), '127.0.0.1', done))
+  let clock = Date.now()
+  const watching = keeper({ ...w.deps(), now: () => clock }, 0)
+  for (let i = 0; i < 200 && !asked; i++) await new Promise((done) => setTimeout(done, 20))
+  assert.ok(asked, 'the keeper is waiting on the broker')
+  clock += 3600000 + 1000
+  const path = join(w.root, 'bench/a.env')
+  for (let i = 0; i < 100 && existsSync(path); i++) await new Promise((done) => setTimeout(done, 20))
+  assert.ok(!existsSync(path), 'removed while the call still hangs')
+  held.forEach((s) => s.destroy())
+  silent.closeAllConnections()
+  silent.close()
+  // The deletion cannot be reported; after a day the keeper stops trying and ends.
+  clock += 86400000
+  await watching
 })

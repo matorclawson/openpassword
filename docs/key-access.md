@@ -56,7 +56,7 @@ A background process (`openpassword secret keeper`, started by the first file) d
 
 - at its end time, whether or not the server can be reached;
 - within a few seconds of **Revoke**, or of removing the computer or the vault item;
-- after five minutes without reaching the server, since it could not learn of a revoke.
+- after five minutes of asking the server without an answer, since it could not learn of a revoke.
 
 After a restart of the computer nothing watches the files until an `openpassword secret` command runs. To close that
 gap, start `openpassword secret keeper` from a launchd agent or a systemd user unit; it ends by itself when there is
