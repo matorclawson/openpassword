@@ -2164,3 +2164,21 @@ html[data-palette='dark'] .recordMark {
   gap: 10px;
   padding-top: 12px;
 }
+
+.keyAccess > h2,
+.keyAccess > p,
+.keyAccess > details {
+  padding: 14px 22px 0;
+}
+.keyAccess > details {
+  padding-bottom: 14px;
+}
+.keyAccess label.check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-start;
+}
+.keyAccess label.check input {
+  width: auto;
+}
