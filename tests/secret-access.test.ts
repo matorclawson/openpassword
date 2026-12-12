@@ -24,7 +24,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
-import { envLine, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
+import { asksByName, envLine, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
 import type { SecretAccessDeps } from '../packages/cli/secret-access.ts'
 
 // Synthetic keys only.
@@ -489,4 +489,11 @@ test('a paused workspace sends no key, and an unanswered request lapses and free
   })
   assert.equal(late.statusCode, 409)
   await assert.rejects(w.file('bench', 'one more', 'bench/b.env'), waitExit)
+})
+
+test('an argument of the command being run does not change which `secret exec` this is', () => {
+  assert.equal(asksByName(['exec', '--env', 'A=profile', '--', 'tool', '--secret', 'x']), false)
+  assert.equal(asksByName(['exec', '--agent', 'a', '--secret', 'A=name', '--', 'tool']), true)
+  assert.equal(asksByName(['exec', '--env', 'A=profile']), false)
+  assert.equal(asksByName(['file', '--secret', 'A=name']), true)
 })

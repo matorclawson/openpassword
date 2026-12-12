@@ -508,8 +508,9 @@ async function main() {
     throw Error('Pairing expired')
   }
   // An agent asking by name (`--secret`), and the files those keys went to. `secret exec --env` is the older form.
-  if (cmd === 'secret' && (args[0] !== 'exec' || args.includes('--secret'))) {
-    const { secretAccessCommand } = await import('./secret-access.js')
+  const byName = cmd === 'secret' && (await import('./secret-access.js'))
+  if (byName && byName.asksByName(args)) {
+    const { secretAccessCommand } = byName
     process.exitCode = await secretAccessCommand(args[0], args.slice(1), {
       origin,
       startKeeper: () =>

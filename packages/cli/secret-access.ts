@@ -51,6 +51,13 @@ export type SecretAccessDeps = {
   say?: (line: string) => void
 }
 
+// Whether this is the form that asks by name. `secret exec --env` is the older one, and what follows `--` belongs to
+// the command being run, whatever it looks like.
+export function asksByName(args: string[]) {
+  const end = args.indexOf('--')
+  return args[0] !== 'exec' || args.slice(0, end < 0 ? args.length : end).includes('--secret')
+}
+
 type Wanted = { variable: string; name: string }
 type Options = {
   agent: string
