@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { connect } from 'node:net'
 import {
   randomBytes,
   createHash,
@@ -14,6 +15,7 @@ import {
   chmodSync,
   statSync,
   existsSync,
+  lstatSync,
   unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -256,9 +258,25 @@ export function serveHost(origin: string, socket: string) {
     const sig = sign(null, Buffer.from(message), key).toString('base64url')
     res.end([identity.id, time, nonce, sig].join('.'))
   })
-  server.on('error', () => {
+  const failed = () => {
     console.error('Host bridge could not listen. Check the socket directory and existing bridge.')
     process.exitCode = 1
+  }
+  // A bridge that was killed, or a computer that lost power, leaves its socket behind. One that refuses connections has
+  // nobody listening and is removed, once; anything else at that path stays.
+  let cleared = false
+  server.on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EADDRINUSE' || cleared) return failed()
+    const probe = connect(socket, () => {
+      probe.destroy()
+      failed()
+    })
+    probe.on('error', (refused: NodeJS.ErrnoException) => {
+      if (refused.code !== 'ECONNREFUSED' || !lstatSync(socket).isSocket()) return failed()
+      cleared = true
+      unlinkSync(socket)
+      server.listen(socket)
+    })
   })
   server.listen(socket, () => {
     chmodSync(socket, 0o660)
