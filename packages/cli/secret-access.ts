@@ -19,6 +19,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -639,7 +640,7 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
   // The request's id is on disk before the use, so that a run that loses the answer can still ask what became of it.
   if (o.receipt !== undefined)
     try {
-      writeFileSync(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id: access.id }) + '\n', { flag: 'wx' })
+      writeFileSync(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id: access.id }) + '\n', { flag: 'wx', flush: true })
     } catch (e) {
       closeSync(file)
       unlinkSync(o.output)
@@ -659,7 +660,7 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     // After a refusal or a lost answer too. If the broker cannot be asked, the id stays for `secret receipt`.
     if (o.receipt !== undefined)
       try {
-        writeFileSync(o.receipt, JSON.stringify(await receiptOf(client, access.id)) + '\n')
+        replaceFile(o.receipt, JSON.stringify(await receiptOf(client, access.id)) + '\n')
       } catch {
         ;(deps.say ?? console.error)('No receipt yet; ask with: openpassword secret receipt --agent ' + o.agent + ' --request ' + access.id)
       }
@@ -671,20 +672,31 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
 }
 
 const releaseReceiptSchema = 'openpassword.release-receipt/1'
+// The new content is whole on disk before it takes the old one's place, so a failed write leaves the id that was there.
+function replaceFile(path: string, text: string) {
+  const staged = path + '.' + randomBytes(6).toString('hex') + '.partial'
+  try {
+    writeFileSync(staged, text, { flag: 'wx', flush: true })
+    renameSync(staged, path)
+  } finally {
+    rmSync(staged, { force: true })
+  }
+}
 const receiptOf = (client: OpenPassword, id: string) =>
   client.request<object>('/v1/secrets/requests/' + id + '/receipt', {})
 
 // Printed as JSON on stdout: what became of one of this agent's requests.
 async function toReceipt(args: string[], deps: SecretAccessDeps) {
   const env = deps.env ?? process.env
-  const [first, a, second, b, ...rest] = args
-  const flags = new Map([
-    [first, a],
-    [second, b],
-  ])
+  const flags = new Map<string, string>()
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]]
+    if (value === undefined || flags.has(flag) || !['--agent', '--request'].includes(flag)) throw Error(secretAccessUsage)
+    flags.set(flag, value)
+  }
   const name = flags.get('--agent') ?? env.OPENPASSWORD_AGENT,
     id = flags.get('--request')
-  if (!name || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(name) || !id || !/^[0-9a-f-]{36}$/.test(id) || rest.length)
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(name) || !id || !/^[0-9a-f-]{36}$/.test(id))
     throw Error(secretAccessUsage)
   const origin = new URL(deps.origin).origin
   ;(deps.print ?? console.log)(JSON.stringify(await receiptOf(agentClient(origin, agentKey(env, origin, name)), id)))

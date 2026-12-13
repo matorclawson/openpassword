@@ -1013,6 +1013,13 @@ test('a use leaves a receipt, and the request reads used rather than expired', a
   assert.deepEqual(JSON.parse(printed[0]), receipt)
   await assert.rejects(w.run('receipt', ['--agent', 'another', '--request', access.id], { ...signerState, print }), /No such request/)
 
+  // A flag it does not know, or one given twice, is refused, also where the agent comes from the environment.
+  const fromEnv = { ...w.deps(signerState), print }
+  fromEnv.env = { ...fromEnv.env, OPENPASSWORD_AGENT: 'release' }
+  for (const args of [['--foo', 'bar', '--request', access.id], ['--request', access.id, '--request', access.id]])
+    await assert.rejects(w.run('receipt', args, fromEnv), /Usage/)
+  assert.equal(await w.run('receipt', ['--request', access.id], fromEnv), 0)
+
   // Removing the rules afterwards does not turn a spent approval back into anything else.
   assert.equal((await w.send('DELETE', '/admin/secret-items/' + w.item + '/rules')).statusCode, 200)
   assert.equal((await read()).state, 'used')
@@ -1061,4 +1068,32 @@ test('asking to sign another file replaces neither a waiting nor an approved req
   await assert.rejects(two(), waitExit)
   assert.equal(await one(), 0)
   assert.ok(!w.events().includes('Key access replaced by a new request'))
+})
+
+test('a receipt that cannot be replaced keeps the request id that was written before the use', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  const [access] = (await w.list()).requests
+  const folder = join(w.base, 'receipts')
+  mkdirSync(folder)
+  // Once the signature is back, nothing new can be made beside the receipt.
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    if (String(args[0]).endsWith('/sign')) chmodSync(folder, 0o500)
+    return r
+  }
+  t.after(async () => {
+    globalThis.fetch = real
+    chmodSync(folder, 0o700)
+  })
+  assert.equal(await w.run('sign', signArgs(w, w.client, 'b.sig', 'receipts/b.json'), signerState), 0)
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'b.json'), 'utf8')), {
+    schema: 'openpassword.release-receipt/1',
+    id: access.id,
+  })
+  assert.deepEqual(readdirSync(folder), ['b.json'])
+  assert.ok(w.output.some((l) => l.includes('secret receipt --agent release --request ' + access.id)))
 })
