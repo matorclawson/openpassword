@@ -520,10 +520,7 @@ async function main() {
       )
     const p = await client.pair(args[0] || process.env.OPENPASSWORD_AGENT || 'CLI')
     if (process.env.OPENPASSWORD_HOST_SOCKET)
-      console.log(
-        'Approve request ' + p.pairing_id + ' at ' + client.origin + '/agent-access:',
-        'Give access, then pick it under Which agent request',
-      )
+      console.log('Approve request ' + p.pairing_id + ' at ' + client.origin + '/activity:', 'choose Give access for it there')
     else console.log('Open', p.verification_url, 'and approve code', p.user_code)
     while (Date.now() < Date.parse(p.expires_at)) {
       await new Promise((r) => setTimeout(r, p.interval_seconds * 1000))

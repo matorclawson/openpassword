@@ -2182,3 +2182,7 @@ html[data-palette='dark'] .recordMark {
 .keyAccess label.check input {
   width: auto;
 }
+/* Requests that wait for the owner sit at the top of the activity page, apart from the history below. */
+.pinned {
+  border-bottom: 1px solid var(--line);
+}

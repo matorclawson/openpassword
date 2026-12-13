@@ -1,5 +1,6 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
+import { checkPinnedRequests } from './pinned-check.ts'
 import {
   captureBoth,
   captureElement,
@@ -622,6 +623,8 @@ try {
         .waitFor()
       assert.equal((await askingDone)[0], 0, asked)
       assert.match(askedOut, /Computer connected: /)
+      // The same computer's agent asks for access while /activity is open: pinned, counted and preselected.
+      await checkPinnedRequests(p, origin, dir)
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),
         state = 's'.repeat(43)

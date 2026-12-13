@@ -6,6 +6,7 @@
 - **Compatibility.** Adds one table (`release_uses`) and one index, and alters no table. A new request state, `used`, and a new route, `/v1/secrets/requests/:id/receipt`. A 0.5.8 client treats `used` as ended, as it did `expired`, and `secret receipt` needs a broker of this version. Uses spent before the upgrade have no receipt and still read `expired`.
 - **The Dostoevsky gateway is now the Rust one.** It takes the same flags and answers the same client, and its journal is private to each run, so there is nothing to migrate. Building from source now needs Rust 1.97.0 as well as Go.
 - **cross-spawn 7.1.2**, for a published command-injection advisory that affects Windows. It comes with the MCP SDK; only its client transport uses it, which OpenPassword runs in tests alone.
+- **Agent requests wait at the top of Activity.** A request from an enrolled computer appears under **Waiting for you** on the Activity page as it arrives, the Activity tab counts waiting requests, and **Give … access** opens the form with that request already chosen. `openpassword pair` now says to give access at the Activity page.
 
 ## 0.5.8 · 2026-12-12
 

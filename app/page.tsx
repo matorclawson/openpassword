@@ -288,6 +288,8 @@ export default function Page() {
     [selected, S] = useState(''),
     [grantId, G] = useState(''),
     [tokens, K] = useState(''),
+    // The agent request chosen from the pinned list on /activity, preselected in Give access.
+    [asked, AQ] = useState(''),
     [checked, C] = useState<string[]>([])
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
@@ -314,10 +316,12 @@ export default function Page() {
         E('Social sign-in failed. Check the callback URL and try linking again.')
     }
   }, [])
-  // The review queue reads itself again while it is on screen, so a new request appears without a reload.
+  // What waits for the owner is read again while /approvals or /activity is on screen, so a new request appears
+  // without a reload. An event is not enough: one made while the activity feed was connecting is already in its
+  // first page, and a request expires without one.
   const signedIn = !!w
   useEffect(() => {
-    if (!signedIn || pathname !== '/approvals') return
+    if (!signedIn || (pathname !== '/approvals' && pathname !== '/activity')) return
     const timer = setInterval(() => {
       if (!document.hidden) load().catch(() => {})
     }, 3000)
@@ -356,6 +360,7 @@ export default function Page() {
   }, [])
   function close() {
     M('')
+    AQ('')
     K('')
     E('')
   }
@@ -687,6 +692,11 @@ export default function Page() {
                 {t}
                 {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0) > 0 && (
                   <b>{w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)}</b>
+                )}
+                {t === 'Activity' && w.role !== 'viewer' && w.requests.length > 0 && (
+                  <b aria-label={w.requests.length + ' agent requests waiting'}>
+                    {w.requests.length}
+                  </b>
                 )}
               </a>
             ))}
@@ -1321,7 +1331,55 @@ export default function Page() {
                     )}
                   </>
                 )}
-                {tab === 'Activity' && <ActivityFeed key={w.tenant} query={q} />}
+                {tab === 'Activity' &&
+                  w.role !== 'viewer' &&
+                  w.requests.length +
+                    w.approvals.length +
+                    (w.deposits?.length ?? 0) +
+                    (w.key_requests?.length ?? 0) >
+                    0 && (
+                    <section className="authentication pinned" aria-labelledby="waiting-heading">
+                      <h2 id="waiting-heading">Waiting for you</h2>
+                      {w.requests.map((r) => (
+                        <article key={r.id}>
+                          <div className="grow">
+                            <strong>{r.label} asks for access</strong>
+                            <small>
+                              From {r.host} · request {r.id}
+                            </small>
+                          </div>
+                          {btn('Give ' + r.label + ' access', () => {
+                            show('grant')
+                            AQ(r.id)
+                          })}
+                        </article>
+                      ))}
+                      {w.approvals.length +
+                        (w.deposits?.length ?? 0) +
+                        (w.key_requests?.length ?? 0) >
+                        0 && (
+                        <article>
+                          <div className="grow">
+                            <strong>
+                              {w.approvals.length +
+                                (w.deposits?.length ?? 0) +
+                                (w.key_requests?.length ?? 0)}{' '}
+                              waiting for your approval
+                            </strong>
+                            <small>Provider writes, deposited keys and key requests</small>
+                          </div>
+                          {btn('Review approvals', () => go('Approvals'))}
+                        </article>
+                      )}
+                    </section>
+                  )}
+                {tab === 'Activity' && (
+                  <ActivityFeed
+                    key={w.tenant}
+                    query={q}
+                    onNew={() => void load().catch(() => {})}
+                  />
+                )}
               </section>
             </>
           )}
@@ -1892,7 +1950,7 @@ export default function Page() {
                 {w.managed_hosts ? (
                   <label>
                     Which agent request (Required)
-                    <select name="host_request" required defaultValue="">
+                    <select name="host_request" required defaultValue={asked}>
                       <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
