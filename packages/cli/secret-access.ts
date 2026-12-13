@@ -632,7 +632,9 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     for (const variable of Object.keys(delivered))
       if (env[variable] !== undefined) throw Error(variable + ' is already set in this environment; unset it first')
   if (lstatSync(o.output, { throwIfNoEntry: false })) throw Error(o.output + ' already exists')
-  const kept = o.receipt === undefined ? undefined : unspentRequest(o.receipt)
+  const found = o.receipt === undefined ? undefined : recorded(o.receipt)
+  if (found?.used) throw Error(o.receipt + ' already exists')
+  const kept = found?.id
   const base = { ...env }
   const origin = new URL(deps.origin).origin
   const agent = agentKey(env, origin, o.agent)
@@ -648,7 +650,7 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     deps,
     // The request's id is on disk before the wait, so that a stopped or unanswered run can still ask what became of it.
     async ([id]) => {
-      if (o.receipt !== undefined) replaceFile(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id }) + '\n')
+      if (o.receipt !== undefined) publish(o.receipt, { schema: releaseReceiptSchema, id }, kept)
     },
   )
   // Opened before the one use is spent, so a place that cannot be written to costs no approval.
@@ -667,7 +669,7 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     // After a refusal or a lost answer too. If the broker cannot be asked, the id stays for `secret receipt`.
     if (o.receipt !== undefined)
       try {
-        replaceFile(o.receipt, JSON.stringify(await receiptOf(client, access.id)) + '\n')
+        publish(o.receipt, await receiptOf(client, access.id))
       } catch {
         ;(deps.say ?? console.error)('No receipt yet; ask with: openpassword secret receipt --agent ' + o.agent + ' --request ' + access.id)
       }
@@ -690,19 +692,40 @@ function replaceFile(path: string, text: string) {
   }
 }
 const receiptOf = (client: OpenPassword, id: string) =>
-  client.request<{ use: object | null }>('/v1/secrets/requests/' + id + '/receipt', {})
-// The request a receipt file names, if it records no use. Anything else at that path is left alone.
-function unspentRequest(path: string) {
+  client.request<{ schema: string; id: string; use: object | null }>('/v1/secrets/requests/' + id + '/receipt', {})
+// What a receipt file records, or nothing if there is no file. Anything else at that path is left alone.
+function recorded(path: string) {
   const found = lstatSync(path, { throwIfNoEntry: false })
   if (!found) return undefined
   if (found.isFile())
     try {
       const { schema, id, use } = JSON.parse(readFileSync(path, 'utf8'))
-      if (schema === releaseReceiptSchema && /^[0-9a-f-]{36}$/.test(id) && !use) return String(id)
+      if (schema === releaseReceiptSchema && /^[0-9a-f-]{36}$/.test(id)) return { id: String(id), used: !!use }
     } catch {
       // Not a receipt.
     }
   throw Error(path + ' already exists')
+}
+// Writes the record of request `id`, only over no file, its own record, or the one this run started from (`kept`), and
+// never takes a recorded use away. The lock is held for this read and rename only, so two runs cannot both pass the look.
+function publish(path: string, record: { schema: string; id: string; use?: object | null }, kept?: string) {
+  const lock = path + '.lock'
+  let held: number
+  try {
+    held = openSync(lock, 'wx', 0o600)
+  } catch {
+    throw Error(lock + ' exists: another run is writing this receipt. Remove it only if none is')
+  }
+  try {
+    const now = recorded(path)
+    if (now && now.id !== record.id && now.id !== kept)
+      throw Error(path + ' now names request ' + now.id + '. Give each run its own --receipt file')
+    if (now?.id === record.id && now.used && !record.use) return
+    replaceFile(path, JSON.stringify(record) + '\n')
+  } finally {
+    closeSync(held)
+    unlinkSync(lock)
+  }
 }
 
 // Printed as JSON on stdout: what became of one of this agent's requests.

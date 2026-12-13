@@ -1143,3 +1143,46 @@ test('the request id is on disk before the wait, and a lost answer is not writte
   assert.equal((await w.list()).requests.length, before)
   assert.deepEqual(await w.waiting(), [])
 })
+
+test('a run never writes its receipt over another request’s', async (t) => {
+  const w = await signerWorld(t)
+  const second = join(w.base, 'second.cjs')
+  writeFileSync(second, 'console.log("another synthetic client")\n')
+  const record = () => JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8'))
+  const run_ = (input: string, signature: string) => w.run('sign', signArgs(w, input, signature, 'r.json'), signerState)
+  // Two runs that both found no file: one keeps it, the other stops and says so.
+  await assert.rejects(w.sign('first.sig'), waitExit)
+  const both = await Promise.allSettled([run_(w.client, 'one.sig'), run_(second, 'two.sig')])
+  const reasons = both.map((r) => (r.status === 'rejected' ? r.reason : undefined))
+  assert.equal(reasons.filter((e) => waitExit(e)).length, 1, String(reasons))
+  assert.equal(reasons.filter((e) => /now names request/.test(String(e?.message))).length, 1, String(reasons))
+  const mine = (await w.waiting()).find((r: { id: string }) => r.id === record().id)
+  assert.ok(mine, 'the file names a request that waits')
+  assert.ok(!existsSync(join(w.base, 'r.json.lock')))
+
+  // The file is taken by another request while this one signs: it is left as it is.
+  const input = mine.purpose.endsWith(w.sha256) ? w.client : second
+  assert.equal((await w.setSigner()).statusCode, 200)
+  const waiting = (await w.waiting()).find((r: { id: string }) => r.id === mine.id)
+  const approved = await w.send('POST', '/admin/secret-access/' + waiting.id + '/approve', {
+    item_id: w.item,
+    hours: 1,
+    shown_purpose: waiting.purpose,
+  })
+  assert.equal(approved.statusCode, 200)
+  const theirs = { schema: 'openpassword.release-receipt/1', id: '00000000-0000-4000-8000-000000000000' }
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    if (String(args[0]).endsWith('/sign')) writeFileSync(join(w.base, 'r.json'), JSON.stringify(theirs))
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  try {
+    assert.equal(await run_(input, 'signed.sig'), 0)
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.deepEqual(record(), theirs)
+  assert.ok(w.output.some((l) => l.includes('--request ' + mine.id)))
+})
