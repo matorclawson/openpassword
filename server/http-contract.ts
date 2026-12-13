@@ -84,7 +84,7 @@ function endpoint(
     ...(options.body ? { requestBody: { required: true, content: json(options.body) } } : {}),
     responses: {
       ...(options.empty
-        ? { '204': { description: 'Grant revoked' } }
+        ? { '204': { description: 'Agent access revoked' } }
         : {
             '200': {
               description: 'Success',
@@ -107,7 +107,7 @@ export const httpContract = {
     title: 'OpenPassword agent HTTP API',
     version: '1',
     description:
-      'Core grant, credential operation and model routes. Host-bound grants require bearer AND host proof. Bearer alone is available only where standalone grants are authorized. All paths are relative to the broker origin.',
+      'Core agent access, credential operation and model routes. Host-bound agent access requires bearer AND host proof. Bearer alone is available only where standalone agent access is authorized. All paths are relative to the broker origin.',
   },
   components: {
     securitySchemes: {
@@ -132,7 +132,7 @@ export const httpContract = {
       })
     },
     '/v1/bundles': {
-      post: endpoint('requestBundle', 'Ask the owner to approve many exact grants at once', {
+      post: endpoint('requestBundle', 'Ask the owner to approve agent access for many exact lines at once', {
         security: [{ hostProof: [] }],
         body: schema(bundleRequest),
         result: schema(
@@ -212,7 +212,54 @@ export const httpContract = {
       }),
     },
     '/v1/device/revoke': {
-      post: endpoint('revoke', 'Revoke the authenticated grant', { empty: true }),
+      post: endpoint('revoke', 'Revoke the authenticated agent access', { empty: true }),
+    },
+    '/v1/ssh/requests': {
+      post: endpoint('sshRequest', 'Ask for a short-lived user on a target host, with a public key just made', {
+        body: schema(
+          z.object({
+            target_id: text,
+            public_key: text,
+            purpose: text,
+            lease_seconds: z.number().int().optional(),
+            login_seconds: z.number().int().optional(),
+            idempotency_key: text,
+          }).strict(),
+        ),
+        result: schema(z.object({ id: text, state: text, principal: text, intent_sha256: text, approve_by: text })),
+      }),
+    },
+    '/v1/ssh/requests/{id}': {
+      get: endpoint('sshRequestGet', 'Read a request; the certificate appears once issued and while it is valid', {
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+      }),
+      post: endpoint('sshRequestAct', 'Append :issue to take the certificate once, or :end to end the lease', {
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        body: schema(z.object({}).strict()),
+      }),
+    },
+    '/v1/ssh/keeper/poll': {
+      post: endpoint('sshKeeperPoll', 'A keeper reads the signed, complete list of leases for its host', {
+        security: [{ hostProof: [] }],
+        body: schema(z.object({ seen: z.number().int().min(0).max(4503599627370496).optional() }).strict()),
+        result: schema(z.object({ sequence: z.number(), snapshot: text, signature: text })),
+      }),
+    },
+    '/v1/ssh/keeper/report': {
+      post: endpoint('sshKeeperReport', 'A keeper reports a lease ready, removed, failed or unclean', {
+        security: [{ hostProof: [] }],
+        body: schema(
+          z.object({
+            lease_id: text,
+            state: z.enum(['ready', 'removed', 'failed', 'unclean', 'enforced']),
+            counts: z.record(z.string(), z.number()).optional(),
+            end: z.number().int().optional(),
+            reason: z.literal('host_restarted').optional(),
+            boot: z.string().optional(),
+          }).strict(),
+        ),
+        result: schema(z.object({ ok: z.literal(true) })),
+      }),
     },
     '/v1/whoami': {
       get: endpoint('whoami', 'Identify the authenticated agent', {
@@ -229,13 +276,33 @@ export const httpContract = {
       }),
     },
     '/v1/session': {
-      get: endpoint('session', 'Read token and grant expiry', {
+      get: endpoint('session', 'Read token and agent access expiry', {
         result: strings('device_id', 'access_expires_at', 'grant_expires_at', 'connection_id'),
       }),
     },
     '/v1/connections': {
-      get: endpoint('connections', 'List connections visible to the grant', {
+      get: endpoint('connections', 'List connections visible to this agent access', {
         result: schema(z.array(visibleConnection)),
+      }),
+    },
+    '/v1/approvals': {
+      get: endpoint('approvals', 'List the approvals this agent access asked for', {
+        parameters: [
+          { in: 'query', name: 'key', schema: { type: 'string', minLength: 1, maxLength: 200 } },
+        ],
+        result: schema(
+          z.array(
+            z.object({
+              approval_id: text,
+              state: z.enum(['waiting', 'approved', 'declined', 'running', 'executed']),
+              operation_id: text,
+              connection_id: text,
+              idempotency_key: text,
+              decided_at: text.nullable(),
+              line: text,
+            }),
+          ),
+        ),
       }),
     },
     '/v1/capabilities': {
@@ -272,7 +339,7 @@ export const httpContract = {
       post: {
         ...endpoint(
           'stageGeminiReference',
-          'Stage one PNG reference image for gemini.image.edit. It is kept sealed for this grant ' +
+          'Stage one PNG reference image for gemini.image.edit. It is kept sealed for this agent access ' +
             'for one hour; the same image staged again returns the same reference.',
           {
             parameters: [
@@ -311,7 +378,7 @@ export const httpContract = {
       },
     },
     '/v1/models': {
-      get: endpoint('models', 'List models available under the grant', {
+      get: endpoint('models', 'List models available under this agent access', {
         compatible: true,
         result: schema(
           z.object({
