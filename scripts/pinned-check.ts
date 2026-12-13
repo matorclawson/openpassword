@@ -149,7 +149,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     })
     await page.goto(origin + '/activity')
     const deposit = pinned.locator('article').filter({ hasText: 'Pinned models' })
-    await deposit.getByText(/^Add a .+ key$/).waitFor()
+    await deposit.getByText(/^Add a key for .+$/).waitFor()
     await deposit.getByRole('link', { name: 'Review' }).waitFor()
     await captureBoth(page, 'activity-pinned-deposit', false)
     // The tab's title carries the count of what waits, so it shows from another tab.
