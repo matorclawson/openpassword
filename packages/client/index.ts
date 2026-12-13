@@ -5,6 +5,15 @@ export type DeviceTokens = {
   access_expires_at: string
   refresh_expires_at: string
 }
+export type ApprovalLine = {
+  approval_id: string
+  state: 'waiting' | 'approved' | 'declined' | 'running' | 'executed'
+  operation_id: string
+  connection_id: string
+  idempotency_key: string
+  decided_at: string | null
+  line: string
+}
 export type DevicePair = {
   pairing_id: string
   device_code: string
@@ -108,7 +117,8 @@ export class OpenPassword {
     const r = await fetch(this.origin + path, {
       method: body ? 'POST' : 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(90000),
+      // Longer than the broker waits for the provider, so that its answer arrives.
+      signal: AbortSignal.timeout(path.startsWith('/v1/operations/gemini.image.') ? 210000 : 90000),
       headers: {
         ...(await this.hostProof?.(
           this.origin,
@@ -199,6 +209,12 @@ export class OpenPassword {
   }
   connections() {
     return this.request<unknown[]>('/v1/connections')
+  }
+  /** The approvals this agent access asked for, newest first; with a key, only that request's. */
+  approvals(key?: string) {
+    // Dots are escaped too, so a key holding two of them is not mistaken for a parent path.
+    const query = key === undefined ? '' : '?key=' + encodeURIComponent(key).replace(/\./g, '%2E')
+    return this.request<ApprovalLine[]>('/v1/approvals' + query)
   }
   invoke(
     connection_id: string,
