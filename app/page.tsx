@@ -390,6 +390,45 @@ export default function Page() {
     }, 10000)
     return () => clearInterval(timer)
   }, [counting])
+  // What waits for this person: agent requests, writes to approve, deposited keys and key requests.
+  const waiting =
+    w && w.role !== 'viewer'
+      ? w.requests.length +
+        w.approvals.length +
+        (w.deposits?.length ?? 0) +
+        (w.key_requests?.length ?? 0)
+      : null
+  // The count last read, for one workspace: nothing is new until that workspace has been read once.
+  const seen = useRef<{ tenant: string; count: number } | null>(null)
+  const [notifying, NP] = useState(() =>
+    typeof Notification === 'undefined' ? 'denied' : Notification.permission,
+  )
+  // The tab's title carries the count, so it shows from another tab; when the count grows while the page is hidden,
+  // a browser notification says so, once the person has turned notifications on here.
+  useEffect(() => {
+    const base = 'OpenPassword · Workspace'
+    document.title = waiting ? '(' + waiting + ') ' + base : base
+    if (waiting === null || !w) {
+      seen.current = null
+      return
+    }
+    const before = seen.current?.tenant === w.tenant ? seen.current.count : null
+    seen.current = { tenant: w.tenant, count: waiting }
+    if (
+      before !== null &&
+      waiting > before &&
+      document.hidden &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+    )
+      new Notification('OpenPassword', {
+        body:
+          waiting - before === 1
+            ? 'Something new waits for you'
+            : waiting - before + ' new items wait for you',
+        tag: 'openpassword-waiting',
+      })
+  }, [waiting, w?.tenant])
   function close() {
     M('')
     AQ('')
@@ -1363,6 +1402,15 @@ export default function Page() {
                       </section>
                     )}
                   </>
+                )}
+                {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
+                {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
+                  <p>
+                    {btn(
+                      'Notify me when something new waits',
+                      () => void Notification.requestPermission().then(NP),
+                    )}
+                  </p>
                 )}
                 {tab === 'Activity' &&
                   w.role !== 'viewer' &&
