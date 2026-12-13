@@ -2040,6 +2040,23 @@ html[data-palette='dark'] .recordMark {
   padding: 12px;
   border-radius: 8px;
 }
+.copyable {
+  margin: 8px 0 12px;
+}
+.copyable .setupCommand {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 1.05em;
+  letter-spacing: 0.02em;
+}
+.connectionCode button {
+  margin: 0 8px 8px 0;
+}
+/* The 64-character digest breaks anywhere rather than widening the panel at 320px. */
+.cliDigest code {
+  overflow-wrap: anywhere;
+}
 .fingerprintOffer {
   position: fixed;
   inset: 0;
@@ -2146,4 +2163,26 @@ html[data-palette='dark'] .recordMark {
   align-items: center;
   gap: 10px;
   padding-top: 12px;
+}
+
+.keyAccess > h2,
+.keyAccess > p,
+.keyAccess > details {
+  padding: 14px 22px 0;
+}
+.keyAccess > details {
+  padding-bottom: 14px;
+}
+.keyAccess label.check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-start;
+}
+.keyAccess label.check input {
+  width: auto;
+}
+/* Requests that wait for the owner sit at the top of the activity page, apart from the history below. */
+.pinned {
+  border-bottom: 1px solid var(--line);
 }

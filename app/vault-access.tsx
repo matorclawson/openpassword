@@ -1,4 +1,5 @@
 'use client'
+import { CopyableValue } from './copyable'
 import { useState } from 'react'
 import { identityContext, sealRecoveryCode, openRecoveryCode } from './read-share-crypto'
 import {
@@ -265,9 +266,10 @@ export function VaultAccess({
             <button disabled={busy}>Open custodian envelope</button>
           </form>
           {code && (
-            <p>
-              Save this recovery code separately <code>{code}</code>
-            </p>
+            <>
+              <p>Save this recovery code separately</p>
+              <CopyableValue value={code} what="code" />
+            </>
           )}
           <button disabled={busy} onClick={() => run(async () => setDevices(await api(path)))}>
             Manage enrolled devices
