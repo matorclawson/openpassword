@@ -1015,7 +1015,7 @@ test('a use leaves a receipt, and the request reads used rather than expired', a
 
   // A flag it does not know, or one given twice, is refused, also where the agent comes from the environment.
   const fromEnv = { ...w.deps(signerState), print }
-  fromEnv.env = { ...fromEnv.env, OPENPASSWORD_AGENT: 'release' }
+  fromEnv.env = { ...fromEnv.env, OPENPASSWORD_AGENT: 'release' } as unknown as NodeJS.ProcessEnv
   for (const args of [['--foo', 'bar', '--request', access.id], ['--request', access.id, '--request', access.id]])
     await assert.rejects(w.run('receipt', args, fromEnv), /Usage/)
   assert.equal(await w.run('receipt', ['--request', access.id], fromEnv), 0)
@@ -1085,11 +1085,12 @@ test('a receipt that cannot be replaced keeps the request id that was written be
     if (String(args[0]).endsWith('/sign')) chmodSync(folder, 0o500)
     return r
   }
-  t.after(async () => {
+  try {
+    assert.equal(await w.run('sign', signArgs(w, w.client, 'b.sig', 'receipts/b.json'), signerState), 0)
+  } finally {
     globalThis.fetch = real
     chmodSync(folder, 0o700)
-  })
-  assert.equal(await w.run('sign', signArgs(w, w.client, 'b.sig', 'receipts/b.json'), signerState), 0)
+  }
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'b.json'), 'utf8')), {
     schema: 'openpassword.release-receipt/1',
     id: access.id,
