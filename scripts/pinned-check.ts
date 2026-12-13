@@ -33,7 +33,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       said += chunk
       if (said.includes('\n')) break
     }
-    const id = /Give access to request (\S+) at (\S+)/.exec(said)
+    const id = /Approve request (\S+) at (\S+?):? /.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
     assert.equal(id[2], origin + '/activity')
     const pinned = page.locator('section.pinned')
