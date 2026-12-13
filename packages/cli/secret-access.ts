@@ -3,6 +3,8 @@
 //   openpassword secret file  --agent S --secret VAR=NAME ... --purpose TEXT --to PATH    (a .env file under ZEO_ROOT)
 //   openpassword secret drop  --agent S [--to PATH]                                       (delete such files now)
 //   openpassword secret keeper                                                           (deletes them when due)
+//   openpassword secret sign  --agent S ... --in FILE --signature FILE [--receipt FILE]  (a release signer)
+//   openpassword secret receipt --agent S --request ID                                   (what became of a request)
 // A value is never printed, logged or put in an argument. The file is mode 0600, owned by the account that asked, and
 // the keeper deletes it at its end time, on revoke, and when the broker cannot be reached to learn of a revoke.
 import { spawn } from 'node:child_process'
@@ -17,8 +19,10 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
 } from 'node:fs'
 import { constants, homedir } from 'node:os'
@@ -33,7 +37,8 @@ export const secretAccessUsage = [
   'Usage: openpassword secret exec --agent AGENT --secret VARIABLE=NAME [--secret ...] --purpose TEXT [--hours N] [--wait SECONDS] -- COMMAND [ARGS...]',
   '       openpassword secret file --agent AGENT --secret VARIABLE=NAME [--secret ...] --purpose TEXT [--hours N] [--wait SECONDS] --to PATH-UNDER-ZEO_ROOT',
   '       openpassword secret drop --agent AGENT [--to PATH-UNDER-ZEO_ROOT]',
-  '       openpassword secret sign --agent AGENT --secret NAME --purpose TEXT --in FILE --signature FILE [--wait SECONDS] [-- COMMAND [ARGS...]]',
+  '       openpassword secret sign --agent AGENT --secret NAME --purpose TEXT --in FILE --signature FILE [--receipt FILE] [--wait SECONDS] [-- COMMAND [ARGS...]]',
+  '       openpassword secret receipt --agent AGENT --request ID',
   '       openpassword secret keeper',
 ].join('\n')
 // How long the keeper keeps a file while it cannot ask the broker whether the access still stands.
@@ -52,6 +57,8 @@ export type SecretAccessDeps = {
   // Starts the keeper in the background, if one is not already running.
   startKeeper?: () => void
   say?: (line: string) => void
+  // Where a command's result goes. stdout by default.
+  print?: (line: string) => void
   // Called with the staged file written and not yet in place. Tests stop a write here.
   beforePublish?: () => void
 }
@@ -423,7 +430,14 @@ class Waiting extends Error {
 }
 
 // Asks for every key first, so the owner sees them together, then waits for all of them.
-async function approved(client: OpenPassword, agent: Agent, o: Options, deps: SecretAccessDeps) {
+// `asked` runs once the requests exist and before any waiting for the owner.
+async function approved(
+  client: OpenPassword,
+  agent: Agent,
+  o: Options,
+  deps: SecretAccessDeps,
+  asked?: (ids: string[]) => Promise<void>,
+) {
   const answers: { variable: string; name: string; id: string; state: string; url: string }[] = []
   for (const { variable, name } of o.wanted) {
     const a = await client.request<Answer>('/v1/secrets/requests', {
@@ -435,6 +449,7 @@ async function approved(client: OpenPassword, agent: Agent, o: Options, deps: Se
     })
     answers.push({ variable, name, id: a.id, state: a.state, url: a.approve_url })
   }
+  await asked?.(answers.map((a) => a.id))
   const until = Date.now() + o.waitMs
   let told = false
   for (;;) {
@@ -588,7 +603,7 @@ export function parseSecretSign(args: string[], env: NodeJS.ProcessEnv) {
   const single = new Map<string, string>()
   for (let i = 0; i < options.length; i += 2) {
     const [flag, value] = [options[i], options[i + 1]]
-    if (value === undefined || single.has(flag) || !['--agent', '--secret', '--purpose', '--in', '--signature', '--wait'].includes(flag))
+    if (value === undefined || single.has(flag) || !['--agent', '--secret', '--purpose', '--in', '--signature', '--receipt', '--wait'].includes(flag))
       throw Error(secretAccessUsage)
     single.set(flag, value)
   }
@@ -598,11 +613,12 @@ export function parseSecretSign(args: string[], env: NodeJS.ProcessEnv) {
     purpose = (single.get('--purpose') ?? '').trim(),
     input = single.get('--in'),
     output = single.get('--signature'),
+    receipt = single.get('--receipt'),
     wait = Number(single.get('--wait') ?? env.OPENPASSWORD_SECRET_WAIT ?? 120)
   if (!name || name.length > 100 || !purpose || !input || !output || (split >= 0 && !command.length))
     throw Error(secretAccessUsage)
   if (!Number.isFinite(wait) || wait < 0 || wait > 3600) throw Error('--wait is a number of seconds from 0 to 3600')
-  return { agent, name, purpose, input, output, waitMs: wait * 1000, command }
+  return { agent, name, purpose, input, output, receipt, waitMs: wait * 1000, command }
 }
 
 async function toSignature(args: string[], deps: SecretAccessDeps) {
@@ -616,15 +632,26 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     for (const variable of Object.keys(delivered))
       if (env[variable] !== undefined) throw Error(variable + ' is already set in this environment; unset it first')
   if (lstatSync(o.output, { throwIfNoEntry: false })) throw Error(o.output + ' already exists')
+  const found = o.receipt === undefined ? undefined : recorded(o.receipt)
+  if (found?.used) throw Error(o.receipt + ' already exists')
+  const kept = found?.id
   const base = { ...env }
   const origin = new URL(deps.origin).origin
   const agent = agentKey(env, origin, o.agent)
   const client = agentClient(origin, agent)
+  // The file may not know yet that its request's use was spent. The broker is asked before anything new is asked of the
+  // owner, so a file already signed for leaves no second request behind.
+  if (kept !== undefined && (await receiptOf(client, kept)).use)
+    throw Error(o.receipt + ' holds request ' + kept + ', whose use is spent. Keep it and name another --receipt file')
   const [access] = await approved(
     client,
     agent,
     { agent: o.agent, wanted: [{ variable: o.name, name: o.name }], purpose, hours: 1, waitMs: o.waitMs, command: [], to: undefined },
     deps,
+    // The request's id is on disk before the wait, so that a stopped or unanswered run can still ask what became of it.
+    async ([id]) => {
+      if (o.receipt !== undefined) publish(o.receipt, { schema: releaseReceiptSchema, id }, kept)
+    },
   )
   // Opened before the one use is spent, so a place that cannot be written to costs no approval.
   const file = openSync(o.output, 'wx', 0o644)
@@ -639,11 +666,84 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     throw e
   } finally {
     closeSync(file)
+    // After a refusal or a lost answer too. If the broker cannot be asked, the id stays for `secret receipt`.
+    if (o.receipt !== undefined)
+      try {
+        publish(o.receipt, await receiptOf(client, access.id))
+      } catch {
+        ;(deps.say ?? console.error)('No receipt yet; ask with: openpassword secret receipt --agent ' + o.agent + ' --request ' + access.id)
+      }
   }
   ;(deps.say ?? console.error)('Signed; approved by ' + signed.approved_by + ', request ' + access.id)
   if (!o.command.length) return 0
   const values = Object.fromEntries(Object.entries(delivered).map(([variable, member]) => [variable, signed.deliver[member]]))
   return runWith(o.command, { ...base, ...values })
+}
+
+const releaseReceiptSchema = 'openpassword.release-receipt/1'
+// The new content is whole on disk before it takes the old one's place, so a failed write leaves the id that was there.
+function replaceFile(path: string, text: string) {
+  const staged = path + '.' + randomBytes(6).toString('hex') + '.partial'
+  try {
+    writeFileSync(staged, text, { flag: 'wx', flush: true })
+    renameSync(staged, path)
+  } finally {
+    rmSync(staged, { force: true })
+  }
+}
+const receiptOf = (client: OpenPassword, id: string) =>
+  client.request<{ schema: string; id: string; use: object | null }>('/v1/secrets/requests/' + id + '/receipt', {})
+// What a receipt file records, or nothing if there is no file. Anything else at that path is left alone.
+function recorded(path: string) {
+  const found = lstatSync(path, { throwIfNoEntry: false })
+  if (!found) return undefined
+  if (found.isFile())
+    try {
+      const { schema, id, use } = JSON.parse(readFileSync(path, 'utf8'))
+      if (schema === releaseReceiptSchema && /^[0-9a-f-]{36}$/.test(id)) return { id: String(id), used: !!use }
+    } catch {
+      // Not a receipt.
+    }
+  throw Error(path + ' already exists')
+}
+// Writes the record of request `id`, only over no file, its own record, or an unused one this run started from
+// (`kept`), and never takes a recorded use away. The lock is held for this read and rename only, so two runs cannot both pass the look.
+function publish(path: string, record: { schema: string; id: string; use?: object | null }, kept?: string) {
+  const lock = path + '.lock'
+  let held: number
+  try {
+    held = openSync(lock, 'wx', 0o600)
+  } catch {
+    throw Error(lock + ' exists: another run is writing this receipt. Remove it only if none is')
+  }
+  try {
+    const now = recorded(path)
+    if (now && now.id !== record.id && (now.id !== kept || now.used))
+      throw Error(path + ' now names request ' + now.id + '. Give each run its own --receipt file')
+    if (now?.id === record.id && now.used && !record.use) return
+    replaceFile(path, JSON.stringify(record) + '\n')
+  } finally {
+    closeSync(held)
+    unlinkSync(lock)
+  }
+}
+
+// Printed as JSON on stdout: what became of one of this agent's requests.
+async function toReceipt(args: string[], deps: SecretAccessDeps) {
+  const env = deps.env ?? process.env
+  const flags = new Map<string, string>()
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]]
+    if (value === undefined || flags.has(flag) || !['--agent', '--request'].includes(flag)) throw Error(secretAccessUsage)
+    flags.set(flag, value)
+  }
+  const name = flags.get('--agent') ?? env.OPENPASSWORD_AGENT,
+    id = flags.get('--request')
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(name) || !id || !/^[0-9a-f-]{36}$/.test(id))
+    throw Error(secretAccessUsage)
+  const origin = new URL(deps.origin).origin
+  ;(deps.print ?? console.log)(JSON.stringify(await receiptOf(agentClient(origin, agentKey(env, origin, name)), id)))
+  return 0
 }
 
 // Returns the exit status.
@@ -654,6 +754,7 @@ export async function secretAccessCommand(verb: string, args: string[], deps: Se
     return 0
   }
   if (verb === 'sign') return toSignature(args, deps)
+  if (verb === 'receipt') return toReceipt(args, deps)
   if (verb !== 'exec' && verb !== 'file' && verb !== 'drop') throw Error(secretAccessUsage)
   const o = parseSecretAccess(verb, args, env)
   // A file left past its end by a stopped keeper goes before anything else happens.

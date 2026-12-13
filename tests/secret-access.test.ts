@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
 import { asksByName, envLine, keeper, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
@@ -96,7 +96,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const vault = (sql: string, ...args: (string | number)[]) => {
     const db = new DatabaseSync(join(data, 'vault.sqlite'))
     try {
-      return /^SELECT/.test(sql) ? db.prepare(sql).all(...args) : (db.prepare(sql).run(...args), [])
+      return /^(SELECT|EXPLAIN)/.test(sql) ? db.prepare(sql).all(...args) : (db.prepare(sql).run(...args), [])
     } finally {
       db.close()
     }
@@ -970,4 +970,273 @@ test('an item under signing rules signs nothing unless the owner made it a relea
   await assert.rejects(w.sign('a.sig'), /not a release signer/)
   assert.ok(!existsSync(join(w.base, 'a.sig')), 'no empty signature is left')
   assert.ok(!w.events().some((e) => e.startsWith('Release signed')))
+})
+
+const signArgs = (w: Awaited<ReturnType<typeof signerWorld>>, input: string, signature: string, receipt: string) => [
+  '--agent', 'release', '--secret', 'release signer', '--purpose', 'build 1', '--wait', '0', '--in', input,
+  '--signature', join(w.base, signature), '--receipt', join(w.base, receipt),
+]
+const signerState = { state: 'signer-home' }
+
+test('a use leaves a receipt, and the request reads used rather than expired', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  const [access] = (await w.list()).requests
+  const read = async () => JSON.parse((await w.post('/v1/secrets/requests/' + access.id + '/receipt', {})).body)
+  assert.equal((await read()).state, 'approved')
+  assert.equal((await read()).use, null)
+
+  assert.equal(await w.run('sign', signArgs(w, w.client, 'b.sig', 'b.json'), signerState), 0)
+  const receipt = JSON.parse(readFileSync(join(w.base, 'b.json'), 'utf8'))
+  assert.equal(receipt.schema, 'openpassword.release-receipt/1')
+  assert.equal(receipt.id, access.id)
+  assert.equal(receipt.state, 'used')
+  assert.equal(receipt.host, w.first.id)
+  assert.equal(receipt.agent, 'release')
+  assert.equal(receipt.key_fingerprint, access.key_fingerprint)
+  assert.equal(receipt.use.action, 'signed')
+  assert.equal(receipt.use.sha256, w.sha256)
+  assert.equal(receipt.use.approved_by, 'owner')
+  assert.ok(receipt.use.approved_at <= receipt.use.used_at)
+  assert.equal((await w.list()).requests[0].state, 'used')
+  assert.equal(JSON.parse((await w.post('/v1/secrets/requests/' + access.id + '/status', {})).body).state, 'used')
+  w.release.assertNoSigningKey(JSON.stringify(receipt), 'the receipt')
+  for (const hidden of ['synthetic-password', 'synthetic-notary-key', readFileSync(join(w.base, 'b.sig')).toString('base64')])
+    assert.ok(!JSON.stringify(receipt).includes(hidden), 'the receipt holds no delivered value or signature')
+
+  // The command prints the same receipt later, and only to the agent that asked.
+  const printed: string[] = []
+  const print = (line: string) => void printed.push(line)
+  assert.equal(await w.run('receipt', ['--agent', 'release', '--request', access.id], { ...signerState, print }), 0)
+  assert.deepEqual(JSON.parse(printed[0]), receipt)
+  await assert.rejects(w.run('receipt', ['--agent', 'another', '--request', access.id], { ...signerState, print }), /No such request/)
+
+  // A flag it does not know, or one given twice, is refused, also where the agent comes from the environment.
+  const fromEnv = { ...w.deps(signerState), print }
+  fromEnv.env = { ...fromEnv.env, OPENPASSWORD_AGENT: 'release' } as unknown as NodeJS.ProcessEnv
+  for (const args of [['--foo', 'bar', '--request', access.id], ['--request', access.id, '--request', access.id]])
+    await assert.rejects(w.run('receipt', args, fromEnv), /Usage/)
+  assert.equal(await w.run('receipt', ['--request', access.id], fromEnv), 0)
+
+  // Removing the rules afterwards does not turn a spent approval back into anything else.
+  assert.equal((await w.send('DELETE', '/admin/secret-items/' + w.item + '/rules')).statusCode, 200)
+  assert.equal((await read()).state, 'used')
+})
+
+test('a refused signing leaves a receipt that shows nothing was spent', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  assert.equal((await w.send('POST', '/admin/dispatch', { paused: true })).statusCode, 200)
+  await assert.rejects(w.run('sign', signArgs(w, w.client, 'b.sig', 'b.json'), signerState), /423/)
+  const receipt = JSON.parse(readFileSync(join(w.base, 'b.json'), 'utf8'))
+  assert.equal(receipt.state, 'approved')
+  assert.equal(receipt.use, null)
+  assert.ok(!existsSync(join(w.base, 'b.sig')))
+
+  // A file that is not a receipt, or records a use, is left alone and costs no approval.
+  await w.send('POST', '/admin/dispatch', { paused: false })
+  writeFileSync(join(w.base, 'other.json'), '{}')
+  await assert.rejects(w.run('sign', signArgs(w, w.client, 'c.sig', 'other.json'), signerState), /already exists/)
+  // The same receipt file serves the retry while nothing has been spent.
+  assert.equal(await w.run('sign', signArgs(w, w.client, 'c.sig', 'b.json'), signerState), 0)
+  await assert.rejects(w.run('sign', signArgs(w, w.client, 'd.sig', 'b.json'), signerState), /already exists/)
+})
+
+test('asking to sign another file replaces neither a waiting nor an approved request', async (t) => {
+  const w = await signerWorld(t)
+  const second = join(w.base, 'second.cjs')
+  writeFileSync(second, 'console.log("another synthetic client")\n')
+  const one = () => w.run('sign', signArgs(w, w.client, 'one.sig', 'one.json'), signerState)
+  const two = () => w.run('sign', signArgs(w, second, 'two.sig', 'two.json'), signerState)
+  await assert.rejects(one(), waitExit)
+  await assert.rejects(two(), waitExit)
+  await assert.rejects(one(), waitExit)
+  const asked = await w.waiting()
+  assert.equal(asked.length, 2, 'one request for each file, and a rerun is the same request')
+  assert.notEqual(asked[0].purpose, asked[1].purpose)
+
+  assert.equal((await w.setSigner()).statusCode, 200)
+  const mine = asked.find((r: { purpose: string }) => r.purpose.endsWith(w.sha256))
+  const approved = await w.send('POST', '/admin/secret-access/' + mine.id + '/approve', {
+    item_id: w.item,
+    hours: 1,
+    shown_purpose: mine.purpose,
+  })
+  assert.equal(approved.statusCode, 200)
+  // The other file asking again leaves the approval in place.
+  await assert.rejects(two(), waitExit)
+  assert.equal(await one(), 0)
+  assert.ok(!w.events().includes('Key access replaced by a new request'))
+})
+
+test('a receipt that cannot be replaced keeps the request id that was written before the use', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  const [access] = (await w.list()).requests
+  const folder = join(w.base, 'receipts')
+  mkdirSync(folder)
+  // Once the signature is back, nothing new can be made beside the receipt.
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    if (String(args[0]).endsWith('/sign')) chmodSync(folder, 0o500)
+    return r
+  }
+  try {
+    assert.equal(await w.run('sign', signArgs(w, w.client, 'b.sig', 'receipts/b.json'), signerState), 0)
+  } finally {
+    globalThis.fetch = real
+    chmodSync(folder, 0o700)
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'b.json'), 'utf8')), {
+    schema: 'openpassword.release-receipt/1',
+    id: access.id,
+  })
+  assert.deepEqual(readdirSync(folder), ['b.json'])
+  assert.ok(w.output.some((l) => l.includes('secret receipt --agent release --request ' + access.id)))
+})
+
+test('the request id is on disk before the wait, and a lost answer is not written over', async (t) => {
+  const w = await signerWorld(t)
+  const sign_ = (signature: string) => w.run('sign', signArgs(w, w.client, signature, 'r.json'), signerState)
+  const record = () => JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8'))
+  await assert.rejects(sign_('a.sig'), waitExit)
+  const [asked] = await w.waiting()
+  assert.deepEqual(record(), { schema: 'openpassword.release-receipt/1', id: asked.id })
+  await assert.rejects(sign_('a.sig'), waitExit)
+  assert.equal(record().id, asked.id)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+
+  // The use is spent but neither its answer nor the receipt comes back.
+  const real = globalThis.fetch
+  let lost = false
+  globalThis.fetch = async (...args) => {
+    if (lost && String(args[0]).endsWith('/receipt')) throw Error('unreachable')
+    const r = await real(...args)
+    if (String(args[0]).endsWith('/sign')) {
+      lost = true
+      throw Error('answer lost')
+    }
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  try {
+    await assert.rejects(sign_('a.sig'))
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.ok(lost, 'the signing was asked for')
+  assert.ok(!existsSync(join(w.base, 'a.sig')))
+  assert.deepEqual(record(), { schema: 'openpassword.release-receipt/1', id: asked.id })
+
+  // The next run does not replace the id of a spent use, whatever the file says, and asks the owner for nothing.
+  const before = (await w.list()).requests.length
+  await assert.rejects(sign_('a.sig'), /whose use is spent/)
+  assert.equal(record().id, asked.id)
+  assert.equal((await w.list()).requests.length, before)
+  assert.deepEqual(await w.waiting(), [])
+})
+
+test('a run never writes its receipt over another request’s', async (t) => {
+  const w = await signerWorld(t)
+  const second = join(w.base, 'second.cjs')
+  writeFileSync(second, 'console.log("another synthetic client")\n')
+  const record = () => JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8'))
+  const run_ = (input: string, signature: string) => w.run('sign', signArgs(w, input, signature, 'r.json'), signerState)
+  // Two runs that both found no file: one keeps it, the other stops and says so.
+  await assert.rejects(w.sign('first.sig'), waitExit)
+  const both = await Promise.allSettled([run_(w.client, 'one.sig'), run_(second, 'two.sig')])
+  const reasons = both.map((r) => (r.status === 'rejected' ? r.reason : undefined))
+  assert.equal(reasons.filter((e) => waitExit(e)).length, 1, String(reasons))
+  assert.equal(reasons.filter((e) => /now names request/.test(String(e?.message))).length, 1, String(reasons))
+  const mine = (await w.waiting()).find((r: { id: string }) => r.id === record().id)
+  assert.ok(mine, 'the file names a request that waits')
+  assert.ok(!existsSync(join(w.base, 'r.json.lock')))
+
+  // The file is taken by another request while this one signs: it is left as it is.
+  const input = mine.purpose.endsWith(w.sha256) ? w.client : second
+  assert.equal((await w.setSigner()).statusCode, 200)
+  const waiting = (await w.waiting()).find((r: { id: string }) => r.id === mine.id)
+  const approved = await w.send('POST', '/admin/secret-access/' + waiting.id + '/approve', {
+    item_id: w.item,
+    hours: 1,
+    shown_purpose: waiting.purpose,
+  })
+  assert.equal(approved.statusCode, 200)
+  const theirs = { schema: 'openpassword.release-receipt/1', id: '00000000-0000-4000-8000-000000000000' }
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    if (String(args[0]).endsWith('/sign')) writeFileSync(join(w.base, 'r.json'), JSON.stringify(theirs))
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  try {
+    assert.equal(await run_(input, 'signed.sig'), 0)
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.deepEqual(record(), theirs)
+  assert.ok(w.output.some((l) => l.includes('--request ' + mine.id)))
+})
+
+test('a record that shows a use by the time of writing is left, even if the run started from it', async (t) => {
+  const w = await signerWorld(t)
+  const second = join(w.base, 'second.cjs')
+  writeFileSync(second, 'console.log("another synthetic client")\n')
+  const run_ = (input: string) => w.run('sign', signArgs(w, input, 'a.sig', 'r.json'), signerState)
+  await assert.rejects(run_(w.client), waitExit)
+  const { id } = JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8'))
+  const theirs = { schema: 'openpassword.release-receipt/1', id, use: { action: 'signed' } }
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    // Another run records the use of the starting request while this one asks for a second file.
+    if (String(args[0]).endsWith('/v1/secrets/requests')) writeFileSync(join(w.base, 'r.json'), JSON.stringify(theirs))
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  try {
+    await assert.rejects(run_(second), /now names request/)
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8')), theirs)
+})
+
+test('which earlier request an ask joins: a signed file its own, any other purpose the latest that names no file', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  const agents = join(w.base, 'signer-home')
+  const pem = readdirSync(agents, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith('-release.pem'))!
+  const key = String(createPublicKey(createPrivateKey(readFileSync(join(agents, pem)))).export({ format: 'jwk' }).x)
+  const ask = async (purpose: string) => {
+    const r = await w.post('/v1/secrets/requests', { agent: 'release', key, name: 'other key', purpose, hours: 1 })
+    assert.equal(r.status, 200, r.body)
+    return JSON.parse(r.body).id as string
+  }
+  const digest = 'sha256:' + w.sha256
+  const plain = await ask('first')
+  const file = await ask('build 2 ' + digest)
+  const bare = await ask(digest)
+  assert.equal(new Set([plain, file, bare]).size, 3)
+  assert.equal(await ask('build 2 ' + digest), file)
+  assert.equal(await ask(digest), bare)
+  // None of these ends in a named digest, so each is the ordinary request asking again.
+  for (const purpose of ['second', 'x' + digest, digest + ' and more', 'build ' + digest.slice(0, -1) + 'G'])
+    assert.equal(await ask(purpose), plain, purpose)
+
+  // The search for a signed file's request goes by its purpose, not through everything ever asked under the name.
+  const plan = w.vault(
+    "EXPLAIN QUERY PLAN SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND purpose=? AND ((state='waiting' AND created>?) OR (state='approved' AND expires>?)) ORDER BY created DESC",
+    w.first.id, key, 'release', 'other key', digest, 0, 0,
+  ) as { detail: string }[]
+  assert.match(plan.map((p) => p.detail).join('; '), /secret_access_purpose \(host=\? AND key=\? AND agent=\? AND name=\? AND purpose=\?\)/)
 })
