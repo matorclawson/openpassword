@@ -72,14 +72,14 @@ export function prepareHarness(target: string, directory: string, standalone = f
   ].join('\n')
   const workflow = `---
 name: openpassword
-description: Inspect this agent's grant and use authorized provider operations through its local OpenPassword client.
+description: Inspect this agent's agent access and use authorized provider operations through its local OpenPassword client.
 ---
 
 Use the local command runner on this agent host. Run ${quote(launcher)} whoami, then ${quote(launcher)} capabilities. Use only an operation listed for the task. For a GitHub identity request, locate github.user.get, then run the command below with a unique request key for this task.
 
     printf '%s' '{}' | ${quote(launcher)} operation github.user.get YOUR_REQUEST_KEY
 
-The adapter resolves the grant's connection and supplies the current identity and revision to the broker. Generate a fresh idempotency key for a new action and reuse it only for retries of that same action. If the grant is expired, revoked or awaiting approval, report that state to the operator. Return the requested provider result. Keep the enrollment token, host key and device token store outside the conversation.
+The adapter resolves the connection of its agent access and supplies the current identity and revision to the broker. Generate a fresh idempotency key for a new action and reuse it only for retries of that same action. If the agent access is expired, revoked or awaiting approval, report that state to the operator. Return the requested provider result. Keep the enrollment token, host key and device token store outside the conversation.
 `
   mkdirSync(dirname(root), { recursive: true })
   mkdirSync(root, { mode: 0o700 }) // A second run must never replace a live agent profile.

@@ -14,6 +14,9 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
     'lifecycleState' in value &&
     typeof value.lifecycleState === 'string'
   ) {
+    const { commentary_format: format, ...request } = value as typeof value & {
+      commentary_format?: unknown
+    }
     return (
       <section>
         <dl className="[&>dt]:font-semibold [&>dd]:mb-3 [&>dd>pre]:mt-1">
@@ -38,11 +41,12 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
             <pre>
               <bdi>{value.commentary}</bdi>
             </pre>
+            {format === 'linkedin-literal/1' && <p>LinkedIn receives this as literal text.</p>}
           </dd>
         </dl>
         <details>
           <summary>Review exact request</summary>
-          <pre>{JSON.stringify(value, null, 2)}</pre>
+          <pre>{JSON.stringify(request, null, 2)}</pre>
         </details>
       </section>
     )
@@ -141,6 +145,84 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
           <summary>Review exact manifest and digest</summary>
           <pre>{JSON.stringify(value, null, 2)}</pre>
         </details>
+      </section>
+    )
+  }
+  if (value && typeof value === 'object' && 'schema' in value && value.schema === 'stored-secret-reveal/1') {
+    const reveal = value as unknown as { connection: string; host: string | null }
+    return (
+      <section>
+        <strong>
+          Give the key <em>{reveal.connection}</em> to the computer <em>{reveal.host ?? 'unknown'}</em>
+        </strong>
+        <p>
+          That computer receives the key itself, once, and its program keeps it. OpenPassword cannot take it back: if you
+          later remove this agent access or this computer, replace the key at the service it belongs to. Approve only for
+          a computer and a program you trust.
+        </p>
+      </section>
+    )
+  }
+  if (value && typeof value === 'object' && 'schema' in value && value.schema === 'secret-call/1') {
+    type Unshown = { bytes: number; sha256: string }
+    const call = value as unknown as {
+      method: string
+      origin: string
+      path: string
+      query: Record<string, string | Unshown>
+      headers: Record<string, string | Unshown>
+      body_bytes: number
+      body_sha256: string | null
+      body_shown: boolean
+      body_text: string | null
+    }
+    const pairs = (r: Record<string, string | Unshown>) =>
+      Object.entries(r).map(([k, v]) => (
+        <li key={k}>
+          <code>{k}</code>:{' '}
+          {typeof v === 'string' ? (
+            <code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{v}</code>
+          ) : (
+            <em>
+              not shown: {v.bytes.toLocaleString()} bytes, sha256 {v.sha256}
+            </em>
+          )}
+        </li>
+      ))
+    return (
+      <section>
+        <strong>
+          {call.method} {call.origin}
+          {call.path}
+        </strong>
+        <p>Sent with the stored key, which the agent never sees.</p>
+        {Object.keys(call.query).length ? (
+          <>
+            <p>Query</p>
+            <ul>{pairs(call.query)}</ul>
+          </>
+        ) : null}
+        {Object.keys(call.headers).length ? (
+          <>
+            <p>Headers</p>
+            <ul>{pairs(call.headers)}</ul>
+          </>
+        ) : null}
+        <p>
+          Body: {call.body_bytes.toLocaleString()} bytes
+          {call.body_sha256 ? ' · sha256 ' + call.body_sha256 : ''}
+        </p>
+        {call.body_text !== null ? (
+          <>
+            <p>The body, exactly as it is sent:</p>
+            <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{call.body_text}</pre>
+          </>
+        ) : call.body_bytes ? (
+          <p>
+            <strong>The body cannot be shown.</strong> You allowed unseen writes in this key's call policy; approve
+            only if you know what this call sends.
+          </p>
+        ) : null}
       </section>
     )
   }
