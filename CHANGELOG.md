@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The Dostoevsky gateway is now the Rust one.** It takes the same flags and answers the same client, and its journal is private to each run, so there is nothing to migrate. Building from source now needs Rust 1.97.0 as well as Go.
+
 ## 0.5.8 · 2026-12-12
 
 ### Before you upgrade from 0.5.7
