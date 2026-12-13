@@ -178,3 +178,4 @@ public/update-client.sh
 public/update-client.sha256
 __pycache__/
 /engine-bin/
+/engines/rust-build/
