@@ -51,7 +51,7 @@ export const providerNames: Record<string, string> = {
   apple: 'Apple',
 }
 
-// Shown after a sign-in while the profile has no passkey, on a device that can read a fingerprint.
+// Shown after a sign-in while the profile has no passkey, on a device that can hold a passkey.
 export function FingerprintOffer({ request, done }: { request: Request; done: () => void }) {
   const [offer, setOffer] = useState<{ recent: boolean; provider?: string }>()
   const [finished, setFinished] = useState(false),
@@ -91,12 +91,12 @@ export function FingerprintOffer({ request, done }: { request: Request; done: ()
     }
   }
   return (
-    <div className="fingerprintOffer" role="dialog" aria-modal="true" aria-label="Fingerprint">
+    <div className="fingerprintOffer" role="dialog" aria-modal="true" aria-label="Passkey">
       <section className="loginForm">
         {finished ? (
           <>
             <h1>Done</h1>
-            <p>Next time choose “Sign in with fingerprint”.</p>
+            <p>Next time choose “Sign in with passkey”.</p>
             <button
               className="primary"
               onClick={() => {
@@ -109,16 +109,16 @@ export function FingerprintOffer({ request, done }: { request: Request; done: ()
           </>
         ) : (
           <>
-            <h1>Sign in with your fingerprint next time</h1>
+            <h1>Sign in with your passkey next time</h1>
             <p>
               Safer than a password: nothing to remember, nothing to steal. Your device may use your
-              face or screen lock instead, and calls this a passkey.
+              face or screen lock instead.
             </p>
             {offer.recent || offer.provider ? (
               <button className="primary" disabled={busy} onClick={setUp}>
                 {offer.recent
-                  ? 'Set up fingerprint'
-                  : 'Confirm with ' + providerNames[offer.provider!] + ' and set up fingerprint'}
+                  ? 'Set up a passkey'
+                  : 'Confirm with ' + providerNames[offer.provider!] + ' and set up a passkey'}
               </button>
             ) : (
               <p>Lock the workspace and sign in again, then set it up.</p>
