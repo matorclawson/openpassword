@@ -20,7 +20,7 @@ import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
-import { ActivityFeed } from './activity-feed'
+import { ActivityFeed, watchActivity } from './activity-feed'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
@@ -358,6 +358,37 @@ export default function Page() {
       window.removeEventListener('storage', locked)
     }
   }, [])
+  // Off the Activity tab the page still follows activity, so the waiting-request badge on every page updates
+  // within seconds; a burst of events refreshes the workspace once. The Activity tab's own feed does this there.
+  // A refresh that fails is tried again, since the feed has moved past its events and will not announce them twice.
+  const following = !!w && w.role !== 'viewer' && tab !== 'Activity'
+  useEffect(() => {
+    if (!following) return
+    const controller = new AbortController()
+    let pending: ReturnType<typeof setTimeout> | undefined
+    controller.signal.addEventListener('abort', () => clearTimeout(pending))
+    const refresh = (delay: number) => {
+      if (pending || controller.signal.aborted) return
+      pending = setTimeout(() => {
+        pending = undefined
+        void load().catch(() => refresh(3000))
+      }, delay)
+    }
+    // The first page also refreshes once: a request made between loading the page and connecting is not missed.
+    watchActivity(controller.signal, (rows, first) => {
+      if (first || rows.length) refresh(300)
+    })
+    return () => controller.abort()
+  }, [following, w?.tenant])
+  // A request expires without an event, so while the badge counts one there the workspace is also read on a timer.
+  const counting = following && pathname !== '/approvals' && !!w?.requests.length
+  useEffect(() => {
+    if (!counting) return
+    const timer = setInterval(() => {
+      if (!document.hidden) load().catch(() => {})
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [counting])
   function close() {
     M('')
     AQ('')
