@@ -7,6 +7,8 @@
 - **The Dostoevsky gateway is now the Rust one.** It takes the same flags and answers the same client, and its journal is private to each run, so there is nothing to migrate. Building from source now needs Rust 1.97.0 as well as Go.
 - **cross-spawn 7.1.2**, for a published command-injection advisory that affects Windows. It comes with the MCP SDK; only its client transport uses it, which OpenPassword runs in tests alone.
 - **Agent requests wait at the top of Activity.** A request from an enrolled computer appears under **Waiting for you** on the Activity page as it arrives, the Activity tab counts waiting requests, and **Give … access** opens the form with that request already chosen. `openpassword pair` now says to give access at the Activity page.
+- **The waiting-request count is live on every page.** While a page other than Activity is open, the count on the Activity tab follows new agent requests within seconds, without a reload.
+- **Approve provider writes from Activity.** Writes waiting for approval appear under **Waiting for you** with their preview and **Approve request** / **Deny**, as on Approvals; deposited keys are listed there with their fingerprint and a **Review** link.
 - **Nebius Token Factory as a model provider.** A `nebius` connection (origin `https://api.tokenfactory.nebius.com/v1`) can back a model grant for `nebius.chat`, and its key can be deposited with `openpassword key deposit nebius ...`. A missing length limit is added as `max_tokens`.
 
 ## 0.5.8 · 2026-12-12

@@ -20,7 +20,7 @@ import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
-import { ActivityFeed } from './activity-feed'
+import { ActivityFeed, watchActivity } from './activity-feed'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
@@ -358,6 +358,37 @@ export default function Page() {
       window.removeEventListener('storage', locked)
     }
   }, [])
+  // Off the Activity tab the page still follows activity, so the waiting-request badge on every page updates
+  // within seconds; a burst of events refreshes the workspace once. The Activity tab's own feed does this there.
+  // A refresh that fails is tried again, since the feed has moved past its events and will not announce them twice.
+  const following = !!w && w.role !== 'viewer' && tab !== 'Activity'
+  useEffect(() => {
+    if (!following) return
+    const controller = new AbortController()
+    let pending: ReturnType<typeof setTimeout> | undefined
+    controller.signal.addEventListener('abort', () => clearTimeout(pending))
+    const refresh = (delay: number) => {
+      if (pending || controller.signal.aborted) return
+      pending = setTimeout(() => {
+        pending = undefined
+        void load().catch(() => refresh(3000))
+      }, delay)
+    }
+    // The first page also refreshes once: a request made between loading the page and connecting is not missed.
+    watchActivity(controller.signal, (rows, first) => {
+      if (first || rows.length) refresh(300)
+    })
+    return () => controller.abort()
+  }, [following, w?.tenant])
+  // A request expires without an event, so while the badge counts one there the workspace is also read on a timer.
+  const counting = following && pathname !== '/approvals' && !!w?.requests.length
+  useEffect(() => {
+    if (!counting) return
+    const timer = setInterval(() => {
+      if (!document.hidden) load().catch(() => {})
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [counting])
   function close() {
     M('')
     AQ('')
@@ -605,6 +636,55 @@ export default function Page() {
   const includes = (...values: string[]) => values.join(' ').toLowerCase().includes(q.toLowerCase())
   const list = w.connections.filter((c) =>
     includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
+  )
+  // A deposited key waiting for the owner, as Approvals and the pinned list on /activity show it.
+  const depositCard = (d: DepositView) => (
+    <article key={d.id}>
+      <div className="grow">
+        <strong>Add a {d.provider_name} key</strong>
+        <small>
+          {d.label} · from “{d.host.label || d.host.id}” · key fingerprint <code>{d.fingerprint}</code>
+        </small>
+      </div>
+      <a href={'/deposits/' + d.id}>Review</a>
+    </article>
+  )
+  // A provider write waiting for approval, approved or denied in place wherever it is shown.
+  const approvalCard = (a: Approval) => (
+    <article key={a.id}>
+      <div className="grow">
+        <strong>{a.op}</strong>
+        <small>
+          {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
+          {w.connections.find((c) => c.id === a.conn)?.label}
+        </small>
+        <ApprovalPreview operation={a.op} value={a.preview} />
+        <div className="actions">
+          {[true, false].map((approve) => (
+            <button
+              key={String(approve)}
+              disabled={busy}
+              onClick={() =>
+                work(async () => {
+                  await request('admin/approvals/' + a.id, {
+                    approve,
+                    ...(a.op === 'loops.contacts.import_chunk'
+                      ? {
+                          shown_manifest_sha256: (a.preview as { manifest_sha256: string })
+                            .manifest_sha256,
+                        }
+                      : {}),
+                  })
+                  await load()
+                })
+              }
+            >
+              {approve ? 'Approve request' : 'Deny'}
+            </button>
+          ))}
+        </div>
+      </div>
+    </article>
   )
   const btn = (text: string, fn: () => void) => (
     <button type="button" onClick={fn}>
@@ -1101,60 +1181,10 @@ export default function Page() {
                 {tab === 'Approvals' && w.role === 'owner' && (
                   <KeyAccess busy={busy} request={request} work={work} reload={load} />
                 )}
-                {tab === 'Approvals' &&
-                  (w.deposits ?? []).map((d) => (
-                    <article key={d.id}>
-                      <div className="grow">
-                        <strong>Add a {d.provider_name} key</strong>
-                        <small>
-                          {d.label} · from “{d.host.label || d.host.id}” · key fingerprint{' '}
-                          <code>{d.fingerprint}</code>
-                        </small>
-                      </div>
-                      <a href={'/deposits/' + d.id}>Review</a>
-                    </article>
-                  ))}
+                {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
                 {tab === 'Approvals' &&
                   (w.approvals.length || w.deposits?.length ? (
-                    w.approvals
-                      .filter((a) => includes(a.op, a.id))
-                      .map((a) => (
-                        <article key={a.id}>
-                          <div className="grow">
-                            <strong>{a.op}</strong>
-                            <small>
-                              {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
-                              {w.connections.find((c) => c.id === a.conn)?.label}
-                            </small>
-                            <ApprovalPreview operation={a.op} value={a.preview} />
-                            <div className="actions">
-                              {[true, false].map((approve) => (
-                                <button
-                                  key={String(approve)}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    work(async () => {
-                                      await request('admin/approvals/' + a.id, {
-                                        approve,
-                                        ...(a.op === 'loops.contacts.import_chunk'
-                                          ? {
-                                              shown_manifest_sha256: (
-                                                a.preview as { manifest_sha256: string }
-                                              ).manifest_sha256,
-                                            }
-                                          : {}),
-                                      })
-                                      await load()
-                                    })
-                                  }
-                                >
-                                  {approve ? 'Approve request' : 'Deny'}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </article>
-                      ))
+                    w.approvals.filter((a) => includes(a.op, a.id)).map(approvalCard)
                   ) : w.key_requests?.length ? null : (
                     <div className="empty">
                       <ShieldCheck />
@@ -1354,19 +1384,13 @@ export default function Page() {
                           })}
                         </article>
                       ))}
-                      {w.approvals.length +
-                        (w.deposits?.length ?? 0) +
-                        (w.key_requests?.length ?? 0) >
-                        0 && (
+                      {(w.deposits ?? []).map(depositCard)}
+                      {w.approvals.map(approvalCard)}
+                      {(w.key_requests?.length ?? 0) > 0 && (
                         <article>
                           <div className="grow">
-                            <strong>
-                              {w.approvals.length +
-                                (w.deposits?.length ?? 0) +
-                                (w.key_requests?.length ?? 0)}{' '}
-                              waiting for your approval
-                            </strong>
-                            <small>Provider writes, deposited keys and key requests</small>
+                            <strong>Key requests waiting: {w.key_requests?.length}</strong>
+                            <small>An agent asks to use a key</small>
                           </div>
                           {btn('Review approvals', () => go('Approvals'))}
                         </article>
