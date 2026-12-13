@@ -1116,10 +1116,14 @@ test('the request id is on disk before the wait, and a lost answer is not writte
 
   // The use is spent but neither its answer nor the receipt comes back.
   const real = globalThis.fetch
+  let lost = false
   globalThis.fetch = async (...args) => {
-    if (String(args[0]).endsWith('/receipt')) throw Error('unreachable')
+    if (lost && String(args[0]).endsWith('/receipt')) throw Error('unreachable')
     const r = await real(...args)
-    if (String(args[0]).endsWith('/sign')) throw Error('answer lost')
+    if (String(args[0]).endsWith('/sign')) {
+      lost = true
+      throw Error('answer lost')
+    }
     return r
   }
   t.after(async () => void (globalThis.fetch = real))
@@ -1128,10 +1132,14 @@ test('the request id is on disk before the wait, and a lost answer is not writte
   } finally {
     globalThis.fetch = real
   }
+  assert.ok(lost, 'the signing was asked for')
   assert.ok(!existsSync(join(w.base, 'a.sig')))
   assert.deepEqual(record(), { schema: 'openpassword.release-receipt/1', id: asked.id })
 
-  // The next run does not replace the id of a spent use, whatever the file says.
+  // The next run does not replace the id of a spent use, whatever the file says, and asks the owner for nothing.
+  const before = (await w.list()).requests.length
   await assert.rejects(sign_('a.sig'), /whose use is spent/)
   assert.equal(record().id, asked.id)
+  assert.equal((await w.list()).requests.length, before)
+  assert.deepEqual(await w.waiting(), [])
 })

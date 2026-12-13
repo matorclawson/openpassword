@@ -637,6 +637,10 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
   const origin = new URL(deps.origin).origin
   const agent = agentKey(env, origin, o.agent)
   const client = agentClient(origin, agent)
+  // The file may not know yet that its request's use was spent. The broker is asked before anything new is asked of the
+  // owner, so a file already signed for leaves no second request behind.
+  if (kept !== undefined && (await receiptOf(client, kept)).use)
+    throw Error(o.receipt + ' holds request ' + kept + ', whose use is spent. Keep it and name another --receipt file')
   const [access] = await approved(
     client,
     agent,
@@ -644,11 +648,7 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     deps,
     // The request's id is on disk before the wait, so that a stopped or unanswered run can still ask what became of it.
     async ([id]) => {
-      if (o.receipt === undefined) return
-      // The file may not know yet that its request's use was spent, so the broker is asked before it is written over.
-      if (kept !== undefined && kept !== id && (await receiptOf(client, kept)).use)
-        throw Error(o.receipt + ' holds request ' + kept + ', whose use is spent. Keep it and name another --receipt file')
-      replaceFile(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id }) + '\n')
+      if (o.receipt !== undefined) replaceFile(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id }) + '\n')
     },
   )
   // Opened before the one use is spent, so a place that cannot be written to costs no approval.
