@@ -137,10 +137,12 @@ const draftActions = [
   'hubspot.newsletter.update_draft',
 ]
 // What the person is told about waiting for their approval. Reading never waits, and the two TikTok calls only read.
+const readsOnly = (a: { id: string; method: string }) =>
+  a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)
 // The same operations the server accepts a number of calls for.
 const budgetActions = ['gemini.image.generate', 'gemini.image.edit', 'stored_secret.reveal']
 function approvalWords(a: { id: string; method: string }, owner: boolean) {
-  if (a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)) return ''
+  if (readsOnly(a)) return ''
   if (a.id.endsWith('.chat')) return 'Asks you before each one, unless you name a model below · '
   if (owner && budgetActions.includes(a.id))
     return 'Asks you before each one, unless you allow a number of calls below · '
@@ -290,7 +292,12 @@ export default function Page() {
     [tokens, K] = useState(''),
     // The agent request chosen from the pinned list on /activity, preselected in Give access.
     [asked, AQ] = useState(''),
+    // Said on Activity once an agent's request is approved, so the owner sees it worked.
+    [said, setSaid] = useState({ tenant: '', text: '' }),
     [checked, C] = useState<string[]>([])
+  // What was just done is shown only in the workspace it was done in, from the first render of another one.
+  const given = said.tenant === w?.tenant ? said.text : ''
+  const GV = (text: string) => setSaid({ tenant: w?.tenant ?? '', text })
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -428,6 +435,12 @@ export default function Page() {
         tag: 'openpassword-waiting',
       })
   }, [waiting, w?.tenant])
+  // Switching away or being signed out also forgets it, so it does not come back with the workspace.
+  const saidIn = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (saidIn.current && saidIn.current !== w?.tenant) setSaid({ tenant: '', text: '' })
+    saidIn.current = w?.tenant
+  }, [w?.tenant])
   function close() {
     M('')
     AQ('')
@@ -590,6 +603,7 @@ export default function Page() {
           )
         if (f.budget && inputOnly && f.output_rate)
           throw Error('An input-only price has no output rate. Leave that field empty.')
+        const answered = w?.requests.find((r) => r.id === f.host_request)
         const a = await request('admin/grants', {
           host_request: f.host_request || undefined,
           connection_id: grantId,
@@ -629,6 +643,13 @@ export default function Page() {
           K(a.enrollment_token || JSON.stringify(a, null, 2))
           await load()
           return
+        }
+        if (answered) {
+          const service = w?.connections.find((c) => c.id === grantId)?.label
+          GV(
+            `${f.label} on ${answered.host} now has access to ${service} for ${f.hours} hours. ` +
+              'The agent’s openpassword pair finishes on its own.',
+          )
         }
       }
       await load()
@@ -672,6 +693,9 @@ export default function Page() {
     ),
     name = w.workspaces.find((x) => x.id === w.tenant)?.label,
     selectedConnection = w.connections.find((x) => x.id === grantId)
+  // What a request from an agent starts with: the operations that only read and so never ask the owner each time.
+  const readsOf = (c?: Connection) =>
+    c ? w.providers[c.provider].actions.filter(readsOnly).map((a) => a.id) : []
   const includes = (...values: string[]) => values.join(' ').toLowerCase().includes(q.toLowerCase())
   const list = w.connections.filter((c) =>
     includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
@@ -1400,6 +1424,7 @@ export default function Page() {
                     )}
                   </>
                 )}
+                {tab === 'Activity' && given && <p role="status">{given}</p>}
                 {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
                 {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
                   <p>
@@ -1429,6 +1454,9 @@ export default function Page() {
                           {btn('Give ' + r.label + ' access', () => {
                             show('grant')
                             AQ(r.id)
+                            GV('')
+                            // Reading only, to start: anything that writes stays one tick away and asks each time.
+                            C(readsOf(active[0]))
                           })}
                         </article>
                       ))}
@@ -1862,8 +1890,17 @@ export default function Page() {
               <>
                 <label>
                   Agent name (Required)
-                  <input name="label" required placeholder="Newsletter assistant" />
-                  <small>Your own name for it.</small>
+                  <input
+                    name="label"
+                    required
+                    placeholder="Newsletter assistant"
+                    defaultValue={w.requests.find((r) => r.id === asked)?.label}
+                  />
+                  <small>
+                    {asked
+                      ? 'The name the agent gave; change it if you like.'
+                      : 'Your own name for it.'}
+                  </small>
                 </label>
                 <label>
                   Service account (Required)
@@ -1871,7 +1908,7 @@ export default function Page() {
                     value={grantId}
                     onChange={(e) => {
                       G(e.target.value)
-                      C([])
+                      C(asked ? readsOf(w.connections.find((c) => c.id === e.target.value)) : [])
                     }}
                   >
                     {active.map((c) => (
@@ -2022,7 +2059,20 @@ export default function Page() {
                 {w.managed_hosts ? (
                   <label>
                     Which agent request (Required)
-                    <select name="host_request" required defaultValue={asked}>
+                    <select
+                      name="host_request"
+                      required
+                      defaultValue={asked}
+                      onChange={(e) => {
+                        // A name filled in from a request follows the request chosen; one the owner typed stays.
+                        if (!asked || !e.target.value) return
+                        const name = e.target.form!.elements.namedItem('label') as HTMLInputElement
+                        const labelOf = (id: string) => w.requests.find((r) => r.id === id)?.label
+                        if (name.value === labelOf(asked))
+                          name.value = labelOf(e.target.value) ?? ''
+                        AQ(e.target.value)
+                      }}
+                    >
                       <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
@@ -2033,7 +2083,7 @@ export default function Page() {
                     <small>
                       {w.requests.length
                         ? 'The request the agent made from its computer.'
-                        : 'No agent is waiting. Ask for access from the agent’s computer, then close this and refresh.'}
+                        : 'No agent is waiting. On the agent’s computer run openpassword pair; its request appears here and on Activity.'}
                     </small>
                   </label>
                 ) : (
