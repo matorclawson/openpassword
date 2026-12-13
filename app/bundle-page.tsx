@@ -11,6 +11,7 @@ type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Line = BundleView['manifest']['lines'][number]
 
 const draftOperations = [
+  'stored_secret.reveal',
   'loops.newsletter.create_campaign',
   'hubspot.newsletter.update_draft',
   'loops.newsletter.update_email_message',
@@ -45,7 +46,7 @@ function ends(lines: Line[]) {
     : 'they end between ' + duration(least) + ' and ' + duration(most) + ' after you approve'
 }
 
-function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
+export function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
   const embeddings = line.model_lease?.tariff.kind === 'embedding'
   return (
     <>
@@ -56,7 +57,9 @@ function MayDo({ line, provider }: { line: Line; provider?: Provider }) {
           chat && line.model_lease
             ? 'Without asking you, within this line’s limits'
             : line.draft_limit && draftOperations.includes(op)
-              ? 'Up to ' + line.draft_limit + ' unsent drafts a day without asking you'
+              ? op === 'stored_secret.reveal'
+                ? 'Up to ' + line.draft_limit + ' times a day, the key itself, without asking you'
+                : 'Up to ' + line.draft_limit + ' unsent drafts a day without asking you'
               : action && asksEachTime(action)
                 ? 'Asks you before each one'
                 : ''
@@ -128,7 +131,7 @@ function Lines({ view, providers }: { view: BundleView; providers: Record<string
                       <>
                         {lease.max_tokens}
                         <small>
-                          If a request sets no length limit, use this grant’s limit:{' '}
+                          If a request sets no length limit, use the agent access limit:{' '}
                           {lease.add_missing_limit ? 'yes' : 'no, it is refused'}
                         </small>
                       </>
@@ -155,7 +158,7 @@ function Lines({ view, providers }: { view: BundleView; providers: Record<string
                   <td>
                     {grant ? (
                       <>
-                        <a href={'/grants#' + grant.grant_id}>
+                        <a href={'/agent-access#' + grant.grant_id}>
                           {grant.active ? 'Active' : 'Ended'}
                         </a>
                         <small>{grant.collected ? 'Collected' : 'Not collected'}</small>
@@ -263,7 +266,7 @@ export function BundlePage({
         {manifest.note && <blockquote>{manifest.note}</blockquote>}
         <p className="bundleSummary">
           <strong>
-            {count(lines.length, 'grant')} for {count(agents, 'agent')} ·{' '}
+            Agent access on {count(lines.length, 'line')} for {count(agents, 'agent')} ·{' '}
             {limited ? 'total spending limit ' + dollars(total) : 'no model spending'} ·{' '}
             {ends(lines)}
           </strong>
@@ -280,7 +283,7 @@ export function BundlePage({
         )}
         {chatLines.length > 0 && (
           <p>
-            “If a request sets no length limit, use this grant’s limit” is on for {supplying} of{' '}
+            “If a request sets no length limit, use the agent access limit” is on for {supplying} of{' '}
             {count(chatLines.length, 'model line')}.
           </p>
         )}
@@ -288,8 +291,8 @@ export function BundlePage({
           <div role="status" className="bundleOutcome">
             <h2>
               {active === lines.length
-                ? count(active, 'grant') + (active === 1 ? ' is' : ' are') + ' active.'
-                : active + ' of ' + count(lines.length, 'grant') + ' still active.'}{' '}
+                ? 'Agent access is active on ' + (active === 1 ? 'the line.' : 'all ' + active + ' lines.')
+                : 'Agent access is still active on ' + active + ' of ' + count(lines.length, 'line') + '.'}{' '}
               Agents collect them on their own.
             </h2>
             <p>
@@ -305,7 +308,7 @@ export function BundlePage({
         )}
         {view.state === 'stopped' && (
           <div role="status" className="bundleOutcome">
-            <h2>All grants from this request are stopped.</h2>
+            <h2>All agent access from this request is stopped.</h2>
           </div>
         )}
         {view.state === 'refused' && (
@@ -377,7 +380,7 @@ export function BundlePage({
             </button>
             {keyMissing && <small>Add the key first.</small>}
             <small>
-              Approval creates every grant or none. Nothing happens if you leave it: the request
+              Approval gives agent access for every line or for none. Nothing happens if you leave it: the request
               ends {when(manifest.expires_at)}.
             </small>
             <button
@@ -394,7 +397,7 @@ export function BundlePage({
           <div className="actions">
             {stopping ? (
               <>
-                <span>Stop {count(active, 'grant')} now? This cannot be undone.</span>
+                <span>Stop agent access on {count(active, 'line')} now? This cannot be undone.</span>
                 <button disabled={busy} onClick={() => void act('stop', {})}>
                   Yes, stop them
                 </button>
