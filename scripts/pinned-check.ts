@@ -235,7 +235,11 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         db.close()
       }
     }
-    expire(later[1]!)
+    // Every request asked so far has been answered, so a new one is left waiting to expire.
+    const unanswered = /Approve request (\S+) at /.exec(await ask('Pinned expirer', 'pinned-expirer'))
+    assert.ok(unanswered, 'the agent is told where to get access')
+    await badge.filter({ hasText: '1' }).waitFor({ timeout: 5000 })
+    expire(unanswered[1]!)
     await badge.waitFor({ state: 'hidden', timeout: 15000 })
     // The pinned list drops an expired request too.
     const last = /Approve request (\S+) at /.exec(await ask('Pinned leaver', 'pinned-leaver'))
