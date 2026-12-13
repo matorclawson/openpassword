@@ -43,7 +43,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
   try {
     await once(bridge.stderr!, 'data')
     const said = await ask('Pinned reviewer', 'pinned-reviewer')
-    const id = /Give access to request (\S+) at (\S+)/.exec(said)
+    const id = /Approve request (\S+) at (\S+?):? /.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
     assert.equal(id[2], origin + '/activity')
     const pinned = page.locator('section.pinned')
