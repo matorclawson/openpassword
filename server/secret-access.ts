@@ -106,6 +106,7 @@ export function secretAccess(
   db.exec(`CREATE TABLE IF NOT EXISTS secret_access(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,purpose TEXT NOT NULL,hours INTEGER NOT NULL,state TEXT NOT NULL,item TEXT,rule TEXT,created INTEGER NOT NULL,decided INTEGER,expires INTEGER,delivered INTEGER,released TEXT);
     CREATE INDEX IF NOT EXISTS secret_access_agent ON secret_access(host,key,name);
     CREATE INDEX IF NOT EXISTS secret_access_tenant ON secret_access(tenant,state);
+    CREATE INDEX IF NOT EXISTS secret_access_purpose ON secret_access(host,key,agent,name,purpose);
     CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));
     CREATE TABLE IF NOT EXISTS item_release_rules(item TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);

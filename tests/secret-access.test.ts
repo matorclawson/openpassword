@@ -96,7 +96,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const vault = (sql: string, ...args: (string | number)[]) => {
     const db = new DatabaseSync(join(data, 'vault.sqlite'))
     try {
-      return /^SELECT/.test(sql) ? db.prepare(sql).all(...args) : (db.prepare(sql).run(...args), [])
+      return /^(SELECT|EXPLAIN)/.test(sql) ? db.prepare(sql).all(...args) : (db.prepare(sql).run(...args), [])
     } finally {
       db.close()
     }
@@ -1232,4 +1232,11 @@ test('which earlier request an ask joins: a signed file its own, any other purpo
   // None of these ends in a named digest, so each is the ordinary request asking again.
   for (const purpose of ['second', 'x' + digest, digest + ' and more', 'build ' + digest.slice(0, -1) + 'G'])
     assert.equal(await ask(purpose), plain, purpose)
+
+  // The search for a signed file's request goes by its purpose, not through everything ever asked under the name.
+  const plan = w.vault(
+    "EXPLAIN QUERY PLAN SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND purpose=? AND ((state='waiting' AND created>?) OR (state='approved' AND expires>?)) ORDER BY created DESC",
+    w.first.id, key, 'release', 'other key', digest, 0, 0,
+  ) as { detail: string }[]
+  assert.match(plan.map((p) => p.detail).join('; '), /secret_access_purpose \(host=\? AND key=\? AND agent=\? AND name=\? AND purpose=\?\)/)
 })
