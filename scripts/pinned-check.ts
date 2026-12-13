@@ -52,11 +52,20 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     })
     agents.push(agent)
     printed.set(profile, '')
-    return new Promise<string>((resolve) => {
+    return new Promise<string>((resolve, reject) => {
+      const fail = (why: string) => {
+        clearTimeout(late)
+        reject(Error(name + ' ' + why))
+      }
+      const late = setTimeout(() => fail('was told nothing'), 15000)
+      agent.once('error', (error) => fail('did not start: ' + error.message))
+      agent.once('close', (code) => fail('ended (' + code + ') before being told anything'))
       agent.stdout!.on('data', (chunk) => {
         const all = printed.get(profile)! + chunk
         printed.set(profile, all)
-        if (all.includes('\n')) resolve(all.split('\n')[0])
+        if (!all.includes('\n')) return
+        clearTimeout(late)
+        resolve(all.split('\n')[0])
       })
     })
   }
@@ -110,6 +119,18 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     assert.equal(code, 0)
     assert.match(printed.get('pinned-reviewer')!, /Device paired/)
     await captureBoth(page, 'activity-pairing-given', false)
+    // What was given belongs to that workspace: another one, chosen on the same page, never shows it.
+    const switcher = page.getByRole('button', { name: /^Choose workspace/ })
+    const first = (await switcher.innerText()).trim()
+    await switcher.click()
+    await page.getByRole('button', { name: 'New workspace' }).click()
+    await page.getByLabel('Workspace name').fill('Second workspace')
+    await page.getByRole('dialog').locator('button.primary').click()
+    await page.getByRole('button', { name: 'Choose workspace, current Second workspace' }).waitFor()
+    assert.equal(await page.getByRole('status').filter({ hasText: 'now has access' }).count(), 0)
+    await switcher.click()
+    await page.getByRole('button', { name: first, exact: true }).click()
+    await page.getByRole('button', { name: 'Choose workspace, current ' + first }).waitFor()
     // Off the Activity page the badge still follows: a new request is counted without a reload.
     await page.goto(origin + '/workspace')
     const later = /Approve request (\S+) at /.exec(await ask('Pinned writer', 'pinned-writer'))
