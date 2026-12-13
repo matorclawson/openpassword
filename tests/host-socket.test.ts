@@ -2,9 +2,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { connect, createServer } from 'node:net'
 import { once } from 'node:events'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { service } from '../server/service.ts'
@@ -100,3 +102,105 @@ test(
     assert.equal((await done)[0], 0)
   },
 )
+
+test('the bridge takes over a socket left by a killed one, and nothing else', { timeout: 20000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-stale-')),
+    socket = join(dir, 'host.sock'),
+    origin = 'https://vault.example'
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { privateKey } = generateKeyPairSync('ed25519')
+  writeFileSync(
+    join(dir, createHash('sha256').update(origin).digest('hex') + '.json'),
+    JSON.stringify({ id: 'example', origin, key: privateKey.export({ format: 'pem', type: 'pkcs8' }) }),
+    { mode: 0o600 },
+  )
+  const serve = (path: string) => {
+    const child = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'serve'], {
+      env: { ...process.env, HOME: dir, OPENPASSWORD_HOST_HOME: dir, OPENPASSWORD_BROKER: origin, OPENPASSWORD_HOST_SOCKET: path },
+    })
+    t.after(() => {
+      child.kill('SIGKILL')
+    })
+    return child
+  }
+  const said = async (child: ReturnType<typeof serve>) => String((await once(child.stderr, 'data'))[0])
+  const answers = () =>
+    new Promise<boolean>((resolve) => {
+      const probe = connect(socket, () => {
+        probe.destroy()
+        resolve(true)
+      })
+      probe.on('error', () => resolve(false))
+    })
+  const first = serve(socket)
+  assert.match(await said(first), /ready/)
+  const gone = once(first, 'exit')
+  first.kill('SIGKILL')
+  await gone
+  const second = serve(socket)
+  assert.match(await said(second), /ready/)
+  assert.equal(await answers(), true)
+  // A second bridge does not take a live one's place.
+  const third = serve(socket),
+    ended = once(third, 'exit')
+  assert.match(await said(third), /could not listen/)
+  assert.equal((await ended)[0], 1)
+  assert.equal(await answers(), true)
+  // Several starting together over a left socket: one serves, and no other removes what it bound.
+  const stop = async (child: ReturnType<typeof serve>) => {
+    const ended = once(child, 'exit')
+    child.kill('SIGKILL')
+    await ended
+  }
+  await stop(second)
+  const together = [serve(socket), serve(socket), serve(socket), serve(socket)]
+  const heard = await Promise.all(together.map(said))
+  assert.equal(heard.filter((line) => /ready/.test(line)).length, 1, heard.join(''))
+  assert.equal(heard.filter((line) => /could not listen/.test(line)).length, 3, heard.join(''))
+  assert.equal(await answers(), true)
+  await stop(together[heard.findIndex((line) => /ready/.test(line))])
+  // While another holds the lock, a left socket is not touched.
+  const held = new DatabaseSync(socket + '.lock')
+  held.exec('BEGIN EXCLUSIVE')
+  assert.match(await said(serve(socket)), /could not listen/)
+  assert.equal(existsSync(socket), true)
+  held.close()
+  // Told to stop while it is still asking whether anybody listens: it removes nothing and does not start serving.
+  const stopped = spawn(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '-e',
+      `import('./packages/cli/host.ts').then((m) => {
+        m.serveHost(${JSON.stringify(origin)}, ${JSON.stringify(socket)})
+        process.nextTick(() => process.emit('SIGTERM'))
+      })`,
+    ],
+    { env: { ...process.env, OPENPASSWORD_HOST_HOME: dir } },
+  )
+  t.after(() => {
+    stopped.kill('SIGKILL')
+  })
+  let output = ''
+  stopped.stderr.on('data', (chunk) => (output += chunk))
+  assert.equal((await once(stopped, 'close'))[0], 0, output)
+  assert.equal(output, '')
+  assert.equal(existsSync(socket), true)
+  // A socket that cannot be removed ends with the same message, not a crash. The lock is kept elsewhere, so that the
+  // bridge gets as far as the removal.
+  const elsewhere = mkdtempSync(join(tmpdir(), 'op-lock-'))
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }))
+  rmSync(socket + '.lock')
+  symlinkSync(join(elsewhere, 'lock'), socket + '.lock')
+  chmodSync(dir, 0o500)
+  const stuck = await said(serve(socket))
+  chmodSync(dir, 0o700)
+  assert.match(stuck, /^Host bridge could not listen/)
+  // A file that is not a socket is left as it is.
+  const file = join(dir, 'kept')
+  writeFileSync(file, 'kept')
+  const fourth = serve(file)
+  assert.match(await said(fourth), /could not listen/)
+  assert.equal(readFileSync(file, 'utf8'), 'kept')
+})

@@ -12,8 +12,6 @@ github.com/ncruces/go-strftime v1.0.0 h1:HMFp8mLCTPp341M/ZnA4qaf7ZlsbTc+miZjCLOF
 github.com/ncruces/go-strftime v1.0.0/go.mod h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
-github.com/rodriveracom/dostoevsky v0.4.1-0.20261127133914-93870fe2322d h1:Uc5WTYsSxfWAItpkkaxKYI6MiR+kp35cvmbXniBNwV0=
-github.com/rodriveracom/dostoevsky v0.4.1-0.20261127133914-93870fe2322d/go.mod h1:Ggemye/XqLzkaiEjSAgp2rHmQFQQ8T5CpCB55/Uvb3k=
 github.com/rodriveracom/ephemeral v0.3.0 h1:rONwLmP996sHMWTlGay8mrLE4UQ89uL3Ugbk6SSyAko=
 github.com/rodriveracom/ephemeral v0.3.0/go.mod h1:+TBP79P5t24wfEv5CCYkUREF7kPzmwCPHzWKwP9Xnts=
 golang.org/x/mod v0.37.0 h1:vF1DjpVEshcIqoEaauuHebaLk1O1forxjxBaVn884JQ=

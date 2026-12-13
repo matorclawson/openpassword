@@ -123,9 +123,14 @@ export const actionWords: Record<string, string> = {
   'hubspot.newsletter.publish_template_source': 'Publish a newsletter template',
   'telegram.bot.get': 'Read the Telegram bot’s details',
   'telegram.updates': 'Read messages sent to the bot',
+  'telegram.updates.read': 'Read recent updates in selected chats without consuming them',
   'telegram.send': 'Send a Telegram message',
   'telegram.callback.answer': 'Answer a button press in Telegram',
   'twilio.messages.list': 'List text messages',
+  'twilio.inbound_list': 'List recent WhatsApp messages received by the configured number',
+  'twilio.inbound_get': 'Read one WhatsApp message received by the configured number',
+  'twilio.outbound_list': 'List WhatsApp delivery records for a recipient',
+  'twilio.outbound_get': 'Read one WhatsApp delivery record',
   'twilio.messages.send': 'Send a text message',
   'bluesky.profile': 'Read a Bluesky profile',
   'bluesky.timeline': 'Read the Bluesky timeline',
@@ -173,6 +178,10 @@ export const actionWords: Record<string, string> = {
   'briefing.weather': 'Read a weather report',
   'briefing.aircraft': 'Read aircraft positions',
   'briefing.rates': 'Read currency rates',
+  'stored_secret.call':
+    'Call this service through OpenPassword with the stored key (the agent never sees the key)',
+  'stored_secret.reveal':
+    'Give the stored key itself to one of your computers, which can then keep using it (it cannot be taken back; replace the key at the service afterwards)',
 }
 // Names the catalog no longer offers but older grants still carry.
 const earlierWords: Record<string, string> = {

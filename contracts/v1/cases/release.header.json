@@ -1,0 +1,10 @@
+{
+  "steps": [
+    { "op": "call", "method": "GET", "path": "/health", "expect": { "status": 200, "release_named": true } },
+    { "op": "call", "method": "GET", "path": "/v1/connections", "expect": { "release_named": true } },
+    { "op": "call", "method": "GET", "path": "/no-such-path", "expect": { "status": 404, "release_named": true } },
+    { "op": "sign_in", "save": { "cookie": "cookie" } },
+    { "op": "drain" },
+    { "op": "call", "cookie": "$cookie", "method": "POST", "path": "/admin/connections", "body": {}, "expect": { "status": 503, "release_named": true } }
+  ]
+}

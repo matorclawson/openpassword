@@ -1,3 +1,4 @@
+import { telegramRead, twilioReads } from './connector-reads.js'
 import { loopEffects, loopsDraftBody } from './loops-draft.js'
 import { revolutQuery, expenseQuery, labelQuery } from './revolut.js'
 export { checkContactEmail } from './contact-email.js'
@@ -7,6 +8,21 @@ import { buildDraft } from './newsletter.js'
 import { googleBatch } from './google-batch.js'
 export { googleBatch, slideObjectId } from './google-batch.js'
 import { sheetsRequest } from './sheets.js'
+import {
+  secretCallOperation,
+  secretCallRequest,
+  secretRevealOperation,
+  type CallPolicy,
+} from './stored-secret.js'
+export {
+  callPolicy,
+  opaqueWrite,
+  secretCallOperation,
+  secretRevealOperation,
+  secretCallPreview,
+  secretCallResponseHeaders,
+  type CallPolicy,
+} from './stored-secret.js'
 export { sheetsResult } from './sheets.js'
 // Fixed provider routes. Callers supply values only for declared fields.
 export type Action = {
@@ -248,6 +264,7 @@ export const providers: Record<string, Provider> = {
     'Messaging',
     'https://api.telegram.org',
     action('telegram.bot.get', '/bot~token/getMe'),
+    action(telegramRead, '/bot~token/getUpdates', 'after limit'),
     action('telegram.updates', '/bot~token/getUpdates', 'offset limit'),
     action(
       'telegram.send',
@@ -270,6 +287,15 @@ export const providers: Record<string, Provider> = {
     'Twilio / WhatsApp',
     'Messaging',
     'https://api.twilio.com',
+    ...twilioReads.map((id) =>
+      id.endsWith('_get')
+        ? action(id, '/2010-04-01/Accounts/~account/Messages/{message_sid}.json')
+        : action(
+            id,
+            '/2010-04-01/Accounts/~account/Messages.json',
+            id === 'twilio.inbound_list' ? 'after limit sender' : 'to since limit',
+          ),
+    ),
     action('twilio.messages.list', '/2010-04-01/Accounts/~account/Messages.json', 'PageSize'),
     action(
       'twilio.messages.send',
@@ -472,9 +498,16 @@ providers.google_sheets = provider(
     'values',
   ),
 )
-// A key for a service OpenPassword does not call. It is kept sealed with its owner and account, so it is no longer
-// left in files, but it offers no operation: no grant can name it and no agent can use or read it.
-providers.stored_secret = provider('Stored secret (kept, not used by agents)', 'Other', '')
+// A key for a service OpenPassword has no fixed routes for. It is kept sealed with its owner and account, so it is no
+// longer left in files. Its one operation calls the service through the broker, and only once the owner has set a call
+// policy for the connection; the origin, the key's header and the paths come from that policy, never from the agent.
+providers.stored_secret = provider(
+  'Stored secret (agents never see it)',
+  'Other',
+  '',
+  action(secretCallOperation, '/', '', 'POST'),
+  action(secretRevealOperation, '/', '', 'POST'),
+)
 providers.supabase_data = provider(
   'Supabase Database',
   'Developer tools',
@@ -966,10 +999,18 @@ export function buildRequest(
   secret: string,
   // Only for gemini.image.edit: the staged images, base64, in the order of `references`.
   images?: string[],
+  // Only for secret.call: the connection's call policy.
+  policy?: CallPolicy,
 ) {
   const p = providers[providerId],
     a = p?.actions.find((x) => x.id === operation)
   if (providerId === 'google_sheets' && a) return sheetsRequest(operation, args, secret)
+  if (providerId === 'stored_secret' && a) {
+    // A reveal sends nothing anywhere; it is answered by the broker itself.
+    if (operation === secretRevealOperation) throw Error('A reveal has no request')
+    if (!policy) throw Error('No call policy')
+    return secretCallRequest(args, secret, policy)
+  }
   if (!a) throw Error('Unknown operation')
   const params = Array.from(a.path.matchAll(/\{(\w+)\}/g), (m) => m[1])
   const allowed = new Set([...params, ...a.query, ...a.body])
@@ -1235,7 +1276,8 @@ export function buildRequest(
       headers,
       body,
       redirect: 'error' as const,
-      signal: AbortSignal.timeout(60000),
+      // Making an image can take minutes; every other call keeps the shorter limit.
+      signal: AbortSignal.timeout(a.id.startsWith('gemini.image.') ? 180000 : 60000),
     },
   }
 }
