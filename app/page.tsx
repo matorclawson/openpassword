@@ -360,19 +360,23 @@ export default function Page() {
   }, [])
   // Off the Activity tab the page still follows activity, so the waiting-request badge on every page updates
   // within seconds; a burst of events refreshes the workspace once. The Activity tab's own feed does this there.
+  // A refresh that fails is tried again, since the feed has moved past its events and will not announce them twice.
   const following = !!w && w.role !== 'viewer' && tab !== 'Activity'
   useEffect(() => {
     if (!following) return
     const controller = new AbortController()
     let pending: ReturnType<typeof setTimeout> | undefined
     controller.signal.addEventListener('abort', () => clearTimeout(pending))
-    // The first page also refreshes once: a request made between loading the page and connecting is not missed.
-    watchActivity(controller.signal, (rows, first) => {
-      if ((!first && !rows.length) || pending) return
+    const refresh = (delay: number) => {
+      if (pending || controller.signal.aborted) return
       pending = setTimeout(() => {
         pending = undefined
-        void load().catch(() => {})
-      }, 300)
+        void load().catch(() => refresh(3000))
+      }, delay)
+    }
+    // The first page also refreshes once: a request made between loading the page and connecting is not missed.
+    watchActivity(controller.signal, (rows, first) => {
+      if (first || rows.length) refresh(300)
     })
     return () => controller.abort()
   }, [following, w?.tenant])
