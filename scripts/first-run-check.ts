@@ -18,6 +18,22 @@ export async function captureBoth(page: Page, name: string, fullPage = true) {
   await page.emulateMedia({ colorScheme: null })
 }
 
+// One element in full, however far it runs below the window, in both color schemes.
+export async function captureElement(element: Locator, name: string) {
+  const dir = process.env.OPENPASSWORD_SCREEN_CAPTURES
+  if (!dir) return
+  await mkdir(dir, { recursive: true })
+  const page = element.page()
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await element.screenshot({
+      path: join(dir, name + '-' + colorScheme + '.png'),
+      animations: 'disabled',
+    })
+  }
+  await page.emulateMedia({ colorScheme: null })
+}
+
 // Every field says whether it is needed, and a shell command appears only on the screen meant for the person who
 // installed the server.
 export async function checkScreen(page: Page, name: string, command = false) {
