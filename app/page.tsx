@@ -293,8 +293,11 @@ export default function Page() {
     // The agent request chosen from the pinned list on /activity, preselected in Give access.
     [asked, AQ] = useState(''),
     // Said on Activity once an agent's request is approved, so the owner sees it worked.
-    [given, GV] = useState(''),
+    [said, setSaid] = useState({ tenant: '', text: '' }),
     [checked, C] = useState<string[]>([])
+  // What was just done is shown only in the workspace it was done in, from the first render of another one.
+  const given = said.tenant === w?.tenant ? said.text : ''
+  const GV = (text: string) => setSaid({ tenant: w?.tenant ?? '', text })
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -432,10 +435,10 @@ export default function Page() {
         tag: 'openpassword-waiting',
       })
   }, [waiting, w?.tenant])
-  // What was just done is said in the workspace it was done in: switching away or being signed out forgets it.
+  // Switching away or being signed out also forgets it, so it does not come back with the workspace.
   const saidIn = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (saidIn.current && saidIn.current !== w?.tenant) GV('')
+    if (saidIn.current && saidIn.current !== w?.tenant) setSaid({ tenant: '', text: '' })
     saidIn.current = w?.tenant
   }, [w?.tenant])
   function close() {
