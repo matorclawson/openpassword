@@ -53,6 +53,12 @@ const bundleLine = z
     draft_limit: z.number().int().min(1).max(100).optional(),
   })
   .strict()
+  // A standing allowance for revealing a key is the owner's own decision, made on the grant: a bundle line asked for
+  // by an agent may not carry one, so the page that shows the line never has to explain it away.
+  .refine((line) => !(line.draft_limit && line.operations.includes('stored_secret.reveal')), {
+    path: ['draft_limit'],
+    message: 'A reveal cannot carry a daily allowance in a bundle line; the owner sets one on the access itself',
+  })
 export const bundleRequest = z
   .object({
     name: shown(100),
@@ -337,7 +343,7 @@ export function bundles<S extends Principal>(
     nothing.parse(r.body)
     return tx(() => {
       const row = find(r, s.tenant)
-      if (row.state !== 'approved') fail(409, 'This request has no grants to stop')
+      if (row.state !== 'approved') fail(409, 'This request has no agent access to stop')
       const id = String(row.id)
       const active = db
         .prepare(

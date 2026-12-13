@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from 'playwright-core'
 import { captureBoth } from './first-run-check.ts'
 
-// `home` holds the identity of a host that is already enrolled at `origin`, and `page` is signed in as its owner.
-// An agent on that computer asks for access while /activity is open: the request appears pinned at the top within
-// five seconds without a reload, the Activity tab counts it, and Give access opens with that request chosen. A
-// second agent asks while another page is open: the Activity badge there counts it within five seconds. A key the
-// computer deposits is listed there too, with its fingerprint and a Review link, so it is handled from /activity.
+// `home` holds the identity of a host that is already enrolled at `origin` and the broker's data, and `page` is signed
+// in as its owner. An agent on that computer asks for access while /activity is still connecting its feed: the request
+// appears pinned at the top within five seconds without a reload, the Activity tab counts it, and Give access opens
+// with that request chosen. A second agent asks while another page is open: the Activity badge there counts it within
+// five seconds. A key the computer deposits is listed with them, with its fingerprint and a Review link. A request
+// that expires, with no activity event, leaves the badge and the pinned list. With nothing waiting, a request still
+// reaches the badge when the first refresh for it fails.
 export async function checkPinnedRequests(page: Page, origin: string, home: string) {
   const env = {
     ...process.env,
@@ -25,8 +28,15 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     .getByRole('link', { name: 'Workspace → Computers' })
     .waitFor()
   await captureBoth(page, 'device-needs-computer', false)
+  // Hold the feed's first page until the request is made, so no later event announces it.
+  let connect = () => {}
+  const connected = new Promise<void>((ok) => (connect = ok))
+  await page.route('**/api/admin/activity', async (route) => {
+    await connected
+    await route.continue()
+  })
   await page.goto(origin + '/activity')
-  await page.getByRole('status').filter({ hasText: 'Live' }).waitFor()
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).waitFor()
   const bridge = spawn(process.execPath, ['public/openpassword-cli.cjs', 'host', 'serve'], {
     env,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -56,9 +66,11 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
   try {
     await once(bridge.stderr!, 'data')
     const said = await ask('Pinned reviewer', 'pinned-reviewer')
-    const id = /Give access to request (\S+) at (\S+)/.exec(said)
+    const id = /Approve request (\S+) at (\S+?):? /.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
     assert.equal(id[2], origin + '/activity')
+    connect()
+    await page.getByRole('status').filter({ hasText: 'Live' }).waitFor()
     const pinned = page.locator('section.pinned')
     await pinned.getByText('Pinned reviewer asks for access').waitFor({ timeout: 5000 })
     await badge.waitFor()
@@ -100,7 +112,8 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await captureBoth(page, 'activity-pairing-given', false)
     // Off the Activity page the badge still follows: a new request is counted without a reload.
     await page.goto(origin + '/workspace')
-    await ask('Pinned writer', 'pinned-writer')
+    const later = /Approve request (\S+) at /.exec(await ask('Pinned writer', 'pinned-writer'))
+    assert.ok(later, 'the second agent is told where to get access')
     await badge.filter({ hasText: '1' }).waitFor({ timeout: 5000 })
     await captureBoth(page, 'workspace-badge-live', false)
     // A write that waits for the owner: the agent's approval link opens that one request, marked and first, and Deny
@@ -236,7 +249,48 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         .getByRole('link', { name: 'Add a passkey' })
         .waitFor()
     await captureBoth(page, 'deposit-passkey-reason', false)
+    await page.goto(origin + '/workspace')
+    const expire = (request: string) => {
+      const db = new DatabaseSync(join(home, 'vault.sqlite'))
+      try {
+        assert.equal(db.prepare('UPDATE pairs SET expires=0 WHERE id=?').run(request).changes, 1)
+      } finally {
+        db.close()
+      }
+    }
+    expire(later[1]!)
+    await badge.waitFor({ state: 'hidden', timeout: 15000 })
+    // The pinned list drops an expired request too.
+    const last = /Approve request (\S+) at /.exec(await ask('Pinned leaver', 'pinned-leaver'))
+    assert.ok(last, 'the third agent is told where to get access')
+    await page.goto(origin + '/activity')
+    await pinned.getByText('Pinned leaver asks for access').waitFor({ timeout: 5000 })
+    expire(last[1]!)
+    await pinned.getByText('Pinned leaver asks for access').waitFor({ state: 'hidden', timeout: 5000 })
+    const workspace = /\/api\/admin\/workspace\?/
+    let reads = 0
+    const count = (response: { url(): string }) => {
+      if (workspace.test(response.url())) reads++
+    }
+    page.on('response', count)
+    await page.goto(origin + '/workspace')
+    // The page's own read, then the one made when its feed connects: only the request's refresh is left to fail.
+    while (reads < 2) await page.waitForResponse(workspace)
+    page.off('response', count)
+    await badge.waitFor({ state: 'hidden' })
+    let failed = false
+    await page.route(workspace, (route) => {
+      if (failed) return route.continue()
+      failed = true
+      return route.abort()
+    })
+    await ask('Pinned retry', 'pinned-retry')
+    await badge.filter({ hasText: '1' }).waitFor({ timeout: 10000 })
+    assert.ok(failed, 'the first refresh for the request failed')
+    await page.unroute(workspace)
   } finally {
+    connect()
+    await page.unroute('**/api/admin/activity')
     for (const agent of agents) agent.kill()
     bridge.kill()
   }

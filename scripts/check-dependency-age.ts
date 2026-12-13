@@ -63,9 +63,9 @@ await Promise.all(Array.from({ length: 8 }, worker))
 if (failures.length) throw Error('Dependency age gate refused:\n' + failures.sort().join('\n'))
 console.log('Verified minimum age for ' + packages.size + ' registry packages')
 
-// Third-party Go modules pinned for the engines. The two engines themselves are our own libraries,
+// Third-party Go modules pinned for the Ephemeral engine. The engine itself is our own library,
 // pinned by exact version in the same file.
-const own = ['github.com/rodriveracom/dostoevsky', 'github.com/rodriveracom/ephemeral']
+const own = ['github.com/rodriveracom/ephemeral']
 const modules = [
   ...readFileSync('engines/go.mod', 'utf8').matchAll(
     /^(?:require)?[ \t]+([a-z0-9./_-]+) (v[0-9A-Za-z.+-]+)(?: \/\/ indirect)?$/gm,
@@ -84,3 +84,37 @@ for (const [, name, version] of modules) {
     throw Error('Dependency age gate refused ' + name + '@' + version)
 }
 console.log('Verified minimum age for ' + modules.length + ' pinned third-party Go modules')
+
+// Third-party crates of the Dostoevsky gateway: every registry package in the lock file of the pinned commit.
+const rev = /^DOSTOEVSKY_REV=([0-9a-f]{40})$/m.exec(
+  readFileSync('scripts/build-engines.sh', 'utf8'),
+)?.[1]
+if (!rev) throw Error('Unrecognized Dostoevsky pin')
+const cargo = await fetch(
+  'https://raw.githubusercontent.com/rodriveracom/dostoevsky/' + rev + '/rust/Cargo.lock',
+  { redirect: 'error', signal: AbortSignal.timeout(20000) },
+)
+if (!cargo.ok) throw Error('Missing the gateway lock file')
+const crates = (await cargo.text())
+  .split('[[package]]')
+  .filter((block) => /^source = /m.test(block))
+  .map((block) => {
+    const name = /^name = "([A-Za-z0-9_-]+)"$/m.exec(block)?.[1]
+    const version = /^version = "([0-9A-Za-z.+-]+)"$/m.exec(block)?.[1]
+    if (!name || !version || !/^source = "registry\+[^"]*crates\.io-index"$/m.test(block))
+      throw Error('Unverified crate dependency: ' + name)
+    return [name, version]
+  })
+if (!crates.length) throw Error('Unrecognized crate dependency list')
+for (const [name, version] of crates) {
+  const response = await fetch('https://crates.io/api/v1/crates/' + name + '/' + version, {
+    headers: { 'user-agent': 'openpassword-dependency-age' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!response.ok) throw Error('Missing publication metadata for ' + name)
+  const published = Date.parse((await response.json()).version?.created_at)
+  if (!Number.isFinite(published) || published > cutoff)
+    throw Error('Dependency age gate refused ' + name + '@' + version)
+}
+console.log('Verified minimum age for ' + crates.length + ' pinned third-party crates')
