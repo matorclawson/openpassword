@@ -75,7 +75,7 @@ export function KeyAccess({
     askers = [...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
   const waiting = listing.requests.filter((r) => r.state === 'waiting'),
     live = listing.requests.filter((r) => r.state === 'approved'),
-    known = [...new Map(listing.requests.filter((r) => (r.state === 'approved' || r.state === 'revoked' || r.state === 'expired')).map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
+    known = [...new Map(listing.requests.filter((r) => (r.state === 'approved' || r.state === 'revoked' || r.state === 'expired' || r.state === 'used')).map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
   return (
     <section className="keyAccess" aria-label="Keys for agents">
       {problem && <p role="alert">{problem}</p>}

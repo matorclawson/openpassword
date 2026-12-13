@@ -12,6 +12,10 @@
 //
 // An item under those rules may also be a release signer: its Ed25519 key signs here, for the file whose digest the
 // approved purpose names, and is never sent. The same one use delivers the rest of what a release needs.
+//
+// A use of an item under those rules is recorded for good: the request then reads `used`, and the computer and agent that
+// asked can read a receipt of it. A purpose that ends in a file's SHA-256 is a request of its own for each such purpose,
+// so asking to sign one file never replaces what is waiting or approved for another.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { createPublicKey, createHash, randomUUID, sign, verify } from 'node:crypto'
@@ -42,7 +46,10 @@ export const agentKeyFingerprint = (key: string) =>
     .slice(0, 16)
     .replace(/(.{4})(?!$)/g, '$1 ')
 
-export type SecretAccessState = 'waiting' | 'approved' | 'denied' | 'revoked' | 'expired'
+export type SecretAccessState = 'waiting' | 'approved' | 'denied' | 'revoked' | 'expired' | 'used'
+export const releaseReceiptSchema = 'openpassword.release-receipt/1'
+// The end `openpassword secret sign` puts on a purpose.
+const namesFile = (purpose: unknown) => /(^| )sha256:[0-9a-f]{64}$/.test(String(purpose))
 export type SecretAccessView = {
   id: string
   state: SecretAccessState
@@ -102,6 +109,7 @@ export function secretAccess(
     CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);
     CREATE TRIGGER IF NOT EXISTS release_signer_ruleless AFTER DELETE ON item_release_rules BEGIN DELETE FROM release_signers WHERE item=OLD.item; END;
     CREATE TABLE IF NOT EXISTS secret_approvers(access TEXT PRIMARY KEY,approver TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS release_uses(access TEXT PRIMARY KEY,action TEXT NOT NULL,sha256 TEXT,approver TEXT NOT NULL,approved INTEGER NOT NULL,used INTEGER NOT NULL);
     CREATE TRIGGER IF NOT EXISTS release_rules_item_deleted AFTER DELETE ON items BEGIN DELETE FROM item_release_rules WHERE item=OLD.id; END;`)
   const { event, tx } = broker
   function fail(status: number, message: string): never {
@@ -124,9 +132,17 @@ export function secretAccess(
   const boundTo = (rules: Row, row: Row) => rules.host === row.host && rules.key === row.key
   const approvedBy = (access: unknown) =>
     String(db.prepare('SELECT approver FROM secret_approvers WHERE access=?').get(String(access))?.approver ?? '')
+  const useOf = (access: unknown) => db.prepare('SELECT * FROM release_uses WHERE access=?').get(String(access))
+  // What was spent, and on whose approval. Written in the transaction that claims the one use; `decided` is copied
+  // because a later revoke overwrites it.
+  const recordUse = (row: Row, action: 'signed' | 'delivered', sha256: string | null, now: number) =>
+    db
+      .prepare('INSERT INTO release_uses VALUES(?,?,?,?,?,?)')
+      .run(String(row.id), action, sha256, approvedBy(row.id), Number(row.decided), now)
   // Whether an approved access still hands out its key: not past its end, its computer still connected and its item
   // still in the vault.
   function stateOf(row: Row): SecretAccessState {
+    if (useOf(row.id)) return 'used'
     if (row.state === 'waiting' && Number(row.created) + secretAccessLimits.waitingMs <= Date.now())
       return 'expired'
     if (row.state !== 'approved') return row.state as SecretAccessState
@@ -235,12 +251,19 @@ export function secretAccess(
       tenant = String(host.tenant),
       hostId = String(host.id)
     return tx(() => {
-      // The same agent asking for the same name again is the same request while it waits or its access is live.
+      // The same agent asking for the same name again is the same request while it waits or its access is live. A
+      // purpose that names a file matches only itself.
+      const signing = namesFile(b.purpose)
       const earlier = db
         .prepare(
           "SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND state IN ('waiting','approved') ORDER BY created DESC",
         )
-        .get(hostId, b.key, b.agent, b.name)
+        .all(hostId, b.key, b.agent, b.name)
+        .find((row) =>
+          signing
+            ? row.purpose === b.purpose && ['waiting', 'approved'].includes(stateOf(row))
+            : !namesFile(row.purpose),
+        )
       // An approval of a signing key is for the purpose the owner read, so another purpose is another request.
       const superseded =
         earlier && stateOf(earlier) === 'approved' && releaseRules(earlier.item) && earlier.purpose !== b.purpose
@@ -326,6 +349,7 @@ export function secretAccess(
           .prepare('UPDATE secret_access SET delivered=?,expires=? WHERE id=? AND delivered IS NULL')
           .run(now, now, String(row.id)).changes
         if (!claimed) fail(409, 'This approval was for one use and it has been used. Ask again')
+        recordUse(row, 'delivered', null, now)
       } else db.prepare('UPDATE secret_access SET delivered=?,released=NULL WHERE id=?').run(now, String(row.id))
       event(
         String(row.tenant),
@@ -365,6 +389,7 @@ export function secretAccess(
         .prepare('UPDATE secret_access SET delivered=?,expires=? WHERE id=? AND delivered IS NULL')
         .run(now, now, String(row.id)).changes
       if (!claimed) fail(409, 'This approval was for one use and it has been used. Ask again')
+      recordUse(row, 'signed', sha256, now)
       event(String(row.tenant), 'Release signed, sha256:' + sha256, String(row.id))
       const d = signer.deliver
       // Named one by one: nothing else in the value can reach an answer.
@@ -381,6 +406,33 @@ export function secretAccess(
         },
       }
     })
+  })
+  // What became of a request, for the computer and agent that made it: after a lost answer, whether its one use was
+  // spent, on which file and on whose approval. No key, delivered value or signature is in it.
+  api.post('/v1/secrets/requests/:id/receipt', async (r) => {
+    z.object({}).strict().parse(r.body ?? {})
+    const row = own(r),
+      use = useOf(row.id)
+    return {
+      schema: releaseReceiptSchema,
+      id: String(row.id),
+      state: stateOf(row),
+      name: String(row.name),
+      purpose: String(row.purpose),
+      agent: String(row.agent),
+      key_fingerprint: agentKeyFingerprint(String(row.key)),
+      host: String(row.host),
+      requested_at: iso(row.created),
+      use: use
+        ? {
+            action: String(use.action),
+            sha256: use.sha256 ? String(use.sha256) : null,
+            approved_by: String(use.approver),
+            approved_at: iso(use.approved),
+            used_at: iso(use.used),
+          }
+        : null,
+    }
   })
   api.post('/v1/secrets/requests/:id/release', async (r) => {
     const { reason } = z.object({ reason: releaseReason }).strict().parse(r.body)

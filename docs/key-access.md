@@ -64,6 +64,24 @@ Such an item cannot be used by an agent access, and only the owner can reveal or
 do not change who can read the item on the server itself. A release older than these rules ignores them: before going
 back to one, delete the item.
 
+### Receipts and the `used` state
+
+Once the one use of such an item is spent, its request reads `used`, not `expired`. The computer and agent key that asked
+can read a receipt of it at any later time:
+
+```sh
+openpassword secret receipt --agent release --request 6f1c0d2e-....
+```
+
+It is JSON (`schema` `openpassword.release-receipt/1`): the request's `id`, `state`, `name`, `purpose`, `agent`,
+`key_fingerprint`, `host` and `requested_at`, and `use`, which is `null` until the use is spent and then holds `action`
+(`signed` or `delivered`), `sha256` (of the signed file, `null` for `delivered`), `approved_by`, `approved_at` and
+`used_at`. It holds no key, delivered value or signature, and it is not itself signed.
+
+A purpose that ends in ` sha256:` and a file's digest, as `secret sign` writes it, is a request of its own: asking for
+another file replaces neither a waiting nor an approved one. Each waits up to a day and counts towards the computer's 20
+waiting requests.
+
 ### A release signer
 
 One approval per release, and the Ed25519 key never leaves OpenPassword. The item's value is exactly:
@@ -86,7 +104,9 @@ openpassword secret sign --agent release --secret "release signer" --purpose "0.
 The file's SHA-256 is added to the purpose you approve, and OpenPassword signs only the file that has it. The one use
 writes the signature and gives the command `APPLE_P12`, `APPLE_P12_PASSWORD`, `NOTARY_KEY`, `NOTARY_KEY_ID` and
 `NOTARY_ISSUER` in its environment; what the command does with them is its responsibility. The file is signed before the
-command runs, so nothing the command changes is covered. A value in this layout is never sent whole and no agent access
+command runs, so nothing the command changes is covered. With `--receipt FILE` the request's id is written there before
+the use and the receipt after it, whether the signing succeeded or not; if the answer was lost, ask again with
+`secret receipt`. A value in this layout is never sent whole and no agent access
 can use it, even before its rules are set. The owner can still reveal it in the console.
 
 ## The file
