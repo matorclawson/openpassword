@@ -10,6 +10,7 @@
 - **The waiting-request count is live on every page.** While a page other than Activity is open, the count on the Activity tab follows new agent requests within seconds, without a reload.
 - **Approve provider writes from Activity.** Writes waiting for approval appear under **Waiting for you** with their preview and **Approve request** / **Deny**, as on Approvals; deposited keys are listed there with their fingerprint and a **Review** link.
 - **The owner is told when something new waits.** The tab's title shows how many agent requests, approvals and deposited keys wait, and with **Notify me when something new waits** turned on, the browser shows a notification when one arrives while the page is in the background.
+- **Nebius Token Factory as a model provider.** A `nebius` connection (origin `https://api.tokenfactory.nebius.com/v1`) can back a model grant for `nebius.chat`, and its key can be deposited with `openpassword key deposit nebius ...`. A missing length limit is added as `max_tokens`.
 
 ## 0.5.8 · 2026-12-12
 
