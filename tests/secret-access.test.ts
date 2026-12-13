@@ -1037,10 +1037,13 @@ test('a refused signing leaves a receipt that shows nothing was spent', async (t
   assert.equal(receipt.use, null)
   assert.ok(!existsSync(join(w.base, 'b.sig')))
 
-  // A receipt file that is already there costs no approval.
+  // A file that is not a receipt, or records a use, is left alone and costs no approval.
   await w.send('POST', '/admin/dispatch', { paused: false })
-  await assert.rejects(w.run('sign', signArgs(w, w.client, 'c.sig', 'b.json'), signerState), /already exists/)
-  assert.equal(await w.run('sign', signArgs(w, w.client, 'c.sig', 'c.json'), signerState), 0)
+  writeFileSync(join(w.base, 'other.json'), '{}')
+  await assert.rejects(w.run('sign', signArgs(w, w.client, 'c.sig', 'other.json'), signerState), /already exists/)
+  // The same receipt file serves the retry while nothing has been spent.
+  assert.equal(await w.run('sign', signArgs(w, w.client, 'c.sig', 'b.json'), signerState), 0)
+  await assert.rejects(w.run('sign', signArgs(w, w.client, 'd.sig', 'b.json'), signerState), /already exists/)
 })
 
 test('asking to sign another file replaces neither a waiting nor an approved request', async (t) => {
@@ -1097,4 +1100,38 @@ test('a receipt that cannot be replaced keeps the request id that was written be
   })
   assert.deepEqual(readdirSync(folder), ['b.json'])
   assert.ok(w.output.some((l) => l.includes('secret receipt --agent release --request ' + access.id)))
+})
+
+test('the request id is on disk before the wait, and a lost answer is not written over', async (t) => {
+  const w = await signerWorld(t)
+  const sign_ = (signature: string) => w.run('sign', signArgs(w, w.client, signature, 'r.json'), signerState)
+  const record = () => JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8'))
+  await assert.rejects(sign_('a.sig'), waitExit)
+  const [asked] = await w.waiting()
+  assert.deepEqual(record(), { schema: 'openpassword.release-receipt/1', id: asked.id })
+  await assert.rejects(sign_('a.sig'), waitExit)
+  assert.equal(record().id, asked.id)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+
+  // The use is spent but neither its answer nor the receipt comes back.
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    if (String(args[0]).endsWith('/receipt')) throw Error('unreachable')
+    const r = await real(...args)
+    if (String(args[0]).endsWith('/sign')) throw Error('answer lost')
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  try {
+    await assert.rejects(sign_('a.sig'))
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.ok(!existsSync(join(w.base, 'a.sig')))
+  assert.deepEqual(record(), { schema: 'openpassword.release-receipt/1', id: asked.id })
+
+  // The next run does not replace the id of a spent use, whatever the file says.
+  await assert.rejects(sign_('a.sig'), /whose use is spent/)
+  assert.equal(record().id, asked.id)
 })

@@ -430,7 +430,14 @@ class Waiting extends Error {
 }
 
 // Asks for every key first, so the owner sees them together, then waits for all of them.
-async function approved(client: OpenPassword, agent: Agent, o: Options, deps: SecretAccessDeps) {
+// `asked` runs once the requests exist and before any waiting for the owner.
+async function approved(
+  client: OpenPassword,
+  agent: Agent,
+  o: Options,
+  deps: SecretAccessDeps,
+  asked?: (ids: string[]) => Promise<void>,
+) {
   const answers: { variable: string; name: string; id: string; state: string; url: string }[] = []
   for (const { variable, name } of o.wanted) {
     const a = await client.request<Answer>('/v1/secrets/requests', {
@@ -442,6 +449,7 @@ async function approved(client: OpenPassword, agent: Agent, o: Options, deps: Se
     })
     answers.push({ variable, name, id: a.id, state: a.state, url: a.approve_url })
   }
+  await asked?.(answers.map((a) => a.id))
   const until = Date.now() + o.waitMs
   let told = false
   for (;;) {
@@ -624,7 +632,7 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     for (const variable of Object.keys(delivered))
       if (env[variable] !== undefined) throw Error(variable + ' is already set in this environment; unset it first')
   if (lstatSync(o.output, { throwIfNoEntry: false })) throw Error(o.output + ' already exists')
-  if (o.receipt !== undefined && lstatSync(o.receipt, { throwIfNoEntry: false })) throw Error(o.receipt + ' already exists')
+  const kept = o.receipt === undefined ? undefined : unspentRequest(o.receipt)
   const base = { ...env }
   const origin = new URL(deps.origin).origin
   const agent = agentKey(env, origin, o.agent)
@@ -634,18 +642,17 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
     agent,
     { agent: o.agent, wanted: [{ variable: o.name, name: o.name }], purpose, hours: 1, waitMs: o.waitMs, command: [], to: undefined },
     deps,
+    // The request's id is on disk before the wait, so that a stopped or unanswered run can still ask what became of it.
+    async ([id]) => {
+      if (o.receipt === undefined) return
+      // The file may not know yet that its request's use was spent, so the broker is asked before it is written over.
+      if (kept !== undefined && kept !== id && (await receiptOf(client, kept)).use)
+        throw Error(o.receipt + ' holds request ' + kept + ', whose use is spent. Keep it and name another --receipt file')
+      replaceFile(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id }) + '\n')
+    },
   )
   // Opened before the one use is spent, so a place that cannot be written to costs no approval.
   const file = openSync(o.output, 'wx', 0o644)
-  // The request's id is on disk before the use, so that a run that loses the answer can still ask what became of it.
-  if (o.receipt !== undefined)
-    try {
-      writeFileSync(o.receipt, JSON.stringify({ schema: releaseReceiptSchema, id: access.id }) + '\n', { flag: 'wx', flush: true })
-    } catch (e) {
-      closeSync(file)
-      unlinkSync(o.output)
-      throw e
-    }
   let signed: Signed
   try {
     signed = await client.request<Signed>('/v1/secrets/requests/' + access.id + '/sign', {
@@ -683,7 +690,20 @@ function replaceFile(path: string, text: string) {
   }
 }
 const receiptOf = (client: OpenPassword, id: string) =>
-  client.request<object>('/v1/secrets/requests/' + id + '/receipt', {})
+  client.request<{ use: object | null }>('/v1/secrets/requests/' + id + '/receipt', {})
+// The request a receipt file names, if it records no use. Anything else at that path is left alone.
+function unspentRequest(path: string) {
+  const found = lstatSync(path, { throwIfNoEntry: false })
+  if (!found) return undefined
+  if (found.isFile())
+    try {
+      const { schema, id, use } = JSON.parse(readFileSync(path, 'utf8'))
+      if (schema === releaseReceiptSchema && /^[0-9a-f-]{36}$/.test(id) && !use) return String(id)
+    } catch {
+      // Not a receipt.
+    }
+  throw Error(path + ' already exists')
+}
 
 // Printed as JSON on stdout: what became of one of this agent's requests.
 async function toReceipt(args: string[], deps: SecretAccessDeps) {

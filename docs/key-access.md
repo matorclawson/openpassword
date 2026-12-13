@@ -105,8 +105,9 @@ The file's SHA-256 is added to the purpose you approve, and OpenPassword signs o
 writes the signature and gives the command `APPLE_P12`, `APPLE_P12_PASSWORD`, `NOTARY_KEY`, `NOTARY_KEY_ID` and
 `NOTARY_ISSUER` in its environment; what the command does with them is its responsibility. The file is signed before the
 command runs, so nothing the command changes is covered. With `--receipt FILE` the request's id is written there before
-the use and the receipt after it, whether the signing succeeded or not; if the answer was lost, ask again with
-`secret receipt`. A value in this layout is never sent whole and no agent access
+the wait for the owner and the receipt after the use is tried, whether it succeeded or not; if the answer was lost, ask
+again with `secret receipt`. The same file may be named again while it records no use. Running the same call again is the
+same request while it waits or its approval is unused, so a lost answer to the asking itself creates no second one. A value in this layout is never sent whole and no agent access
 can use it, even before its rules are set. The owner can still reveal it in the console.
 
 ## The file
