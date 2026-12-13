@@ -437,8 +437,9 @@ export default function Page() {
         w.approvals.length +
         (w.deposits?.length ?? 0) +
         (w.key_requests?.length ?? 0)
-      : 0
-  const seen = useRef<number | null>(null)
+      : null
+  // The count last read, for one workspace: nothing is new until that workspace has been read once.
+  const seen = useRef<{ tenant: string; count: number } | null>(null)
   const [notifying, NP] = useState(() =>
     typeof Notification === 'undefined' ? 'denied' : Notification.permission,
   )
@@ -447,8 +448,12 @@ export default function Page() {
   useEffect(() => {
     const base = 'OpenPassword · Workspace'
     document.title = waiting ? '(' + waiting + ') ' + base : base
-    const before = seen.current
-    seen.current = waiting
+    if (waiting === null || !w) {
+      seen.current = null
+      return
+    }
+    const before = seen.current?.tenant === w.tenant ? seen.current.count : null
+    seen.current = { tenant: w.tenant, count: waiting }
     if (
       before !== null &&
       waiting > before &&
@@ -463,7 +468,7 @@ export default function Page() {
             : waiting - before + ' new items wait for you',
         tag: 'openpassword-waiting',
       })
-  }, [waiting])
+  }, [waiting, w?.tenant])
   function close() {
     M('')
     AQ('')
@@ -1528,6 +1533,15 @@ export default function Page() {
                   </>
                 )}
                 {tab === 'Activity' && given && <p role="status">{given}</p>}
+                {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
+                {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
+                  <p>
+                    {btn(
+                      'Notify me when something new waits',
+                      () => void Notification.requestPermission().then(NP),
+                    )}
+                  </p>
+                )}
                 {tab === 'Activity' &&
                   w.role !== 'viewer' &&
                   w.requests.length +
@@ -1537,11 +1551,6 @@ export default function Page() {
                     0 && (
                     <section className="authentication pinned" aria-labelledby="waiting-heading">
                       <h2 id="waiting-heading">Waiting for you</h2>
-                      {notifying === 'default' &&
-                        btn(
-                          'Notify me when something new waits',
-                          () => void Notification.requestPermission().then(NP),
-                        )}
                       {w.requests.map((r) => (
                         <article key={r.id}>
                           <div className="grow">
