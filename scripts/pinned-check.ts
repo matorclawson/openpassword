@@ -292,6 +292,39 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await badge.filter({ hasText: '1' }).waitFor({ timeout: 10000 })
     assert.ok(failed, 'the first refresh for the request failed')
     await page.unroute(workspace)
+    // Notifications, with a stand-in for the browser's: the key in sessionStorage turns it on and names the permission.
+    // It is text, because a function sent to the page would carry helpers the page does not have.
+    await page.addInitScript({
+      content: `{
+        const mode = sessionStorage.getItem('pinned-notify')
+        if (mode) {
+          const said = (window.notified = [])
+          Object.defineProperty(document, 'hidden', { get: () => true })
+          window.Notification = function (title, options) { said.push(options.body) }
+          window.Notification.permission = mode
+          window.Notification.requestPermission = () => Promise.resolve(mode)
+        }
+      }`,
+    })
+    // It can be turned on before anything waits.
+    await page.route(workspace, async (route) => {
+      const response = await route.fetch()
+      const empty = { requests: [], approvals: [], deposits: [], key_requests: [] }
+      await route.fulfill({ response, json: { ...(await response.json()), ...empty } })
+    })
+    await page.evaluate("sessionStorage.setItem('pinned-notify', 'default')")
+    await page.goto(origin + '/activity')
+    await page.getByRole('button', { name: 'Notify me when something new waits' }).waitFor()
+    assert.equal(await page.locator('section.pinned').count(), 0)
+    await page.unroute(workspace)
+    // What already waits when a hidden page loads is not news; what arrives afterwards is.
+    await page.evaluate("sessionStorage.setItem('pinned-notify', 'granted')")
+    await page.goto(origin + '/workspace')
+    await page.waitForFunction("/^\\([1-9]/.test(document.title)")
+    assert.equal(await page.evaluate('window.notified.length'), 0)
+    await ask('Pinned notifier', 'pinned-notifier')
+    await page.waitForFunction('window.notified.length === 1', undefined, { timeout: 10000 })
+    await page.evaluate("sessionStorage.removeItem('pinned-notify')")
   } finally {
     connect()
     await page.unroute('**/api/admin/activity')
