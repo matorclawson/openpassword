@@ -19,7 +19,7 @@ After approval the page shows how many grants are active and collected, and **St
 - A bundle holds 1 to 100 lines and waits 24 hours. A host has at most 3 waiting.
 - Each line has its own pairing request, which lives as long as the bundle. It gives nothing until approval, and only to a request signed by the same host. Codes not collected within the 24 hours stop working, approved or not.
 - A line names a service (`provider`), never a service account.
-- `add_missing_limit` is the setting shown as **If a request sets no length limit, use this grant's limit**. In a bundle line it is on unless the line says `false` (embeddings lines have none), and the stored request states it. See [the contract](../contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).
+- `add_missing_limit` is the setting shown as **If a request sets no length limit, use the agent access limit**. In a bundle line it is on unless the line says `false` (embeddings lines have none), and the stored request states it. See [the contract](../contracts/v1/README.md#a-grant-that-supplies-a-missing-length-limit).
 - A line with a `model_lease` states a spending limit and prices. A tariff with a usage `mapping` is not accepted in a bundle.
 - A grant lasts `hours` from the moment of approval, or less if the chosen service account's access ends sooner.
 - Unknown fields are refused. The stored request is the exact bytes the owner approves; any change is a new bundle.

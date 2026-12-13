@@ -4,6 +4,13 @@ const config: NextConfig = {
   devIndicators: false,
   // A release sets OPENPASSWORD_BUILD_ID to its commit so two builds of that commit match.
   generateBuildId: () => process.env.OPENPASSWORD_BUILD_ID || null,
+  // The page is called Agent access (GLOSSARY.md); old links to /grants still arrive there. The browser keeps
+  // the #fragment across the redirect, so /grants#<id> opens the same entry.
+  // The console forwards /v1 and /api to the broker; an image call is allowed 180 seconds there (default 30).
+  experimental: { proxyTimeout: 200000 },
+  async redirects() {
+    return [{ source: '/grants', destination: '/agent-access', permanent: true }]
+  },
   async rewrites() {
     return [
       {
