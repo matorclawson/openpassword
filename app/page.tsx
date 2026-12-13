@@ -432,6 +432,12 @@ export default function Page() {
         tag: 'openpassword-waiting',
       })
   }, [waiting, w?.tenant])
+  // What was just done is said in the workspace it was done in: switching away or being signed out forgets it.
+  const saidIn = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (saidIn.current && saidIn.current !== w?.tenant) GV('')
+    saidIn.current = w?.tenant
+  }, [w?.tenant])
   function close() {
     M('')
     AQ('')
@@ -2050,7 +2056,20 @@ export default function Page() {
                 {w.managed_hosts ? (
                   <label>
                     Which agent request (Required)
-                    <select name="host_request" required defaultValue={asked}>
+                    <select
+                      name="host_request"
+                      required
+                      defaultValue={asked}
+                      onChange={(e) => {
+                        // A name filled in from a request follows the request chosen; one the owner typed stays.
+                        if (!asked || !e.target.value) return
+                        const name = e.target.form!.elements.namedItem('label') as HTMLInputElement
+                        const labelOf = (id: string) => w.requests.find((r) => r.id === id)?.label
+                        if (name.value === labelOf(asked))
+                          name.value = labelOf(e.target.value) ?? ''
+                        AQ(e.target.value)
+                      }}
+                    >
                       <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
