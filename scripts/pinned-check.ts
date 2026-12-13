@@ -11,7 +11,8 @@ import { captureBoth } from './first-run-check.ts'
 // appears pinned at the top within five seconds without a reload, the Activity tab counts it, and Give access opens
 // with that request chosen. A second agent asks while another page is open: the Activity badge there counts it within
 // five seconds. A key the computer deposits is listed with them, with its fingerprint and a Review link. A request
-// that expires, with no activity event, leaves the badge and the pinned list.
+// that expires, with no activity event, leaves the badge and the pinned list. With nothing waiting, a request still
+// reaches the badge when the first refresh for it fails.
 export async function checkPinnedRequests(page: Page, origin: string, home: string) {
   const env = {
     ...process.env,
@@ -114,6 +115,27 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await pinned.getByText('Pinned reviewer asks for access').waitFor()
     expire(id[1]!)
     await pinned.getByText('Pinned reviewer asks for access').waitFor({ state: 'hidden', timeout: 5000 })
+    const workspace = /\/api\/admin\/workspace\?/
+    let reads = 0
+    const count = (response: { url(): string }) => {
+      if (workspace.test(response.url())) reads++
+    }
+    page.on('response', count)
+    await page.goto(origin + '/workspace')
+    // The page's own read, then the one made when its feed connects: only the request's refresh is left to fail.
+    while (reads < 2) await page.waitForResponse(workspace)
+    page.off('response', count)
+    await badge.waitFor({ state: 'hidden' })
+    let failed = false
+    await page.route(workspace, (route) => {
+      if (failed) return route.continue()
+      failed = true
+      return route.abort()
+    })
+    await ask('Pinned retry', 'pinned-retry')
+    await badge.filter({ hasText: '1' }).waitFor({ timeout: 10000 })
+    assert.ok(failed, 'the first refresh for the request failed')
+    await page.unroute(workspace)
   } finally {
     connect()
     await page.unroute('**/api/admin/activity')
