@@ -50,6 +50,8 @@ export type SecretAccessState = 'waiting' | 'approved' | 'denied' | 'revoked' | 
 export const releaseReceiptSchema = 'openpassword.release-receipt/1'
 // The end `openpassword secret sign` puts on a purpose.
 const namesFile = (purpose: unknown) => /(^| )sha256:[0-9a-f]{64}$/.test(String(purpose))
+// The same test on the `purpose` column.
+const namesFileSql = `((length(purpose)=71 OR substr(purpose,-72,1)=' ') AND substr(purpose,-71,7)='sha256:' AND substr(purpose,-64) NOT GLOB '*[^0-9a-f]*')`
 export type SecretAccessView = {
   id: string
   state: SecretAccessState
@@ -253,17 +255,21 @@ export function secretAccess(
     return tx(() => {
       // The same agent asking for the same name again is the same request while it waits or its access is live. A
       // purpose that names a file matches only itself.
-      const signing = namesFile(b.purpose)
-      const earlier = db
-        .prepare(
-          "SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND state IN ('waiting','approved') ORDER BY created DESC",
-        )
-        .all(hostId, b.key, b.agent, b.name)
-        .find((row) =>
-          signing
-            ? row.purpose === b.purpose && ['waiting', 'approved'].includes(stateOf(row))
-            : !namesFile(row.purpose),
-        )
+      // Chosen in the database: spent and lapsed requests stay there for good, and are not read to be passed over.
+      const sameAsk = 'SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=?'
+      const earlier = namesFile(b.purpose)
+        ? db
+            .prepare(
+              sameAsk +
+                " AND purpose=? AND ((state='waiting' AND created>?) OR (state='approved' AND expires>?)) ORDER BY created DESC",
+            )
+            .all(hostId, b.key, b.agent, b.name, b.purpose, Date.now() - secretAccessLimits.waitingMs, Date.now())
+            .find((row) => ['waiting', 'approved'].includes(stateOf(row)))
+        : db
+            .prepare(
+              sameAsk + " AND state IN ('waiting','approved') AND NOT " + namesFileSql + ' ORDER BY created DESC LIMIT 1',
+            )
+            .get(hostId, b.key, b.agent, b.name)
       // An approval of a signing key is for the purpose the owner read, so another purpose is another request.
       const superseded =
         earlier && stateOf(earlier) === 'approved' && releaseRules(earlier.item) && earlier.purpose !== b.purpose

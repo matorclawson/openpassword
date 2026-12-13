@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
 import { asksByName, envLine, keeper, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
@@ -1209,4 +1209,27 @@ test('a record that shows a use by the time of writing is left, even if the run 
     globalThis.fetch = real
   }
   assert.deepEqual(JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8')), theirs)
+})
+
+test('which earlier request an ask joins: a signed file its own, any other purpose the latest that names no file', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  const agents = join(w.base, 'signer-home')
+  const pem = readdirSync(agents, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith('-release.pem'))!
+  const key = String(createPublicKey(createPrivateKey(readFileSync(join(agents, pem)))).export({ format: 'jwk' }).x)
+  const ask = async (purpose: string) => {
+    const r = await w.post('/v1/secrets/requests', { agent: 'release', key, name: 'other key', purpose, hours: 1 })
+    assert.equal(r.status, 200, r.body)
+    return JSON.parse(r.body).id as string
+  }
+  const digest = 'sha256:' + w.sha256
+  const plain = await ask('first')
+  const file = await ask('build 2 ' + digest)
+  const bare = await ask(digest)
+  assert.equal(new Set([plain, file, bare]).size, 3)
+  assert.equal(await ask('build 2 ' + digest), file)
+  assert.equal(await ask(digest), bare)
+  // None of these ends in a named digest, so each is the ordinary request asking again.
+  for (const purpose of ['second', 'x' + digest, digest + ' and more', 'build ' + digest.slice(0, -1) + 'G'])
+    assert.equal(await ask(purpose), plain, purpose)
 })
