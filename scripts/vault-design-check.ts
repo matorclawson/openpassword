@@ -227,7 +227,7 @@ try {
   for (const [path, heading] of [
     ['integrations', 'Integrations'],
     ['connections', 'Connections'],
-    ['grants', 'Agent access'],
+    ['agent-access', 'Agent access'],
     ['consumption', 'Consumption'],
     ['activity', 'Activity'],
     ['approvals', 'Approvals'],
