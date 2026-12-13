@@ -3,7 +3,14 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { Agent, request } from 'node:http'
 import { connect } from 'node:net'
 import { once } from 'node:events'
@@ -177,7 +184,13 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   t.after(() => rmSync(control, { recursive: true, force: true }))
   const hold = join(control, 'hold'),
     proof = join(control, 'proof')
-  writeFileSync(hold, 'wait')
+  // Written whole and renamed into place, as the updater does: a broker that reads a file half written takes it for
+  // `wait`, and one that has opened the vault then leaves.
+  const say = (stage: string) => {
+    writeFileSync(hold + '.writing', stage)
+    renameSync(hold + '.writing', hold)
+  }
+  say('wait')
   const held = await holder(t, '127.0.0.1', { OPENPASSWORD_HOLD_FILE: hold, OPENPASSWORD_PROOF_FILE: proof })
   assert.equal(await held.start(), 'starting')
   const queued = call(held.port, '/health')
@@ -191,13 +204,21 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   assert.equal(existsSync(proof), false)
   assert.equal(answered, false)
 
+  // The broker withdraws its proof and writes a new one as the hold changes, so the file can vanish between any two
+  // calls: each look is one read, and a missing file only means not yet.
+  const proofNow = () => {
+    try {
+      return JSON.parse(readFileSync(proof, 'utf8')) as Record<string, unknown>
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw e
+    }
+  }
   const proved = async (attempt: string) => {
-    writeFileSync(hold, 'prove ' + attempt)
-    await until(
-      () => existsSync(proof) && JSON.parse(readFileSync(proof, 'utf8')).attempt === attempt,
-      'No proof of ' + attempt,
-    )
-    const report = JSON.parse(readFileSync(proof, 'utf8'))
+    say('prove ' + attempt)
+    let report: Record<string, unknown> | undefined
+    await until(() => (report = proofNow())?.attempt === attempt, 'No proof of ' + attempt)
+    report = report!
     assert.equal(report.status, 'ok')
     assert.ok(Number.isInteger(report.pid) && typeof report.version === 'string')
   }
@@ -208,7 +229,7 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   assert.equal(answered, false, 'a caller was answered before the hold was lifted')
 
   // Told to wait after it opened the vault, the broker withdraws its proof and goes.
-  writeFileSync(hold, 'wait')
+  say('wait')
   await until(() => existsSync(join(held.dir, 'left')), 'The broker did not let go')
   assert.equal(existsSync(proof), false)
   assert.equal(answered, false)
@@ -221,7 +242,7 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   assert.equal(await held.stop(), '0')
 
   // Told to stop while waiting, it stops.
-  writeFileSync(hold, 'wait')
+  say('wait')
   assert.equal(await held.start(), 'starting')
   await sleep(1000)
   assert.equal(await held.stop(), '0')
