@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,8 +10,9 @@ import { captureBoth } from './first-run-check.ts'
 // in as its owner. An agent on that computer asks for access while /activity is still connecting its feed: the request
 // appears pinned at the top within five seconds without a reload, the Activity tab counts it, and Give access opens
 // with that request chosen. A second agent asks while another page is open: the Activity badge there counts it within
-// five seconds. A request that expires, with no activity event, leaves the badge there and the pinned list. With
-// nothing waiting, a request still reaches the badge when the first refresh for it fails.
+// five seconds. A key the computer deposits is listed with them, with its fingerprint and a Review link. A request
+// that expires, with no activity event, leaves the badge and the pinned list. With nothing waiting, a request still
+// reaches the badge when the first refresh for it fails.
 export async function checkPinnedRequests(page: Page, origin: string, home: string) {
   const env = {
     ...process.env,
@@ -76,6 +77,30 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     assert.ok(later, 'the second agent is told where to get access')
     await badge.filter({ hasText: '2' }).waitFor({ timeout: 5000 })
     await captureBoth(page, 'workspace-badge-live', false)
+    // A deposited key waits in the same list.
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        [
+          'public/openpassword-cli.cjs',
+          'key',
+          'deposit',
+          'openai',
+          'Pinned models',
+          'org-pinned',
+          '--stdin',
+        ],
+        { env, timeout: 30000 },
+        (error) => (error ? reject(Error('Test CLI failed: key deposit')) : resolve()),
+      )
+      child.stdin!.end('sk-synthetic-pinned-check-only\n')
+    })
+    await page.goto(origin + '/activity')
+    const deposit = pinned.locator('article').filter({ hasText: 'Pinned models' })
+    await deposit.getByText(/^Add a .+ key$/).waitFor()
+    await deposit.getByRole('link', { name: 'Review' }).waitFor()
+    await captureBoth(page, 'activity-pinned-deposit', false)
+    await page.goto(origin + '/workspace')
     const expire = (request: string) => {
       const db = new DatabaseSync(join(home, 'vault.sqlite'))
       try {
