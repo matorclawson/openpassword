@@ -706,8 +706,8 @@ function recorded(path: string) {
     }
   throw Error(path + ' already exists')
 }
-// Writes the record of request `id`, only over no file, its own record, or the one this run started from (`kept`), and
-// never takes a recorded use away. The lock is held for this read and rename only, so two runs cannot both pass the look.
+// Writes the record of request `id`, only over no file, its own record, or an unused one this run started from
+// (`kept`), and never takes a recorded use away. The lock is held for this read and rename only, so two runs cannot both pass the look.
 function publish(path: string, record: { schema: string; id: string; use?: object | null }, kept?: string) {
   const lock = path + '.lock'
   let held: number
@@ -718,7 +718,7 @@ function publish(path: string, record: { schema: string; id: string; use?: objec
   }
   try {
     const now = recorded(path)
-    if (now && now.id !== record.id && now.id !== kept)
+    if (now && now.id !== record.id && (now.id !== kept || now.used))
       throw Error(path + ' now names request ' + now.id + '. Give each run its own --receipt file')
     if (now?.id === record.id && now.used && !record.use) return
     replaceFile(path, JSON.stringify(record) + '\n')

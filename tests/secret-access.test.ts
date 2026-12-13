@@ -1186,3 +1186,27 @@ test('a run never writes its receipt over another request’s', async (t) => {
   assert.deepEqual(record(), theirs)
   assert.ok(w.output.some((l) => l.includes('--request ' + mine.id)))
 })
+
+test('a record that shows a use by the time of writing is left, even if the run started from it', async (t) => {
+  const w = await signerWorld(t)
+  const second = join(w.base, 'second.cjs')
+  writeFileSync(second, 'console.log("another synthetic client")\n')
+  const run_ = (input: string) => w.run('sign', signArgs(w, input, 'a.sig', 'r.json'), signerState)
+  await assert.rejects(run_(w.client), waitExit)
+  const { id } = JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8'))
+  const theirs = { schema: 'openpassword.release-receipt/1', id, use: { action: 'signed' } }
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    // Another run records the use of the starting request while this one asks for a second file.
+    if (String(args[0]).endsWith('/v1/secrets/requests')) writeFileSync(join(w.base, 'r.json'), JSON.stringify(theirs))
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  try {
+    await assert.rejects(run_(second), /now names request/)
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(w.base, 'r.json'), 'utf8')), theirs)
+})
