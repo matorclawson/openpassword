@@ -2,14 +2,16 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from 'playwright-core'
 import { captureBoth } from './first-run-check.ts'
 
-// `home` holds the identity of a host that is already enrolled at `origin`, and `page` is signed in as its owner.
-// An agent on that computer asks for access while /activity is open: the request appears pinned at the top within
-// five seconds without a reload, the Activity tab counts it, and Give access opens with that request chosen. A
-// second agent asks while another page is open: the Activity badge there counts it within five seconds. A key the
-// computer deposits is listed there too, with its fingerprint and a Review link, so it is handled from /activity.
+// `home` holds the identity of a host that is already enrolled at `origin` and the broker's data, and `page` is signed
+// in as its owner. An agent on that computer asks for access while /activity is still connecting its feed: the request
+// appears pinned at the top within five seconds without a reload, the Activity tab counts it, and Give access opens
+// with that request chosen. A second agent asks while another page is open: the Activity badge there counts it within
+// five seconds. A key the computer deposits is listed with them, with its fingerprint and a Review link. A request
+// that expires, with no activity event, leaves the badge and the pinned list.
 export async function checkPinnedRequests(page: Page, origin: string, home: string) {
   const env = {
     ...process.env,
@@ -17,8 +19,15 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     OPENPASSWORD_BROKER: origin,
     OPENPASSWORD_HOST_SOCKET: join(home, 'bridge.sock'),
   }
+  // Hold the feed's first page until the request is made, so no later event announces it.
+  let connect = () => {}
+  const connected = new Promise<void>((ok) => (connect = ok))
+  await page.route('**/api/admin/activity', async (route) => {
+    await connected
+    await route.continue()
+  })
   await page.goto(origin + '/activity')
-  await page.getByRole('status').filter({ hasText: 'Live' }).waitFor()
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).waitFor()
   const bridge = spawn(process.execPath, ['public/openpassword-cli.cjs', 'host', 'serve'], {
     env,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -44,9 +53,11 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
   try {
     await once(bridge.stderr!, 'data')
     const said = await ask('Pinned reviewer', 'pinned-reviewer')
-    const id = /Give access to request (\S+) at (\S+)/.exec(said)
+    const id = /Approve request (\S+) at (\S+?):? /.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
     assert.equal(id[2], origin + '/activity')
+    connect()
+    await page.getByRole('status').filter({ hasText: 'Live' }).waitFor()
     const pinned = page.locator('section.pinned')
     await pinned.getByText('Pinned reviewer asks for access').waitFor({ timeout: 5000 })
     await badge.waitFor()
@@ -61,7 +72,8 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     // Off the Activity page the badge still follows: a second request is counted without a reload.
     await page.goto(origin + '/workspace')
     await badge.filter({ hasText: '1' }).waitFor()
-    await ask('Pinned writer', 'pinned-writer')
+    const later = /Approve request (\S+) at /.exec(await ask('Pinned writer', 'pinned-writer'))
+    assert.ok(later, 'the second agent is told where to get access')
     await badge.filter({ hasText: '2' }).waitFor({ timeout: 5000 })
     await captureBoth(page, 'workspace-badge-live', false)
     // A deposited key waits in the same list.
@@ -87,7 +99,24 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await deposit.getByText(/^Add a .+ key$/).waitFor()
     await deposit.getByRole('link', { name: 'Review' }).waitFor()
     await captureBoth(page, 'activity-pinned-deposit', false)
+    await page.goto(origin + '/workspace')
+    const expire = (request: string) => {
+      const db = new DatabaseSync(join(home, 'vault.sqlite'))
+      try {
+        assert.equal(db.prepare('UPDATE pairs SET expires=0 WHERE id=?').run(request).changes, 1)
+      } finally {
+        db.close()
+      }
+    }
+    expire(later[1]!)
+    await badge.filter({ hasText: '1' }).waitFor({ timeout: 15000 })
+    await page.goto(origin + '/activity')
+    await pinned.getByText('Pinned reviewer asks for access').waitFor()
+    expire(id[1]!)
+    await pinned.getByText('Pinned reviewer asks for access').waitFor({ state: 'hidden', timeout: 5000 })
   } finally {
+    connect()
+    await page.unroute('**/api/admin/activity')
     for (const agent of agents) agent.kill()
     bridge.kill()
   }
