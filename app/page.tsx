@@ -137,6 +137,20 @@ const draftActions = [
   'loops.newsletter.update_email_message',
   'hubspot.newsletter.update_draft',
 ]
+// What a Google connection may ask Google for (server/oauth.ts oauthConfig.scope), in the order the form offers them.
+const googleScopes = [
+  'drive.readonly',
+  'drive.file',
+  'documents',
+  'presentations',
+  'calendar.events',
+  'gmail.readonly',
+  'spreadsheets',
+  'calendar.readonly',
+  'youtube.readonly',
+  'youtube.upload',
+  'youtube',
+]
 // What the person is told about waiting for their approval. Reading never waits, and the two TikTok calls only read.
 const readsOnly = (a: { id: string; method: string }) =>
   a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)
@@ -304,7 +318,8 @@ export default function Page() {
     [checked, C] = useState<string[]>([])
   // What was just done is shown only in the workspace it was done in, from the first render of another one.
   const given = said.tenant === w?.tenant ? said.text : ''
-  const GV = (text: string) => setSaid({ tenant: w?.tenant ?? '', text })
+  // A caller that ran before this page had a workspace names the one it just read.
+  const GV = (text: string, tenant = w?.tenant ?? '') => setSaid({ tenant, text })
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -320,6 +335,24 @@ export default function Page() {
       .then((data) => {
         if (data.role === 'owner' && location.pathname === '/' && !location.search)
           history.replaceState(null, '', '/team')
+        // Back from Google: say which connection this was, then drop the marker from the address.
+        const back = new URLSearchParams(location.search),
+          joined = back.get('connected') || back.get('reconnected') || back.get('other_account'),
+          c = joined && data.connections.find((x) => x.id === joined)
+        if (c) {
+          if (back.has('other_account'))
+            E(
+              `Google signed in as ${back.get('signed_in_as')}, but ${c.label} is ${c.identity}. Choose Reconnect again and pick ${c.identity} at Google; nothing was changed.`,
+            )
+          else
+            GV(
+              back.has('reconnected')
+                ? `${c.label} (${c.identity}) is reconnected. Agent access on it keeps working.`
+                : `${c.label} (${c.identity}) is connected. Give an agent access to it from here.`,
+              data.tenant,
+            )
+          history.replaceState(null, '', location.pathname)
+        }
       })
       .catch((e) => {
         if (e.status !== 401) E(e.message)
@@ -572,6 +605,15 @@ export default function Page() {
             form.getAll('recipients').map((id) => [id, expiry('expires/' + id)]),
           ),
         })
+      if (modal === 'reconnect') {
+        // Back from Google, the same connection carries the new sign-in (see the callback's reconnect branch).
+        const a = await request(
+          'admin/connections/' + selected + '/oauth-reconnect',
+          f.scope ? { scope: f.scope } : {},
+        )
+        location.href = a.url
+        return
+      }
       if (modal === 'rotate')
         await request(
           'admin/connections/' + selected + '/rotate',
@@ -1089,6 +1131,7 @@ export default function Page() {
                   <a href="/activity">Activity</a>.
                 </p>
               )}
+              {tab === 'Connections' && given && <p role="status">{given}</p>}
               {tab === 'Connections' && (
                 <div className="metrics">
                   {[
@@ -1197,7 +1240,9 @@ export default function Page() {
                           <div className="actions">
                             {btn('Edit label', () => show('label', c.id))}
                             {btn('Edit access', () => show('sharing', c.id))}
-                            {btn('Rotate', () => show('rotate', c.id))}
+                            {c.provider === 'google_workspace'
+                              ? btn('Reconnect', () => show('reconnect', c.id))
+                              : btn('Rotate', () => show('rotate', c.id))}
                             <details className="dangerMenu">
                               <summary>More actions</summary>
                               {btn('Revoke', () => show('revoke', c.id))}
@@ -1584,6 +1629,7 @@ export default function Page() {
                   label: 'Edit connection label',
                   sharing: 'Edit access',
                   rotate: 'Rotate credential',
+                  reconnect: 'Reconnect with Google',
                   revoke: 'Revoke access',
                   grant: tokens ? 'Agent credentials' : 'Give an agent access',
                   workspace: 'New workspace',
@@ -1741,19 +1787,7 @@ export default function Page() {
                     <label>
                       What Google should allow (Required)
                       <select name="scope">
-                        {[
-                          'drive.readonly',
-                          'drive.file',
-                          'documents',
-                          'presentations',
-                          'calendar.events',
-                          'gmail.readonly',
-                          'spreadsheets',
-                          'calendar.readonly',
-                          'youtube.readonly',
-                          'youtube.upload',
-                          'youtube',
-                        ].map((v) => (
+                        {googleScopes.map((v) => (
                           <option key={v} value={'https://www.googleapis.com/auth/' + v}>
                             {v}
                           </option>
@@ -1860,6 +1894,27 @@ export default function Page() {
               <ItemPicker request={request} selected={sourceItem} select={setSourceItem} />
             )}
             {modal === 'rotate' && <p>Existing agent access will use the replacement credential.</p>}
+            {modal === 'reconnect' && (
+              <>
+                <p>
+                  Sign in to Google again as{' '}
+                  {w.connections.find((c) => c.id === selected)?.identity}. The connection and every
+                  agent access on it stay as they are; only its Google sign-in is renewed.
+                </p>
+                <label>
+                  What Google should allow
+                  <select name="scope" defaultValue="">
+                    <option value="">The same as before</option>
+                    {googleScopes.map((v) => (
+                      <option key={v} value={'https://www.googleapis.com/auth/' + v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <small>Choose one only if Google should allow something else this time.</small>
+                </label>
+              </>
+            )}
             {['connection', 'rotate'].includes(modal) && !sourceItem && (
               <label>
                 {selected === 'supabase_data'
@@ -2226,6 +2281,7 @@ export default function Page() {
                     label: 'Save label',
                     sharing: 'Save changes',
                     rotate: 'Rotate credential',
+                    reconnect: 'Continue to Google',
                     grant: 'Give access',
                     revoke: 'Revoke access',
                     workspace: 'Create workspace',

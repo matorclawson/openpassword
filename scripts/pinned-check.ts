@@ -140,7 +140,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     // A write that waits for the owner: the agent's approval link opens that one request, marked and first, and Deny
     // asks before it acts. The connection's key is synthetic; a denied post is never sent.
     // The owner has a passkey by now, so the console change is approved with it, as the console itself does.
-    await page.evaluate(async () => {
+    const posts = await page.evaluate(async () => {
       const body = JSON.stringify({
         provider: 'x',
         label: 'Pinned posts',
@@ -148,6 +148,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         secret: 'synthetic-pinned-check-only',
       })
       // No named function inside: the page has no helper for the names the bundler would add.
+      let approval = ''
       let r = await fetch('/api/admin/connections', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -167,17 +168,24 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
           body: JSON.stringify({ id, response: credential.toJSON() }),
         })
         if (!approved.ok) throw Error('approval: ' + approved.status)
+        approval = (await approved.json()).proof
         r = await fetch('/api/admin/connections', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'OpenPassword-Approval': (await approved.json()).proof,
-          },
+          headers: { 'Content-Type': 'application/json', 'OpenPassword-Approval': approval },
           body,
         })
       }
       if (!r.ok) throw Error('connection: ' + r.status)
+      return ((await r.json()) as { connection_id: string }).connection_id
     })
+    // The return from a provider sign-in (here faked by its address) lands on Connections with a confirmation, and
+    // the marker leaves the address bar.
+    await page.goto(origin + '/connections?connected=' + encodeURIComponent(posts))
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Pinned posts (pinned-example) is connected.' })
+      .waitFor()
+    assert.equal(new URL(page.url()).search, '')
     await page.goto(origin + '/activity')
     const writer = agents.at(-1)!
     const writerPaired = once(writer, 'exit')
