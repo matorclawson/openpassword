@@ -78,7 +78,7 @@ After a production build, in the project root on a development or gate machine, 
 
 `twilio.messages.send_template` sends a template the owner listed on the connection. The connection's resources hold exactly one `whatsapp:+…` sender number and one `template:HX…` entry per allowed template (copy the content SID from Twilio; `=name` after it is the name shown at approval). Resources are set when the connection is added, so to change the list add a new connection. Agent access that includes this operation needs a daily send limit of at least 1. Each send still waits for approval. Template and free-form `twilio.messages.send` attempts share the limit, per UTC day.
 
-A refusal names one of these codes:
+A refusal specific to these sends names one of these codes. Refusals that apply to any operation, such as `connection_changed`, can also appear.
 
 | Code | What to do |
 |---|---|
@@ -91,7 +91,7 @@ A refusal names one of these codes:
 | `twilio_credential_refused` | Twilio rejected the credential. Rotate it. |
 | `twilio_request_refused` | Twilio refused the request. Check the recipient and the template's approval state in Twilio. |
 
-An attempt counts against the limit even when Twilio then refuses it. If the outcome is unknown (`provider_unavailable`), check Twilio before sending under a new idempotency key.
+An attempt counts against the limit even when Twilio then refuses it. A result of `ambiguous`, with `provider_unavailable` or `provider_answer_unreadable` or any other code, means Twilio may have sent the message: find it in Twilio before doing anything else. A new idempotency key is a new send and can deliver it twice.
 
 ## Linux service identities
 
