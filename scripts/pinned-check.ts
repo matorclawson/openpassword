@@ -20,6 +20,14 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     OPENPASSWORD_BROKER: origin,
     OPENPASSWORD_HOST_SOCKET: join(home, 'bridge.sock'),
   }
+  // With a computer connected the workspace takes no pairing codes: /device says what to do instead of a dead end.
+  await page.goto(origin + '/device')
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'This workspace takes no pairing codes' })
+    .getByRole('link', { name: 'Workspace → Computers' })
+    .waitFor()
+  await captureBoth(page, 'device-needs-computer', false)
   // Hold the feed's first page until the request is made, so no later event announces it.
   let connect = () => {}
   const connected = new Promise<void>((ok) => (connect = ok))
@@ -149,7 +157,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     })
     await page.goto(origin + '/activity')
     const deposit = pinned.locator('article').filter({ hasText: 'Pinned models' })
-    await deposit.getByText(/^Add a .+ key$/).waitFor()
+    await deposit.getByText(/^Add a key for .+$/).waitFor()
     await deposit.getByRole('link', { name: 'Review' }).waitFor()
     await captureBoth(page, 'activity-pinned-deposit', false)
     // The tab's title carries the count of what waits, so it shows from another tab.
