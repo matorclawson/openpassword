@@ -94,10 +94,11 @@ export function connectionMove(
     if (!own || own.owner !== 'org' || own.visibility !== 'organization') block('personal_connection')
     const busy = [
       // An approved write that has not run yet would run after the move, on the approval given here. It counts while
-      // the access that may run it is live. A batch's approval stays `approved` once decided; batches are asked below.
+      // the access that may run it is live and the connection is at the revision it was asked for: a later revision
+      // refuses it. A batch's approval stays `approved` once decided; batches are asked below.
       ...all(
         `SELECT r.id FROM runs r WHERE r.conn=? AND r.tenant=? AND (r.state IN ('pending','running') OR
-          (r.state='approved' AND EXISTS(SELECT 1 FROM grants g WHERE g.id=r.actor AND g.active=1 AND g.expires>?)
+          (r.state='approved' AND r.revision=(SELECT c.revision FROM connections c WHERE c.id=r.conn) AND EXISTS(SELECT 1 FROM grants g WHERE g.id=r.actor AND g.active=1 AND g.expires>?)
           AND NOT EXISTS(SELECT 1 FROM batches b WHERE b.approval=r.id)))`,
         id,
         s.tenant,

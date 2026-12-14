@@ -259,10 +259,15 @@ test('a move is refused for a personal connection, unfinished work, staged files
   assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
   // An approved write that has not run stops a move while its access is live: it would run in the other workspace.
   w.db.exec(`INSERT INTO runs(id,tenant,actor,conn,op,idem,hash,revision,state,created)
-    VALUES('run-2','${home}','${grant}','${connection}','openai.chat','k2','h',1,'approved',0)`)
+    SELECT 'run-2','${home}','${grant}','${connection}','openai.chat','k2','h',revision,'approved',0
+    FROM connections WHERE id='${connection}'`)
   const waiting = await w.plan(connection, target, hosts)
   assert.deepEqual(w.codes(waiting), ['work_in_progress'])
   assert.deepEqual(waiting.json().blockers[0].ids, ['run-2'])
+  // Not once the connection has a later revision, which refuses that approval.
+  w.db.exec(`UPDATE connections SET revision=revision+1 WHERE id='${connection}'`)
+  assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
+  w.db.exec(`UPDATE connections SET revision=revision-1 WHERE id='${connection}'`)
   // Not once that access is revoked, which leaves nothing able to run it.
   w.db.exec(`UPDATE grants SET active=0 WHERE id='${grant}'`)
   assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
