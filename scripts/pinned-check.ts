@@ -198,16 +198,20 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await dialog.locator('input[value="x.publish"]').check()
     await dialog.getByRole('button', { name: 'Give access' }).click()
     await writerPaired
-    const asked = await new Promise<string>((resolve, reject) => {
-      const child = execFile(
-        process.execPath,
-        ['public/openpassword-cli.cjs', 'operation', 'x.publish', 'pinned-post-1'],
-        { env: { ...env, OPENPASSWORD_AGENT: 'pinned-writer' }, timeout: 30000 },
-        (error, stdout) => (error ? reject(Error('Test CLI failed: operation')) : resolve(stdout)),
-      )
-      child.stdin!.end(JSON.stringify({ text: 'Synthetic pinned check' }))
-    })
-    const waiting = JSON.parse(asked) as { status: string; approval_url: string }
+    const write = (key: string) =>
+      new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          process.execPath,
+          ['public/openpassword-cli.cjs', 'operation', 'x.publish', key],
+          { env: { ...env, OPENPASSWORD_AGENT: 'pinned-writer' }, timeout: 30000 },
+          (error, stdout) => (error ? reject(Error('Test CLI failed: operation')) : resolve(stdout)),
+        )
+        child.stdin!.end(JSON.stringify({ text: 'Synthetic pinned check' }))
+      })
+    const waiting = JSON.parse(await write('pinned-post-1')) as {
+      status: string
+      approval_url: string
+    }
     assert.equal(waiting.status, 'approval_required')
     await page.goto(waiting.approval_url)
     const linked = page.locator('article[aria-current="true"]')
@@ -221,6 +225,22 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       'true',
     )
     await captureBoth(page, 'approval-linked', false)
+    // Opened from another workspace while it still waits: the link says which workspace to check, and offers nothing.
+    await switcher.click()
+    await page.getByRole('button', { name: 'Second workspace', exact: true }).click()
+    await page.getByRole('button', { name: 'Choose workspace, current Second workspace' }).waitFor()
+    await page.goto(waiting.approval_url)
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'may belong to another workspace' })
+      .filter({ hasText: 'check which workspace you are in' })
+      .waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Approve request' }).count(), 0)
+    await switcher.click()
+    await page.getByRole('button', { name: first, exact: true }).click()
+    await page.getByRole('button', { name: 'Choose workspace, current ' + first }).waitFor()
+    await page.goto(waiting.approval_url)
+    await linked.getByText('Post on X', { exact: true }).waitFor()
     await linked.getByRole('button', { name: 'Deny' }).click()
     await linked.getByText('Deny this request?').waitFor()
     await captureBoth(page, 'approval-deny-confirm', false)
@@ -234,6 +254,23 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await page.goto(waiting.approval_url)
     await page.getByRole('status').filter({ hasText: 'That request is not waiting here.' }).waitFor()
     assert.equal(await page.locator('article[aria-current="true"]').count(), 0)
+    // The pinned list on /activity decides a waiting write in place. Approving only records the decision: the post
+    // goes out when the agent asks again, which this check never does.
+    for (const approve of [true, false]) {
+      const key = approve ? 'pinned-post-2' : 'pinned-post-3'
+      assert.equal(JSON.parse(await write(key)).status, 'approval_required')
+      await page.goto(origin + '/activity')
+      const card = pinned.locator('article').filter({ hasText: 'Pinned writer →' })
+      await card.getByRole('button', { name: approve ? 'Approve request' : 'Deny' }).click()
+      if (!approve) await card.getByRole('button', { name: 'Yes, deny' }).click()
+      await card.waitFor({ state: 'detached' })
+      await page
+        .getByRole('status')
+        .filter({
+          hasText: (approve ? 'Approved' : 'Denied') + ': Post on X for Pinned writer.',
+        })
+        .waitFor()
+    }
     // A deposited key waits in the same list.
     await new Promise<void>((resolve, reject) => {
       const child = execFile(

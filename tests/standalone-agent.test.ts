@@ -104,7 +104,7 @@ test(
       },
     })
     assert.ok(revised.isError, JSON.stringify(revised))
-    assert.match(JSON.stringify(revised), /400/)
+    assert.match(JSON.stringify(revised), /Unknown connector revision/)
     // A reveal hands out the key itself, so it is never offered to a model, whatever the access says.
     const reveal = await client.callTool({
       name: 'invoke',
