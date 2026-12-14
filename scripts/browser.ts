@@ -47,7 +47,8 @@ try {
   })
   try {
     let ready = false
-    for (let i = 0; i < 100; i++) {
+    // A minute: a busy gate host can take longer than ten seconds to start the console.
+    for (let i = 0; i < 600; i++) {
       try {
         if ((await fetch(origin + '/api/health')).ok) {
           ready = true
