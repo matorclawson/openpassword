@@ -122,7 +122,7 @@ export function DepositPage({
             }}
           >
             {view.host_removed && (
-              <p role="alert">
+              <p role="alert" id="deposit-host-removed">
                 The computer that sent it has been removed. This key cannot be added.
               </p>
             )}
@@ -136,7 +136,13 @@ export function DepositPage({
             <button
               className="primary"
               disabled={busy || view.host_removed || passkeys === 0}
-              aria-describedby={passkeys === 0 ? 'deposit-needs-passkey' : undefined}
+              aria-describedby={
+                view.host_removed
+                  ? 'deposit-host-removed'
+                  : passkeys === 0
+                    ? 'deposit-needs-passkey'
+                    : undefined
+              }
             >
               Add connection
             </button>

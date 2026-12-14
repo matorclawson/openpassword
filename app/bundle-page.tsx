@@ -349,7 +349,7 @@ export function BundlePage({
             }}
           >
             {view.host_removed && (
-              <p role="alert">
+              <p role="alert" id="bundle-host-removed">
                 The computer that asked has been removed. Nothing here can be approved.
               </p>
             )}
@@ -387,7 +387,13 @@ export function BundlePage({
             <button
               className="primary"
               disabled={busy || view.host_removed || blocking.length > 0}
-              aria-describedby={blocking.length ? 'bundle-blocked' : undefined}
+              aria-describedby={
+                view.host_removed
+                  ? 'bundle-host-removed'
+                  : blocking.length
+                    ? 'bundle-blocked'
+                    : undefined
+              }
             >
               Approve all
             </button>
