@@ -91,6 +91,12 @@ import {
   twilioReads,
   twilioReadPlan,
 } from '../packages/connectors/connector-reads.ts'
+import {
+  ConnectorSendRefusal,
+  ConnectorSendUnknown,
+  twilioTemplatePlan,
+  twilioTemplateSend,
+} from '../packages/connectors/connector-sends.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 import { lookup as dnsLookup } from 'node:dns/promises'
@@ -269,6 +275,8 @@ export type Limits = {
   lookup?: Lookup
   secretCallPrivateHosts?: string
   connectorReadClock?: () => number
+  // The clock whose UTC day a WhatsApp send cap counts (a test moves it across midnight).
+  sendClock?: () => number
   // Where the installed tree's RELEASE.json is (a test points it at a fixture).
   buildRoot?: string
 }
@@ -2277,6 +2285,33 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS call_budgets(grant_id TEXT PRIMARY KEY,total INTEGER NOT NULL,used INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS draft_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS draft_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
   )
+  // A grant's daily WhatsApp send cap, shared by template and freeform sends. Tables of their own, like the draft ones.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS send_limits(actor TEXT PRIMARY KEY,daily INTEGER,until INTEGER); CREATE TABLE IF NOT EXISTS send_usage(actor TEXT,day TEXT,used INTEGER,PRIMARY KEY(actor,day))',
+  )
+  const whatsappSends = ['twilio.messages.send', twilioTemplateSend]
+  const sendLimit = (actor: string) =>
+    get('SELECT daily FROM send_limits WHERE actor=? AND until>?', actor, now())?.daily as
+      | number
+      | undefined
+  const sendDay = () => iso(limits.sendClock?.() ?? now()).slice(0, 10)
+  const sendsUsed = (actor: string, day = sendDay()) =>
+    (get('SELECT used FROM send_usage WHERE actor=? AND day=?', actor, day)?.used as number) || 0
+  // Counts one send against the grant's cap for today. Null when the grant has no cap; false when today's is used up.
+  // Attempts are counted: a send the provider then refuses, or whose outcome is unknown, is not given back.
+  const reserveSend = (actor: string) => {
+    const daily = sendLimit(actor)
+    if (daily === undefined) return null
+    // One reading of the clock, so the check and the count fall on the same UTC day even at midnight.
+    const day = sendDay()
+    if (sendsUsed(actor, day) >= daily) return false
+    run(
+      'INSERT INTO send_usage VALUES(?,?,1) ON CONFLICT(actor,day) DO UPDATE SET used=used+1',
+      actor,
+      day,
+    )
+    return true
+  }
   const embeddingOffer = embeddingModels()
   type GrantTerms = {
     label: string
@@ -2287,6 +2322,7 @@ function createService(
     hours: number
     model_lease?: z.infer<typeof modelLease>
     draft_limit?: number
+    send_limit?: number
     call_budget?: number
   }
   // Operations whose approval the owner may give once, for a number of calls, when giving the access. Nothing that
@@ -2299,10 +2335,12 @@ function createService(
   // What a service can be asked for. A single grant and each line of a bundle pass the same checks.
   function checkTerms(
     provider: string,
-    b: Pick<GrantTerms, 'operations' | 'model_lease' | 'draft_limit'>,
+    b: Pick<GrantTerms, 'operations' | 'model_lease' | 'draft_limit' | 'send_limit'>,
   ) {
     if (b.operations.some((op) => !providers[provider].actions.some((a) => a.id === op)))
       fail(422, 'Invalid agent access')
+    if (b.send_limit !== undefined && !b.operations.some((op) => whatsappSends.includes(op)))
+      fail(422, 'A send limit needs a WhatsApp send operation')
     // One purpose per grant: a key is either used through the broker or handed to a host, never both.
     if (b.operations.includes(secretRevealOperation) && b.operations.includes(secretCallOperation))
       fail(422, 'An agent access may name a reveal or a call, not both')
@@ -2370,6 +2408,8 @@ function createService(
       if (s.role !== 'owner') fail(403, 'Owner and unsent draft operation required')
       run('INSERT INTO draft_limits VALUES(?,?,?)', g, b.draft_limit, expires)
     }
+    if (b.send_limit !== undefined)
+      run('INSERT INTO send_limits VALUES(?,?,?)', g, b.send_limit, expires)
     if (b.model_lease) {
       if (b.model_lease.tariff) meter.configure(g, b.model_lease.tariff)
       run(
@@ -2479,6 +2519,7 @@ function createService(
           host_request: z.string().uuid().optional(),
           model_lease: modelLease.optional(),
           draft_limit: z.number().int().min(1).max(100).optional(),
+          send_limit: z.number().int().min(0).max(1000).optional(),
           call_budget: z.number().int().min(1).max(1000).optional(),
         })
         .parse(r.body)
@@ -3590,8 +3631,20 @@ function createService(
       JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels ?? '[]') as string[]
     let connectorRead:
       ReturnType<typeof telegramReadPlan> | ReturnType<typeof twilioReadPlan> | undefined
+    let templateSend: ReturnType<typeof twilioTemplatePlan> | undefined
     let request: ReturnType<typeof buildRequest>
     try {
+      // Built and checked before any approval is asked for, so a refused request writes nothing.
+      if (a.id === twilioTemplateSend)
+        templateSend = twilioTemplatePlan(b.arguments, connectorResources(), secret)
+      if (!old && whatsappSends.includes(a.id)) {
+        const daily = sendLimit(g.id)
+        // Without a cap, or with a cap of zero, a template send never runs.
+        if (a.id === twilioTemplateSend && !daily) throw new ConnectorSendRefusal('twilio_send_cap_zero')
+        // Nobody is asked to approve a send today's cap would refuse. It is checked again just before sending.
+        if (daily !== undefined && sendsUsed(g.id) >= daily)
+          throw new ConnectorSendRefusal('twilio_daily_cap_exhausted')
+      }
       if (a.id === telegramRead)
         connectorRead = telegramReadPlan(b.arguments, connectorResources(), secret)
       if (twilioReads.some((read) => read === a.id))
@@ -3606,6 +3659,7 @@ function createService(
       request = reveal
         ? (null as never)
         : (connectorRead ??
+        (templateSend as unknown as ReturnType<typeof buildRequest> | undefined) ??
         buildRequest(
           c.provider,
           a.id,
@@ -3838,6 +3892,13 @@ function createService(
                     size_bytes: x.size_bytes,
                   })),
                 }
+              // The owner sees the sender the message will come from, which the caller cannot choose.
+              if (templateSend)
+                return {
+                  from: templateSend.sender,
+                  template_name: templateSend.template_name,
+                  ...b.arguments,
+                }
               if (a.id === 'linkedin.post')
                 return { ...b.arguments, commentary_format: linkedinLiteralFormat }
               const snapshot = approvalSnapshot(a.id, b.arguments, {
@@ -4005,7 +4066,59 @@ function createService(
         const current = conn(g.tenant, c.id)
         if (!current.active || current.revision !== c.revision) throw Error('Connection changed')
       }
-      if (connectorRead) {
+      const sendCapped =
+        a.id === 'twilio.messages.send' && tx(() => reserveSend(g.id)) === false
+      if (sendCapped) {
+        outcome = {
+          status: 'failed_safe',
+          execution_id: ex,
+          normalized_error: { code: 'REQUEST_REFUSED', message: 'twilio_daily_cap_exhausted' },
+        }
+      } else if (templateSend) {
+        let dispatched = false
+        try {
+          const result = await templateSend.send(send, () => {
+            tx(() => {
+              grant(r)
+              checkDispatch(g.tenant, c.provider, a.id)
+              const live = conn(g.tenant, c.id)
+              if (!live.active || live.revision !== c.revision)
+                throw new ConnectorSendRefusal('connection_changed')
+              // The cap is checked again here: other sends may have used it while this one waited for approval.
+              if (!reserveSend(g.id)) throw new ConnectorSendRefusal('twilio_daily_cap_exhausted')
+            })
+            dispatched = true
+          })
+          outcome = {
+            status: 'confirmed',
+            execution_id: ex,
+            result,
+            receipt: {
+              connector_revision: revision,
+              request_digest: 'sha256:' + hash,
+              result_digest: 'sha256:' + digest(canonical(result)),
+            },
+          }
+        } catch (e) {
+          // Nothing was sent unless the provider was called and did not plainly refuse.
+          const refused = e instanceof ConnectorSendRefusal || !dispatched
+          const moved = e instanceof ConnectorSendRefusal && e.message === 'connection_changed'
+          outcome = {
+            status: refused ? 'failed_safe' : 'ambiguous',
+            execution_id: ex,
+            normalized_error: {
+              // Like other calls, one refused because its connection moved is refused the same way when repeated.
+              code: moved ? 'CONNECTION_CHANGED' : 'REQUEST_REFUSED',
+              message:
+                e instanceof ConnectorSendRefusal || e instanceof ConnectorSendUnknown
+                  ? e.message
+                  : refused
+                    ? 'send_not_authorized'
+                    : 'provider_unavailable',
+            },
+          }
+        }
+      } else if (connectorRead) {
         const result = await connectorRead.read(send, () => {
           grant(r)
           checkDispatch(g.tenant, c.provider, a.id)
