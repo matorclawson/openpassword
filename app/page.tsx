@@ -754,7 +754,7 @@ export default function Page() {
   const depositCard = (d: DepositView) => (
     <article key={d.id}>
       <div className="grow">
-        <strong>Add a {d.provider_name} key</strong>
+        <strong>Add a key for {d.provider_name}</strong>
         <small>
           {d.label} · from “{d.host.label || d.host.id}” · key fingerprint <code>{d.fingerprint}</code>
         </small>
