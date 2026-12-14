@@ -43,15 +43,18 @@ test('Notion authorization binds callback to provider and rotating credentials t
     (await api.inject({ url: '/oauth/google' + cb, headers: { cookie } })).statusCode,
     400,
   )
-  assert.equal(
-    (await api.inject({ url: '/oauth/notion' + cb, headers: { cookie } })).statusCode,
-    302,
-  )
+  const landed = await api.inject({ url: '/oauth/notion' + cb, headers: { cookie } })
+  assert.equal(landed.statusCode, 302)
   assert.equal(
     (await api.inject({ url: '/oauth/notion' + cb, headers: { cookie } })).statusCode,
     400,
   )
   const w = (await api.inject({ url: '/admin/workspace', headers: { cookie } })).json()
+  // Back on Connections, naming the new connection, so the page can say it is connected.
+  assert.match(
+    String(landed.headers.location),
+    new RegExp('/connections\\?connected=' + w.connections[0].id + '$'),
+  )
   assert.equal(w.connections[0].identity, 'workspace')
   for (let i = 0; i < 2; i++)
     assert.equal(
