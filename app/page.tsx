@@ -1290,8 +1290,9 @@ export default function Page() {
                   !given &&
                   !w.approvals.some((a) => a.id === linked) && (
                     <p role="status">
-                      That request is no longer waiting: it was decided or expired. Anything still
-                      waiting is below.
+                      That request is not waiting here. It may have been decided or have expired, or it
+                      may belong to another workspace or to a connection your account cannot approve:
+                      check which workspace you are in. Anything waiting here is below.
                     </p>
                   )}
                 {tab === 'Approvals' && w.role === 'owner' && (
