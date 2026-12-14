@@ -118,4 +118,14 @@ test('Reconnect keeps the Google connection and its agent access, and refuses an
   )
   assert.equal(Number(await revision()), Number(before) + 1)
   assert.equal((await workspace()).connections.length, 1)
+
+  // A sign-in that comes back after the credential has changed again does not overwrite the newer one.
+  email = 'person@example.com'
+  const reconnect = async () =>
+    (await post('/admin/connections/' + c + '/oauth-reconnect', {}, h)).json()
+  const slow = await reconnect()
+  assert.equal((await back(await reconnect())).statusCode, 302)
+  const late = await back(slow)
+  assert.equal(late.statusCode, 409, late.body)
+  assert.equal(Number(await revision()), Number(before) + 2)
 })
