@@ -704,7 +704,7 @@ export default function Page() {
   const depositCard = (d: DepositView) => (
     <article key={d.id}>
       <div className="grow">
-        <strong>Add a {d.provider_name} key</strong>
+        <strong>Add a key for {d.provider_name}</strong>
         <small>
           {d.label} · from “{d.host.label || d.host.id}” · key fingerprint <code>{d.fingerprint}</code>
         </small>
@@ -1021,6 +1021,14 @@ export default function Page() {
               {tab === 'Agent access' && !active.length && (
                 <p>
                   To give access, first <a href="/connections">add a service account</a>.
+                </p>
+              )}
+              {pathname === '/device' && w.managed_hosts && (
+                <p role="status">
+                  This workspace takes no pairing codes: agents ask through a connected computer.
+                  Connect the agent’s computer under <a href="/workspace">Workspace → Computers</a>,
+                  then run <code>openpassword pair</code> there; its request shows on{' '}
+                  <a href="/activity">Activity</a>.
                 </p>
               )}
               {tab === 'Connections' && (
