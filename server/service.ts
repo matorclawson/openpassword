@@ -1714,6 +1714,8 @@ function createService(
       seal(
         {
           reconnect: c.id,
+          // The credential this sign-in set out to renew; a later one is not overwritten.
+          revision: c.revision,
           client_id: value.client_id,
           client_secret: value.client_secret,
           scope,
@@ -1789,10 +1791,11 @@ function createService(
       // Same connection, new revision, as for a rotated key: callers that pinned the old revision re-read it.
       if (
         !run(
-          'UPDATE connections SET secret=?,revision=revision+1 WHERE id=? AND tenant=? AND active=1',
+          'UPDATE connections SET secret=?,revision=revision+1 WHERE id=? AND tenant=? AND revision=? AND active=1',
           seal(renewed, existing.id),
           existing.id,
           s.tenant,
+          b.revision,
         ).changes
       )
         fail(409, 'Connection changed')
