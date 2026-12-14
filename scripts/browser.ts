@@ -1,5 +1,6 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
+import { checkWorkspaceSwitch } from './workspace-check.ts'
 import { checkPinnedRequests } from './pinned-check.ts'
 import {
   captureBoth,
@@ -46,7 +47,8 @@ try {
   })
   try {
     let ready = false
-    for (let i = 0; i < 100; i++) {
+    // A minute: a busy gate host can take longer than ten seconds to start the console.
+    for (let i = 0; i < 600; i++) {
       try {
         if ((await fetch(origin + '/api/health')).ok) {
           ready = true
@@ -136,6 +138,8 @@ try {
       await p.getByLabel('Key or password from the service').fill('synthetic-browser-only')
       await p.getByRole('button', { name: 'Save connection' }).click()
       await p.getByText('Engineering', { exact: true }).waitFor()
+      // Before any passkey: a second workspace shows nothing of this one, and the switcher follows the owner's order.
+      await checkWorkspaceSwitch(p, origin, 'Engineering')
       await p.getByRole('button', { name: 'Edit label' }).click()
       const labelForm = p.getByRole('dialog', { name: 'Edit connection label' })
       assert.equal(await labelForm.getByLabel('Connection label').inputValue(), 'Engineering')

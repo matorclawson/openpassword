@@ -24,6 +24,7 @@ import { ActivityFeed, watchActivity } from './activity-feed'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
+import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
 import { sealInput } from './intake'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -137,10 +138,12 @@ const draftActions = [
   'hubspot.newsletter.update_draft',
 ]
 // What the person is told about waiting for their approval. Reading never waits, and the two TikTok calls only read.
+const readsOnly = (a: { id: string; method: string }) =>
+  a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)
 // The same operations the server accepts a number of calls for.
 const budgetActions = ['gemini.image.generate', 'gemini.image.edit', 'stored_secret.reveal']
 function approvalWords(a: { id: string; method: string }, owner: boolean) {
-  if (a.method === 'GET' || ['tiktok.status', 'tiktok.creator_info'].includes(a.id)) return ''
+  if (readsOnly(a)) return ''
   if (a.id.endsWith('.chat')) return 'Asks you before each one, unless you name a model below · '
   if (owner && budgetActions.includes(a.id))
     return 'Asks you before each one, unless you allow a number of calls below · '
@@ -265,6 +268,8 @@ export default function Page() {
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const deposit = pathname.startsWith('/deposits/') ? pathname.slice('/deposits/'.length) : ''
+  // The approval an agent's approval_url points at; shown first and marked in the queue.
+  const linked = pathname.startsWith('/approvals/') ? pathname.slice('/approvals/'.length) : ''
   const hostRequest = pathname.startsWith('/computers/approve/')
     ? pathname.slice('/computers/approve/'.length)
     : ''
@@ -290,7 +295,16 @@ export default function Page() {
     [tokens, K] = useState(''),
     // The agent request chosen from the pinned list on /activity, preselected in Give access.
     [asked, AQ] = useState(''),
+    // Said on Activity once an agent's request is approved, so the owner sees it worked.
+    [said, setSaid] = useState({ tenant: '', text: '' }),
+    // The approval whose Deny was pressed once and now asks to be confirmed.
+    [denying, DN] = useState(''),
+    // The linked approval is scrolled to once, not again on every live refresh.
+    scrolled = useRef(''),
     [checked, C] = useState<string[]>([])
+  // What was just done is shown only in the workspace it was done in, from the first render of another one.
+  const given = said.tenant === w?.tenant ? said.text : ''
+  const GV = (text: string) => setSaid({ tenant: w?.tenant ?? '', text })
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -428,6 +442,12 @@ export default function Page() {
         tag: 'openpassword-waiting',
       })
   }, [waiting, w?.tenant])
+  // Switching away or being signed out also forgets it, so it does not come back with the workspace.
+  const saidIn = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (saidIn.current && saidIn.current !== w?.tenant) setSaid({ tenant: '', text: '' })
+    saidIn.current = w?.tenant
+  }, [w?.tenant])
   function close() {
     M('')
     AQ('')
@@ -590,6 +610,8 @@ export default function Page() {
           )
         if (f.budget && inputOnly && f.output_rate)
           throw Error('An input-only price has no output rate. Leave that field empty.')
+        const sendLimit = grantSendLimit(checked, f.send_limit)
+        const answered = w?.requests.find((r) => r.id === f.host_request)
         const a = await request('admin/grants', {
           host_request: f.host_request || undefined,
           connection_id: grantId,
@@ -599,6 +621,7 @@ export default function Page() {
           enrollment: f.delivery === 'enroll' && !f.user_code,
           ...(f.user_code ? { user_code: f.user_code } : {}),
           ...(f.draft_limit ? { draft_limit: Number(f.draft_limit) } : {}),
+          ...sendLimit,
           ...(f.call_budget ? { call_budget: Number(f.call_budget) } : {}),
           ...(f.model
             ? {
@@ -629,6 +652,13 @@ export default function Page() {
           K(a.enrollment_token || JSON.stringify(a, null, 2))
           await load()
           return
+        }
+        if (answered) {
+          const service = w?.connections.find((c) => c.id === grantId)?.label
+          GV(
+            `${f.label} on ${answered.host} now has access to ${service} for ${f.hours} hours. ` +
+              'The agent’s openpassword pair finishes on its own.',
+          )
         }
       }
       await load()
@@ -672,6 +702,9 @@ export default function Page() {
     ),
     name = w.workspaces.find((x) => x.id === w.tenant)?.label,
     selectedConnection = w.connections.find((x) => x.id === grantId)
+  // What a request from an agent starts with: the operations that only read and so never ask the owner each time.
+  const readsOf = (c?: Connection) =>
+    c ? w.providers[c.provider].actions.filter(readsOnly).map((a) => a.id) : []
   const includes = (...values: string[]) => values.join(' ').toLowerCase().includes(q.toLowerCase())
   const list = w.connections.filter((c) =>
     includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
@@ -680,7 +713,7 @@ export default function Page() {
   const depositCard = (d: DepositView) => (
     <article key={d.id}>
       <div className="grow">
-        <strong>Add a {d.provider_name} key</strong>
+        <strong>Add a key for {d.provider_name}</strong>
         <small>
           {d.label} · from “{d.host.label || d.host.id}” · key fingerprint <code>{d.fingerprint}</code>
         </small>
@@ -689,42 +722,71 @@ export default function Page() {
     </article>
   )
   // A provider write waiting for approval, approved or denied in place wherever it is shown.
-  const approvalCard = (a: Approval) => (
-    <article key={a.id}>
-      <div className="grow">
-        <strong>{a.op}</strong>
-        <small>
-          {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
-          {w.connections.find((c) => c.id === a.conn)?.label}
-        </small>
-        <ApprovalPreview operation={a.op} value={a.preview} />
-        <div className="actions">
-          {[true, false].map((approve) => (
-            <button
-              key={String(approve)}
-              disabled={busy}
-              onClick={() =>
-                work(async () => {
-                  await request('admin/approvals/' + a.id, {
-                    approve,
-                    ...(a.op === 'loops.contacts.import_chunk'
-                      ? {
-                          shown_manifest_sha256: (a.preview as { manifest_sha256: string })
-                            .manifest_sha256,
-                        }
-                      : {}),
-                  })
-                  await load()
-                })
-              }
-            >
-              {approve ? 'Approve request' : 'Deny'}
-            </button>
-          ))}
+  const approvalCard = (a: Approval) => {
+    const agent = w.grants.find((g) => g.id === a.actor)?.label,
+      decide = (approve: boolean) =>
+        work(async () => {
+          await request('admin/approvals/' + a.id, {
+            approve,
+            ...(a.op === 'loops.contacts.import_chunk'
+              ? {
+                  shown_manifest_sha256: (a.preview as { manifest_sha256: string }).manifest_sha256,
+                }
+              : {}),
+          })
+          DN('')
+          GV(
+            (approve ? 'Approved: ' : 'Denied: ') +
+              describeAction(a.op) +
+              (agent ? ' for ' + agent : '') +
+              '.',
+          )
+          await load()
+        })
+    return (
+      <article
+        key={a.id}
+        className={a.id === linked ? 'linked' : undefined}
+        aria-current={a.id === linked ? 'true' : undefined}
+        ref={(e) => {
+          if (e && a.id === linked && scrolled.current !== a.id) {
+            scrolled.current = a.id
+            e.scrollIntoView({ block: 'center' })
+          }
+        }}
+      >
+        <div className="grow">
+          <strong>{describeAction(a.op)}</strong>
+          <small>
+            {agent} → {w.connections.find((c) => c.id === a.conn)?.label} · {a.op}
+          </small>
+          <ApprovalPreview operation={a.op} value={a.preview} />
+          <div className="actions">
+            {denying === a.id ? (
+              <>
+                <span>Deny this request? It is not carried out, and the agent is told no.</span>
+                <button disabled={busy} onClick={() => decide(false)}>
+                  Yes, deny
+                </button>
+                <button disabled={busy} onClick={() => DN('')}>
+                  Keep it
+                </button>
+              </>
+            ) : (
+              <>
+                <button disabled={busy} onClick={() => decide(true)}>
+                  Approve request
+                </button>
+                <button disabled={busy} onClick={() => DN(a.id)}>
+                  Deny
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </article>
-  )
+      </article>
+    )
+  }
   const btn = (text: string, fn: () => void) => (
     <button type="button" onClick={fn}>
       {text}
@@ -999,6 +1061,14 @@ export default function Page() {
                   To give access, first <a href="/connections">add a service account</a>.
                 </p>
               )}
+              {pathname === '/device' && w.managed_hosts && (
+                <p role="status">
+                  This workspace takes no pairing codes: agents ask through a connected computer.
+                  Connect the agent’s computer under <a href="/workspace">Workspace → Computers</a>,
+                  then run <code>openpassword pair</code> there; its request shows on{' '}
+                  <a href="/activity">Activity</a>.
+                </p>
+              )}
               {tab === 'Connections' && (
                 <div className="metrics">
                   {[
@@ -1217,13 +1287,27 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
+                {tab === 'Approvals' && given && <p role="status">{given}</p>}
+                {tab === 'Approvals' &&
+                  linked &&
+                  !given &&
+                  !w.approvals.some((a) => a.id === linked) && (
+                    <p role="status">
+                      That request is not waiting here. It may have been decided or have expired, or it
+                      may belong to another workspace or to a connection your account cannot approve:
+                      check which workspace you are in. Anything waiting here is below.
+                    </p>
+                  )}
                 {tab === 'Approvals' && w.role === 'owner' && (
                   <KeyAccess busy={busy} request={request} work={work} reload={load} />
                 )}
                 {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
                 {tab === 'Approvals' &&
                   (w.approvals.length || w.deposits?.length ? (
-                    w.approvals.filter((a) => includes(a.op, a.id)).map(approvalCard)
+                    w.approvals
+                      .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
+                      .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
+                      .map(approvalCard)
                   ) : w.key_requests?.length ? null : (
                     <div className="empty">
                       <ShieldCheck />
@@ -1400,6 +1484,7 @@ export default function Page() {
                     )}
                   </>
                 )}
+                {tab === 'Activity' && given && <p role="status">{given}</p>}
                 {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
                 {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
                   <p>
@@ -1429,6 +1514,9 @@ export default function Page() {
                           {btn('Give ' + r.label + ' access', () => {
                             show('grant')
                             AQ(r.id)
+                            GV('')
+                            // Reading only, to start: anything that writes stays one tick away and asks each time.
+                            C(readsOf(active[0]))
                           })}
                         </article>
                       ))}
@@ -1862,8 +1950,17 @@ export default function Page() {
               <>
                 <label>
                   Agent name (Required)
-                  <input name="label" required placeholder="Newsletter assistant" />
-                  <small>Your own name for it.</small>
+                  <input
+                    name="label"
+                    required
+                    placeholder="Newsletter assistant"
+                    defaultValue={w.requests.find((r) => r.id === asked)?.label}
+                  />
+                  <small>
+                    {asked
+                      ? 'The name the agent gave; change it if you like.'
+                      : 'Your own name for it.'}
+                  </small>
                 </label>
                 <label>
                   Service account (Required)
@@ -1871,7 +1968,7 @@ export default function Page() {
                     value={grantId}
                     onChange={(e) => {
                       G(e.target.value)
-                      C([])
+                      C(asked ? readsOf(w.connections.find((c) => c.id === e.target.value)) : [])
                     }}
                   >
                     {active.map((c) => (
@@ -1919,6 +2016,26 @@ export default function Page() {
                     <small>
                       Up to this many a day (UTC) are made without asking you; a HubSpot change that
                       names an audience still asks. Leave empty to be asked every time.
+                    </small>
+                  </label>
+                )}
+                {checked.some((op) => whatsappSendActions.includes(op)) && (
+                  <label>
+                    Twilio messages it may send each day (
+                    {checked.includes(templateSendAction) ? 'Required' : 'Optional'})
+                    <input
+                      name="send_limit"
+                      type="number"
+                      min={checked.includes(templateSendAction) ? 1 : 0}
+                      max="1000"
+                      required={checked.includes(templateSendAction)}
+                    />
+                    <small>
+                      Template and free-form sends count together, per day (UTC), whoever they are from or to,
+                      and you still approve each one.{' '}
+                      {checked.includes(templateSendAction)
+                        ? 'Template messages are never sent without this limit.'
+                        : 'Leave empty for no daily limit.'}
                     </small>
                   </label>
                 )}
@@ -2022,7 +2139,20 @@ export default function Page() {
                 {w.managed_hosts ? (
                   <label>
                     Which agent request (Required)
-                    <select name="host_request" required defaultValue={asked}>
+                    <select
+                      name="host_request"
+                      required
+                      defaultValue={asked}
+                      onChange={(e) => {
+                        // A name filled in from a request follows the request chosen; one the owner typed stays.
+                        if (!asked || !e.target.value) return
+                        const name = e.target.form!.elements.namedItem('label') as HTMLInputElement
+                        const labelOf = (id: string) => w.requests.find((r) => r.id === id)?.label
+                        if (name.value === labelOf(asked))
+                          name.value = labelOf(e.target.value) ?? ''
+                        AQ(e.target.value)
+                      }}
+                    >
                       <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
@@ -2033,7 +2163,7 @@ export default function Page() {
                     <small>
                       {w.requests.length
                         ? 'The request the agent made from its computer.'
-                        : 'No agent is waiting. Ask for access from the agent’s computer, then close this and refresh.'}
+                        : 'No agent is waiting. On the agent’s computer run openpassword pair; its request appears here and on Activity.'}
                     </small>
                   </label>
                 ) : (

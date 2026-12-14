@@ -20,7 +20,7 @@ The fingerprint is the first 16 hexadecimal characters of the key's SHA-256. It 
 
 ## Approve it
 
-The deposit appears in the console under **Approvals** as "Add a … key", and at the `url` the CLI printed. Compare the fingerprint with the one the computer printed, then press **Add connection** and confirm with your passkey. Adding a key needs a passkey even if your profile has none yet. The key becomes a connection owned by the organization. Agents can use it only through access you give, as for any other connection. **Refuse** discards it.
+The deposit appears in the console under **Approvals** as "Add a key for …", and at the `url` the CLI printed. Compare the fingerprint with the one the computer printed, then press **Add connection** and confirm with your passkey. Adding a key needs a passkey even if your profile has none yet. The key becomes a connection owned by the organization. Agents can use it only through access you give, as for any other connection. **Refuse** discards it.
 
 ## Keys for services OpenPassword does not call
 
@@ -55,7 +55,7 @@ The agent may send `content-type`, `accept`, `accept-language` and the `x-` head
 ## Limits
 
 - Only the owner can approve or refuse. Adding a key always needs a passkey approval: an owner who has not added a passkey is refused until they do. Refusing needs the same approval as any other console change: a passkey approval once the owner has a passkey.
-- A deposit is accepted for these provider IDs: `google_gemini`, `openai`, `openrouter`, `moonshot`, `kit`, `loops`, `hubspot`, `telegram`, `twilio`, `github_read`, `supabase`, `supabase_data`, and `stored_secret`, the key for a service OpenPassword has no fixed operations for, described above. Services that sign in through the browser, such as `google_workspace`, `notion` and the social networks, and a separate gateway's scoped token (`remote_gateway`) are refused and added from the console.
+- A deposit is accepted for these provider IDs: `google_gemini`, `openai`, `openrouter`, `moonshot`, `nebius`, `kit`, `loops`, `hubspot`, `telegram`, `twilio`, `github_read`, `supabase`, `supabase_data`, and `stored_secret`, the key for a service OpenPassword has no fixed operations for, described above. Services that sign in through the browser, such as `google_workspace`, `notion` and the social networks, and a separate gateway's scoped token (`remote_gateway`) are refused and added from the console.
 - A deposit lasts 24 hours. The sealed key is discarded when the deposit is approved or refused. After expiry it is discarded within a minute while the broker runs, at the next start if the broker was stopped, and whenever the deposit is read. A broker handing over to a new release leaves this to the new one.
 - The same key for the same service from the same computer is one deposit, however often it is sent with the same account name and ID. Sent under another name or ID while the first is waiting, it is refused: refuse the waiting one first.
 - One computer may have at most 20 deposits waiting.

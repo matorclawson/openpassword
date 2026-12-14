@@ -20,6 +20,14 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     OPENPASSWORD_BROKER: origin,
     OPENPASSWORD_HOST_SOCKET: join(home, 'bridge.sock'),
   }
+  // With a computer connected the workspace takes no pairing codes: /device says what to do instead of a dead end.
+  await page.goto(origin + '/device')
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'This workspace takes no pairing codes' })
+    .getByRole('link', { name: 'Workspace → Computers' })
+    .waitFor()
+  await captureBoth(page, 'device-needs-computer', false)
   // Hold the feed's first page until the request is made, so no later event announces it.
   let connect = () => {}
   const connected = new Promise<void>((ok) => (connect = ok))
@@ -34,19 +42,32 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   const agents: ReturnType<typeof spawn>[] = []
-  // An agent on the enrolled computer asks for access; returns what it was told.
+  // Everything each agent printed, by profile; read to the end so a later line never meets a closed pipe.
+  const printed = new Map<string, string>()
+  // An agent on the enrolled computer asks for access; returns its first line, what it was told.
   const ask = async (name: string, profile: string) => {
     const agent = spawn(process.execPath, ['public/openpassword-cli.cjs', 'pair', name], {
       env: { ...env, OPENPASSWORD_AGENT: profile },
       stdio: ['ignore', 'pipe', 'ignore'],
     })
     agents.push(agent)
-    let said = ''
-    for await (const chunk of agent.stdout!) {
-      said += chunk
-      if (said.includes('\n')) break
-    }
-    return said
+    printed.set(profile, '')
+    return new Promise<string>((resolve, reject) => {
+      const fail = (why: string) => {
+        clearTimeout(late)
+        reject(Error(name + ' ' + why))
+      }
+      const late = setTimeout(() => fail('was told nothing'), 15000)
+      agent.once('error', (error) => fail('did not start: ' + error.message))
+      agent.once('close', (code) => fail('ended (' + code + ') before being told anything'))
+      agent.stdout!.on('data', (chunk) => {
+        const all = printed.get(profile)! + chunk
+        printed.set(profile, all)
+        if (!all.includes('\n')) return
+        clearTimeout(late)
+        resolve(all.split('\n')[0])
+      })
+    })
   }
   const badge = page
     .getByRole('navigation', { name: 'Workspace navigation' })
@@ -68,15 +89,143 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       await page.getByRole('dialog').getByLabel('Which agent request').inputValue(),
       id[1],
     )
+    // One step: the name comes from the request and reading is already ticked, so Give access is the only click.
+    const dialog = page.getByRole('dialog')
+    assert.equal(await dialog.getByLabel('Agent name').inputValue(), 'Pinned reviewer')
+    assert.ok(
+      (await dialog.locator('fieldset input[type=checkbox]:checked').count()) > 0,
+      'a request starts with the reading operations ticked',
+    )
+    for (const box of await dialog.locator('fieldset input[type=checkbox]:checked').all())
+      assert.doesNotMatch(
+        (await box.locator('xpath=..').innerText()) ?? '',
+        /Asks you before each one/,
+        'only operations that never ask are ticked for you',
+      )
     await captureBoth(page, 'activity-pinned-give-access', false)
-    await page.getByRole('button', { name: 'Close dialog' }).click()
-    // Off the Activity page the badge still follows: a second request is counted without a reload.
+    const paired = agents.at(-1)!
+    const finished = once(paired, 'exit')
+    await dialog.getByRole('button', { name: 'Give access' }).click()
+    await page
+      .getByRole('status')
+      .filter({ hasText: /^Pinned reviewer on .+ now has access to .+ for 24 hours\./ })
+      .waitFor()
+    assert.equal(await pinned.getByText('Pinned reviewer asks for access').count(), 0)
+    // The agent's own `openpassword pair` ends by itself once the owner says yes.
+    const [code] = (await Promise.race([
+      finished,
+      new Promise((_, no) => setTimeout(() => no(Error('pair did not finish')), 15000)),
+    ])) as [number]
+    assert.equal(code, 0)
+    assert.match(printed.get('pinned-reviewer')!, /Device paired/)
+    await captureBoth(page, 'activity-pairing-given', false)
+    // What was given belongs to that workspace: another one, chosen on the same page, never shows it.
+    const switcher = page.getByRole('button', { name: /^Choose workspace/ })
+    const first = (await switcher.innerText()).trim()
+    await switcher.click()
+    await page.getByRole('button', { name: 'New workspace' }).click()
+    await page.getByLabel('Workspace name').fill('Second workspace')
+    await page.getByRole('dialog').locator('button.primary').click()
+    await page.getByRole('button', { name: 'Choose workspace, current Second workspace' }).waitFor()
+    assert.equal(await page.getByRole('status').filter({ hasText: 'now has access' }).count(), 0)
+    await switcher.click()
+    await page.getByRole('button', { name: first, exact: true }).click()
+    await page.getByRole('button', { name: 'Choose workspace, current ' + first }).waitFor()
+    // Off the Activity page the badge still follows: a new request is counted without a reload.
     await page.goto(origin + '/workspace')
-    await badge.filter({ hasText: '1' }).waitFor()
     const later = /Approve request (\S+) at /.exec(await ask('Pinned writer', 'pinned-writer'))
     assert.ok(later, 'the second agent is told where to get access')
-    await badge.filter({ hasText: '2' }).waitFor({ timeout: 5000 })
+    await badge.filter({ hasText: '1' }).waitFor({ timeout: 5000 })
     await captureBoth(page, 'workspace-badge-live', false)
+    // A write that waits for the owner: the agent's approval link opens that one request, marked and first, and Deny
+    // asks before it acts. The connection's key is synthetic; a denied post is never sent.
+    // The owner has a passkey by now, so the console change is approved with it, as the console itself does.
+    await page.evaluate(async () => {
+      const body = JSON.stringify({
+        provider: 'x',
+        label: 'Pinned posts',
+        external_identity: 'pinned-example',
+        secret: 'synthetic-pinned-check-only',
+      })
+      // No named function inside: the page has no helper for the names the bundler would add.
+      let r = await fetch('/api/admin/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      })
+      if (r.status === 428) {
+        const { id, options } = (await r.json()).approval
+        const pk = PublicKeyCredential as typeof PublicKeyCredential & {
+          parseRequestOptionsFromJSON(x: unknown): PublicKeyCredentialRequestOptions
+        }
+        const credential = (await navigator.credentials.get({
+          publicKey: pk.parseRequestOptionsFromJSON(options),
+        })) as PublicKeyCredential & { toJSON(): unknown }
+        const approved = await fetch('/api/profile/passkeys/approve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, response: credential.toJSON() }),
+        })
+        if (!approved.ok) throw Error('approval: ' + approved.status)
+        r = await fetch('/api/admin/connections', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'OpenPassword-Approval': (await approved.json()).proof,
+          },
+          body,
+        })
+      }
+      if (!r.ok) throw Error('connection: ' + r.status)
+    })
+    await page.goto(origin + '/activity')
+    const writer = agents.at(-1)!
+    const writerPaired = once(writer, 'exit')
+    await pinned.getByRole('button', { name: 'Give Pinned writer access' }).click()
+    await dialog
+      .getByLabel('Service account')
+      .selectOption(
+        (await dialog.locator('option', { hasText: 'Pinned posts' }).getAttribute('value'))!,
+      )
+    await dialog.locator('input[value="x.publish"]').check()
+    await dialog.getByRole('button', { name: 'Give access' }).click()
+    await writerPaired
+    const asked = await new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        ['public/openpassword-cli.cjs', 'operation', 'x.publish', 'pinned-post-1'],
+        { env: { ...env, OPENPASSWORD_AGENT: 'pinned-writer' }, timeout: 30000 },
+        (error, stdout) => (error ? reject(Error('Test CLI failed: operation')) : resolve(stdout)),
+      )
+      child.stdin!.end(JSON.stringify({ text: 'Synthetic pinned check' }))
+    })
+    const waiting = JSON.parse(asked) as { status: string; approval_url: string }
+    assert.equal(waiting.status, 'approval_required')
+    await page.goto(waiting.approval_url)
+    const linked = page.locator('article[aria-current="true"]')
+    await linked.getByText('Post on X', { exact: true }).waitFor()
+    assert.equal(
+      await page
+        .locator('article')
+        .filter({ hasText: 'Pinned writer →' })
+        .first()
+        .getAttribute('aria-current'),
+      'true',
+    )
+    await captureBoth(page, 'approval-linked', false)
+    await linked.getByRole('button', { name: 'Deny' }).click()
+    await linked.getByText('Deny this request?').waitFor()
+    await captureBoth(page, 'approval-deny-confirm', false)
+    await linked.getByRole('button', { name: 'Yes, deny' }).click()
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Denied: Post on X for Pinned writer.' })
+      .waitFor()
+    assert.equal(await page.locator('article[aria-current="true"]').count(), 0)
+    // A link to a request that is not listed here says what that can mean, not that it is finished.
+    await page.goto(waiting.approval_url)
+    await page.getByRole('status').filter({ hasText: 'That request is not waiting here.' }).waitFor()
+    assert.equal(await page.locator('article[aria-current="true"]').count(), 0)
     // A deposited key waits in the same list.
     await new Promise<void>((resolve, reject) => {
       const child = execFile(
@@ -97,7 +246,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     })
     await page.goto(origin + '/activity')
     const deposit = pinned.locator('article').filter({ hasText: 'Pinned models' })
-    await deposit.getByText(/^Add a .+ key$/).waitFor()
+    await deposit.getByText(/^Add a key for .+$/).waitFor()
     await deposit.getByRole('link', { name: 'Review' }).waitFor()
     await captureBoth(page, 'activity-pinned-deposit', false)
     // The tab's title carries the count of what waits, so it shows from another tab.
@@ -111,12 +260,19 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         db.close()
       }
     }
-    expire(later[1]!)
-    await badge.filter({ hasText: '1' }).waitFor({ timeout: 15000 })
+    // Every request asked so far has been answered, so a new one is left waiting to expire.
+    const unanswered = /Approve request (\S+) at /.exec(await ask('Pinned expirer', 'pinned-expirer'))
+    assert.ok(unanswered, 'the agent is told where to get access')
+    await badge.filter({ hasText: '1' }).waitFor({ timeout: 5000 })
+    expire(unanswered[1]!)
+    await badge.waitFor({ state: 'hidden', timeout: 15000 })
+    // The pinned list drops an expired request too.
+    const last = /Approve request (\S+) at /.exec(await ask('Pinned leaver', 'pinned-leaver'))
+    assert.ok(last, 'the third agent is told where to get access')
     await page.goto(origin + '/activity')
-    await pinned.getByText('Pinned reviewer asks for access').waitFor()
-    expire(id[1]!)
-    await pinned.getByText('Pinned reviewer asks for access').waitFor({ state: 'hidden', timeout: 5000 })
+    await pinned.getByText('Pinned leaver asks for access').waitFor({ timeout: 5000 })
+    expire(last[1]!)
+    await pinned.getByText('Pinned leaver asks for access').waitFor({ state: 'hidden', timeout: 5000 })
     const workspace = /\/api\/admin\/workspace\?/
     let reads = 0
     const count = (response: { url(): string }) => {

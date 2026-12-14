@@ -1,4 +1,5 @@
 import { telegramRead, twilioReads } from './connector-reads.js'
+import { twilioTemplateSend } from './connector-sends.js'
 import { loopEffects, loopsDraftBody } from './loops-draft.js'
 import { revolutQuery, expenseQuery, labelQuery } from './revolut.js'
 export { checkContactEmail } from './contact-email.js'
@@ -305,6 +306,14 @@ export const providers: Record<string, Provider> = {
       'To From Body',
       'To From Body',
     ),
+    action(
+      twilioTemplateSend,
+      '/2010-04-01/Accounts/~account/Messages.json',
+      '',
+      'POST',
+      'to content_sid variables',
+      'to content_sid',
+    ),
   ),
   bluesky: provider(
     'Bluesky',
@@ -448,6 +457,7 @@ export const providers: Record<string, Provider> = {
       ['openai', 'OpenAI', 'https://api.openai.com/v1'],
       ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1'],
       ['moonshot', 'Moonshot', 'https://api.moonshot.ai/v1'],
+      ['nebius', 'Nebius Token Factory', 'https://api.tokenfactory.nebius.com/v1'],
     ].map(([id, name, origin]) => [
       id,
       provider(
