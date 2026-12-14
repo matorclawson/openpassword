@@ -156,7 +156,8 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
     process.env.OPENPASSWORD_HOST_SOCKET = earlier
     computers.forEach((c) => c.close())
     await api.close()
-    rmSync(base, { recursive: true, force: true })
+    // A detached keeper may still be writing its last lines here.
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
   const run = (verb: string, args: string[], extra?: Parameters<typeof deps>[0]) =>
     secretAccessCommand(verb, args, deps(extra))
