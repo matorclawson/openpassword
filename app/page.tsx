@@ -9,6 +9,7 @@ import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
 import { describeAction } from './action-words'
+import { revokeGone, revokeTarget } from './revoke-target'
 import { BundlePage } from './bundle-page'
 import { DepositPage } from './deposit-page'
 import { HostRequestPage } from './host-request-page'
@@ -625,7 +626,8 @@ export default function Page() {
         )
       if (modal === 'revoke') {
         // What is revoked follows the item chosen, not the page it was chosen on.
-        const target = revoking()
+        const target = revokeTarget(w!, selected)
+        if (!target) throw Error(revokeGone)
         await request('admin/' + target.path + '/' + selected, undefined, 'DELETE')
         GV(target.label + ': access revoked.')
       }
@@ -847,28 +849,7 @@ export default function Page() {
       Revoke access
     </button>
   )
-  function revoking() {
-    const c = w!.connections.find((x) => x.id === selected),
-      g = w!.grants.find((x) => x.id === selected),
-      m = w!.members.find((x) => x.id === selected)
-    return c
-      ? {
-          path: 'connections',
-          label: c.label,
-          effect: 'Agents using it are refused from now on, and its agent access stops working.',
-        }
-      : g
-        ? {
-            path: 'grants',
-            label: g.label,
-            effect: 'Its next call is refused; a call already under way may finish.',
-          }
-        : {
-            path: 'members',
-            label: m?.label ?? '',
-            effect: 'They are signed out of this workspace and cannot open it again.',
-          }
-  }
+  const target = modal === 'revoke' ? revokeTarget(w, selected) : undefined
   const grantState = (g: Grant) =>
     !g.active
       ? 'Revoked'
@@ -1951,7 +1932,13 @@ export default function Page() {
             )}
             {modal === 'revoke' && (
               <p>
-                Revoke access for <strong>{revoking().label}</strong>? {revoking().effect}
+                {target ? (
+                  <>
+                    Revoke access for <strong>{target.label}</strong>? {target.effect}
+                  </>
+                ) : (
+                  revokeGone
+                )}
               </p>
             )}
             {modal === 'deleteItem' && <p>Delete this vault item from the workspace?</p>}
@@ -2284,7 +2271,9 @@ export default function Page() {
             )}
             <button
               className="primary"
-              disabled={busy || (modal === 'grant' && !checked.length)}
+              disabled={
+                busy || (modal === 'grant' && !checked.length) || (modal === 'revoke' && !target)
+              }
               aria-describedby={modal === 'grant' && !checked.length ? 'grant-blocked' : undefined}
             >
               {
