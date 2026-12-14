@@ -24,6 +24,7 @@ import { ActivityFeed, watchActivity } from './activity-feed'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
+import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
 import { sealInput } from './intake'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -609,6 +610,7 @@ export default function Page() {
           )
         if (f.budget && inputOnly && f.output_rate)
           throw Error('An input-only price has no output rate. Leave that field empty.')
+        const sendLimit = grantSendLimit(checked, f.send_limit)
         const answered = w?.requests.find((r) => r.id === f.host_request)
         const a = await request('admin/grants', {
           host_request: f.host_request || undefined,
@@ -619,6 +621,7 @@ export default function Page() {
           enrollment: f.delivery === 'enroll' && !f.user_code,
           ...(f.user_code ? { user_code: f.user_code } : {}),
           ...(f.draft_limit ? { draft_limit: Number(f.draft_limit) } : {}),
+          ...sendLimit,
           ...(f.call_budget ? { call_budget: Number(f.call_budget) } : {}),
           ...(f.model
             ? {
@@ -2013,6 +2016,26 @@ export default function Page() {
                     <small>
                       Up to this many a day (UTC) are made without asking you; a HubSpot change that
                       names an audience still asks. Leave empty to be asked every time.
+                    </small>
+                  </label>
+                )}
+                {checked.some((op) => whatsappSendActions.includes(op)) && (
+                  <label>
+                    Twilio messages it may send each day (
+                    {checked.includes(templateSendAction) ? 'Required' : 'Optional'})
+                    <input
+                      name="send_limit"
+                      type="number"
+                      min={checked.includes(templateSendAction) ? 1 : 0}
+                      max="1000"
+                      required={checked.includes(templateSendAction)}
+                    />
+                    <small>
+                      Template and free-form sends count together, per day (UTC), whoever they are from or to,
+                      and you still approve each one.{' '}
+                      {checked.includes(templateSendAction)
+                        ? 'Template messages are never sent without this limit.'
+                        : 'Leave empty for no daily limit.'}
                     </small>
                   </label>
                 )}
