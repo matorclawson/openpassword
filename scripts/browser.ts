@@ -103,8 +103,15 @@ try {
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Create account' }).click()
-      await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
-      if (demo) return companyDemo(p, browser, origin)
+      // Activity is the owner's home, so a new owner lands there.
+      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/activity')
+      if (demo) {
+        // The company demo tells the shared-vault story, which starts on the team page.
+        await p.goto(origin + '/team')
+        await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
+        return companyDemo(p, browser, origin)
+      }
       const contract = await p.request.get(origin + '/v1/openapi.json')
       assert.equal(contract.status(), 200)
       assert.equal((await contract.json()).openapi, '3.1.0')
@@ -205,6 +212,12 @@ try {
       assert.equal(new URL(p.url()).pathname, '/activity')
       await p.request.delete(origin + '/api/admin/grants/' + token.device_id)
       await p.getByText('Access revoked', { exact: true }).waitFor()
+      // The row names the agent access it is about and links to it, rather than showing its ID.
+      const revoked = p.locator('article').filter({ hasText: 'Access revoked' }).first()
+      const named = revoked.getByRole('link', { name: 'Remote Codex', exact: true })
+      await named.waitFor()
+      assert.equal(await named.getAttribute('href'), '/grants')
+      assert.equal(await revoked.getByText(token.device_id).count(), 0)
       await p.reload()
       await p.getByText('Access revoked', { exact: true }).waitFor()
       await p.getByRole('link', { name: 'Consumption', exact: true }).click()
@@ -230,10 +243,20 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).click()
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await checkScreen(p, 'sign-in')
+      // A returning owner signing in on / lands on Activity too.
+      await p.goto(origin + '/')
+      await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
+      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/activity')
+      // / with a query is left as it is.
+      await p.goto(origin + '/?from=browser-check')
+      // The redirect, if any, runs before the signed-in page renders.
+      await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname + new URL(p.url()).search, '/?from=browser-check')
       await p.setViewportSize({ width: 1280, height: 900 })
       await p.goto(origin + '/private-vault')
       let recovery: string
