@@ -74,6 +74,25 @@ After a production build, in the project root on a development or gate machine, 
 - An owner can register a Loops or Twilio signing secret using `POST /admin/webhooks` with `connection_id` and a sealed secret from the intake workflow. Configure the returned HTTPS callback with the provider. Read the encrypted delivery inbox via `GET /admin/webhooks/{id}/events?after=0&limit=50`. The cursor is the sequence of the last delivery. Revoke with `DELETE /admin/webhooks/{id}`.
 - Use `@openpassword/connectors/local` for local media and notebook operations, `@openpassword/connectors/webhooks` for signature verification, and `@openpassword/connectors/x-thread` for digest-bound X thread planning.
 
+## WhatsApp template sends through Twilio
+
+`twilio.messages.send_template` sends a template the owner listed on the connection. The connection's resources hold exactly one `whatsapp:+…` sender number and one `template:HX…` entry per allowed template (copy the content SID from Twilio; `=name` after it is the name shown at approval). Resources are set when the connection is added, so to change the list add a new connection. Agent access that includes this operation needs a daily send limit of at least 1. Each send still waits for approval. Template and free-form `twilio.messages.send` attempts share the limit, per UTC day.
+
+A refusal names one of these codes:
+
+| Code | What to do |
+|---|---|
+| `twilio_template_not_allowed` | The content SID is not listed on the connection. Use a listed one, or add a connection that lists it. |
+| `twilio_send_cap_zero` | The access has no daily send limit, or a limit of 0. Give access again with a limit of at least 1. |
+| `twilio_daily_cap_exhausted` | Today's limit is used up. Wait for the next UTC day, or give access again with a higher limit. |
+| `twilio_resource_unavailable` | The connection does not list exactly one `whatsapp:` sender. Add a connection that does. |
+| `twilio_request_invalid` | The arguments do not fit the operation (recipient, content SID or variables). Correct them. |
+| `twilio_credential_unavailable` | The stored credential is not `accountSID:authToken` or `accountSID:keySID:secret`. Rotate it. |
+| `twilio_credential_refused` | Twilio rejected the credential. Rotate it. |
+| `twilio_request_refused` | Twilio refused the request. Check the recipient and the template's approval state in Twilio. |
+
+An attempt counts against the limit even when Twilio then refuses it. If the outcome is unknown (`provider_unavailable`), check Twilio before sending under a new idempotency key.
+
 ## Linux service identities
 
 The two systemd units in deploy/systemd run the broker and console under separate dynamic users. Place the built tree in /opt/openpassword/releases/<version>, readable by both services, and point the root-owned symlink /opt/openpassword/current at it (switch the symlink to roll back), with no system Node needed: the release bundles Node.js under `node/bin/node`, which the units run by absolute path. Install the units in /etc/systemd/system. The broker owns its private state directory. Set OPENPASSWORD_WEB_ORIGIN in a broker unit override to the externally visible console origin before enabling the services. For an existing instance, migrate the vault and its installation key during an offline maintenance window. Set up and verify HTTPS routing for your domain before connecting remote clients.
