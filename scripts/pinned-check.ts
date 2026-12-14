@@ -344,6 +344,26 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await page.evaluate("sessionStorage.removeItem('pinned-notify')")
   } finally {
     connect()
+    // A shared service that has run out is extended only by someone who manages it; others are told whom to ask.
+    for (const manage of [false, true]) {
+      await page.route(workspace, async (route) => {
+        const response = await route.fetch()
+        const body = await response.json()
+        const connections = body.connections.map((c: object) => ({
+          ...c,
+          access_expires_at: 1000,
+          manage,
+          recipient_expiries: manage ? {} : undefined,
+        }))
+        await route.fulfill({ response, json: { ...body, connections } })
+      })
+      await page.goto(origin + '/agent-access')
+      await page.getByRole('status').filter({ hasText: 'Give access is off because' }).waitFor()
+      const extend = await page.getByRole('button', { name: /^Extend / }).count()
+      assert.equal(extend > 0, manage, 'Extend is offered to a manager only')
+      assert.equal((await page.getByText('Ask whoever manages it to extend it.').count()) > 0, !manage)
+      await page.unroute(workspace)
+    }
     await page.unroute('**/api/admin/activity')
     for (const agent of agents) agent.kill()
     bridge.kill()

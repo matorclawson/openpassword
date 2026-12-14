@@ -1066,7 +1066,9 @@ export default function Page() {
                       <p key={c.id}>
                         Give access is off because {c.label} expired on{' '}
                         {stamp(c.access_expires_at!)}.{' '}
-                        {btn('Extend ' + c.label, () => show('sharing', c.id))}
+                        {c.manage
+                          ? btn('Extend ' + c.label, () => show('sharing', c.id))
+                          : 'Ask whoever manages it to extend it.'}
                       </p>
                     ))}
                   </div>
