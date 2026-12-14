@@ -13,6 +13,7 @@
 - **Nebius Token Factory as a model provider.** A `nebius` connection (origin `https://api.tokenfactory.nebius.com/v1`) can back a model grant for `nebius.chat`, and its key can be deposited with `openpassword key deposit nebius ...`. A missing length limit is added as `max_tokens`.
 - **Workspaces in the owner's order.** The owner can rename a workspace (`POST /admin/workspaces/{id}` `{label}`) and set the order of all of them at once (`POST /admin/workspaces/order` `{ids}`); the workspace list and the switcher follow it, and workspaces without a place come after, by name. The order is kept in a table of its own (`workspace_positions`), so the database stays compatible with earlier releases: one rolled back to keeps working and lists workspaces by name, and the order returns with this release.
 - **Send WhatsApp template messages.** `twilio.messages.send_template` sends a template the owner listed on the connection, from its configured sender, after the owner approves it. A grant's new `send_limit` caps WhatsApp sends per day. See [the connector contracts](contracts/v1/README.md#whatsapp-template-sends).
+- **A command-line or MCP caller can state the connector revision.** `openpassword invoke-json`, the MCP `invoke` tool and both Node clients now pass `connector_revision` to the broker, which refuses a revision it does not run.
 
 ## 0.5.8 · 2026-12-12
 
