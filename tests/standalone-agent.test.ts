@@ -92,6 +92,19 @@ test(
     })
     assert.ok(!invoked.isError, JSON.stringify(invoked))
     assert.ok(!JSON.stringify(invoked).includes('private-upstream'))
+    // The MCP tool passes a stated connector revision on: the broker refuses one it does not run.
+    const revised = await client.callTool({
+      name: 'invoke',
+      arguments: {
+        connection_id: connection,
+        operation_id: 'github.user.get',
+        arguments: {},
+        idempotency_key: 'sample-other-revision',
+        connector_revision: 'github.other@9',
+      },
+    })
+    assert.ok(revised.isError, JSON.stringify(revised))
+    assert.match(JSON.stringify(revised), /400/)
     // A reveal hands out the key itself, so it is never offered to a model, whatever the access says.
     const reveal = await client.callTool({
       name: 'invoke',
