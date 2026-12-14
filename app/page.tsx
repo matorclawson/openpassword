@@ -22,6 +22,7 @@ import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
 import { ActivityFeed, watchActivity } from './activity-feed'
+import { describeActivityId, requestAnchor } from './activity-names'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
@@ -334,8 +335,9 @@ export default function Page() {
   useEffect(() => {
     load()
       .then((data) => {
+        // Activity is the owner's home: what waits for them is pinned there.
         if (data.role === 'owner' && location.pathname === '/' && !location.search)
-          history.replaceState(null, '', '/team')
+          history.replaceState(null, '', '/activity')
         // Back from Google: say which connection this was, then drop the marker from the address.
         const back = new URLSearchParams(location.search),
           joined = back.get('connected') || back.get('reconnected') || back.get('other_account'),
@@ -482,6 +484,8 @@ export default function Page() {
     if (saidIn.current && saidIn.current !== w?.tenant) setSaid({ tenant: '', text: '' })
     saidIn.current = w?.tenant
   }, [w?.tenant])
+  // What an activity row is about (app/activity-names.ts says which IDs can be named). Unknown IDs stay as they are.
+  const describe = (id: string) => (w ? describeActivityId(w, id) : undefined)
   function close() {
     M('')
     AQ('')
@@ -727,7 +731,8 @@ export default function Page() {
             request={request}
             done={async (setup) => {
               const data = await load()
-              if (setup || (data.role === 'owner' && pathname === '/')) go('Team overview')
+              // Activity is the owner's home, for a new workspace too: what waits for them is pinned there.
+              if (setup || (data.role === 'owner' && pathname === '/')) go('Activity')
             }}
           />
           {error}
@@ -1568,7 +1573,7 @@ export default function Page() {
                     <section className="authentication pinned" aria-labelledby="waiting-heading">
                       <h2 id="waiting-heading">Waiting for you</h2>
                       {w.requests.map((r) => (
-                        <article key={r.id}>
+                        <article key={r.id} id={requestAnchor(r.id)}>
                           <div className="grow">
                             <strong>{r.label} asks for access</strong>
                             <small>
@@ -1601,6 +1606,7 @@ export default function Page() {
                   <ActivityFeed
                     key={w.tenant}
                     query={q}
+                    describe={describe}
                     onNew={() => void load().catch(() => {})}
                   />
                 )}
