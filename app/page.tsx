@@ -619,19 +619,12 @@ export default function Page() {
           'admin/connections/' + selected + '/rotate',
           sourceItem ? { vault_item_id: sourceItem.id } : { sealed },
         )
-      if (modal === 'revoke')
-        await request(
-          'admin/' +
-            (tab === 'Workspace' || tab === 'Team overview'
-              ? 'members'
-              : tab === 'Agent access'
-                ? 'grants'
-                : 'connections') +
-            '/' +
-            selected,
-          undefined,
-          'DELETE',
-        )
+      if (modal === 'revoke') {
+        // What is revoked follows the item chosen, not the page it was chosen on.
+        const target = revoking()
+        await request('admin/' + target.path + '/' + selected, undefined, 'DELETE')
+        GV(target.label + ': access revoked.')
+      }
       if (modal === 'workspace') {
         const a = await request('admin/workspaces', { label: f.label })
         await request('admin/switch', a)
@@ -838,6 +831,39 @@ export default function Page() {
       {text}
     </button>
   )
+  // One way to revoke (usability rule 9): the same button on connections, agent access and members, named for what it
+  // revokes, then the same confirmation, which says what stops.
+  const revokeButton = (id: string, label: string) => (
+    <button
+      type="button"
+      aria-label={'Revoke access for ' + label}
+      onClick={() => show('revoke', id)}
+    >
+      Revoke access
+    </button>
+  )
+  function revoking() {
+    const c = w!.connections.find((x) => x.id === selected),
+      g = w!.grants.find((x) => x.id === selected),
+      m = w!.members.find((x) => x.id === selected)
+    return c
+      ? {
+          path: 'connections',
+          label: c.label,
+          effect: 'Agents using it are refused from now on, and its agent access stops working.',
+        }
+      : g
+        ? {
+            path: 'grants',
+            label: g.label,
+            effect: 'Its next call is refused; a call already under way may finish.',
+          }
+        : {
+            path: 'members',
+            label: m?.label ?? '',
+            effect: 'They are signed out of this workspace and cannot open it again.',
+          }
+  }
   const grantState = (g: Grant) =>
     !g.active
       ? 'Revoked'
@@ -975,6 +1001,8 @@ export default function Page() {
           </div>
         </header>
         <div className="canvas">
+          {/* What was just done (given, approved, revoked, connected), on whichever page it was done. */}
+          {given && <p role="status">{given}</p>}
           {hostRequest ? (
             <>
               {error && !modal && error}
@@ -1131,7 +1159,6 @@ export default function Page() {
                   <a href="/activity">Activity</a>.
                 </p>
               )}
-              {tab === 'Connections' && given && <p role="status">{given}</p>}
               {tab === 'Connections' && (
                 <div className="metrics">
                   {[
@@ -1243,10 +1270,7 @@ export default function Page() {
                             {c.provider === 'google_workspace'
                               ? btn('Reconnect', () => show('reconnect', c.id))
                               : btn('Rotate', () => show('rotate', c.id))}
-                            <details className="dangerMenu">
-                              <summary>More actions</summary>
-                              {btn('Revoke', () => show('revoke', c.id))}
-                            </details>
+                            {revokeButton(c.id, c.label)}
                           </div>
                         )}
                       </article>
@@ -1336,9 +1360,7 @@ export default function Page() {
                               </small>
                             </details>
                           </div>
-                          {g.active && g.expires > Date.now()
-                            ? btn('Revoke', () => show('revoke', g.id))
-                            : null}
+                          {g.active && g.expires > Date.now() ? revokeButton(g.id, g.label) : null}
                         </article>
                       ))
                   ) : (
@@ -1352,7 +1374,6 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
-                {tab === 'Approvals' && given && <p role="status">{given}</p>}
                 {tab === 'Approvals' &&
                   linked &&
                   !given &&
@@ -1399,9 +1420,7 @@ export default function Page() {
                                 <strong>{m.label}</strong>
                                 <small>{m.role}</small>
                               </div>
-                              {m.active
-                                ? btn('Remove access', () => show('revoke', m.id))
-                                : 'Removed'}
+                              {m.active ? revokeButton(m.id, m.label) : 'Revoked'}
                             </article>
                           ))}
                       </section>
@@ -1549,7 +1568,6 @@ export default function Page() {
                     )}
                   </>
                 )}
-                {tab === 'Activity' && given && <p role="status">{given}</p>}
                 {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
                 {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
                   <p>
@@ -1927,13 +1945,7 @@ export default function Page() {
             )}
             {modal === 'revoke' && (
               <p>
-                Revoke access for{' '}
-                <strong>
-                  {w.connections.find((c) => c.id === selected)?.label ||
-                    w.grants.find((g) => g.id === selected)?.label ||
-                    w.members.find((m) => m.id === selected)?.label}
-                </strong>
-                ? New calls using this access will be refused.
+                Revoke access for <strong>{revoking().label}</strong>? {revoking().effect}
               </p>
             )}
             {modal === 'deleteItem' && <p>Delete this vault item from the workspace?</p>}
