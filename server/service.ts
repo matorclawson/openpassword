@@ -1219,6 +1219,8 @@ function createService(
   })
   api.delete('/admin/items/:id', async (r) => {
     const s = session(r)
+    // Another workspace's item is unavailable, whatever rules it is under.
+    if (!get('SELECT 1 FROM items WHERE id=? AND tenant=?', id(r), s.tenant)) fail(404, 'Item unavailable')
     if (s.role !== 'owner' && keyAccess.restricted(id(r))) fail(403, 'Owner required for a release signing key')
     return tx(() => {
       if (

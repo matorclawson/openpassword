@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A connection does not move while an approved write waits to run.** It now counts as unfinished work: let the agent run it, or revoke that access.
 - **A release signer's approvals can be accounted for.** A spent one reads `used`, not `expired`; the computer and agent that asked can read a machine-readable receipt (`openpassword secret receipt`, or `secret sign --receipt FILE`); and a request to sign one file no longer replaces the waiting or approved request for another. See [receipts](docs/key-access.md#receipts-and-the-used-state).
 - **Compatibility.** Adds one table (`release_uses`) and one index, and alters no table. A new request state, `used`, and a new route, `/v1/secrets/requests/:id/receipt`. A 0.5.8 client treats `used` as ended, as it did `expired`, and `secret receipt` needs a broker of this version. Uses spent before the upgrade have no receipt and still read `expired`.
 - **The Dostoevsky gateway is now the Rust one.** It takes the same flags and answers the same client, and its journal is private to each run, so there is nothing to migrate. Building from source now needs Rust 1.97.0 as well as Go.

@@ -767,6 +767,17 @@ test('a workspace editor can neither reveal nor delete a release signing key', a
   assert.equal((await w.send('PUT', '/admin/secret-items/' + w.items.openai + '/rules', { access_id: asked.id })).statusCode, 200)
   assert.equal((await reveal()).statusCode, 403)
   assert.equal((await remove()).statusCode, 403)
+  // To an editor of another workspace the item is unavailable, not under signing rules.
+  const elsewhere = (await w.send('POST', '/admin/workspaces', { label: 'Other' })).json().id
+  assert.equal((await w.send('POST', '/admin/switch', { id: elsewhere })).statusCode, 200)
+  const outsider = (await w.send('POST', '/admin/members', { label: 'Other editor', role: 'editor' })).json()
+  const entered = await w.api.inject({ method: 'POST', url: '/admin/login', payload: { token: outsider.token } })
+  const foreign = await w.api.inject({
+    method: 'DELETE',
+    url: '/admin/items/' + w.items.openai,
+    headers: { cookie: String(entered.headers['set-cookie']).split(';')[0] },
+  })
+  assert.equal(foreign.statusCode, 404, foreign.body)
 })
 
 // A synthetic release signer: a fresh key and made-up Apple material.

@@ -257,6 +257,24 @@ test('a move is refused for a personal connection, unfinished work, staged files
     UPDATE runs SET state='done' WHERE id='run-1'; UPDATE gemini_references SET expires=1 WHERE id='ref-1';
     DELETE FROM connection_items; UPDATE grant_issuers SET profile='owner';`)
   assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
+  // An approved write that has not run stops a move while its access is live: it would run in the other workspace.
+  w.db.exec(`INSERT INTO runs(id,tenant,actor,conn,op,idem,hash,revision,state,created)
+    SELECT 'run-2','${home}','${grant}','${connection}','openai.chat','k2','h',revision,'approved',0
+    FROM connections WHERE id='${connection}'`)
+  const waiting = await w.plan(connection, target, hosts)
+  assert.deepEqual(w.codes(waiting), ['work_in_progress'])
+  assert.deepEqual(waiting.json().blockers[0].ids, ['run-2'])
+  // Not once the connection has a later revision, which refuses that approval.
+  w.db.exec(`UPDATE connections SET revision=revision+1 WHERE id='${connection}'`)
+  assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
+  w.db.exec(`UPDATE connections SET revision=revision-1 WHERE id='${connection}'`)
+  // Not once that access is revoked, which leaves nothing able to run it.
+  w.db.exec(`UPDATE grants SET active=0 WHERE id='${grant}'`)
+  assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
+  // Nor when it is a batch's approval, which stays approved after its batch is finished.
+  w.db.exec(`UPDATE grants SET active=1 WHERE id='${grant}';
+    INSERT INTO batches(id,approval,state) VALUES('batch-1','run-2','completed')`)
+  assert.deepEqual(w.codes(await w.plan(connection, target, hosts)), [])
   // An unknown workspace, the same workspace, and a bad pair are refused before anything is read.
   assert.equal((await w.plan(connection, 'nowhere', hosts)).statusCode, 404)
   assert.equal((await w.plan(connection, home, hosts)).statusCode, 409)

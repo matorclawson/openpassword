@@ -37,7 +37,7 @@ rebinds each agent access to that counterpart. After the move, the agent signs t
 | Code | Why | What to do |
 | --- | --- | --- |
 | `personal_connection` | The connection is personal, or shared with chosen people of the old workspace. | Make it an organization connection first. |
-| `work_in_progress` | A call, a batch or an issue run on it has not finished. | Wait for it, or end it. |
+| `work_in_progress` | A call, a batch or an issue run on it has not finished, or a write was approved and has not run yet. | Wait for it, or end it. |
 | `staged_files` | Files staged for it have not expired. | Wait for them to expire. |
 | `linked_item` | A vault item is linked to it. Vault items stay in their workspace. | Unlink it. |
 | `member_issued_access` | A member issued agent access to it. Members belong to one workspace. | The owner issues that access again after the move. |

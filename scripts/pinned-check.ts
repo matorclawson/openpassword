@@ -249,7 +249,8 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       .getByRole('status')
       .filter({ hasText: 'Denied: Post on X for Pinned writer.' })
       .waitFor()
-    assert.equal(await page.locator('article[aria-current="true"]').count(), 0)
+    // The page says so before it has read the list again.
+    await page.locator('article[aria-current="true"]').waitFor({ state: 'detached' })
     // A link to a request that is not listed here says what that can mean, not that it is finished.
     await page.goto(waiting.approval_url)
     await page.getByRole('status').filter({ hasText: 'That request is not waiting here.' }).waitFor()
