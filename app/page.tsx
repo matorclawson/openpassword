@@ -319,7 +319,8 @@ export default function Page() {
     [checked, C] = useState<string[]>([])
   // What was just done is shown only in the workspace it was done in, from the first render of another one.
   const given = said.tenant === w?.tenant ? said.text : ''
-  const GV = (text: string) => setSaid({ tenant: w?.tenant ?? '', text })
+  // A caller that ran before this page had a workspace names the one it just read.
+  const GV = (text: string, tenant = w?.tenant ?? '') => setSaid({ tenant, text })
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -350,6 +351,7 @@ export default function Page() {
               back.has('reconnected')
                 ? `${c.label} (${c.identity}) is reconnected. Agent access on it keeps working.`
                 : `${c.label} (${c.identity}) is connected. Give an agent access to it from here.`,
+              data.tenant,
             )
           history.replaceState(null, '', location.pathname)
         }
