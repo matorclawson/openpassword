@@ -20,6 +20,14 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     OPENPASSWORD_BROKER: origin,
     OPENPASSWORD_HOST_SOCKET: join(home, 'bridge.sock'),
   }
+  // With a computer connected the workspace takes no pairing codes: /device says what to do instead of a dead end.
+  await page.goto(origin + '/device')
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'This workspace takes no pairing codes' })
+    .getByRole('link', { name: 'Workspace → Computers' })
+    .waitFor()
+  await captureBoth(page, 'device-needs-computer', false)
   // Hold the feed's first page until the request is made, so no later event announces it.
   let connect = () => {}
   const connected = new Promise<void>((ok) => (connect = ok))
