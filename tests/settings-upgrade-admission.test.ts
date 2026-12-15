@@ -23,4 +23,19 @@ test('upgrade admission requires an owner session, same origin, and a single-use
   const next = (await get(cookie)).json().challenge
   assert.notEqual(next, challenge)
   assert.equal((await post({ challenge: next, confirm: true }, { 'sec-fetch-site': 'cross-site' })).statusCode, 403)
+  const withoutOrigin = await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie } })
+  assert.equal(withoutOrigin.statusCode, 403)
+  const otherLogin = await api.inject({ method: 'POST', url: '/admin/login', payload: { token: readFileSync(join(dir, 'operator.token'), 'utf8') } })
+  const otherCookie = String(otherLogin.headers['set-cookie']).split(';')[0]
+  const wrongSession = await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: otherCookie, origin } })
+  assert.equal(wrongSession.statusCode, 403)
+  const simultaneous = await Promise.all([post({ challenge: next, confirm: true }), post({ challenge: next, confirm: true })])
+  assert.deepEqual(simultaneous.map((r) => r.statusCode).sort(), [403, 503])
+  for (const role of ['editor', 'viewer']) {
+    const made = await api.inject({ method: 'POST', url: '/admin/members', payload: { label: role, role }, headers: { cookie } })
+    const memberLogin = await api.inject({ method: 'POST', url: '/admin/login', payload: { token: made.json().token } })
+    const memberCookie = String(memberLogin.headers['set-cookie']).split(';')[0]
+    assert.equal((await get(memberCookie)).statusCode, 403)
+    assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: memberCookie, origin } })).statusCode, 403)
+  }
 })
