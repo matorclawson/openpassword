@@ -1004,7 +1004,8 @@ function createService(
             ? 'starting'
             : 'ok',
     drain_supported: true,
-    in_flight: inFlight,
+    // A disconnected request can still have unsettled model work.
+    in_flight: Math.max(inFlight, update.calls.size),
     build,
   }))
   // The connector operations this build knows are shown to the owner only: the surface is not published.
