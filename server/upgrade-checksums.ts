@@ -24,9 +24,12 @@ export function verifyUpgradeChecksums(
     const lines = text.slice(0, -1).split('\n')
     if (lines.length !== expected.length || artifacts.size !== expected.length) return false
     const byName = new Map<string, ExpectedArtifact>()
+    const folded = new Set<string>()
     for (const item of expected) {
       if (!namePattern.test(item.name) || !digestPattern.test(item.sha256) ||
-          !Number.isSafeInteger(item.size) || item.size < 0 || byName.has(item.name)) return false
+          !Number.isSafeInteger(item.size) || item.size < 0 || byName.has(item.name) ||
+          folded.has(item.name.toLowerCase())) return false
+      folded.add(item.name.toLowerCase())
       byName.set(item.name, item)
     }
     let previous = ''
