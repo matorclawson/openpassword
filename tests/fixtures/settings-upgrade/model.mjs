@@ -13,6 +13,7 @@ export async function upgradeFixture({ owner, csrf, confirmed, manifest, signatu
         createHash('sha256').update(archive).digest('hex') !== data.sha256) return 'refused'
     if ((await helper.backup()) !== true) return 'refused'
   } catch {
+    // This fixture cannot prove a failed backup had no effects.
     return 'refused'
   }
   try {

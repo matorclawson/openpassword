@@ -55,13 +55,15 @@ test('recovery must explicitly confirm success', async () => {
 })
 
 test('signed malformed metadata is refused before helper effects', async () => {
-  for (const metadata of [
-    { version: '1.2.3', sha256: '0'.repeat(64), extra: true },
-    { version: '1.2', sha256: '0'.repeat(64) },
-    { version: '1.2.3', sha256: 'bad' },
+  for (const change of [
+    { extra: true },
+    { version: '1.2' },
+    { version: '1.2.3suffix' },
+    { sha256: 'bad' },
   ]) {
     const { args, effects, privateKey } = fixture()
-    const manifest = Buffer.from(JSON.stringify(metadata))
+    const digest = createHash('sha256').update(args.archive).digest('hex')
+    const manifest = Buffer.from(JSON.stringify({ version: '1.2.3', sha256: digest, ...change }))
     assert.equal(await upgradeFixture({ ...args, manifest, signature: sign(null, manifest, privateKey) }), 'refused')
     assert.deepEqual(effects, [])
   }
@@ -70,7 +72,23 @@ test('backup exception refuses and activation exception fences', async () => {
   const before = fixture()
   before.args.helper.backup = async () => { throw Error('backup') }
   assert.equal(await upgradeFixture(before.args), 'refused')
+  assert.deepEqual(before.effects, [])
   const after = fixture()
   after.args.helper.activate = async () => { throw Error('uncertain activation') }
   assert.equal(await upgradeFixture(after.args), 'fenced')
+  assert.deepEqual(after.effects, ['backup'])
+})
+
+test('backup and recovery accept only exact true', async () => {
+  for (const value of [false, 1, 'true', null, undefined]) {
+    const before = fixture()
+    before.args.helper.backup = async () => value
+    assert.equal(await upgradeFixture(before.args), 'refused')
+    assert.deepEqual(before.effects, [])
+    const after = fixture()
+    after.args.helper.health = async () => ({ ok: false })
+    after.args.helper.recover = async () => value
+    assert.equal(await upgradeFixture(after.args), 'fenced')
+    assert.deepEqual(after.effects, ['backup', 'activate'])
+  }
 })
