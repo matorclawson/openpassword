@@ -1022,9 +1022,11 @@ function createService(
   // Admission is intentionally held until a separately reviewed helper and recovery boundary exist.
   // The challenge is session-bound, short-lived and single-use; no release or command is accepted here.
   const upgradeChallenges = new Map<string, { digest: string; expires: number }>()
-  api.get('/admin/upgrade/challenge', async (r) => {
+  api.post('/admin/upgrade/challenge', async (r) => {
     const s = session(r)
     if (s.role !== 'owner') fail(403, 'Owner required')
+    if (r.headers.origin !== origin || r.headers['sec-fetch-site'] === 'cross-site') fail(403, 'Origin refused')
+    z.object({}).strict().parse(r.body)
     for (const [key, entry] of upgradeChallenges) if (entry.expires <= now()) upgradeChallenges.delete(key)
     if (!upgradeChallenges.has(s.token) && upgradeChallenges.size >= 1024) fail(503, 'Upgrade unavailable')
     const challenge = randomBytes(32).toString('hex')

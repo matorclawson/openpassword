@@ -12,9 +12,12 @@ test('upgrade admission requires an owner session, same origin, and a single-use
   t.after(async () => { await api.close(); rmSync(dir, { recursive: true, force: true }) })
   const login = await api.inject({ method: 'POST', url: '/admin/login', payload: { token: readFileSync(join(dir, 'operator.token'), 'utf8') } })
   const cookie = String(login.headers['set-cookie']).split(';')[0]
-  const get = (c: string) => api.inject({ method: 'GET', url: '/admin/upgrade/challenge', headers: { cookie: c } })
+  const get = (c: string) => api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: { cookie: c, origin } })
   const post = (payload: unknown, headers: Record<string, string> = {}) => api.inject({ method: 'POST', url: '/admin/upgrade', payload, headers: { cookie, origin, ...headers } })
   assert.equal((await get('')).statusCode, 401)
+  assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: { cookie } })).statusCode, 403)
+  assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: { cookie, origin: 'https://other.example' } })).statusCode, 403)
+  assert.equal((await api.inject({ method: 'GET', url: '/admin/upgrade/challenge', headers: { cookie } })).statusCode, 404)
   const challenge = (await get(cookie)).json().challenge
   assert.equal((await post({ challenge, confirm: true }, { origin: 'https://other.example' })).statusCode, 403)
   assert.equal((await post({ challenge, confirm: true, command: 'anything' })).statusCode, 422)
@@ -36,7 +39,9 @@ test('upgrade admission requires an owner session, same origin, and a single-use
     const memberLogin = await api.inject({ method: 'POST', url: '/admin/login', payload: { token: made.json().token } })
     const memberCookie = String(memberLogin.headers['set-cookie']).split(';')[0]
     assert.equal((await get(memberCookie)).statusCode, 403)
-    assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: memberCookie, origin } })).statusCode, 403)
+    const denied = await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: memberCookie, origin } })
+    assert.equal(denied.statusCode, 403)
+    if (role === 'editor') assert.equal(denied.json().detail, 'Owner required')
   }
   const expires = (await get(cookie)).json().challenge
   const start = Date.now()
