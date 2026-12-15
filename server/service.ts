@@ -1019,6 +1019,28 @@ function createService(
       },
     }
   })
+  // Admission is intentionally held until a separately reviewed helper and recovery boundary exist.
+  // The challenge is session-bound, short-lived and single-use; no release or command is accepted here.
+  const upgradeChallenges = new Map<string, { digest: string; expires: number }>()
+  api.get('/admin/upgrade/challenge', async (r) => {
+    const s = session(r)
+    if (s.role !== 'owner') fail(403, 'Owner required')
+    for (const [key, entry] of upgradeChallenges) if (entry.expires <= now()) upgradeChallenges.delete(key)
+    if (!upgradeChallenges.has(s.token) && upgradeChallenges.size >= 1024) fail(503, 'Upgrade unavailable')
+    const challenge = randomBytes(32).toString('hex')
+    upgradeChallenges.set(s.token, { digest: digest(challenge), expires: now() + 300000 })
+    return { challenge, available: false }
+  })
+  api.post('/admin/upgrade', async (r, reply) => {
+    const s = session(r)
+    if (s.role !== 'owner') fail(403, 'Owner required')
+    if (r.headers.origin !== origin || r.headers['sec-fetch-site'] === 'cross-site') fail(403, 'Origin refused')
+    const body = z.object({ challenge: z.string().regex(/^[0-9a-f]{64}$/), confirm: z.literal(true) }).strict().parse(r.body)
+    const entry = upgradeChallenges.get(s.token)
+    upgradeChallenges.delete(s.token)
+    if (!entry || entry.expires <= now() || entry.digest !== digest(body.challenge)) fail(403, 'Upgrade confirmation expired')
+    return reply.code(503).send({ detail: 'Upgrade is unavailable until its helper and recovery are qualified.' })
+  })
   function startSession(reply: import('fastify').FastifyReply, member?: Row) {
     const s = opaque()
     tx(() => {
