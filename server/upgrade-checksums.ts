@@ -1,6 +1,6 @@
 // Candidate for the proposed raw SHA256SUMS profile. Not connected to production admission.
 // Callers must independently authenticate the key, policy, complete expected set and artifact custody.
-import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto'
+import { createHash, verify, type KeyObject } from 'node:crypto'
 
 export type ExpectedArtifact = { name: string; sha256: string; size: number }
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -15,7 +15,7 @@ export function verifyUpgradeChecksums(
 ): boolean {
   try {
     if (raw.byteLength === 0 || raw.byteLength > 65536 || signature.byteLength !== 64 ||
-        key.type !== 'public' || createPublicKey(key).asymmetricKeyType !== 'ed25519' ||
+        key.type !== 'public' || key.asymmetricKeyType !== 'ed25519' ||
         !verify(null, raw, key, signature) || expected.length === 0 || expected.length > 128) return false
     // Verify only canonical ASCII bytes, with a mandatory final LF and exact two-space separator.
     if (raw.some((b) => b > 0x7f)) return false
