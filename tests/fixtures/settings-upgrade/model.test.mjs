@@ -14,7 +14,7 @@ function fixture() {
     async health() { effects.push('health'); return { ok: true, version: '1.2.3' } },
     async recover() { effects.push('recover'); return true },
   }
-  return { args: { owner: true, csrf: true, confirmed: true, manifest, signature: sign(null, manifest, privateKey), key: publicKey, archive, helper }, effects }
+  return { privateKey, args: { owner: true, csrf: true, confirmed: true, manifest, signature: sign(null, manifest, privateKey), key: publicKey, archive, helper }, effects }
 }
 test('signed synthetic artifact reaches matching health', async () => {
   const { args, effects } = fixture()
@@ -52,4 +52,25 @@ test('recovery must explicitly confirm success', async () => {
   args.helper.health = async () => ({ ok: false })
   args.helper.recover = async () => undefined
   assert.equal(await upgradeFixture(args), 'fenced')
+})
+
+test('signed malformed metadata is refused before helper effects', async () => {
+  for (const metadata of [
+    { version: '1.2.3', sha256: '0'.repeat(64), extra: true },
+    { version: '1.2', sha256: '0'.repeat(64) },
+    { version: '1.2.3', sha256: 'bad' },
+  ]) {
+    const { args, effects, privateKey } = fixture()
+    const manifest = Buffer.from(JSON.stringify(metadata))
+    assert.equal(await upgradeFixture({ ...args, manifest, signature: sign(null, manifest, privateKey) }), 'refused')
+    assert.deepEqual(effects, [])
+  }
+})
+test('backup exception refuses and activation exception fences', async () => {
+  const before = fixture()
+  before.args.helper.backup = async () => { throw Error('backup') }
+  assert.equal(await upgradeFixture(before.args), 'refused')
+  const after = fixture()
+  after.args.helper.activate = async () => { throw Error('uncertain activation') }
+  assert.equal(await upgradeFixture(after.args), 'fenced')
 })
