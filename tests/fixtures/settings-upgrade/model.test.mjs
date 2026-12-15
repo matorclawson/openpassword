@@ -12,7 +12,7 @@ function fixture() {
     async backup() { effects.push('backup'); return true },
     async activate() { effects.push('activate') },
     async health() { effects.push('health'); return { ok: true, version: '1.2.3' } },
-    async recover() { effects.push('recover') },
+    async recover() { effects.push('recover'); return true },
   }
   return { args: { owner: true, csrf: true, confirmed: true, manifest, signature: sign(null, manifest, privateKey), key: publicKey, archive, helper }, effects }
 }
@@ -45,4 +45,11 @@ test('backup refusal prevents activation', async () => {
   args.helper.backup = async () => false
   assert.equal(await upgradeFixture(args), 'refused')
   assert.deepEqual(effects, [])
+})
+
+test('recovery must explicitly confirm success', async () => {
+  const { args } = fixture()
+  args.helper.health = async () => ({ ok: false })
+  args.helper.recover = async () => undefined
+  assert.equal(await upgradeFixture(args), 'fenced')
 })

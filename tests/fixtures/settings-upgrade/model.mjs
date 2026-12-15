@@ -14,7 +14,7 @@ export async function upgradeFixture({ owner, csrf, confirmed, manifest, signatu
     await helper.activate(archive)
     const result = await helper.health()
     if (result.ok !== true || result.version !== data.version) {
-      await helper.recover()
+      if (await helper.recover() !== true) return 'fenced'
       return 'recovered'
     }
     return 'complete'
