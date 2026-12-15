@@ -59,6 +59,7 @@ test('signed malformed metadata is refused before helper effects', async () => {
     { extra: true },
     { version: '1.2' },
     { version: '1.2.3suffix' },
+    { version: ['1.2.3'] },
     { sha256: 'bad' },
   ]) {
     const { args, effects, privateKey } = fixture()
