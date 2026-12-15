@@ -38,4 +38,9 @@ test('upgrade admission requires an owner session, same origin, and a single-use
     assert.equal((await get(memberCookie)).statusCode, 403)
     assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: memberCookie, origin } })).statusCode, 403)
   }
+  const expires = (await get(cookie)).json().challenge
+  const start = Date.now()
+  t.mock.method(Date, 'now', () => start + 300001)
+  assert.equal((await post({ challenge: expires, confirm: true })).statusCode, 403)
+
 })
