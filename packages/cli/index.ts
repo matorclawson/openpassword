@@ -198,7 +198,7 @@ async function main() {
     console.log(prepareHarness(args[1], args[2], args[3] === '--standalone'))
     return
   }
-  if (cmd === 'version') {
+  if (cmd === 'version' || cmd === '--version' || cmd === '-V') {
     console.log('OpenPassword CLI 0.5.9 · protocol 1')
     return
   }
