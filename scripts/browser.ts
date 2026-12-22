@@ -226,8 +226,10 @@ try {
       await p.getByRole('navigation', { name: 'Agents & Access sections' }).getByRole('link', { name: 'Consumption', exact: true }).click()
       await p.getByText('No brokered API requests in this period.').waitFor()
       await p.getByLabel('Group by').selectOption('agent')
+      // Back is the page before Consumption in the Agents & Access space; forward returns to Consumption.
       await p.goBack()
-      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      await p.getByRole('link', { name: 'Consumption', exact: true }).waitFor()
+      assert.notEqual(await p.getByRole('link', { name: 'Consumption', exact: true }).getAttribute('aria-current'), 'page')
       await p.goForward()
       await p.getByLabel('Group by').waitFor()
       await p.setViewportSize({ width: 390, height: 844 })
