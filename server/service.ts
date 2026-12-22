@@ -1144,11 +1144,11 @@ function createService(
     return { rows, total, page: current }
   })
   api.get('/admin/items/:id', async (r) => {
-    const s = session(r)
-    return (
-      get('SELECT id,title,username,updated FROM items WHERE tenant=? AND id=?', s.tenant, id(r)) ??
-      fail(404, 'Item unavailable in this workspace')
-    )
+    const s = session(r),
+      item =
+        get('SELECT id,title,username,updated FROM items WHERE tenant=? AND id=?', s.tenant, id(r)) ??
+        fail(404, 'Item unavailable in this workspace')
+    return { ...item, version: Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', item.id)?.n ?? 0) + 1 }
   })
   api.get('/admin/items/:id/history', async (r) => {
     const s = session(r)
