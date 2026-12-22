@@ -58,21 +58,39 @@ installed() {
 # the old one is loaded again, from the definition that is still in place.
 legacy_label=ac.zeo.openpassword.bridge
 legacy_loaded=0
+# Set once the old job has been stopped and until the new host runs: an exit in between, whatever its cause, puts it back.
+restore_on_failure=0
+daemons=/Library/LaunchDaemons
 job_loaded() { launchctl print "system/$1" >/dev/null 2>&1; }
 retire_legacy_begin() { # the LaunchDaemons folder
   legacy_loaded=0
   if job_loaded "$legacy_label"; then
+    # What is stopped must be loadable again: the only copy of a running job's definition is its file.
+    [ -f "$1/$legacy_label.plist" ] || die "the old bridge job $legacy_label is running but $1/$legacy_label.plist is missing, so it could not be restored; nothing was changed"
     legacy_loaded=1
     launchctl bootout "system/$legacy_label" 2>/dev/null || true
-    if job_loaded "$legacy_label"; then die "the old bridge job $legacy_label is still loaded and could not be stopped; nothing was changed"; fi
+    if job_loaded "$legacy_label"; then
+      # Still running, so nothing was stopped; there is nothing to put back.
+      legacy_loaded=0
+      die "the old bridge job $legacy_label is still loaded and could not be stopped; nothing was changed"
+    fi
+    restore_on_failure=1
   fi
 }
 retire_legacy_restore() { # the LaunchDaemons folder: the new host did not start
+  restore_on_failure=0
   if [ "$legacy_loaded" = 1 ] && [ -f "$1/$legacy_label.plist" ]; then
     launchctl bootstrap system "$1/$legacy_label.plist" || echo "WARNING: the old bridge could not be loaded again; load $1/$legacy_label.plist by hand" >&2
   fi
 }
-retire_legacy_finish() { rm -f "$1/$legacy_label.plist"; }
+retire_legacy_finish() { restore_on_failure=0; rm -f "$1/$legacy_label.plist"; }
+# Every way out of the cutover goes through here: a failed exit after the old job was stopped loads it again.
+cutover_exit() {
+  local status=$?
+  if [ "$status" != 0 ] && [ "$restore_on_failure" = 1 ]; then retire_legacy_restore "$daemons"; fi
+  rm -f "${tmp:-}"
+  return "$status"
+}
 # Sourced to be tested: only the functions above are defined.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 if [ "${1:-}" = --check-path ]; then
@@ -157,31 +175,29 @@ for job in host keeper; do trusted file "/Library/LaunchDaemons/ac.zeo.openpassw
 install -d -m 0755 -o root -g wheel "$lib"
 trusted dir "$lib"
 tmp=$(mktemp "$lib/.client.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
+trap cutover_exit EXIT
 # Checked after the copy, so what was checked is what runs.
 cp "$client" "$tmp"
 [ "$(shasum -a 256 < "$tmp" | cut -c1-64)" = "$sha" ] || die "the client does not have that digest"
 install -m 0644 -o root -g wheel "$tmp" "$lib/openpassword-cli.cjs"
 installed "$lib/openpassword-cli.cjs"
 sudo -u "$user" mkdir -p -m 0700 "$state"
-daemons=/Library/LaunchDaemons
 [ ! -e "$daemons/$legacy_label.plist" ] || trusted file "$daemons/$legacy_label.plist"
-# Both replacement definitions are written and checked before anything running is touched.
-for job in host keeper; do
-  "$job" > "$tmp"
-  plutil -lint "$tmp" >/dev/null || die "the $job plist is not valid"
-done
-retire_legacy_begin
+# Both replacement definitions are written, checked and put in place before anything running is touched: a plist that
+# cannot be written fails here, while the old bridge still runs. A new definition changes nothing until it is loaded.
 for job in host keeper; do
   target=$daemons/ac.zeo.openpassword.$job.plist
   "$job" > "$tmp"
+  plutil -lint "$tmp" >/dev/null || die "the $job plist is not valid"
   install -m 0644 -o root -g wheel "$tmp" "$target"
   installed "$target"
+done
+# Then the cutover. From here to the new host running, any failure puts the old bridge job back.
+retire_legacy_begin "$daemons"
+for job in host keeper; do
+  target=$daemons/ac.zeo.openpassword.$job.plist
   launchctl bootout "system/ac.zeo.openpassword.$job" 2>/dev/null || true
-  if ! launchctl bootstrap system "$target"; then
-    [ "$job" != host ] || retire_legacy_restore "$daemons"
-    die "could not load $job"
-  fi
+  launchctl bootstrap system "$target" || die "could not load $job"
   [ "$job" != host ] || retire_legacy_finish "$daemons"
 done
 echo "DONE: the bridge and the keeper run as $user, without a login session."
