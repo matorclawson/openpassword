@@ -211,8 +211,13 @@ export function chatToMessage(result: unknown, model: string): Json {
   const message = choice.message as Json
   const content: Json[] = []
   if (typeof message.content === 'string' && message.content !== '') content.push({ type: 'text', text: message.content })
+  const seen = new Set<string>()
   for (const call of (message.tool_calls as Json[] | undefined) ?? []) {
-    const fn = call.function as Json
+    const fn = (call.function ?? {}) as Json
+    if (typeof call.id !== 'string' || call.id === '' || typeof fn.name !== 'string' || fn.name === '')
+      throw new Error('A tool call lacks its id or name')
+    if (seen.has(call.id)) throw new Error('Two tool calls share an id')
+    seen.add(call.id)
     content.push({ type: 'tool_use', id: call.id, name: fn.name, input: parseInput(fn.arguments) })
   }
   const stop = stopReason(choice.finish_reason)
@@ -285,10 +290,14 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
       yield event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: delta.content } })
     }
     for (const call of (delta.tool_calls as Json[] | undefined) ?? []) {
-      const slot = Number(call.index ?? 0)
-      if (!Number.isInteger(slot) || slot < 0) throw new Error('A tool call has no valid index')
+      // A fragment that names no slot could belong to any call, so it is never taken to be the first.
+      const slot = call.index
+      if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0) throw new Error('A tool call has no valid index')
       const fn = (call.function ?? {}) as Json
       const held = tools.get(slot) ?? { id: undefined, name: undefined, args: '' }
+      // A call's identity is given once and does not change: a later fragment naming another is a different call.
+      if ((held.id !== undefined && call.id !== undefined && call.id !== held.id) || (held.name !== undefined && fn.name !== undefined && fn.name !== held.name))
+        throw new Error('A tool call changed its id or name')
       held.id ??= call.id
       held.name ??= fn.name
       if (typeof fn.arguments === 'string') held.args += fn.arguments
@@ -331,9 +340,12 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
   yield* start()
   if (textOpen) yield event('content_block_stop', { type: 'content_block_stop', index })
   // In the provider's own order, and only whole calls: each needs the id and name a Messages block carries.
+  const ids = new Set<string>()
   for (const [, call] of [...tools].sort((a, b) => a[0] - b[0])) {
     if (typeof call.id !== 'string' || call.id === '' || typeof call.name !== 'string' || call.name === '')
       throw new Error('A tool call lacks its id or name')
+    if (ids.has(call.id)) throw new Error('Two tool calls share an id')
+    ids.add(call.id)
     const input = parseInput(call.args)
     index++
     yield event('content_block_start', {

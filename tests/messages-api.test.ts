@@ -323,6 +323,15 @@ test('content order the chat shape cannot keep, and unanswered tool calls, are r
   assert.equal(b.sent.length, 0)
 })
 
+test('a finished reply with a missing or repeated tool call id is an error', () => {
+  const reply = (calls: object[]) => ({ choices: [{ message: { content: null, tool_calls: calls }, finish_reason: 'tool_calls' }] })
+  const one = { id: 'a', type: 'function', function: { name: 'n', arguments: '{}' } }
+  assert.equal((chatToMessage(reply([one]), model).content as object[]).length, 1)
+  assert.throws(() => chatToMessage(reply([one, { ...one, function: { name: 'm', arguments: '{}' } }]), model), /share an id/)
+  assert.throws(() => chatToMessage(reply([{ ...one, id: '' }]), model), /id or name/)
+  assert.throws(() => chatToMessage(reply([{ id: 'a', function: { arguments: '{}' } }]), model), /id or name/)
+})
+
 test('a legacy function_call reply is an error, never an empty tool_use', () => {
   assert.throws(() => chatToMessage({ choices: [{ message: { content: null, function_call: { name: 'n', arguments: '{}' } }, finish_reason: 'function_call' }] }, model), /finish reason/)
   assert.throws(() => chatToMessage({ choices: [{ message: { content: 'x' }, finish_reason: 'tool_calls' }] }, model), /disagree/)
@@ -357,6 +366,11 @@ test('streamed tool calls come out in the provider’s own index order, each wit
   await assert.rejects(drain(from(call(0, { function: { name: 'one', arguments: '{}' } }) + end)), /id or name/)
   await assert.rejects(drain(from(call(0, { id: 'a', function: { arguments: '{}' } }) + end)), /id or name/)
   await assert.rejects(drain(from(call(-1, { id: 'a', function: { name: 'n', arguments: '{}' } }) + end)), /index/)
+  // A fragment that names no slot is never taken for slot zero, and a slot is not given a second identity.
+  const noIndex = chunk({ id: 's', choices: [{ delta: { tool_calls: [{ id: 'a', function: { name: 'one', arguments: '{}' } }] } }] })
+  await assert.rejects(drain(from(noIndex + end)), /index/)
+  await assert.rejects(drain(from(call(0, { id: 'a', function: { name: 'one', arguments: '{' } }) + call(0, { id: 'b', function: { arguments: '}' } }) + end)), /changed its id or name/)
+  await assert.rejects(drain(from(call(0, { id: 'a', function: { name: 'one', arguments: '{}' } }) + call(1, { id: 'a', function: { name: 'two', arguments: '{}' } }) + end)), /share an id/)
 })
 
 test('a tool call id names one call, and the results must match the calls one to one', async (t) => {
