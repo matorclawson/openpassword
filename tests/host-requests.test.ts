@@ -274,7 +274,8 @@ test(
     assert.equal(approved.statusCode, 200, approved.body)
     assert.equal((await resumed.done)[0], 0, resumed.error)
     assert.match(resumed.out, new RegExp('Computer connected: ' + approved.json().host_id))
-    const files = readdirSync(hostHome)
+    // The identity, and the lock file beside it that keeps overlapping completions apart.
+    const files = readdirSync(hostHome).filter((f) => !f.endsWith('.lock'))
     assert.equal(files.length, 1)
     assert.match(files[0], /\.json$/)
 
