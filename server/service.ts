@@ -1,4 +1,5 @@
 import { engines, claimEngineOwner } from './engines.ts'
+import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
 import { heldClose } from './held-close.ts'
 import { handover, HandoverError, type Settlement } from './handover.ts'
 import { releasing, refuseUpdating, interrupted, type HandoverOptions, type Release } from './release.ts'
@@ -1121,21 +1122,25 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS connection_items(conn TEXT PRIMARY KEY,item TEXT NOT NULL); CREATE INDEX IF NOT EXISTS connection_items_by_item ON connection_items(item)',
   )
+  const itemDocs = itemFields(db, seal, open)
+  const categoryOf = (column: string) => "COALESCE((SELECT category FROM item_meta m WHERE m.item=" + column + "),'password')"
   api.get('/admin/items', async (r) => {
     const s = session(r)
-    const { q, page } = z
+    const { q, page, category } = z
       .object({
         q: z.string().max(256).default(''),
         page: z.coerce.number().int().min(1).max(1000000).default(1),
+        category: z.enum(categories).optional(),
       })
       .parse(r.query)
     const filter =
-      'tenant=? AND (instr(lower(title),lower(?))>0 OR instr(lower(username),lower(?))>0)'
-    const params = [s.tenant, q, q]
+      'tenant=? AND (instr(lower(title),lower(?))>0 OR instr(lower(username),lower(?))>0)' +
+      (category ? ' AND ' + categoryOf('items.id') + '=?' : '')
+    const params = category ? [s.tenant, q, q, category] : [s.tenant, q, q]
     const total = get('SELECT count(*) AS n FROM items WHERE ' + filter, ...params)!.n
     const current = Math.min(page, Math.max(1, Math.ceil(total / 30)))
     const rows = all(
-      'SELECT id,title,username,updated FROM items WHERE ' +
+      'SELECT id,title,username,updated,' + categoryOf('items.id') + ' AS category FROM items WHERE ' +
         filter +
         ' ORDER BY title COLLATE NOCASE,id LIMIT 30 OFFSET ?',
       ...params,
@@ -1148,7 +1153,9 @@ function createService(
       item =
         get('SELECT id,title,username,updated FROM items WHERE tenant=? AND id=?', s.tenant, id(r)) ??
         fail(404, 'Item unavailable in this workspace')
-    return { ...item, version: Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', item.id)?.n ?? 0) + 1 }
+    const version = Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', item.id)?.n ?? 0) + 1
+    const doc = itemDocs.visible(item.id, version)
+    return { ...item, version, category: itemDocs.category(item.id), tags: doc.tags, fields: doc.fields, secret_fields: itemDocs.secretLabels(item.id, version) }
   })
   api.get('/admin/items/:id/history', async (r) => {
     const s = session(r)
@@ -1188,10 +1195,20 @@ function createService(
   api.post('/admin/items', async (r) => {
     const s = session(r),
       b = z
-        .object({ title: name, username: z.string().max(500), value: z.string().min(1).max(64000) })
+        .object({
+          title: name,
+          username: z.string().max(500),
+          value: z.string().min(1).max(64000),
+          category: z.enum(categories).optional(),
+          tags: tagsSchema.optional(),
+          fields: fieldsSchema.optional(),
+        })
         .strict()
         .parse(r.body),
       key = 'item_' + randomUUID()
+    // A release signing key is the key access module's own document; any other value under that name is not one.
+    if (b.category === 'release_signing_key' && !keyAccess.holdsSigningKey(b.value))
+      fail(422, 'A release signing key item holds the signing key document')
     tx(() => {
       run(
         'INSERT INTO items VALUES(?,?,?,?,?,?)',
@@ -1202,6 +1219,8 @@ function createService(
         seal(b.value, key),
         now(),
       )
+      if (b.category) itemDocs.setCategory(key, b.category as Category)
+      if (b.tags?.length || b.fields?.length) itemDocs.write(key, 1, { tags: b.tags ?? [], fields: b.fields ?? [] })
       event(s.tenant, 'Vault item created', key)
     })
     return { id: key }
@@ -1211,6 +1230,8 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS item_versions(item TEXT NOT NULL, version INTEGER NOT NULL, title TEXT, username TEXT, envelope TEXT NOT NULL, actor TEXT, at INTEGER NOT NULL, PRIMARY KEY(item,version))',
   )
+  const itemVersionOf = (key: string) =>
+    1 + Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', key)?.n ?? 0)
   const itemVersion = (key: string) =>
     1 + Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', key)?.n ?? 0)
   api.post('/admin/items/:id', async (r) => {
@@ -1221,9 +1242,14 @@ function createService(
           title: name.optional(),
           username: z.string().max(500).optional(),
           value: z.string().min(1).max(64000).optional(),
+          tags: tagsSchema.optional(),
+          fields: fieldsSchema.optional(),
         })
         .strict()
-        .refine((x) => x.title !== undefined || x.username !== undefined || x.value !== undefined, 'Nothing to change')
+        .refine(
+          (x) => x.title !== undefined || x.username !== undefined || x.value !== undefined || x.tags !== undefined || x.fields !== undefined,
+          'Nothing to change',
+        )
         .parse(r.body),
       key = id(r)
     if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
@@ -1257,10 +1283,14 @@ function createService(
         ).changes
       )
         fail(404, 'Item unavailable')
+      if (b.tags !== undefined || b.fields !== undefined) {
+        const was = itemDocs.read(key, version, true)
+        itemDocs.write(key, version + 1, { tags: b.tags ?? was.tags, fields: b.fields ?? was.fields })
+      }
       // Which fields changed is recorded, never their values.
       event(
         s.tenant,
-        'Vault item edited (' + [b.title !== undefined && 'title', b.username !== undefined && 'username', b.value !== undefined && 'value'].filter(Boolean).join(', ') + ')',
+        'Vault item edited (' + [b.title !== undefined && 'title', b.username !== undefined && 'username', b.value !== undefined && 'value', b.tags !== undefined && 'tags', b.fields !== undefined && 'fields'].filter(Boolean).join(', ') + ')',
         key,
       )
       return { id: key, version: version + 1 }
@@ -1293,6 +1323,7 @@ function createService(
       run('INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)', key, current, item.title, item.username, item.envelope, profileId(s), now())
       if (!run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant).changes)
         fail(404, 'Item unavailable')
+      itemDocs.write(key, current + 1, itemDocs.read(key, b.version, true))
       event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
       return { id: key, version: current + 1 }
     })
@@ -1306,7 +1337,8 @@ function createService(
     if (s.role !== 'owner' && (keyAccess.restricted(item.id) || keyAccess.holdsSigningKey(value)))
       fail(403, 'Owner required for a release signing key')
     event(s.tenant, 'Vault item revealed', item.id)
-    return { value }
+    const version = itemVersionOf(item.id)
+    return { value, fields: itemDocs.read(item.id, version, true).fields }
   })
   api.delete('/admin/items/:id', async (r) => {
     const s = session(r)
@@ -1329,6 +1361,7 @@ function createService(
         fail(404, 'Item unavailable')
       // Deleting an item deletes every earlier value of it too.
       run('DELETE FROM item_versions WHERE item=?', id(r))
+      itemDocs.purge(id(r))
       event(s.tenant, 'Vault item deleted', id(r))
       return { ok: true }
     })
