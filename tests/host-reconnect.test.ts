@@ -77,6 +77,21 @@ test('host reconnect sets aside a removed computer’s identity and asks again, 
   assert.ok(after.some((f) => f.includes('.removed-')), after.join())
   assert.equal(JSON.parse(readFileSync(identity, 'utf8')).id, '22222222-2222-4222-8222-222222222222')
 
+  // A second command that was waiting on the same request finds the first one's identity in place and leaves it alone;
+  // an identity it did not start from is never set aside.
+  const { requestConnection } = await import('../packages/cli/host.ts')
+  const sign = async () => ({})
+  const before = readdirSync(home).filter((f) => f.includes('.removed-')).length
+  await requestConnection(origin, 'Test computer', async () => {}, { sign, aside: identity + '.removed-late', oldId: '00000000-0000-4000-8000-000000000000' })
+  assert.equal(readdirSync(home).filter((f) => f.includes('.removed-')).length, before)
+  assert.equal(JSON.parse(readFileSync(identity, 'utf8')).id, '22222222-2222-4222-8222-222222222222')
+  writeFileSync(identity, JSON.stringify({ id: '44444444-4444-4444-8444-444444444444', origin, key }), { mode: 0o600 })
+  await assert.rejects(
+    requestConnection(origin, 'Test computer', async () => {}, { sign, aside: identity + '.removed-other', oldId: '33333333-3333-4333-8333-333333333333' }),
+    /changed while it waited/,
+  )
+  assert.equal(JSON.parse(readFileSync(identity, 'utf8')).id, '44444444-4444-4444-8444-444444444444')
+
   // Still connected: nothing moves and no new request is made.
   removed = false
   writeFileSync(identity, JSON.stringify({ id: '00000000-0000-4000-8000-000000000000', origin, key }), { mode: 0o600 })

@@ -366,6 +366,8 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
               }
             if (!Object.keys(changes).length) {
               setEditing(false)
+              setForm(empty)
+              setStart(empty)
               setNote('Nothing was changed')
               return
             }
