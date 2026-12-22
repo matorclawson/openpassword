@@ -19,7 +19,7 @@ import {
   UserRound,
 } from 'lucide-react'
 
-type Item = { id: string; title: string; username: string; updated: number }
+type Item = { id: string; title: string; username: string; updated: number; version?: number }
 type Listing = { rows: Item[]; page: number; total: number }
 type Audit = { id: number; action: string; at: number }
 type Request = (path: string, body?: unknown) => Promise<any>
@@ -306,6 +306,136 @@ export function VaultReader({
     </div>
   )
 }
+type Version = { version: number; title: string; username: string; at: number; current?: boolean }
+// Fixing a typo in place: the form starts from the stored value (reading it is recorded like any reveal), saving makes
+// a new version, and any earlier version can be brought back, so nothing is lost by an edit.
+function EditItem({ item, request, changed }: { item: Item; request: Request; changed: () => void }) {
+  const empty = { title: '', username: '', value: '' }
+  const [editing, setEditing] = useState(false),
+    [form, setForm] = useState(empty),
+    // What the form started from, so only a field that was changed is sent: a metadata-only edit never resends the value.
+    [start, setStart] = useState(empty),
+    [versions, setVersions] = useState<Version[]>([]),
+    [note, setNote] = useState(''),
+    [busy, setBusy] = useState(false)
+  const loadVersions = () => request('admin/items/' + item.id + '/versions').then(setVersions, () => {})
+  useEffect(() => {
+    void loadVersions()
+  }, [item.id, item.version])
+  async function begin() {
+    setBusy(true)
+    setNote('')
+    try {
+      const { value } = await request('admin/items/' + item.id + '/reveal', {})
+      const begun = { title: item.title, username: item.username, value }
+      setStart(begun)
+      setForm(begun)
+      setEditing(true)
+    } catch (e) {
+      setNote((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function run(path: string, body: object, done: string) {
+    setBusy(true)
+    setNote('')
+    try {
+      await request('admin/items/' + item.id + path, { expected_version: item.version, ...body })
+      setEditing(false)
+      setForm(empty)
+      setStart(empty)
+      setNote(done)
+      changed()
+    } catch (e) {
+      setNote((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="recordContext" aria-label="Edit and versions">
+      {editing ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const changes = {
+                ...(form.title !== start.title && { title: form.title }),
+                ...(form.username !== start.username && { username: form.username }),
+                ...(form.value !== start.value && { value: form.value }),
+              }
+            if (!Object.keys(changes).length) {
+              setEditing(false)
+              setNote('Nothing was changed')
+              return
+            }
+            void run('', changes, 'Saved as a new version')
+          }}
+        >
+          <label>
+            Title
+            <input value={form.title} maxLength={200} required onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </label>
+          <label>
+            Username
+            <input value={form.username} maxLength={500} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          </label>
+          <label>
+            Stored value
+            <textarea
+              rows={4}
+              autoComplete="off"
+              spellCheck={false}
+              value={form.value}
+              required
+              onChange={(e) => setForm({ ...form, value: e.target.value })}
+            />
+          </label>
+          <small>Saving keeps the earlier version, so you can restore it.</small>
+          <div className="fieldActions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false)
+                setForm(empty)
+                setStart(empty)
+              }}
+            >
+              Cancel
+            </button>
+            <button disabled={busy}>Save as new version</button>
+          </div>
+        </form>
+      ) : (
+        <button disabled={busy} onClick={() => void begin()}>
+          Edit item
+        </button>
+      )}
+      <span role="status">{note}</span>
+      {versions.length > 1 && (
+        <details>
+          <summary>Version history ({versions.length})</summary>
+          <ul>
+            {versions.map((v) => (
+              <li key={v.version}>
+                Version {v.version} · <Time at={v.at} />
+                {v.current ? (
+                  ' · current'
+                ) : (
+                  <button disabled={busy} onClick={() => void run('/restore', { version: v.version }, 'Restored as a new version')}>
+                    Restore
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  )
+}
+
 function Detail({
   id,
   workspace,
@@ -332,7 +462,8 @@ function Detail({
     [error, E] = useState(''),
     [value, V] = useState<string | null>(null),
     [msg, M] = useState(''),
-    [busy, S] = useState(false)
+    [busy, S] = useState(false),
+    [reload, setReload] = useState(0)
   const epoch = useRef(0)
   useEffect(() => {
     let active = true
@@ -353,7 +484,7 @@ function Detail({
     return () => {
       active = false
     }
-  }, [id, audit, before, request])
+  }, [id, audit, before, request, reload])
   useEffect(() => {
     const hide = () => {
       epoch.current++
@@ -526,6 +657,16 @@ function Detail({
                     Item activity
                     <ArrowRight size={17} />
                   </a>
+                  {writable && (
+                    <EditItem item={item} request={request} changed={() => {
+                      // The value shown before the change is no longer the stored one.
+                      epoch.current++
+                      V(null)
+                      M('')
+                      S(false)
+                      setReload((n) => n + 1)
+                    }} />
+                  )}
                   {writable && (
                     <details className="itemMenu">
                       <summary>

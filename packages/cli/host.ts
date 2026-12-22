@@ -18,6 +18,7 @@ import {
   existsSync,
   lstatSync,
   unlinkSync,
+  renameSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -116,11 +117,16 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // link, compares the code and the key fingerprint, and approves with a passkey. The key and the request are kept in a
 // private file until then, so running the command again goes on waiting for the same request instead of making
 // another; the identity file is written only once the owner has approved.
-export async function requestConnection(origin: string, label: string, wait = delay) {
+type Signer = (at: string, method: string, route: string, authorization: string, body: unknown) => Promise<Record<string, string>>
+// `returning` is a computer the workspace removed, asking again: it signs the request with its old key, and keeps that
+// identity in place until the new one is approved, so a failed or expired attempt can be run again and still reaches the
+// workspace it was removed from.
+type Returning = { sign: Signer; aside: string }
+export async function requestConnection(origin: string, label: string, wait = delay, returning?: Returning) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
     pendingPath = path + '.pending'
-  if (existsSync(path))
+  if (existsSync(path) && !returning)
     throw Error(
       'This computer is already connected to ' +
         origin +
@@ -128,7 +134,8 @@ export async function requestConnection(origin: string, label: string, wait = de
         path +
         ', then run this again.',
     )
-  const client = new OpenPassword(origin)
+  // A computer that was removed signs its request with its old key, which lets the workspace it was removed from list it.
+  const client = new OpenPassword(origin, undefined, returning?.sign)
   let pending: Pending | undefined
   if (existsSync(pendingPath)) {
     if ((statSync(pendingPath).mode & 0o077) !== 0)
@@ -172,6 +179,7 @@ export async function requestConnection(origin: string, label: string, wait = de
       { poll_token: pending.poll_token },
     )
     if (status.state === 'approved' && status.host_id) {
+      if (returning && existsSync(path)) renameSync(path, returning.aside)
       writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
         mode: 0o600,
         flag: 'wx',
@@ -191,6 +199,33 @@ export async function requestConnection(origin: string, label: string, wait = de
     }
     await wait(interval * 1000)
   }
+}
+// One command for a computer the server no longer knows. It asks the server, signed with its own key, whether it is
+// still connected. Only when the server says it was removed is the old identity set aside (kept, never deleted) and a
+// new request made, which the owner approves from Approvals as for any new computer.
+export async function reconnect(origin: string, label: string, wait = delay) {
+  const path = file(origin)
+  if (!existsSync(path)) return requestConnection(origin, label, wait)
+  const identity = readIdentity(origin),
+    key = createPrivateKey(identity.key)
+  const signer = async (at: string, method: string, route: string, authorization: string, body: unknown) => {
+    const time = String(Date.now()),
+      nonce = randomBytes(16).toString('base64url')
+    const text = body === undefined ? '' : String(body)
+    const fingerprint = hash(JSON.stringify([at, method, route, hash(authorization), hash(text)]))
+    const sig = sign(null, Buffer.from(['OpenPassword.host.1', identity.id, time, nonce, fingerprint].join('.')), key)
+    return { 'OpenPassword-Host': [identity.id, time, nonce, sig.toString('base64url')].join('.') }
+  }
+  try {
+    await new OpenPassword(origin, undefined, signer).request('/v1/hosts/self')
+  } catch (e) {
+    if ((e as { code?: string }).code !== 'host_removed') throw e
+    const aside = path + '.removed-' + Date.now()
+    console.error('This computer was removed from the workspace. Its old identity is kept until the new one is approved, then set aside at ' + aside + '.')
+    console.error('The owner will see this request under Access → Approvals as well as at the link below.')
+    return requestConnection(origin, label, wait, { sign: signer, aside })
+  }
+  console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
 // Connecting by a fleet key, with no owner's act for this computer: it writes what it asks, the holder of the fleet key
 // signs that, and the computer hands the signed statement in.

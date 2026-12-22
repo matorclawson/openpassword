@@ -4,6 +4,7 @@ import { ApplicationDetails } from './application-details'
 import { PrivateVault } from './private-vault'
 import { HostDirectory } from './host-directory'
 import { CopyableValue } from './copyable'
+import { Choice } from './choice'
 import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
@@ -105,6 +106,8 @@ type Workspace = {
   approvals: Approval[]
   deposits: DepositView[]
   key_requests?: unknown[]
+  // Computers this workspace removed that ask again, proven by their old key.
+  host_requests?: { id: string; label: string; code: string; replaces: string; expires: number }[]
   events: { action: string; subject: string; at: number; actor: string }[]
 }
 const tabs = [
@@ -120,6 +123,14 @@ const tabs = [
   ['Workspace', Building2],
 ] as const
 type Tab = (typeof tabs)[number][0]
+// The sidebar shows five labelled groups; each page keeps its own address.
+const groups: { name: string; pages: Tab[] }[] = [
+  { name: 'Home', pages: ['Team overview'] },
+  { name: 'Vault', pages: ['Vault items', 'Private vault'] },
+  { name: 'Access', pages: ['Approvals', 'Agent access', 'Connections', 'Integrations'] },
+  { name: 'Activity', pages: ['Activity', 'Consumption'] },
+  { name: 'Settings', pages: ['Workspace'] },
+]
 const paths: Record<Tab, string> = {
   'Team overview': '/team',
   Connections: '/connections',
@@ -445,7 +456,8 @@ export default function Page() {
       ? w.requests.length +
         w.approvals.length +
         (w.deposits?.length ?? 0) +
-        (w.key_requests?.length ?? 0)
+        (w.key_requests?.length ?? 0) +
+        (w.host_requests?.length ?? 0)
       : null
   // The count last read, for one workspace: nothing is new until that workspace has been read once.
   const seen = useRef<{ tenant: string; count: number } | null>(null)
@@ -492,14 +504,17 @@ export default function Page() {
     K('')
     E('')
   }
+  const [retry, setRetry] = useState<(() => void) | null>(null)
   async function work(f: () => Promise<void>) {
     if (busy) return
     B(true)
     E('')
+    setRetry(null)
     try {
       await f()
     } catch (e) {
       E((e as Error).message)
+      if ((e as { passkey?: boolean }).passkey) setRetry(() => () => void work(f))
       if ((e as { status?: number }).status === 401) W(null)
     } finally {
       B(false)
@@ -709,6 +724,17 @@ export default function Page() {
   const error = err && (
     <p role="alert" className="error">
       {err}
+      {retry && (
+        <>
+          {' '}
+          <button type="button" onClick={retry}>
+            Try again
+          </button>{' '}
+          <button type="button" onClick={() => location.reload()}>
+            Sign in again
+          </button>
+        </>
+      )}
     </p>
   )
   if (!w)
@@ -923,22 +949,44 @@ export default function Page() {
           }
         />
         <nav id="workspace-nav" aria-label="Workspace navigation">
-          {tabs
-            .filter(([t]) => t !== 'Team overview' || w.role === 'owner')
-            .map(([t, Icon]) => (
-              <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
-                <Icon size={18} />
-                {t}
-                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0) > 0 && (
-                  <b>{w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)}</b>
-                )}
-                {t === 'Activity' && w.role !== 'viewer' && w.requests.length > 0 && (
-                  <b aria-label={w.requests.length + ' agent requests waiting'}>
-                    {w.requests.length}
-                  </b>
-                )}
-              </a>
-            ))}
+          {groups
+            .map((g) => ({ ...g, pages: g.pages.filter((t) => t !== 'Team overview' || w.role === 'owner') }))
+            .filter((g) => g.pages.length)
+            .map((g) => {
+              const open = g.pages.includes(tab),
+                waiting = (t: Tab) =>
+                  t === 'Approvals'
+                    ? w.approvals.length +
+                      (w.deposits?.length ?? 0) +
+                      (w.key_requests?.length ?? 0) +
+                      (w.host_requests?.length ?? 0)
+                    : t === 'Activity' && w.role !== 'viewer'
+                      ? w.requests.length
+                      : 0,
+                count = g.pages.reduce((n, t) => n + waiting(t), 0)
+              return (
+                <div key={g.name} className="navGroup" data-open={open} role="group" aria-label={g.name}>
+                  <span className="navHeading">
+                    {g.name}
+                    {count > 0 && <b aria-label={count + ' waiting'}>{count}</b>}
+                  </span>
+                  {g.pages.map((t) => {
+                    const Icon = tabs.find(([n]) => n === t)![1]
+                    return (
+                      <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
+                        <Icon size={18} />
+                        {t}
+                        {waiting(t) > 0 && (
+                          <b aria-label={t === 'Activity' ? waiting(t) + ' agent requests waiting' : undefined}>
+                            {waiting(t)}
+                          </b>
+                        )}
+                      </a>
+                    )
+                  })}
+                </div>
+              )
+            })}
         </nav>
         <div className="version">
           OpenPassword <code>v{w.version}</code>
@@ -1373,6 +1421,21 @@ export default function Page() {
                 {tab === 'Approvals' && w.role === 'owner' && (
                   <KeyAccess busy={busy} request={request} work={work} reload={load} />
                 )}
+                {tab === 'Approvals' &&
+                  (w.host_requests ?? []).map((h) => (
+                    <article key={h.id}>
+                      <div className="grow">
+                        <strong>{h.label} is asking to connect again</strong>
+                        <small>
+                          <span className="pill warn">Pending</span> It was removed from this workspace. Compare the
+                          code <code>{h.code}</code> with its terminal.
+                        </small>
+                      </div>
+                      <a className="button" href={'/computers/approve/' + h.id}>
+                        Review
+                      </a>
+                    </article>
+                  ))}
                 {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
                 {tab === 'Approvals' &&
                   (w.approvals.length || w.deposits?.length ? (
@@ -1380,7 +1443,7 @@ export default function Page() {
                       .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
                       .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
                       .map(approvalCard)
-                  ) : w.key_requests?.length ? null : (
+                  ) : w.key_requests?.length || w.host_requests?.length ? null : (
                     <div className="empty">
                       <ShieldCheck />
                       <h3>No pending requests</h3>
@@ -1568,7 +1631,8 @@ export default function Page() {
                   w.requests.length +
                     w.approvals.length +
                     (w.deposits?.length ?? 0) +
-                    (w.key_requests?.length ?? 0) >
+                    (w.key_requests?.length ?? 0) +
+                    (w.host_requests?.length ?? 0) >
                     0 && (
                     <section className="authentication pinned" aria-labelledby="waiting-heading">
                       <h2 id="waiting-heading">Waiting for you</h2>
@@ -1587,6 +1651,17 @@ export default function Page() {
                             // Reading only, to start: anything that writes stays one tick away and asks each time.
                             C(readsOf(active[0]))
                           })}
+                        </article>
+                      ))}
+                      {(w.host_requests ?? []).map((h) => (
+                        <article key={h.id}>
+                          <div className="grow">
+                            <strong>{h.label} is asking to connect again</strong>
+                            <small>It was removed from this workspace</small>
+                          </div>
+                          <a className="button" href={'/computers/approve/' + h.id}>
+                            Review
+                          </a>
                         </article>
                       ))}
                       {(w.deposits ?? []).map(depositCard)}
@@ -1804,18 +1879,17 @@ export default function Page() {
               </>
             )}
             {['connection', 'oauth'].includes(modal) && (
-              <label>
-                Who owns it (Required)
-                <select
-                  name="ownership"
-                  defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
-                >
-                  <option value="personal">Me · private until shared</option>
-                  {w.role === 'owner' && (
-                    <option value="organization">Organization · everyone in this workspace</option>
-                  )}
-                </select>
-              </label>
+              <Choice
+                name="ownership"
+                legend="Who owns it (Required)"
+                defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
+                options={[
+                  { value: 'personal', label: 'Me', hint: 'Private until shared' },
+                  ...(w.role === 'owner'
+                    ? [{ value: 'organization', label: 'Organization', hint: 'Everyone in this workspace' }]
+                    : []),
+                ]}
+              />
             )}
             {['connection', 'oauth'].includes(modal) && (
               <ExpiryField label="Expires" name="expires_at" />
@@ -1845,18 +1919,20 @@ export default function Page() {
                       Account name (Required)
                       <input name="label" defaultValue={c.label} required />
                     </label>
-                    <label>
-                      Who can use it (Required)
-                      <select name="visibility" defaultValue={c.visibility}>
-                        {c.source !== 'Organization' && (
-                          <>
-                            <option value="private">Only me</option>
-                            <option value="specific">Specific people</option>
-                          </>
-                        )}
-                        <option value="organization">Whole organization</option>
-                      </select>
-                    </label>
+                    <Choice
+                      name="visibility"
+                      legend="Who can use it (Required)"
+                      defaultValue={c.visibility}
+                      options={[
+                        ...(c.source !== 'Organization'
+                          ? [
+                              { value: 'private', label: 'Only me' },
+                              { value: 'specific', label: 'Specific people' },
+                            ]
+                          : []),
+                        { value: 'organization', label: 'Whole organization' },
+                      ]}
+                    />
                     <ExpiryField
                       label="Credential expiry"
                       name="expires_at"
@@ -2009,15 +2085,15 @@ export default function Page() {
                   Member name (Required)
                   <input name="label" required />
                 </label>
-                <label>
-                  Role (Required)
-                  <select name="role" defaultValue="viewer">
-                    <option value="viewer">Viewer · can see what exists and the history</option>
-                    <option value="editor">
-                      Editor · can open shared passwords and give access
-                    </option>
-                  </select>
-                </label>
+                <Choice
+                  name="role"
+                  legend="Role (Required)"
+                  defaultValue="viewer"
+                  options={[
+                    { value: 'viewer', label: 'Viewer', hint: 'Can see what exists and the history' },
+                    { value: 'editor', label: 'Editor', hint: 'Can open shared passwords and give access' },
+                  ]}
+                />
               </>
             )}
             {modal === 'workspace' && (
@@ -2248,13 +2324,15 @@ export default function Page() {
                   </label>
                 ) : (
                   <>
-                    <label>
-                      How the agent receives it (Required)
-                      <select name="delivery">
-                        <option value="enroll">A one-time code for the command-line client</option>
-                        <option value="api">API access tokens</option>
-                      </select>
-                    </label>
+                    <Choice
+                      name="delivery"
+                      legend="How the agent receives it (Required)"
+                      defaultValue="enroll"
+                      options={[
+                        { value: 'enroll', label: 'A one-time code', hint: 'For the command-line client' },
+                        { value: 'api', label: 'API access tokens' },
+                      ]}
+                    />
                     <label>
                       Pairing code the agent showed (Optional)
                       <input name="user_code" />
