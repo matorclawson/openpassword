@@ -276,3 +276,53 @@ test('the daemon installer writes both plists for the named account, and refuses
   assert.match(keeper, /<key>StartInterval<\/key><integer>60<\/integer>/)
   assert.throws(() => run('a</string><string>root'), /unexpected character/)
 })
+
+// The old ac.zeo.openpassword.bridge job is retired only once the host daemon has started, and put back if it does not.
+// A shell function stands in for launchctl; the installer's own functions are sourced, so nothing real is touched.
+test('retiring the legacy bridge job: unloaded first and checked, kept until the new host runs, restored if it does not', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'retire-'))
+  t.after(async () => rmSync(dir, { recursive: true, force: true }))
+  const run = (script: string) => {
+    try {
+      const out = execFileSync('bash', ['-c', `source deploy/macos/install-daemons.sh
+LOG=${dir}/log; : > $LOG
+LOADED=\${LOADED:-1}
+launchctl() { echo "launchctl $*" >> $LOG
+  case $1 in
+    print) [ "$LOADED" = 1 ] ;;
+    bootout) [ "\${BOOTOUT_UNLOADS:-1}" = 1 ] && LOADED=0; return 0 ;;
+    bootstrap) return \${BOOTSTRAP_STATUS:-0} ;;
+  esac; }
+${script}
+cat $LOG`], { stdio: 'pipe', env: { ...process.env, PATH: process.env.PATH } })
+      return { status: 0, out: String(out) }
+    } catch (e) {
+      const err = e as { status: number; stdout: Buffer; stderr: Buffer }
+      return { status: err.status, out: String(err.stdout) + String(err.stderr) }
+    }
+  }
+  const plist = join(dir, 'ac.zeo.openpassword.bridge.plist')
+  writeFileSync(plist, '<plist/>')
+  // Loaded: it is stopped, shown to be unloaded, and its definition stays until the new host runs.
+  const ok = run(`retire_legacy_begin; test -f ${plist} && echo definition-kept; retire_legacy_finish ${dir}; test ! -e ${plist} && echo definition-removed`)
+  assert.equal(ok.status, 0, ok.out)
+  assert.match(ok.out, /definition-kept\ndefinition-removed/)
+  assert.match(ok.out, /print system[^\n]*\nlaunchctl bootout system\/ac\.zeo\.openpassword\.bridge\nlaunchctl print/)
+  // The new host cannot start: the old one is loaded again from the definition still in place.
+  writeFileSync(plist, '<plist/>')
+  const back = run(`retire_legacy_begin; retire_legacy_restore ${dir}; test -f ${plist} && echo definition-kept`)
+  assert.match(back.out, new RegExp(`bootstrap system ${dir}/ac\\.zeo\\.openpassword\\.bridge\\.plist`))
+  assert.match(back.out, /definition-kept/)
+  // A job registered with launchd but with no file is still stopped.
+  rmSync(plist)
+  const registered = run('retire_legacy_begin')
+  assert.match(registered.out, /bootout system\/ac\.zeo\.openpassword\.bridge/)
+  // A job that stays loaded after bootout stops the install before anything else is changed.
+  const stuck = run('BOOTOUT_UNLOADS=0 retire_legacy_begin; echo went-on')
+  assert.notEqual(stuck.status, 0)
+  assert.match(stuck.out, /still loaded/)
+  assert.doesNotMatch(stuck.out, /went-on/)
+  // Not loaded at all: nothing is stopped and nothing is restored.
+  const none = run(`LOADED=0 retire_legacy_begin; retire_legacy_restore ${dir}`)
+  assert.doesNotMatch(none.out, /bootout|bootstrap/)
+})
