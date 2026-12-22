@@ -67,10 +67,10 @@ Below, `$ZEO_ROOT` stands for the host's root.
    cd $ZEO_ROOT/bin/openpassword/current && ZEO_ROOT=$ZEO_ROOT node/bin/node --import tsx keeper/main.ts check
    ```
 8. **Start the keeper.**
-   - macOS: copy `org.openpassword.keeper.plist` to `/Library/LaunchDaemons/` (0644, root), then
-     `launchctl bootstrap system /Library/LaunchDaemons/org.openpassword.keeper.plist`.
-   - Linux: copy `openpassword-keeper.service` to `/etc/systemd/system/`, then
-     `systemctl daemon-reload && systemctl enable --now openpassword-keeper`.
+   - macOS: copy `ac.zeo.openpassword.leasekeeper.plist` to `/Library/LaunchDaemons/` (0644, root), then
+     `launchctl bootstrap system /Library/LaunchDaemons/ac.zeo.openpassword.leasekeeper.plist`. A keeper installed under its old name `org.openpassword.keeper` is stopped first (`launchctl bootout system/org.openpassword.keeper`) and its old plist removed.
+   - Linux: copy `ac.zeo.openpassword.leasekeeper.service` to `/etc/systemd/system/`, then
+     `systemctl daemon-reload && systemctl enable --now ac.zeo.openpassword.leasekeeper`. The unit also answers to its old name `openpassword-keeper` for one release. A keeper installed under that name is disabled first (`systemctl disable --now openpassword-keeper`) and its old unit file removed, so that two units do not own the one name.
    Within a minute the target shows `keeper_polled_at`.
 
 ## Canary (one lease, end to end)
@@ -87,6 +87,6 @@ Then check that the tools a run needs (shared locks, toolchains) work for a leas
 
 ## Undo
 
-Stop and remove the keeper service (`launchctl bootout system/org.openpassword.keeper` or `systemctl disable --now
-openpassword-keeper`), remove `/etc/ssh/sshd_config.d/openpassword.conf` and reload sshd. Retire the target in the
+Stop and remove the keeper service (`launchctl bootout system/ac.zeo.openpassword.leasekeeper` or `systemctl disable --now
+ac.zeo.openpassword.leasekeeper`; an install under the old names uses `org.openpassword.keeper` and `openpassword-keeper`), remove `/etc/ssh/sshd_config.d/openpassword.conf` and reload sshd. Retire the target in the
 console only after every lease is reported removed.
