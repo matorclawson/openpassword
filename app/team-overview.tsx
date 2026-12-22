@@ -109,7 +109,7 @@ export function TeamOverview({
                       (summary.item ? (
                         <a href={'/vault/' + summary.item.id}>Open item</a>
                       ) : (
-                        <button className="primary" onClick={() => open('item')}>
+                        <button className="primary" onClick={() => open('item', 'login')}>
                           Add shared login
                         </button>
                       ))}

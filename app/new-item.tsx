@@ -1,0 +1,116 @@
+'use client'
+import { useState } from 'react'
+import { KeyRound, Plus, X } from 'lucide-react'
+import { templates, type Template } from './item-templates'
+
+// The New item dialog's body: first a gallery of templates, then the form for the one chosen. The form's inputs are read
+// by `itemBody` (app/item-templates.ts) when the dialog is saved, so everything here is a named input.
+export function NewItem({ preset }: { preset?: string }) {
+  const [chosen, setChosen] = useState<Template | undefined>(
+    templates.find((t) => t.category === preset),
+  )
+  const [extras, setExtras] = useState<number[]>([])
+  if (!chosen)
+    return (
+      <div className="templateGallery" role="group" aria-label="Item type">
+        {templates.map((t) => (
+          <button
+            type="button"
+            key={t.category}
+            className="templateCard"
+            onClick={() => setChosen(t)}
+          >
+            <KeyRound size={22} aria-hidden="true" />
+            <strong>{t.name}</strong>
+            <small>{t.hint}</small>
+          </button>
+        ))}
+        <p className="note">
+          A credential only you can unlock goes in <a href="/private-vault">your private vault</a>.
+        </p>
+      </div>
+    )
+  return (
+    <>
+      <input type="hidden" name="category" value={chosen.category} />
+      <div className="templateHead">
+        <strong>{chosen.name}</strong>
+        <button type="button" className="quietLink" onClick={() => setChosen(undefined)}>
+          Change type
+        </button>
+      </div>
+      <label>
+        Item title
+        <input
+          name="title"
+          required
+          placeholder={'Name this ' + chosen.name.toLowerCase()}
+          autoFocus
+        />
+      </label>
+      {chosen.fields.map((f, i) => (
+        <label key={f.label}>
+          {f.label}
+          {f.kind === 'multiline' ? (
+            <textarea
+              name={'value:' + i}
+              required={!!f.primary}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={f.placeholder}
+            />
+          ) : (
+            <input
+              name={'value:' + i}
+              required={!!f.primary}
+              type={f.secret ? 'password' : f.kind === 'date' ? 'date' : 'text'}
+              autoComplete="off"
+              placeholder={f.placeholder}
+            />
+          )}
+        </label>
+      ))}
+      {extras.map((n) => (
+        <fieldset key={n} className="extraField">
+          <input
+            name={'extra_label:' + n}
+            aria-label="Field name"
+            placeholder="field name"
+            maxLength={100}
+          />
+          <input
+            name={'extra_value:' + n}
+            aria-label="Field value"
+            placeholder="value"
+            autoComplete="off"
+          />
+          <label className="inline">
+            <input type="checkbox" name={'extra_secret:' + n} /> secret
+          </label>
+          <button
+            type="button"
+            aria-label="Remove this field"
+            onClick={() => setExtras(extras.filter((x) => x !== n))}
+          >
+            <X size={14} />
+          </button>
+        </fieldset>
+      ))}
+      <button
+        type="button"
+        className="quietLink"
+        onClick={() => setExtras([...extras, (extras.at(-1) ?? 0) + 1])}
+      >
+        <Plus size={14} /> add another field
+      </button>
+      <label>
+        tags
+        <input name="tags" placeholder="comma, separated" maxLength={400} />
+      </label>
+      <div className="vaultPill" role="group" aria-label="Which vault">
+        <span aria-current="true">Shared</span>
+        <a href="/private-vault">Private</a>
+      </div>
+    </>
+  )
+}

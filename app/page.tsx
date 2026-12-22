@@ -5,6 +5,8 @@ import { PrivateVault } from './private-vault'
 import { HostDirectory } from './host-directory'
 import { CopyableValue } from './copyable'
 import { Choice } from './choice'
+import { NewItem } from './new-item'
+import { itemBody, templates } from './item-templates'
 import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
@@ -597,7 +599,11 @@ export default function Page() {
           return
         }
       }
-      if (modal === 'item') await request('admin/items', f)
+      if (modal === 'item') {
+        const template = templates.find((t) => t.category === form.get('category'))
+        if (!template) throw Error('Choose what kind of item this is')
+        await request('admin/items', itemBody(template, form))
+      }
       if (modal === 'deleteItem') {
         await request('admin/items/' + selected, undefined, 'DELETE')
         go('Vault items')
@@ -1712,7 +1718,7 @@ export default function Page() {
             {
               (
                 {
-                  item: 'Add vault item',
+                  item: 'New item',
                   deleteItem: 'Delete vault item',
                   app: 'Register identity application',
                   member: tokens ? 'Member access token' : 'Add workspace member',
@@ -2034,26 +2040,7 @@ export default function Page() {
               </p>
             )}
             {modal === 'deleteItem' && <p>Delete this vault item from the workspace?</p>}
-            {modal === 'item' && (
-              <>
-                <p>
-                  This item is stored in the shared workspace vault. For a credential only you can
-                  unlock, use <a href="/private-vault">your private vault</a>.
-                </p>
-                <label>
-                  Item title
-                  <input name="title" required />
-                </label>
-                <label>
-                  Username (optional)
-                  <input name="username" />
-                </label>
-                <label>
-                  Password or secure note
-                  <textarea name="value" required autoComplete="off" />
-                </label>
-              </>
-            )}
+            {modal === 'item' && <NewItem key={selected} preset={selected || undefined} />}
             {modal === 'app' && (
               <>
                 <label>

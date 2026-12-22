@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
+import { templates } from './item-templates'
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,7 +22,17 @@ import {
   UserRound,
 } from 'lucide-react'
 
-type Item = { id: string; title: string; username: string; updated: number; version?: number }
+type Item = {
+  id: string
+  title: string
+  username: string
+  updated: number
+  version?: number
+  category?: string
+  tags?: string[]
+  fields?: { label: string; value: string }[]
+  secret_fields?: string[]
+}
 type Listing = { rows: Item[]; page: number; total: number }
 type Audit = { id: number; action: string; at: number }
 type Request = (path: string, body?: unknown) => Promise<any>
@@ -55,6 +66,7 @@ function CopyReference({ title, id, workspace }: { title: string; id: string; wo
     </button>
   )
 }
+const typeOf = (category?: string) => templates.find((t) => t.category === category)
 function ItemMark({ id }: { id: string }) {
   let hash = 0
   for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
@@ -506,7 +518,9 @@ function Detail({
     [value, V] = useState<string | null>(null),
     [msg, M] = useState(''),
     [busy, S] = useState(false),
-    [reload, setReload] = useState(0)
+    [reload, setReload] = useState(0),
+    // The item's further fields as the last reveal gave them; gone whenever the stored value is hidden.
+    [opened, setOpened] = useState<{ label: string; value: string }[]>([])
   const epoch = useRef(0)
   useEffect(() => {
     let active = true
@@ -547,6 +561,9 @@ function Detail({
     }
   }, [])
   useEffect(() => {
+    if (value === null) setOpened([])
+  }, [value])
+  useEffect(() => {
     if (value === null) return
     const timer = setTimeout(() => V(null), 30000)
     return () => clearTimeout(timer)
@@ -561,7 +578,10 @@ function Detail({
       if (copy) {
         await navigator.clipboard.writeText(result.value)
         if (ticket === epoch.current) M('Value copied')
-      } else V(result.value)
+      } else {
+        V(result.value)
+        setOpened(result.fields ?? [])
+      }
     } catch (e) {
       if (ticket === epoch.current) {
         V(null)
@@ -654,7 +674,9 @@ function Detail({
                   </div>
                   <div className="field">
                     <label>
-                      <KeyRound size={15} /> Stored value
+                      <KeyRound size={15} />{' '}
+                      {typeOf(item.category)?.fields.find((f) => f.primary)?.label ??
+                        'Stored value'}
                     </label>
                     <code
                       aria-label={value === null ? 'Value hidden' : 'Revealed value'}
@@ -686,6 +708,56 @@ function Detail({
                     )}
                     <span role="status">{msg}</span>
                   </div>
+                  {item.fields?.length || item.secret_fields?.length ? (
+                    <div className="fieldList">
+                      {item.fields?.map((f) => (
+                        <div className="field" key={'v:' + f.label}>
+                          <label>{f.label}</label>
+                          {/^https?:\/\//.test(f.value) ? (
+                            <a href={f.value} target="_blank" rel="noreferrer noopener">
+                              {f.value}
+                            </a>
+                          ) : (
+                            <code>{f.value}</code>
+                          )}
+                          <button
+                            aria-label={'Copy ' + f.label}
+                            onClick={() => void navigator.clipboard?.writeText(f.value)}
+                          >
+                            <Copy size={14} /> Copy
+                          </button>
+                        </div>
+                      ))}
+                      {item.secret_fields?.map((label) => {
+                        const shown = opened.find((f) => f.label === label)
+                        return (
+                          <div className="field" key={'s:' + label}>
+                            <label>{label}</label>
+                            <code className={shown ? '' : 'masked'}>
+                              {shown ? shown.value : '••••  ••••  ••••'}
+                            </code>
+                            {shown && (
+                              <button
+                                aria-label={'Copy ' + label}
+                                onClick={() => void navigator.clipboard?.writeText(shown.value)}
+                              >
+                                <Copy size={14} /> Copy
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                  {item.tags?.length ? (
+                    <p className="tagList" aria-label="Tags">
+                      {item.tags.map((t) => (
+                        <span key={t} className="tag">
+                          {t}
+                        </span>
+                      ))}
+                    </p>
+                  ) : null}
                 </section>
                 <section className="recordContext">
                   {relationships(item)}
