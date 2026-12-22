@@ -2361,3 +2361,13 @@ a.brand {
     display: none;
   }
 }
+.vaultSplit .directoryTools {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.vaultSplit .find kbd {
+  display: none;
+}
+.vaultSplit .directoryTools > span {
+  white-space: nowrap;
+}
