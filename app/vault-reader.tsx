@@ -113,13 +113,10 @@ export function VaultReader({
     [list, L] = useState<Listing>(),
     [error, E] = useState(''),
     [attempt, A] = useState(0)
-  const search = useRef<HTMLInputElement>(null),
-    last = useRef(''),
-    scroll = useRef(0)
+  const search = useRef<HTMLInputElement>(null)
   const writable = role !== 'viewer'
   useEffect(() => {
     let active = true
-    if (id) return
     E('')
     const timer = setTimeout(
       () => {
@@ -140,195 +137,190 @@ export function VaultReader({
       clearTimeout(timer)
       active = false
     }
-  }, [q, page, id, revision, attempt, request])
-  useEffect(() => {
-    if (id || !list || !last.current) return
-    const el = document.getElementById('row-' + last.current)
-    if (el) {
-      el.focus({ preventScroll: true })
-      window.scrollTo(0, scroll.current)
-      last.current = ''
-    }
-  }, [id, list])
+  }, [q, page, revision, attempt, request])
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
-      if (!id && (e.ctrlKey || e.metaKey) && e.key === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault()
         search.current?.focus()
       }
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [id])
-  if (id)
-    return (
-      <Detail
-        key={id + '/' + section}
-        {...{ id, workspace, writable, request, open, relationships }}
-        audit={section === 'history'}
-      />
-    )
+  }, [])
+  // Two panes, as in a password manager: the list stays where it is and the chosen item opens beside it. On a narrow
+  // screen one pane shows at a time: the item once one is chosen, else the list.
   return (
-    <div className="vaultContent">
-      <div className="vaultIntro directoryCover">
-        <div>
-          <div className="vaultTab">
-            <FolderKey size={16} /> {workspace}
+    <div className={'vaultSplit' + (id ? ' hasItem' : '')}>
+      <div className="vaultList">
+        <div className="listHeader">
+          <div>
+            <div className="vaultTab">
+              <FolderKey size={16} /> {workspace}
+            </div>
+            <h1>Vault items</h1>
           </div>
-          <h1>Vault items</h1>
-          <p>Shared passwords and secure notes.</p>
-          <div className="coverEngraving" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-          </div>
+          {writable && (
+            <button className="primary" onClick={() => open('item')}>
+              <Plus size={17} /> New item
+            </button>
+          )}
         </div>
-        {writable && (
-          <button className="primary" onClick={() => open('item')}>
-            <Plus size={17} /> Add item
-          </button>
+        <div className="vaultFilter" role="group" aria-label="Which vault">
+          <span aria-current="true">Shared</span>
+          <a href="/private-vault">Private</a>
+        </div>
+        <section className="directory" aria-label="Vault directory">
+          <div className="directoryTools">
+            <label className="find">
+              <Search size={18} />
+              <input
+                ref={search}
+                aria-label="Search vault items"
+                placeholder="Search by item or account"
+                maxLength={256}
+                value={q}
+                onChange={(e) => {
+                  Q(e.target.value)
+                  P(1)
+                  L(undefined)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'Enter') {
+                    e.preventDefault()
+                    document.querySelector<HTMLAnchorElement>('.vaultRow')?.focus()
+                  }
+                }}
+              />
+              {q ? (
+                <button
+                  className="clearFilter"
+                  aria-label="Clear vault search"
+                  onClick={() => {
+                    Q('')
+                    P(1)
+                    search.current?.focus()
+                  }}
+                >
+                  ×
+                </button>
+              ) : (
+                <kbd>Ctrl / ⌘ K</kbd>
+              )}
+            </label>
+            <span aria-live="polite">
+              {list && list.total.toLocaleString() + ' ' + (list.total === 1 ? 'item' : 'items')}
+            </span>
+          </div>
+          {error ? (
+            <Notice message={error} retry={() => A(attempt + 1)} />
+          ) : !list ? (
+            <p className="vaultNotice" role="status">
+              Loading items…
+            </p>
+          ) : !list.total ? (
+            <div className="vaultNotice">
+              <img width="72" src="/brand/mator-searching.webp" alt="" />
+              <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
+              <p>
+                {q
+                  ? 'Try another item name or account.'
+                  : 'Shared logins and notes will appear here.'}
+              </p>
+              {q && (
+                <button
+                  onClick={() => {
+                    Q('')
+                    P(1)
+                  }}
+                >
+                  Clear search
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="listLabels">
+                <span>Item / account</span>
+                <span>Last changed</span>
+              </div>
+              {list.rows.map((i) => (
+                <div className="vaultRowWrap" key={i.id}>
+                  <a
+                    id={'row-' + i.id}
+                    className="vaultRow"
+                    aria-current={i.id === id ? 'page' : undefined}
+                    href={'/vault/' + i.id}
+                    onKeyDown={(e) => {
+                      const next =
+                        e.key === 'ArrowDown'
+                          ? e.currentTarget.parentElement?.nextElementSibling?.querySelector('a')
+                          : e.key === 'ArrowUp'
+                            ? e.currentTarget.parentElement?.previousElementSibling?.querySelector(
+                                'a',
+                              )
+                            : null
+                      if (next instanceof HTMLAnchorElement) {
+                        e.preventDefault()
+                        next.focus()
+                      }
+                    }}
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+                      e.preventDefault()
+                      history.pushState(null, '', e.currentTarget.href)
+                    }}
+                  >
+                    <ItemMark id={i.id} />
+                    <span className="rowText">
+                      <strong>{i.title}</strong>
+                      <small>{i.username || workspace}</small>
+                    </span>
+                    <Time at={i.updated} />
+                    <ChevronRight size={17} />
+                  </a>
+                  <CopyReference title={i.title} id={i.id} workspace={workspace} />
+                </div>
+              ))}
+              {list.total > 30 && (
+                <div className="pager">
+                  <button
+                    aria-label="Previous page"
+                    disabled={list.page === 1}
+                    onClick={() => P(list.page - 1)}
+                  >
+                    <ChevronLeft />
+                  </button>
+                  <span>
+                    Page {list.page} of {Math.ceil(list.total / 30)}
+                  </span>
+                  <button
+                    aria-label="Next page"
+                    disabled={list.page * 30 >= list.total}
+                    onClick={() => P(list.page + 1)}
+                  >
+                    <ChevronRight />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+      <div className="vaultPane">
+        {id ? (
+          <Detail
+            key={id + '/' + section}
+            {...{ id, workspace, writable, request, open, relationships }}
+            audit={section === 'history'}
+          />
+        ) : (
+          <div className="paneEmpty">
+            <KeyRound size={34} />
+            <p>Select an item to see its fields.</p>
+          </div>
         )}
       </div>
-      <section className="directory" aria-label="Vault directory">
-        <div className="directoryTools">
-          <label className="find">
-            <Search size={18} />
-            <input
-              ref={search}
-              aria-label="Search vault items"
-              placeholder="Search by item or account"
-              maxLength={256}
-              value={q}
-              onChange={(e) => {
-                Q(e.target.value)
-                P(1)
-                L(undefined)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' || e.key === 'Enter') {
-                  e.preventDefault()
-                  document.querySelector<HTMLAnchorElement>('.vaultRow')?.focus()
-                }
-              }}
-            />
-            {q ? (
-              <button
-                className="clearFilter"
-                aria-label="Clear vault search"
-                onClick={() => {
-                  Q('')
-                  P(1)
-                  search.current?.focus()
-                }}
-              >
-                ×
-              </button>
-            ) : (
-              <kbd>Ctrl / ⌘ K</kbd>
-            )}
-          </label>
-          <span aria-live="polite">
-            {list && list.total.toLocaleString() + ' ' + (list.total === 1 ? 'item' : 'items')}
-          </span>
-        </div>
-        {error ? (
-          <Notice message={error} retry={() => A(attempt + 1)} />
-        ) : !list ? (
-          <p className="vaultNotice" role="status">
-            Loading items…
-          </p>
-        ) : !list.total ? (
-          <div className="vaultNotice">
-            <img width="72" src="/brand/mator-searching.webp" alt="" />
-            <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
-            <p>
-              {q
-                ? 'Try another item name or account.'
-                : 'Shared logins and notes will appear here.'}
-            </p>
-            {q && (
-              <button
-                onClick={() => {
-                  Q('')
-                  P(1)
-                }}
-              >
-                Clear search
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="listLabels">
-              <span>Item / account</span>
-              <span>Last changed</span>
-            </div>
-            {list.rows.map((i) => (
-              <div className="vaultRowWrap" key={i.id}>
-                <a
-                  id={'row-' + i.id}
-                  className="vaultRow"
-                  href={'/vault/' + i.id}
-                  onKeyDown={(e) => {
-                    const next =
-                      e.key === 'ArrowDown'
-                        ? e.currentTarget.parentElement?.nextElementSibling?.querySelector('a')
-                        : e.key === 'ArrowUp'
-                          ? e.currentTarget.parentElement?.previousElementSibling?.querySelector(
-                              'a',
-                            )
-                          : null
-                    if (next instanceof HTMLAnchorElement) {
-                      e.preventDefault()
-                      next.focus()
-                    }
-                  }}
-                  onClick={(e) => {
-                    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-                    e.preventDefault()
-                    last.current = i.id
-                    scroll.current = window.scrollY
-                    history.pushState(null, '', e.currentTarget.href)
-                    window.scrollTo(0, 0)
-                  }}
-                >
-                  <ItemMark id={i.id} />
-                  <span className="rowText">
-                    <strong>{i.title}</strong>
-                    <small>{i.username || workspace}</small>
-                  </span>
-                  <Time at={i.updated} />
-                  <ChevronRight size={17} />
-                </a>
-                <CopyReference title={i.title} id={i.id} workspace={workspace} />
-              </div>
-            ))}
-            {list.total > 30 && (
-              <div className="pager">
-                <button
-                  aria-label="Previous page"
-                  disabled={list.page === 1}
-                  onClick={() => P(list.page - 1)}
-                >
-                  <ChevronLeft />
-                </button>
-                <span>
-                  Page {list.page} of {Math.ceil(list.total / 30)}
-                </span>
-                <button
-                  aria-label="Next page"
-                  disabled={list.page * 30 >= list.total}
-                  onClick={() => P(list.page + 1)}
-                >
-                  <ChevronRight />
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </section>
     </div>
   )
 }
