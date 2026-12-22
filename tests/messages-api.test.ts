@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 import { messagesToChat, chatToMessage } from '../server/messages.ts'
 
@@ -25,7 +26,9 @@ async function broker(t: TestContext, answer: (body: any) => Response) {
     sent.push(body)
     return answer(body)
   })
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   t.after(async () => {
+    db.close()
     await api.close()
     rmSync(dir, { recursive: true, force: true })
   })
@@ -52,7 +55,11 @@ async function broker(t: TestContext, answer: (body: any) => Response) {
   let calls = 0
   const ask = (payload: object, extra: Record<string, string> = {}) =>
     post('/v1/messages', payload, { authorization, 'idempotency-key': 'call-' + calls++, ...extra })
-  return { ask, sent, post }
+  const settled = () => ({
+    runs: db.prepare('SELECT state FROM runs ORDER BY rowid').all().map((r) => String(r.state)),
+    charges: db.prepare('SELECT state FROM model_charges ORDER BY rowid').all().map((r) => String(r.state)),
+  })
+  return { ask, sent, post, settled }
 }
 
 const plain = () =>
@@ -163,12 +170,13 @@ test('a stream is translated event by event and ends in message_stop only when t
     })
   assert.deepEqual(
     events.map(([name]) => name),
-    ['message_start', 'content_block_start', 'content_block_delta', 'content_block_delta', 'content_block_stop', 'content_block_start', 'content_block_delta', 'content_block_delta', 'content_block_stop', 'message_delta', 'message_stop'],
+    ['message_start', 'content_block_start', 'content_block_delta', 'content_block_delta', 'content_block_stop', 'content_block_start', 'content_block_delta', 'content_block_stop', 'message_delta', 'message_stop'],
   )
   assert.deepEqual(events[1][1].content_block, { type: 'text', text: '' })
-  assert.deepEqual(events[6][1].delta, { type: 'input_json_delta', partial_json: '{"q"' })
+  // The call's arguments arrive whole, however chat fragmented them.
+  assert.deepEqual(events[6][1].delta, { type: 'input_json_delta', partial_json: '{"q":"x"}' })
   assert.deepEqual(events[5][1].content_block, { type: 'tool_use', id: 'call_a', name: 'lookup', input: {} })
-  assert.deepEqual(events[9][1], { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { input_tokens: 7, output_tokens: 8 } })
+  assert.deepEqual(events[8][1], { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { input_tokens: 7, output_tokens: 8 } })
   assert.equal(events[6][1].index, 1)
   // The stream the broker asked for carries usage, as on the chat route.
   assert.deepEqual(b.sent[0].stream_options, { include_usage: true })
@@ -227,4 +235,95 @@ test('a finished reply that cannot be a Messages reply is an error, not a change
   )
   assert.equal(chatToMessage({ choices: [{ message: { content: 'x' }, finish_reason: 'content_filter' }] }, model).stop_reason, 'refusal')
   assert.throws(() => messagesToChat({ model, max_tokens: 1, messages: [{ role: 'system', content: 'x' }] }), /role/)
+})
+
+const sse = (text: string) => new Response(text, { headers: { 'content-type': 'text/event-stream' } })
+const frames = async (res: { body: string }) =>
+  res.body
+    .split('\n\n')
+    .filter(Boolean)
+    .map((frame) => {
+      const [name, data] = frame.split('\n')
+      return [name.slice(7), JSON.parse(data.slice(6))] as [string, any]
+    })
+const turn = { model, max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'Hi' }] }
+
+test('a completed Messages stream settles the call as confirmed, as a chat stream does; a cut one stays ambiguous', async (t) => {
+  const whole =
+    chunk({ id: 's', model, choices: [{ delta: { content: 'ok' } }] }) +
+    chunk({ id: 's', choices: [{ delta: {}, finish_reason: 'stop' }] }) +
+    chunk({ id: 's', choices: [], usage: { prompt_tokens: 2, completion_tokens: 3 } }) +
+    'data: [DONE]\n\n'
+  let body = whole
+  const b = await broker(t, () => sse(body))
+  const first = await b.ask(turn)
+  assert.ok(first.body.includes('message_stop'))
+  const done = b.settled()
+  assert.deepEqual(done, { runs: ['confirmed'], charges: ['settled'] })
+  body = whole.replace('data: [DONE]\n\n', '')
+  await assert.rejects(b.ask(turn), /destroyed/)
+  const cut = b.settled()
+  assert.equal(cut.runs.at(-1), 'ambiguous', JSON.stringify(cut))
+})
+
+test('interleaved tool calls come out as whole blocks, one after another, in order', async (t) => {
+  const call = (index: number, extra: object) => chunk({ id: 's', choices: [{ delta: { tool_calls: [{ index, ...extra }] } }] })
+  const mixed =
+    call(0, { id: 'a', function: { name: 'one', arguments: '{"x":' } }) +
+    call(1, { id: 'b', function: { name: 'two', arguments: '{"y":' } }) +
+    call(0, { function: { arguments: '1}' } }) +
+    call(1, { function: { arguments: '2}' } }) +
+    chunk({ id: 's', choices: [{ delta: {}, finish_reason: 'tool_calls' }] }) +
+    'data: [DONE]\n\n'
+  const b = await broker(t, () => sse(mixed))
+  const events = await frames(await b.ask(turn))
+  assert.deepEqual(
+    events.map(([name, data]) => name + (data.index === undefined ? '' : ':' + data.index)),
+    ['message_start', 'content_block_start:0', 'content_block_delta:0', 'content_block_stop:0', 'content_block_start:1', 'content_block_delta:1', 'content_block_stop:1', 'message_delta', 'message_stop'],
+  )
+  assert.equal(events[2][1].delta.partial_json, '{"x":1}')
+  assert.equal(events[5][1].delta.partial_json, '{"y":2}')
+})
+
+test('multi-byte text split across provider chunks arrives intact', async (t) => {
+  const bytes = Buffer.from(chunk({ id: 's', model, choices: [{ delta: { content: 'café' } }] }) + chunk({ id: 's', choices: [{ delta: {}, finish_reason: 'stop' }] }) + 'data: [DONE]\n\n')
+  const at = bytes.indexOf(Buffer.from('é')) + 1
+  const split = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, at))
+        controller.enqueue(bytes.subarray(at))
+        controller.close()
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream' } },
+  )
+  const b = await broker(t, () => split)
+  const events = await frames(await b.ask(turn))
+  assert.equal(events.find(([name]) => name === 'content_block_delta')![1].delta.text, 'café')
+})
+
+test('content order the chat shape cannot keep, and unanswered tool calls, are refused before anything is sent', async (t) => {
+  const b = await broker(t, plain)
+  const call = { type: 'tool_use', id: 'c1', name: 'lookup', input: {} }
+  const result = { type: 'tool_result', tool_use_id: 'c1', content: 'ok' }
+  const refused: [object[], RegExp][] = [
+    [[{ role: 'user', content: 'a' }, { role: 'assistant', content: [call, { type: 'text', text: 'after' }] }, { role: 'user', content: [result] }], /after a tool_use/],
+    [[{ role: 'user', content: 'a' }, { role: 'assistant', content: [call] }, { role: 'user', content: [{ type: 'text', text: 'first' }, result] }], /come before any text/],
+    [[{ role: 'user', content: 'a' }, { role: 'assistant', content: [call] }, { role: 'user', content: 'no answer' }], /answered/],
+    [[{ role: 'user', content: 'a' }, { role: 'assistant', content: [call] }], /nothing answers/],
+    [[{ role: 'user', content: [result] }], /exactly one/],
+    [[{ role: 'user', content: 'a' }, { role: 'assistant', content: [call] }, { role: 'user', content: [result, { ...result }] }], /exactly one/],
+  ]
+  for (const [messages, message] of refused) {
+    const res = await b.ask({ model, max_tokens: 10, messages })
+    assert.equal(res.statusCode, 422, JSON.stringify(messages))
+    assert.match(res.json().detail, message)
+  }
+  assert.equal(b.sent.length, 0)
+})
+
+test('a legacy function_call reply is an error, never an empty tool_use', () => {
+  assert.throws(() => chatToMessage({ choices: [{ message: { content: null, function_call: { name: 'n', arguments: '{}' } }, finish_reason: 'function_call' }] }, model), /finish reason/)
+  assert.throws(() => chatToMessage({ choices: [{ message: { content: 'x' }, finish_reason: 'tool_calls' }] }, model), /disagree/)
 })

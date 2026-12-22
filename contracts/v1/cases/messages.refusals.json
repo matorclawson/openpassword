@@ -262,6 +262,88 @@
       "expect": {
         "status": 403
       }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "authorization": "Bearer ${token}",
+        "idempotency-key": "case-order-1"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "lookup",
+                "input": {}
+              },
+              {
+                "type": "text",
+                "text": "after"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "c1",
+                "content": "ok"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "authorization": "Bearer ${token}",
+        "idempotency-key": "case-order-2"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
     }
   ]
 }

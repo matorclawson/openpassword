@@ -5,6 +5,7 @@
 // Text only. A field or block this cannot carry over exactly is refused with 422 and named, never dropped: a dropped
 // field changes what the model is asked. Two hints that do not change what the model sees (`cache_control` on a block,
 // and `metadata`) are accepted and ignored, because clients send them on every request.
+import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
 import { Refusal } from './refusal.ts'
 
@@ -69,12 +70,15 @@ export function messagesToChat(body: unknown): Json {
     refuse('temperature must be between 0 and 1')
   const messages: Json[] = []
   if (body.system !== undefined) messages.push({ role: 'system', content: textOf(body.system, 'system') })
+  // The ids of the tool calls the last assistant message made, which the very next message must answer, all of them.
+  let pending: string[] = []
   for (const message of body.messages as unknown[]) {
     if (!isObject(message) || (message.role !== 'user' && message.role !== 'assistant'))
       refuse('Each message needs the role user or assistant')
     const m = message as Json
     for (const key of Object.keys(m)) if (key !== 'role' && key !== 'content') refuse('The field ' + key + ' on a message is not supported')
     if (typeof m.content === 'string') {
+      if (pending.length) refuse('The tool_use blocks of the message before must be answered by tool_result blocks first')
       messages.push({ role: m.role, content: m.content })
       continue
     }
@@ -96,6 +100,8 @@ export function messagesToChat(body: unknown): Json {
       for (const key of Object.keys(block)) if (!allowed.includes(key) && !hints.has(key)) refuse('The field ' + key + ' on a ' + block.type + ' block is not supported')
       if (block.type === 'text') {
         if (typeof block.text !== 'string') refuse('A text block needs text')
+        // Chat keeps an assistant's text apart from its calls, so text after a call would lose its place.
+        if (calls.length) refuse('Text after a tool_use block in the same message is not supported')
         texts.push(block.text as string)
       } else if (block.type === 'tool_use') {
         if (m.role !== 'assistant') refuse('tool_use blocks belong to assistant messages')
@@ -105,10 +111,18 @@ export function messagesToChat(body: unknown): Json {
       } else {
         if (m.role !== 'user') refuse('tool_result blocks belong to user messages')
         if (typeof block.tool_use_id !== 'string') refuse('A tool_result block needs tool_use_id')
+        // Messages requires results to come first in the user message; chat would put them first whatever the order.
+        if (texts.length) refuse('tool_result blocks must come before any text in the same message')
         if (block.is_error === true) refuse('A tool_result with is_error true is not supported: the chat route has no way to carry it')
         results.push({ role: 'tool', tool_call_id: block.tool_use_id, content: textOf(block.content ?? '', 'tool_result content') })
       }
     }
+    const answered = results.map((x) => String(x.tool_call_id))
+    if (pending.length || answered.length) {
+      if (pending.length !== answered.length || new Set(answered).size !== answered.length || !pending.every((x) => answered.includes(x)))
+        refuse('Each tool_use block must be answered by exactly one tool_result block in the next message')
+    }
+    pending = m.role === 'assistant' ? calls.map((x) => String(x.id)) : []
     if (m.role === 'assistant') {
       messages.push({
         role: 'assistant',
@@ -121,6 +135,7 @@ export function messagesToChat(body: unknown): Json {
       if (texts.length) messages.push({ role: 'user', content: texts.join('\n\n') })
     }
   }
+  if (pending.length) refuse('The last message makes tool calls that nothing answers')
   const chat: Json = { model: body.model, messages, max_tokens: body.max_tokens, stream: body.stream === true }
   if (body.temperature !== undefined) chat.temperature = body.temperature
   if (body.tools !== undefined) {
@@ -161,7 +176,6 @@ const stops: Record<string, string> = {
   stop: 'end_turn',
   length: 'max_tokens',
   tool_calls: 'tool_use',
-  function_call: 'tool_use',
   content_filter: 'refusal',
 }
 function stopReason(reason: unknown): string {
@@ -192,13 +206,16 @@ export function chatToMessage(result: unknown, model: string): Json {
     const fn = call.function as Json
     content.push({ type: 'tool_use', id: call.id, name: fn.name, input: parseInput(fn.arguments) })
   }
+  const stop = stopReason(choice.finish_reason)
+  if ((stop === 'tool_use') !== content.some((block) => block.type === 'tool_use'))
+    throw new Error('The finish reason and the tool calls disagree')
   return {
     id: messageId(r.id),
     type: 'message',
     role: 'assistant',
     model: typeof r.model === 'string' ? r.model : model,
     content,
-    stop_reason: stopReason(choice.finish_reason),
+    stop_reason: stop,
     stop_sequence: null,
     usage: { input_tokens: tokens(r.usage?.prompt_tokens), output_tokens: tokens(r.usage?.completion_tokens) },
   }
@@ -206,23 +223,23 @@ export function chatToMessage(result: unknown, model: string): Json {
 
 const event = (name: string, data: Json) => Buffer.from('event: ' + name + '\ndata: ' + JSON.stringify(data) + '\n\n')
 
-// A chat event stream as a Messages event stream. A stream that ends without chat's own end marker throws, so it never
-// ends in a message_stop: an incomplete reply cannot pass for a whole one.
+// A chat event stream as a Messages event stream. Text goes through as it arrives. A tool call's arguments are held until
+// the model has finished, then sent whole, because chat may interleave several calls' fragments while Messages needs
+// each block complete before the next begins. The source is always read to its end, so the chat route settles the call
+// as confirmed or ambiguous by its own rules; a stream that ends without chat's end marker throws, so it never ends in a
+// message_stop: an incomplete reply cannot pass for a whole one.
 export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model: string): AsyncGenerator<Buffer> {
+  const decoder = new StringDecoder('utf8')
   let buffer = ''
   let started = false
   let index = -1
-  let open: 'text' | 'tool' | undefined
-  const tools = new Map<number, number>()
+  let textOpen = false
+  const tools = new Map<number, { id: unknown; name: unknown; args: string }>()
   let reason: string | undefined
   let usage: Json | undefined
   let finished = false
   let id: unknown
   let named: unknown
-  const close = function* () {
-    if (open) yield event('content_block_stop', { type: 'content_block_stop', index })
-    open = undefined
-  }
   function* start(): Generator<Buffer> {
     if (started) return
     started = true
@@ -249,10 +266,11 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
     yield* start()
     const delta = (choice.delta ?? {}) as Json
     if (typeof delta.content === 'string' && delta.content !== '') {
-      if (open !== 'text') {
-        yield* close()
+      // The tool blocks are sent last, so text after a call could not keep its place: refuse the stream.
+      if (tools.size) throw new Error('Text after a tool call cannot keep its order')
+      if (!textOpen) {
         index++
-        open = 'text'
+        textOpen = true
         yield event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } })
       }
       yield event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: delta.content } })
@@ -260,28 +278,18 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
     for (const call of (delta.tool_calls as Json[] | undefined) ?? []) {
       const slot = Number(call.index ?? 0)
       const fn = (call.function ?? {}) as Json
-      if (!tools.has(slot)) {
-        yield* close()
-        index++
-        tools.set(slot, index)
-        open = 'tool'
-        yield event('content_block_start', {
-          type: 'content_block_start',
-          index,
-          content_block: { type: 'tool_use', id: call.id, name: fn.name, input: {} },
-        })
-      }
-      if (typeof fn.arguments === 'string' && fn.arguments !== '')
-        yield event('content_block_delta', {
-          type: 'content_block_delta',
-          index: tools.get(slot),
-          delta: { type: 'input_json_delta', partial_json: fn.arguments },
-        })
+      const held = tools.get(slot) ?? { id: undefined, name: undefined, args: '' }
+      held.id ??= call.id
+      held.name ??= fn.name
+      if (typeof fn.arguments === 'string') held.args += fn.arguments
+      tools.set(slot, held)
     }
     if (typeof choice.finish_reason === 'string') reason = choice.finish_reason
   }
   for await (const part of source) {
-    buffer += part.toString()
+    // Read on after the end marker: the chat route settles the call only when its own stream has ended.
+    if (finished) continue
+    buffer += decoder.write(part)
     for (;;) {
       const end = buffer.search(/\r?\n\r?\n/)
       if (end < 0) break
@@ -299,14 +307,31 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
       if (isObject(data.error)) throw new Error('The model stream was cut')
       yield* chunk(data)
     }
-    if (finished) break
   }
   if (!finished) throw new Error('Incomplete model stream')
+  const stop = stopReason(reason)
+  if ((stop === 'tool_use') !== (tools.size > 0)) throw new Error('The finish reason and the tool calls disagree')
   yield* start()
-  yield* close()
+  if (textOpen) yield event('content_block_stop', { type: 'content_block_stop', index })
+  for (const call of tools.values()) {
+    const input = parseInput(call.args)
+    index++
+    yield event('content_block_start', {
+      type: 'content_block_start',
+      index,
+      content_block: { type: 'tool_use', id: call.id, name: call.name, input: {} },
+    })
+    if (Object.keys(input).length)
+      yield event('content_block_delta', {
+        type: 'content_block_delta',
+        index,
+        delta: { type: 'input_json_delta', partial_json: call.args },
+      })
+    yield event('content_block_stop', { type: 'content_block_stop', index })
+  }
   yield event('message_delta', {
     type: 'message_delta',
-    delta: { stop_reason: stopReason(reason), stop_sequence: null },
+    delta: { stop_reason: stop, stop_sequence: null },
     usage: { input_tokens: tokens(usage?.prompt_tokens), output_tokens: tokens(usage?.completion_tokens) },
   })
   yield event('message_stop', { type: 'message_stop' })
