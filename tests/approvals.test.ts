@@ -237,3 +237,36 @@ test('a request still running is not yet told to fetch a recorded result', (t) =
   )
   assert.equal(lines[2].line, 'Running now. Invoke again with the same key later for the result.')
 })
+
+test('a removed computer is told it was removed, and only when its own signature proves it', async (t) => {
+  const origin = 'https://vault.example'
+  const b = await broker(t, origin, undefined, true)
+  const host = await b.admin('/admin/hosts', { label: 'Example host' })
+  const keys = generateKeyPairSync('ed25519')
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+  const headers = (id: string, key = keys.privateKey) => {
+    const parts = [id, String(Date.now()), randomBytes(16).toString('base64url')]
+    const fingerprint = hash(JSON.stringify([origin, 'POST', '/v1/ssh/keeper/poll', hash(''), hash('{}')]))
+    const signature = sign(null, Buffer.from(['OpenPassword.host.1', ...parts, fingerprint].join('.')), key).toString('base64url')
+    return { 'openpassword-host': [...parts, signature].join('.'), 'openpassword-protocol-version': '1' }
+  }
+  const call = (h: Record<string, string>) => b.app.inject({ method: 'POST', url: '/v1/ssh/keeper/poll', headers: h, payload: {} })
+  const enrolled = await b.app.inject({
+    method: 'POST',
+    url: '/v1/hosts/enroll',
+    headers: { 'openpassword-protocol-version': '1' },
+    payload: { ticket: host.ticket, key: keys.publicKey.export({ format: 'jwk' }).x },
+  })
+  assert.equal(enrolled.statusCode, 200, enrolled.body)
+  await b.admin('/admin/hosts/' + host.id, undefined, 'DELETE')
+  const removed = await call(headers(host.id))
+  assert.equal(removed.statusCode, 403)
+  assert.equal(removed.json().code, 'host_removed')
+  // Another key claiming the removed computer's id learns nothing about it.
+  const forged = await call(headers(host.id, generateKeyPairSync('ed25519').privateKey))
+  assert.equal(forged.statusCode, 403)
+  assert.equal(forged.json().code, undefined)
+  const unknown = await call(headers('00000000-0000-4000-8000-000000000000'))
+  assert.equal(unknown.statusCode, 403)
+  assert.equal(unknown.json().code, undefined)
+})

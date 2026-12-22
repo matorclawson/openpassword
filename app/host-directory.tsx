@@ -171,15 +171,22 @@ export function HostDirectory({
       {hosts.map((h) => (
         <article key={h.id}>
           <strong>{h.label}</strong>
-          <small>
-            {h.revoked
-              ? 'Removed'
+          {(() => {
+            const [text, tone] = h.revoked
+              ? ['Removed', 'bad']
               : h.enrolled
-                ? 'Connected'
+                ? ['Connected', 'ok']
                 : h.expires > Date.now()
-                  ? 'Waiting for the computer'
-                  : 'Code expired'}
-          </small>
+                  ? ['Waiting for the computer', 'warn']
+                  : ['Code expired', 'bad']
+            return <span className={'pill ' + tone}>{text}</span>
+          })()}
+          {h.revoked ? (
+            <small>
+              To connect this computer again, run this on it, then approve the request:
+              <CopyableValue value="openpassword host reconnect" what="the reconnect command" />
+            </small>
+          ) : null}
           {!h.revoked && (
             <button
               disabled={busy}
