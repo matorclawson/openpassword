@@ -98,7 +98,11 @@ export function hosts(
   db.exec(`CREATE TABLE IF NOT EXISTS host_requests(id TEXT PRIMARY KEY,label TEXT NOT NULL,pub TEXT NOT NULL,
     code TEXT NOT NULL,link TEXT NOT NULL,poll TEXT NOT NULL,source TEXT NOT NULL,expires INTEGER NOT NULL,
     state TEXT NOT NULL DEFAULT 'waiting',host TEXT,tenant TEXT);
-    CREATE INDEX IF NOT EXISTS host_requests_waiting ON host_requests(state,expires);`)
+    CREATE INDEX IF NOT EXISTS host_requests_waiting ON host_requests(state,expires);
+    -- A request made by a computer that was removed names the workspace it was removed from, because it proved its old
+    -- key. Only that workspace's owner sees it listed; every other request is reachable by its secret link alone.
+    CREATE TABLE IF NOT EXISTS host_request_bindings(request TEXT PRIMARY KEY,tenant TEXT NOT NULL,replaces TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS host_request_bindings_tenant ON host_request_bindings(tenant);`)
   const requestLife = 600000,
     perSource = 3,
     allWaiting = 200
@@ -128,12 +132,17 @@ export function hosts(
       .slice(0, 16)
       .replace(/(.{4})(?!$)/g, '$1 ')
   const requestId = z.object({ id: z.string().uuid() })
-  function waitingRequest(id: string, link: string) {
-    const row = db
-      .prepare(
-        "SELECT * FROM host_requests WHERE id=? AND link=? AND state='waiting' AND expires>?",
-      )
-      .get(id, digest(link), Date.now())
+  // By its secret link, or, for a request bound to the owner's workspace, by its id alone.
+  function waitingRequest(id: string, link: string | undefined, tenant: string) {
+    const row = link
+      ? db
+          .prepare("SELECT * FROM host_requests WHERE id=? AND link=? AND state='waiting' AND expires>?")
+          .get(id, digest(link), Date.now())
+      : db
+          .prepare(
+            "SELECT q.* FROM host_requests q JOIN host_request_bindings b ON b.request=q.id WHERE q.id=? AND b.tenant=? AND q.state='waiting' AND q.expires>?",
+          )
+          .get(id, tenant, Date.now())
     if (!row)
       throw new Refusal(
         404,
@@ -146,6 +155,8 @@ export function hosts(
       .object({ label: z.string().trim().min(1).max(100), key: hostKey })
       .strict()
       .parse(r.body)
+    // A computer that was removed signs this request with its old key, which names the workspace to ask.
+    const prior = r.headers['openpassword-host'] ? identity(r, true) : undefined
     const id = randomUUID(),
       code = shortCode(),
       link = opaque(),
@@ -169,6 +180,8 @@ export function hosts(
       db.prepare(
         'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires) VALUES(?,?,?,?,?,?,?,?)',
       ).run(id, b.label, b.key, code, digest(link), digest(poll), network(r.ip), Date.now() + requestLife)
+      if (prior?.revoked)
+        db.prepare('INSERT INTO host_request_bindings VALUES(?,?,?)').run(id, String(prior.tenant), String(prior.id))
       db.exec('COMMIT')
     } catch (e) {
       db.exec('ROLLBACK')
@@ -205,10 +218,10 @@ export function hosts(
     if (s.role !== 'owner') deny()
     const { id } = requestId.parse(r.params)
     const { link } = z
-      .object({ link: z.string().regex(/^[\w-]{43}$/) })
+      .object({ link: z.string().regex(/^[\w-]{43}$/).optional() })
       .strict()
       .parse(r.body)
-    const row = waitingRequest(id, link)
+    const row = waitingRequest(id, link, s.tenant)
     return {
       id,
       label: row.label,
@@ -219,7 +232,7 @@ export function hosts(
   })
   const decision = z
     .object({
-      link: z.string().regex(/^[\w-]{43}$/),
+      link: z.string().regex(/^[\w-]{43}$/).optional(),
       shown_code: z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
     })
     .strict()
@@ -230,7 +243,7 @@ export function hosts(
     const b = decision.parse(r.body)
     db.exec('BEGIN IMMEDIATE')
     try {
-      const row = waitingRequest(id, b.link)
+      const row = waitingRequest(id, b.link, s.tenant)
       if (row.code !== b.shown_code)
         throw new Refusal(409, 'This is not the request you were shown. Reload the page')
       // A request saved by an earlier version may hold another spelling of its key.
@@ -259,7 +272,7 @@ export function hosts(
     if (s.role !== 'owner') deny()
     const { id } = requestId.parse(r.params)
     const b = decision.pick({ link: true }).strict().parse(r.body)
-    waitingRequest(id, b.link)
+    waitingRequest(id, b.link, s.tenant)
     db.prepare(
       "UPDATE host_requests SET state='denied',tenant=? WHERE id=? AND state='waiting'",
     ).run(s.tenant, id)
@@ -423,7 +436,7 @@ export function hosts(
   })
   const verified = new WeakMap<FastifyRequest, string>()
   let cleanup = 0
-  function identity(r: FastifyRequest) {
+  function identity(r: FastifyRequest, removedOk = false) {
     const proof = r.headers['openpassword-host']
     if (!proof) return undefined
     if (typeof proof !== 'string' || proof.length > 300) deny()
@@ -468,7 +481,7 @@ export function hosts(
     )
       deny()
     // Said only after the signature is verified, so a stranger cannot learn which computer ids were once enrolled.
-    if (row.revoked)
+    if (row.revoked && !removedOk)
       throw new Refusal(
         403,
         'This computer was removed from the workspace. Reconnect it with: openpassword host reconnect',
@@ -517,5 +530,16 @@ export function hosts(
           .prepare(`SELECT 1 FROM (SELECT id AS w FROM workspaces) WHERE ${withoutHost} LIMIT 1`)
           .get()
   }
-  return { identity, bound, managed, codesAccepted }
+  // The computers this workspace removed that are asking again, for its owner's Approvals. Nothing else is listed: a new
+  // computer is found by its secret link.
+  function returning(tenant: string) {
+    return db
+      .prepare(
+        `SELECT q.id,q.label,q.code,q.expires,h.label AS replaces FROM host_requests q
+         JOIN host_request_bindings b ON b.request=q.id JOIN cli_hosts h ON h.id=b.replaces
+         WHERE b.tenant=? AND q.state='waiting' AND q.expires>? ORDER BY q.rowid`,
+      )
+      .all(tenant, Date.now())
+  }
+  return { identity, bound, managed, codesAccepted, returning }
 }

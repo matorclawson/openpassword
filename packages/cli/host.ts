@@ -117,7 +117,8 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // link, compares the code and the key fingerprint, and approves with a passkey. The key and the request are kept in a
 // private file until then, so running the command again goes on waiting for the same request instead of making
 // another; the identity file is written only once the owner has approved.
-export async function requestConnection(origin: string, label: string, wait = delay) {
+type Signer = (at: string, method: string, route: string, authorization: string, body: unknown) => Promise<Record<string, string>>
+export async function requestConnection(origin: string, label: string, wait = delay, proveAs?: Signer) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
     pendingPath = path + '.pending'
@@ -129,7 +130,8 @@ export async function requestConnection(origin: string, label: string, wait = de
         path +
         ', then run this again.',
     )
-  const client = new OpenPassword(origin)
+  // A computer that was removed signs its request with its old key, which lets the workspace it was removed from list it.
+  const client = new OpenPassword(origin, undefined, proveAs)
   let pending: Pending | undefined
   if (existsSync(pendingPath)) {
     if ((statSync(pendingPath).mode & 0o077) !== 0)
@@ -216,7 +218,8 @@ export async function reconnect(origin: string, label: string, wait = delay) {
     const aside = path + '.removed-' + Date.now()
     renameSync(path, aside)
     console.error('This computer was removed from the workspace. Its old identity was kept at ' + aside + '.')
-    return requestConnection(origin, label, wait)
+    console.error('The owner will see this request under Access → Approvals as well as at the link below.')
+    return requestConnection(origin, label, wait, signer)
   }
   console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }

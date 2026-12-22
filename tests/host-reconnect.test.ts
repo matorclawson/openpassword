@@ -16,7 +16,7 @@ test('host reconnect sets aside a removed computer’s identity and asks again, 
   let removed = true
   const asked: string[] = []
   const server = createServer((req, res) => {
-    asked.push(req.method + ' ' + req.url)
+    asked.push(req.method + ' ' + req.url + (req.url === '/v1/hosts/enrollments' && req.headers['openpassword-host'] ? ' signed' : ''))
     res.setHeader('content-type', 'application/json')
     res.setHeader('openpassword-protocol-version', '1')
     if (req.url === '/v1/hosts/self') {
@@ -45,7 +45,8 @@ test('host reconnect sets aside a removed computer’s identity and asks again, 
   const files = readdirSync(home)
   assert.ok(files.some((f) => f.includes('.removed-')), files.join())
   assert.ok(!files.includes(identity.split('/').pop()!))
-  assert.ok(asked.includes('POST /v1/hosts/enrollments'), asked.join())
+  // The new request is signed with the old key, which is how the workspace it was removed from finds it.
+  assert.ok(asked.includes('POST /v1/hosts/enrollments signed'), asked.join())
 
   // Still connected: nothing moves and no new request is made.
   removed = false

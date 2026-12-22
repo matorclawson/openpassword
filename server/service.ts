@@ -1351,6 +1351,7 @@ function createService(
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
+      host_requests: s.role === 'owner' ? hostAccess.returning(t) : [],
       version: releasePackage.version,
       // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
       packaged: !!identity?.includes('+'),

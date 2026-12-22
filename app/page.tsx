@@ -106,6 +106,8 @@ type Workspace = {
   approvals: Approval[]
   deposits: DepositView[]
   key_requests?: unknown[]
+  // Computers this workspace removed that ask again, proven by their old key.
+  host_requests?: { id: string; label: string; code: string; replaces: string; expires: number }[]
   events: { action: string; subject: string; at: number; actor: string }[]
 }
 const tabs = [
@@ -454,7 +456,8 @@ export default function Page() {
       ? w.requests.length +
         w.approvals.length +
         (w.deposits?.length ?? 0) +
-        (w.key_requests?.length ?? 0)
+        (w.key_requests?.length ?? 0) +
+        (w.host_requests?.length ?? 0)
       : null
   // The count last read, for one workspace: nothing is new until that workspace has been read once.
   const seen = useRef<{ tenant: string; count: number } | null>(null)
@@ -953,7 +956,10 @@ export default function Page() {
               const open = g.pages.includes(tab),
                 waiting = (t: Tab) =>
                   t === 'Approvals'
-                    ? w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)
+                    ? w.approvals.length +
+                      (w.deposits?.length ?? 0) +
+                      (w.key_requests?.length ?? 0) +
+                      (w.host_requests?.length ?? 0)
                     : t === 'Activity' && w.role !== 'viewer'
                       ? w.requests.length
                       : 0,
@@ -970,7 +976,11 @@ export default function Page() {
                       <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
                         <Icon size={18} />
                         {t}
-                        {waiting(t) > 0 && <b>{waiting(t)}</b>}
+                        {waiting(t) > 0 && (
+                          <b aria-label={t === 'Activity' ? waiting(t) + ' agent requests waiting' : undefined}>
+                            {waiting(t)}
+                          </b>
+                        )}
                       </a>
                     )
                   })}
@@ -1411,6 +1421,21 @@ export default function Page() {
                 {tab === 'Approvals' && w.role === 'owner' && (
                   <KeyAccess busy={busy} request={request} work={work} reload={load} />
                 )}
+                {tab === 'Approvals' &&
+                  (w.host_requests ?? []).map((h) => (
+                    <article key={h.id}>
+                      <div className="grow">
+                        <strong>{h.label} is asking to connect again</strong>
+                        <small>
+                          <span className="pill warn">Pending</span> It was removed from this workspace. Compare the
+                          code <code>{h.code}</code> with its terminal.
+                        </small>
+                      </div>
+                      <a className="button" href={'/computers/approve/' + h.id}>
+                        Review
+                      </a>
+                    </article>
+                  ))}
                 {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
                 {tab === 'Approvals' &&
                   (w.approvals.length || w.deposits?.length ? (
@@ -1418,7 +1443,7 @@ export default function Page() {
                       .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
                       .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
                       .map(approvalCard)
-                  ) : w.key_requests?.length ? null : (
+                  ) : w.key_requests?.length || w.host_requests?.length ? null : (
                     <div className="empty">
                       <ShieldCheck />
                       <h3>No pending requests</h3>
@@ -1606,7 +1631,8 @@ export default function Page() {
                   w.requests.length +
                     w.approvals.length +
                     (w.deposits?.length ?? 0) +
-                    (w.key_requests?.length ?? 0) >
+                    (w.key_requests?.length ?? 0) +
+                    (w.host_requests?.length ?? 0) >
                     0 && (
                     <section className="authentication pinned" aria-labelledby="waiting-heading">
                       <h2 id="waiting-heading">Waiting for you</h2>
@@ -1625,6 +1651,17 @@ export default function Page() {
                             // Reading only, to start: anything that writes stays one tick away and asks each time.
                             C(readsOf(active[0]))
                           })}
+                        </article>
+                      ))}
+                      {(w.host_requests ?? []).map((h) => (
+                        <article key={h.id}>
+                          <div className="grow">
+                            <strong>{h.label} is asking to connect again</strong>
+                            <small>It was removed from this workspace</small>
+                          </div>
+                          <a className="button" href={'/computers/approve/' + h.id}>
+                            Review
+                          </a>
                         </article>
                       ))}
                       {(w.deposits ?? []).map(depositCard)}
