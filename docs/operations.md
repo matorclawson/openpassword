@@ -291,9 +291,9 @@ Install the verified CLI and Node 24 on the agent host. Run the bridge as a dedi
 ```sh
 sudo install -d -m 0700 -o openpassword-host -g openpassword-agents /var/lib/openpassword-host
 sudo -u openpassword-host env OPENPASSWORD_BROKER=https://your-console.example OPENPASSWORD_HOST_HOME=/var/lib/openpassword-host /usr/local/bin/openpassword host connect
-sudo install -m 0644 deploy/host/openpassword-host.service /etc/systemd/system/
+sudo install -m 0644 deploy/host/ac.zeo.openpassword.host.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now openpassword-host
+sudo systemctl enable --now ac.zeo.openpassword.host
 ```
 
 Paste the web ticket at the hidden CLI prompt. The service only exposes a Unix signing socket. Its private key stays in the host service account. In each agent's own OS account:
@@ -351,3 +351,20 @@ Before rolling back to a broker that predates host checks, revoke every host-bou
 - **Local agent attribution.** The host bridge signs requests for the enrolled host with a socket that is group-accessible, so any account in that group can obtain a signature. The signature attests to the host and the request fields, not to the OS account that asked. The broker's audit therefore attributes a call to the host and the grant, not to a local account. Use separate hosts, or socket directories with separate groups, for agents that must be told apart, and verify the key-file and socket permissions on each.
 
 For an operator-managed backup with resumable ciphertext delivery, a persistent job ID and a restore verdict, see [Recoverable operator backups](engine-operations.md#recoverable-operator-backups). The existing one-shot backup and check commands remain available.
+
+## Service names
+
+Every launchd daemon and systemd unit OpenPassword ships is named `ac.zeo.openpassword.<service>`, the pattern used across the Zeo products:
+
+| Service | Name | Where |
+| --- | --- | --- |
+| Credential broker (Linux) | `ac.zeo.openpassword.broker` | `deploy/systemd/` |
+| Operator console (Linux) | `ac.zeo.openpassword.console` | `deploy/systemd/` |
+| Host signing bridge | `ac.zeo.openpassword.host` | `deploy/host/` (Linux), `deploy/macos/install-daemons.sh` (macOS) |
+| Key-file keeper (`secret keeper`) | `ac.zeo.openpassword.keeper` | `deploy/macos/install-daemons.sh` |
+| SSH lease keeper | `ac.zeo.openpassword.leasekeeper` | `deploy/keeper/` |
+| Host proxy (a sample) | `ac.zeo.openpassword.proxy` | `deploy/proxy/` |
+
+**Old names, for one release.** The Linux units for the broker, console and host carry `Alias=` for the names they had (`openpassword-broker`, `openpassword-web`, `openpassword-host`), so a command that names the old unit still reaches the new one once the new unit is enabled. The old unit files stay in the release byte for byte, because the upgrade tooling (`deploy/upgrade.ts`, `deploy/return.ts`, `deploy/verify-install.sh`) still reads them by name. That tooling, per-instance names (`openpassword-broker-<instance>`) and the host installs already running are **not** renamed by this release. A host moves by enabling the new unit and disabling the old one; do not enable both. The macOS bridge daemon was `ac.zeo.openpassword.bridge`; the installer retires it. The lease keeper was `org.openpassword.keeper` (launchd) and `openpassword-keeper` (systemd); see `deploy/keeper/README.md` for the move. The runtime directories and accounts (`openpassword-host`, `openpassword-broker`, `state/openpassword-keeper`) are paths and identities, not service names, and are unchanged.
+
+The per-lease timer jobs the keeper arms on macOS are still labelled `org.openpassword.lease.<lease>.<time>`: they are created and removed at run time, and an armed one would be lost by a rename in the middle of its wait.
