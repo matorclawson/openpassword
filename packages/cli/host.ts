@@ -137,6 +137,20 @@ function holdIdentity(path: string) {
     }
   }
 }
+// Takes away the pending request this run was waiting on, and only that one: another command may have replaced the file
+// with a newer request since, and its key and poll token are not this run's to discard. Done under the identity lock, so
+// the file cannot change between the comparison and the removal.
+function clearPending(path: string, pendingPath: string, requestId: string) {
+  const release = holdIdentity(path)
+  try {
+    const now = JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending
+    if (now.request_id === requestId) rmSync(pendingPath, { force: true })
+  } catch {
+    // Already gone, or not readable: nothing of this run's to remove.
+  } finally {
+    release()
+  }
+}
 export async function requestConnection(origin: string, label: string, wait = delay, returning?: Returning) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
@@ -158,7 +172,7 @@ export async function requestConnection(origin: string, label: string, wait = de
     pending = JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending
     if (Date.parse(pending.expires_at) <= Date.now() || !pending.code || !pending.approve_url) {
       // Ended, or written without what it takes to show it again: ask anew.
-      unlinkSync(pendingPath)
+      clearPending(path, pendingPath, pending.request_id)
       pending = undefined
     } else {
       console.error('Still waiting for the owner to approve this computer.')
@@ -195,13 +209,21 @@ export async function requestConnection(origin: string, label: string, wait = de
     )
     if (status.state === 'approved' && status.host_id) {
       const release = holdIdentity(path)
+      // Under the lock already: only this run's own request is removed.
+      const clearOwn = () => {
+        try {
+          if ((JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending).request_id === pending!.request_id) rmSync(pendingPath, { force: true })
+        } catch {
+          // Already gone.
+        }
+      }
       try {
         if (existsSync(path)) {
           // Two commands can wait on one request. Whichever finishes second finds the first one's identity in place and
           // must not set it aside: only the identity this run started from is replaced.
           const current = (JSON.parse(readFileSync(path, 'utf8')) as Identity).id
           if (current === status.host_id) {
-            rmSync(pendingPath, { force: true })
+            clearOwn()
             console.log('Computer connected:', status.host_id)
             return status.host_id
           }
@@ -214,7 +236,7 @@ export async function requestConnection(origin: string, label: string, wait = de
           flag: 'wx',
           flush: true,
         })
-        rmSync(pendingPath, { force: true })
+        clearOwn()
         console.log('Computer connected:', status.host_id)
         return status.host_id
       } finally {
@@ -222,11 +244,11 @@ export async function requestConnection(origin: string, label: string, wait = de
       }
     }
     if (status.state === 'denied') {
-      unlinkSync(pendingPath)
+      clearPending(path, pendingPath, pending.request_id)
       throw Error('The owner refused to connect this computer.')
     }
     if (status.state !== 'waiting') {
-      unlinkSync(pendingPath)
+      clearPending(path, pendingPath, pending.request_id)
       throw Error('No one approved this computer in time. Run the command again for a new code.')
     }
     await wait(interval * 1000)
