@@ -1206,6 +1206,62 @@ function createService(
     })
     return { id: key }
   })
+  // Prior sealed values of an item, so a typo can be fixed in place and any earlier value restored. The current value
+  // stays in items.envelope; an item's version is one more than the number of rows kept here.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS item_versions(item TEXT NOT NULL, version INTEGER NOT NULL, title TEXT, username TEXT, envelope TEXT NOT NULL, actor TEXT, at INTEGER NOT NULL, PRIMARY KEY(item,version))',
+  )
+  const itemVersion = (key: string) =>
+    1 + Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', key)?.n ?? 0)
+  api.post('/admin/items/:id', async (r) => {
+    const s = session(r),
+      b = z
+        .object({
+          expected_version: z.number().int().positive(),
+          title: name.optional(),
+          username: z.string().max(500).optional(),
+          value: z.string().min(1).max(64000).optional(),
+        })
+        .strict()
+        .refine((x) => x.title !== undefined || x.username !== undefined || x.value !== undefined, 'Nothing to change')
+        .parse(r.body),
+      key = id(r),
+      item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+    if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
+    if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
+      fail(403, 'Owner required for a release signing key')
+    return tx(() => {
+      const version = itemVersion(key)
+      if (version !== b.expected_version)
+        fail(409, 'This item changed since you opened it. Reload it and edit again (now version ' + version + ')')
+      run(
+        'INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)',
+        key,
+        version,
+        item.title,
+        item.username,
+        item.envelope,
+        profileId(s),
+        now(),
+      )
+      run(
+        'UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?',
+        b.title ?? item.title,
+        b.username ?? item.username,
+        b.value === undefined ? item.envelope : seal(b.value, key),
+        now(),
+        key,
+        s.tenant,
+      )
+      // Which fields changed is recorded, never their values.
+      event(
+        s.tenant,
+        'Vault item edited (' + [b.title !== undefined && 'title', b.username !== undefined && 'username', b.value !== undefined && 'value'].filter(Boolean).join(', ') + ')',
+        key,
+      )
+      return { id: key, version: version + 1 }
+    })
+  })
   api.post('/admin/items/:id/reveal', async (r) => {
     const s = session(r),
       item =
