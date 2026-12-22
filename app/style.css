@@ -2197,3 +2197,38 @@ article.linked {
   text-transform: uppercase;
   opacity: 0.6;
 }
+
+/* Option cards (app/choice.tsx): a quiet bordered row per option, the chosen one marked by the accent. */
+.choice {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.choiceCard {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #d7d9df);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.choiceCard:has(input:checked) {
+  border-color: var(--accent, #4b5bd6);
+  box-shadow: 0 0 0 1px var(--accent, #4b5bd6);
+}
+.choiceCard input {
+  width: auto;
+  margin-top: 3px;
+  accent-color: var(--accent, #4b5bd6);
+}
+.choiceCard small {
+  display: block;
+  opacity: 0.7;
+}

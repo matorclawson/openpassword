@@ -4,6 +4,7 @@ import { ApplicationDetails } from './application-details'
 import { PrivateVault } from './private-vault'
 import { HostDirectory } from './host-directory'
 import { CopyableValue } from './copyable'
+import { Choice } from './choice'
 import { usePasskey } from './passkeys-client'
 import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
@@ -1841,18 +1842,17 @@ export default function Page() {
               </>
             )}
             {['connection', 'oauth'].includes(modal) && (
-              <label>
-                Who owns it (Required)
-                <select
-                  name="ownership"
-                  defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
-                >
-                  <option value="personal">Me · private until shared</option>
-                  {w.role === 'owner' && (
-                    <option value="organization">Organization · everyone in this workspace</option>
-                  )}
-                </select>
-              </label>
+              <Choice
+                name="ownership"
+                legend="Who owns it (Required)"
+                defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
+                options={[
+                  { value: 'personal', label: 'Me', hint: 'Private until shared' },
+                  ...(w.role === 'owner'
+                    ? [{ value: 'organization', label: 'Organization', hint: 'Everyone in this workspace' }]
+                    : []),
+                ]}
+              />
             )}
             {['connection', 'oauth'].includes(modal) && (
               <ExpiryField label="Expires" name="expires_at" />
@@ -1882,18 +1882,20 @@ export default function Page() {
                       Account name (Required)
                       <input name="label" defaultValue={c.label} required />
                     </label>
-                    <label>
-                      Who can use it (Required)
-                      <select name="visibility" defaultValue={c.visibility}>
-                        {c.source !== 'Organization' && (
-                          <>
-                            <option value="private">Only me</option>
-                            <option value="specific">Specific people</option>
-                          </>
-                        )}
-                        <option value="organization">Whole organization</option>
-                      </select>
-                    </label>
+                    <Choice
+                      name="visibility"
+                      legend="Who can use it (Required)"
+                      defaultValue={c.visibility}
+                      options={[
+                        ...(c.source !== 'Organization'
+                          ? [
+                              { value: 'private', label: 'Only me' },
+                              { value: 'specific', label: 'Specific people' },
+                            ]
+                          : []),
+                        { value: 'organization', label: 'Whole organization' },
+                      ]}
+                    />
                     <ExpiryField
                       label="Credential expiry"
                       name="expires_at"
@@ -2046,15 +2048,15 @@ export default function Page() {
                   Member name (Required)
                   <input name="label" required />
                 </label>
-                <label>
-                  Role (Required)
-                  <select name="role" defaultValue="viewer">
-                    <option value="viewer">Viewer · can see what exists and the history</option>
-                    <option value="editor">
-                      Editor · can open shared passwords and give access
-                    </option>
-                  </select>
-                </label>
+                <Choice
+                  name="role"
+                  legend="Role (Required)"
+                  defaultValue="viewer"
+                  options={[
+                    { value: 'viewer', label: 'Viewer', hint: 'Can see what exists and the history' },
+                    { value: 'editor', label: 'Editor', hint: 'Can open shared passwords and give access' },
+                  ]}
+                />
               </>
             )}
             {modal === 'workspace' && (
@@ -2285,13 +2287,15 @@ export default function Page() {
                   </label>
                 ) : (
                   <>
-                    <label>
-                      How the agent receives it (Required)
-                      <select name="delivery">
-                        <option value="enroll">A one-time code for the command-line client</option>
-                        <option value="api">API access tokens</option>
-                      </select>
-                    </label>
+                    <Choice
+                      name="delivery"
+                      legend="How the agent receives it (Required)"
+                      defaultValue="enroll"
+                      options={[
+                        { value: 'enroll', label: 'A one-time code', hint: 'For the command-line client' },
+                        { value: 'api', label: 'API access tokens' },
+                      ]}
+                    />
                     <label>
                       Pairing code the agent showed (Optional)
                       <input name="user_code" />
