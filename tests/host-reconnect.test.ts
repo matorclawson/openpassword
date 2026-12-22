@@ -138,12 +138,15 @@ test('overlapping completions of one approved reconnect leave one new identity a
   const script =
     "import { requestConnection } from './packages/cli/host.ts';" +
     "console.log = () => {}; console.error = () => {};" +
-    "const [origin, aside, oldId] = process.argv.slice(1);" +
+    "const [origin, aside, oldId, start] = process.argv.slice(1);" +
+    // All of them read the pending request before any completes: wait for a common start time.
+    "while (Date.now() < Number(start)) await new Promise((r) => setTimeout(r, 5));" +
     "try { await requestConnection(origin, 'x', async () => {}, { sign: async () => ({}), aside, oldId }); process.exit(0) }" +
     "catch (e) { process.stderr.write(String(e.message)); process.exit(3) }"
+  const begin = Date.now() + 4000
   const run = (n: number) =>
     new Promise<{ code: number | null; err: string }>((resolve) => {
-      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, origin, identity + '.removed-' + n, old], {
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, origin, identity + '.removed-' + n, old, String(begin)], {
         cwd: process.cwd(),
         env: { ...process.env, OPENPASSWORD_HOST_HOME: home },
       })
