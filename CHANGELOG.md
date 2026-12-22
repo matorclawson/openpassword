@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`openpassword host proxy` can listen where a container can reach it.** `--bind ADDRESS` (a loopback or private address, never every address) and repeated `--host-name NAME` let a container call the proxy as, for example, `host.docker.internal`. The default is unchanged: 127.0.0.1 only. The proxy's key is still required on every request.
+
 ## 0.5.9 · 2026-12-15
 
 - **A connection does not move while an approved write waits to run.** It now counts as unfinished work: let the agent run it, or revoke that access.

@@ -7,6 +7,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
+import { isIP } from 'node:net'
 import { hostProof } from '@openpassword/client/host-proof'
 
 // The largest request the broker takes on the routes below.
@@ -44,9 +45,51 @@ function signedForm(body: Buffer) {
 
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
+// Where the proxy listens. By default only 127.0.0.1, addressed by its loopback names. A program in a container cannot
+// reach the host's loopback, so the operator may name one other address to listen on and the names the container will
+// call it by. The address must be a private or loopback one, never "every address", so a mistake cannot publish the
+// proxy to a network it was not meant for; the key is still required on every request.
+export type Listening = { port: number; bind: string; names: string[] }
+const privateV4 = (a: number[]) =>
+  a[0] === 10 ||
+  a[0] === 127 ||
+  (a[0] === 172 && a[1] >= 16 && a[1] <= 31) ||
+  (a[0] === 192 && a[1] === 168) ||
+  (a[0] === 169 && a[1] === 254) ||
+  (a[0] === 100 && a[1] >= 64 && a[1] <= 127)
+export function proxyListening(args: string[]): Listening {
+  const usage = 'Usage: openpassword host proxy [PORT] [--bind PRIVATE_ADDRESS] [--host-name NAME]...'
+  let portText: string | undefined
+  let bind = '127.0.0.1'
+  const names: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--bind' || arg === '--host-name') {
+      const value = args[++i]
+      if (value === undefined) throw Error(usage)
+      if (arg === '--bind') bind = value
+      else if (/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(value)) names.push(value)
+      else throw Error('--host-name must be a lower-case host name such as host.docker.internal')
+    } else if (portText === undefined && /^\d{1,5}$/.test(arg)) portText = arg
+    else throw Error(usage)
+  }
+  const port = Number(portText ?? 0)
+  if (port > 65535) throw Error(usage)
+  if (isIP(bind) === 4) {
+    if (bind === '0.0.0.0' || !privateV4(bind.split('.').map(Number)))
+      throw Error('--bind must be a loopback or private address, not ' + bind)
+  } else if (isIP(bind) === 6) {
+    if (!/^(::1|f[cd][0-9a-f]{2}:.*|fe80:.*)$/i.test(bind))
+      throw Error('--bind must be a loopback or private address, not ' + bind)
+  } else throw Error('--bind must be an IP address')
+  if (names.length && bind === '127.0.0.1' && !args.includes('--bind'))
+    throw Error('--host-name needs --bind: the proxy listens on loopback only until it is told another address')
+  return { port, bind, names }
+}
+
 export function serveProxy(
   origin: string,
-  port: number,
+  listening: Listening,
   key: string,
   publish: (bound: number) => () => void,
   access: () => Promise<string>,
@@ -133,9 +176,14 @@ export function serveProxy(
     process.exitCode = 1
   })
   let withdraw = () => {}
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(listening.port, listening.bind, () => {
     const bound = (server.address() as AddressInfo).port
-    own = ['127.0.0.1:' + bound, 'localhost:' + bound]
+    const host = (name: string) => (name.includes(':') ? '[' + name + ']' : name) + ':' + bound
+    own = [
+      host(listening.bind),
+      ...(listening.bind === '127.0.0.1' ? ['localhost:' + bound] : []),
+      ...listening.names.map(host),
+    ]
     try {
       withdraw = publish(bound)
     } catch {
@@ -144,7 +192,7 @@ export function serveProxy(
       server.close()
       return
     }
-    console.log('http://127.0.0.1:' + bound + '/v1')
+    console.log('http://' + host(listening.bind) + '/v1')
   })
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {

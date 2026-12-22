@@ -382,10 +382,9 @@ async function main() {
     }
     throw Error('Usage: openpassword host fleet request | sign --fleet ID --key KEY.pem --request FILE | enroll STATEMENT.json')
   }
-  if (cmd === 'host' && args[0] === 'proxy' && args.length <= 2) {
-    const port = Number(args[1] ?? 0)
-    if ((args[1] !== undefined && !/^\d{1,5}$/.test(args[1])) || port > 65535)
-      throw Error('Usage: openpassword host proxy [PORT]')
+  if (cmd === 'host' && args[0] === 'proxy') {
+    const { serveProxy, proxyListening } = await import('./proxy.js')
+    const listening = proxyListening(args.slice(1))
     if (!process.env.OPENPASSWORD_HOST_SOCKET)
       throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
     // Refused here, before anything listens, when this profile holds no grant.
@@ -417,8 +416,7 @@ async function main() {
         }
       }
     }
-    const { serveProxy } = await import('./proxy.js')
-    serveProxy(client.origin, port, key, publish, () => {
+    serveProxy(client.origin, listening, key, publish, () => {
       pending ??= tokens()
         .then((t) => t.access_token)
         .finally(() => {
@@ -583,7 +581,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined
