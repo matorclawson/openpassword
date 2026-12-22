@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS: the host bridge and the key-file keeper as system daemons, so they run with no login session and come back
+# macOS: the host bridge (ac.zeo.openpassword.host) and the key-file keeper (ac.zeo.openpassword.keeper) as system daemons, so they run with no login session and come back
 # after a restart. They run as the account whose programs receive keys, from a copy of the client that only root can
 # change. One run per computer, as root:
 #   sudo bash install-daemons.sh --user ACCOUNT --zeo-root DIR --broker URL --node NODE --client FILE --client-sha256 HEX
@@ -110,12 +110,12 @@ HEAD
 <key>StandardErrorPath</key><string>$state/$label.log</string>
 ENVIRONMENT
 }
-bridge() { plist ac.zeo.openpassword.bridge host serve; echo '<key>KeepAlive</key><true/>'; echo '</dict></plist>'; }
+host() { plist ac.zeo.openpassword.host host serve; echo '<key>KeepAlive</key><true/>'; echo '</dict></plist>'; }
 # The keeper ends when there is nothing to watch, so it is started again each minute rather than held running.
 keeper() { plist ac.zeo.openpassword.keeper secret keeper; echo '<key>StartInterval</key><integer>60</integer>'; echo '</dict></plist>'; }
 
 if [ -n "$print" ]; then
-  bridge > "$print/ac.zeo.openpassword.bridge.plist"
+  host > "$print/ac.zeo.openpassword.host.plist"
   keeper > "$print/ac.zeo.openpassword.keeper.plist"
   exit 0
 fi
@@ -131,7 +131,7 @@ trusted file "$node"
 # Where the client and the daemon definitions go, before anything is written there.
 trusted dir "$lib"
 trusted file "$lib/openpassword-cli.cjs"
-for job in bridge keeper; do trusted file "/Library/LaunchDaemons/ac.zeo.openpassword.$job.plist"; done
+for job in host keeper; do trusted file "/Library/LaunchDaemons/ac.zeo.openpassword.$job.plist"; done
 install -d -m 0755 -o root -g wheel "$lib"
 trusted dir "$lib"
 tmp=$(mktemp "$lib/.client.XXXXXX")
@@ -142,7 +142,15 @@ cp "$client" "$tmp"
 install -m 0644 -o root -g wheel "$tmp" "$lib/openpassword-cli.cjs"
 installed "$lib/openpassword-cli.cjs"
 sudo -u "$user" mkdir -p -m 0700 "$state"
-for job in bridge keeper; do
+# The host daemon was installed as ac.zeo.openpassword.bridge before the org-wide ac.zeo.<product>.<service> names. Stop it and
+# take its definition away, so the same bridge socket is not served twice.
+old=/Library/LaunchDaemons/ac.zeo.openpassword.bridge.plist
+if [ -e "$old" ]; then
+  trusted file "$old"
+  launchctl bootout system/ac.zeo.openpassword.bridge 2>/dev/null || true
+  rm -f "$old"
+fi
+for job in host keeper; do
   target=/Library/LaunchDaemons/ac.zeo.openpassword.$job.plist
   "$job" > "$tmp"
   plutil -lint "$tmp" >/dev/null || die "the $job plist is not valid"

@@ -263,13 +263,15 @@ test('the daemon installer writes both plists for the named account, and refuses
       { stdio: 'pipe' },
     )
   run('builder')
-  const bridge = readFileSync(join(dir, 'ac.zeo.openpassword.bridge.plist'), 'utf8')
+  const bridge = readFileSync(join(dir, 'ac.zeo.openpassword.host.plist'), 'utf8')
   const keeper = readFileSync(join(dir, 'ac.zeo.openpassword.keeper.plist'), 'utf8')
   for (const plist of [bridge, keeper]) {
     assert.match(plist, /<key>UserName<\/key><string>builder<\/string>/)
     assert.match(plist, /<string>\/usr\/local\/libexec\/openpassword-host\/openpassword-cli.cjs<\/string>/)
     assert.match(plist, /<key>RunAtLoad<\/key><true\/>/)
   }
+  assert.match(bridge, /<key>Label<\/key><string>ac\.zeo\.openpassword\.host<\/string>/)
+  assert.match(keeper, /<key>Label<\/key><string>ac\.zeo\.openpassword\.keeper<\/string>/)
   assert.match(bridge, /<key>KeepAlive<\/key><true\/>/)
   assert.match(keeper, /<key>StartInterval<\/key><integer>60<\/integer>/)
   assert.throws(() => run('a</string><string>root'), /unexpected character/)

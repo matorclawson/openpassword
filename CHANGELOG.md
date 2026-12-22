@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The macOS host daemon is `ac.zeo.openpassword.host`.** `deploy/macos/install-daemons.sh` names its two daemons by the org-wide `ac.zeo.<product>.<service>` pattern: the host bridge is now `ac.zeo.openpassword.host` (it was `ac.zeo.openpassword.bridge`) and the key-file keeper stays `ac.zeo.openpassword.keeper`. Running the installer again stops and removes the old `bridge` daemon. Its log file under `state/openpassword-host/` is named for the new label.
+
 ## 0.5.9 · 2026-12-15
 
 - **A connection does not move while an approved write waits to run.** It now counts as unfinished work: let the agent run it, or revoke that access.
