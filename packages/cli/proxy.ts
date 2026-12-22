@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { isIP } from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostProof } from '@openpassword/client/host-proof'
@@ -97,7 +98,7 @@ export function proxyListening(args: string[]): Listening {
 // Writes this run's key where its callers will read it, and returns the function that takes it away again.
 // Another address on the same port is another listener, so it gets a file of its own; the default loopback keeps the name
 // earlier versions gave it. A file named by the operator may be shared by several proxies: one that a live proxy holds is
-// never replaced (the pid beside it says who holds it), and a stale one is.
+// never replaced.
 export function publishProxyKey(input: {
   dir: string
   named: string
@@ -105,41 +106,47 @@ export function publishProxyKey(input: {
   key: string
   bound: number
   explicit?: string
-  pid?: number
 }) {
   const { dir, named, listening, key, bound, explicit } = input
-  const pid = input.pid ?? process.pid
   const where =
     listening.bind === '127.0.0.1' ? '' : createHash('sha256').update(listening.bind).digest('hex').slice(0, 8) + '-'
   const keyFile = explicit || join(dir, 'proxy-' + named + '-' + where + bound + '.key')
-  const holder = keyFile + '.pid'
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  // A key file named by the operator may be shared by several proxies, so the proxy that publishes it holds an exclusive
+  // database lock beside it for as long as it runs. The system grants that lock to one process at a time and releases it
+  // however the process ends, so two simultaneous starts cannot both win and a crashed proxy leaves nothing stale.
+  let lock: DatabaseSync | undefined
   if (explicit) {
-    let live: number | undefined
     try {
-      const other = Number(readFileSync(holder, 'utf8'))
-      if (Number.isInteger(other) && other !== pid) {
-        process.kill(other, 0)
-        live = other
-      }
+      lock = new DatabaseSync(keyFile + '.lock')
+      lock.exec('BEGIN EXCLUSIVE')
     } catch {
-      // No holder file, or its process is gone: the file is stale and is replaced.
+      lock?.close()
+      throw Error('Another running proxy holds ' + keyFile + '. Give this one its own key file')
     }
-    if (live !== undefined) throw Error('Another running proxy (process ' + live + ') holds ' + keyFile + '. Give this one its own key file')
-    rmSync(holder, { force: true })
-    writeFileSync(holder, pid + '\n', { mode: 0o600, flag: 'wx' })
   }
-  rmSync(keyFile, { force: true })
-  writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+  try {
+    rmSync(keyFile, { force: true })
+    writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+  } catch (error) {
+    lock?.close()
+    throw error
+  }
   console.error('API key for this proxy is in ' + keyFile)
-  // On the way out, only a file that still holds this run's key is removed.
+  // On the way out, only a file that still holds this run's key is removed, and then the lock is let go.
   return () => {
     try {
       if (readFileSync(keyFile, 'utf8') === key + '\n') rmSync(keyFile)
-      if (explicit && readFileSync(holder, 'utf8') === pid + '\n') rmSync(holder)
     } catch {
       // Already gone, or no longer readable: there is nothing of this run's to remove.
     }
+    // Letting go twice is harmless.
+    try {
+      lock?.close()
+    } catch {
+      // Already closed.
+    }
+    lock = undefined
   }
 }
 

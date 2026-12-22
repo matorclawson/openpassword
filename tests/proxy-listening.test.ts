@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { proxyListening, publishProxyKey, serveProxy } from '../packages/cli/proxy.ts'
@@ -85,19 +86,46 @@ test('two proxies on one port at different addresses keep different key files, a
   assert.equal(readFileSync(join(dir, 'proxy-abc-4180.key'), 'utf8'), 'opx_a\n', 'stopping one leaves the other\'s key')
 
   const shared = join(dir, 'shared.key')
-  const first = publishProxyKey({ ...base, listening: { port: 0, bind: '127.0.0.1', names: [] }, key: 'opx_one', explicit: shared, pid: process.pid })
+  const first = publishProxyKey({ ...base, listening: { port: 0, bind: '127.0.0.1', names: [] }, key: 'opx_one', explicit: shared })
   withdrawals.push(first)
-  // The holder is this live process; another proxy (a different pid) is refused and the file is untouched.
+  // The holder is live: another proxy is refused and the file is untouched.
   assert.throws(
-    () => publishProxyKey({ ...base, listening: { port: 0, bind: '127.0.0.1', names: [] }, key: 'opx_two', explicit: shared, pid: process.pid + 1 }),
+    () => publishProxyKey({ ...base, listening: { port: 0, bind: '127.0.0.1', names: [] }, key: 'opx_two', explicit: shared }),
     /holds/,
   )
   assert.equal(readFileSync(shared, 'utf8'), 'opx_one\n')
   first()
-  assert.ok(!existsSync(shared) && !existsSync(shared + '.pid'))
-  // A holder file naming a process that is gone is stale and replaced.
-  writeFileSync(shared + '.pid', '999999\n')
+  assert.ok(!existsSync(shared))
+  // Once it has let go, the next one may take the file, with nothing stale to clear.
   const again = publishProxyKey({ ...base, listening: { port: 0, bind: '127.0.0.1', names: [] }, key: 'opx_three', explicit: shared })
   withdrawals.push(again)
   assert.equal(readFileSync(shared, 'utf8'), 'opx_three\n')
+})
+
+test('simultaneous starts on one explicit key file: exactly one wins, and a proxy that dies leaves nothing stale', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-proxy-race-'))
+  try {
+    const shared = join(dir, 'shared.key')
+    const script =
+      "import { publishProxyKey } from './packages/cli/proxy.ts';" +
+      "const keyFile = process.argv[1], mine = process.argv[2];" +
+      "console.error = () => {};" +
+      "try { publishProxyKey({ dir: process.argv[3], named: 'x', bound: 1, listening: { port: 0, bind: '127.0.0.1', names: [] }, key: mine, explicit: keyFile }); console.log('won'); setTimeout(() => process.exit(0), 1500) }" +
+      "catch (e) { console.log('lost ' + e.message.slice(0, 30)); process.exit(0) }"
+    const run = (n: number) =>
+      new Promise<string>((resolve) => {
+        const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, shared, 'opx_' + n, dir], {
+          cwd: process.cwd(),
+        })
+        let out = ''
+        child.stdout.on('data', (c) => (out += c))
+        child.on('close', () => resolve(out.trim()))
+      })
+    const results = await Promise.all([0, 1, 2, 3, 4, 5].map(run))
+    assert.equal(results.filter((r) => r === 'won').length, 1, results.join(' | '))
+    // The winner exited (its lock went with it), so the next start takes the file without clearing anything.
+    assert.equal(await run(9), 'won')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
