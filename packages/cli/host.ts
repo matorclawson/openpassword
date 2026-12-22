@@ -123,6 +123,20 @@ type Signer = (at: string, method: string, route: string, authorization: string,
 // identity in place until the new one is approved, so a failed or expired attempt can be run again and still reaches the
 // workspace it was removed from.
 type Returning = { sign: Signer; aside: string; oldId: string }
+// The re-read, replacement and clean-up of an identity happen in one critical section per identity file, across processes:
+// the system grants the lock to one process at a time and takes it back however that process ends. A waiter that is
+// refused the lock for a long time stops rather than guess.
+function holdIdentity(path: string) {
+  const lock = new DatabaseSync(path + '.lock', { timeout: 20000 })
+  lock.exec('BEGIN EXCLUSIVE')
+  return () => {
+    try {
+      lock.close()
+    } catch {
+      // Already closed.
+    }
+  }
+}
 export async function requestConnection(origin: string, label: string, wait = delay, returning?: Returning) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
@@ -180,27 +194,32 @@ export async function requestConnection(origin: string, label: string, wait = de
       { poll_token: pending.poll_token },
     )
     if (status.state === 'approved' && status.host_id) {
-      if (returning && existsSync(path)) {
-        // Two commands can wait on one request. Whichever finishes second finds the first one's identity in place and
-        // must not set it aside: only the identity this run started from is replaced.
-        const current = (JSON.parse(readFileSync(path, 'utf8')) as Identity).id
-        if (current === status.host_id) {
-          rmSync(pendingPath, { force: true })
-          console.log('Computer connected:', status.host_id)
-          return status.host_id
+      const release = holdIdentity(path)
+      try {
+        if (existsSync(path)) {
+          // Two commands can wait on one request. Whichever finishes second finds the first one's identity in place and
+          // must not set it aside: only the identity this run started from is replaced.
+          const current = (JSON.parse(readFileSync(path, 'utf8')) as Identity).id
+          if (current === status.host_id) {
+            rmSync(pendingPath, { force: true })
+            console.log('Computer connected:', status.host_id)
+            return status.host_id
+          }
+          if (!returning || current !== returning.oldId)
+            throw Error('This computer’s identity changed while it waited. Run openpassword host reconnect again.')
+          renameSync(path, returning.aside)
         }
-        if (current !== returning.oldId)
-          throw Error('This computer’s identity changed while it waited. Run openpassword host reconnect again.')
-        renameSync(path, returning.aside)
+        writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
+          mode: 0o600,
+          flag: 'wx',
+          flush: true,
+        })
+        rmSync(pendingPath, { force: true })
+        console.log('Computer connected:', status.host_id)
+        return status.host_id
+      } finally {
+        release()
       }
-      writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
-        mode: 0o600,
-        flag: 'wx',
-        flush: true,
-      })
-      rmSync(pendingPath, { force: true })
-      console.log('Computer connected:', status.host_id)
-      return status.host_id
     }
     if (status.state === 'denied') {
       unlinkSync(pendingPath)
