@@ -120,7 +120,8 @@ export function VaultReader({
   relationships,
 }: Props) {
   const [, , id, section] = path.split('/')
-  const [q, Q] = useState(''),
+  const [category, setCategory] = useState(''),
+    [q, Q] = useState(''),
     [page, P] = useState(1),
     [list, L] = useState<Listing>(),
     [error, E] = useState(''),
@@ -132,7 +133,13 @@ export function VaultReader({
     E('')
     const timer = setTimeout(
       () => {
-        request('admin/items?q=' + encodeURIComponent(q) + '&page=' + page)
+        request(
+          'admin/items?q=' +
+            encodeURIComponent(q) +
+            '&page=' +
+            page +
+            (category ? '&category=' + category : ''),
+        )
           .then((data) => {
             if (active) L(data)
           })
@@ -149,7 +156,7 @@ export function VaultReader({
       clearTimeout(timer)
       active = false
     }
-  }, [q, page, revision, attempt, request])
+  }, [q, page, category, revision, attempt, request])
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
@@ -181,6 +188,23 @@ export function VaultReader({
         <div className="vaultFilter" role="group" aria-label="Which vault">
           <span aria-current="true">Shared</span>
           <a href="/private-vault">Private</a>
+          <select
+            aria-label="Category"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value)
+              P(1)
+              L(undefined)
+            }}
+          >
+            <option value="">All categories</option>
+            {templates.map((t) => (
+              <option key={t.category} value={t.category}>
+                {t.name}
+              </option>
+            ))}
+            <option value="password">Password</option>
+          </select>
         </div>
         <section className="directory" aria-label="Vault directory">
           <div className="directoryTools">
