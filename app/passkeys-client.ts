@@ -19,7 +19,7 @@ const sentences: Record<string, string> = {
   InvalidStateError: 'This device already has a passkey for this account.',
   NotSupportedError: 'This browser or device cannot use that kind of passkey.',
   SecurityError: 'The browser would not use a passkey on this address.',
-  ConstraintError: 'This device cannot confirm it is you. Try a device with a fingerprint, face or PIN.',
+  ConstraintError: 'This device cannot confirm it is you. Try a device that unlocks with a face, a finger or a PIN.',
 }
 export function passkeyFailure(error: unknown) {
   const name = (error as Error | undefined)?.name ?? ''

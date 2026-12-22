@@ -310,8 +310,11 @@ type Version = { version: number; title: string; username: string; at: number; c
 // Fixing a typo in place: the form starts from the stored value (reading it is recorded like any reveal), saving makes
 // a new version, and any earlier version can be brought back, so nothing is lost by an edit.
 function EditItem({ item, request, changed }: { item: Item; request: Request; changed: () => void }) {
+  const empty = { title: '', username: '', value: '' }
   const [editing, setEditing] = useState(false),
-    [form, setForm] = useState({ title: '', username: '', value: '' }),
+    [form, setForm] = useState(empty),
+    // What the form started from, so only a field that was changed is sent: a metadata-only edit never resends the value.
+    [start, setStart] = useState(empty),
     [versions, setVersions] = useState<Version[]>([]),
     [note, setNote] = useState(''),
     [busy, setBusy] = useState(false)
@@ -324,7 +327,9 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
     setNote('')
     try {
       const { value } = await request('admin/items/' + item.id + '/reveal', {})
-      setForm({ title: item.title, username: item.username, value })
+      const begun = { title: item.title, username: item.username, value }
+      setStart(begun)
+      setForm(begun)
       setEditing(true)
     } catch (e) {
       setNote((e as Error).message)
@@ -338,7 +343,8 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
     try {
       await request('admin/items/' + item.id + path, { expected_version: item.version, ...body })
       setEditing(false)
-      setForm({ title: '', username: '', value: '' })
+      setForm(empty)
+      setStart(empty)
       setNote(done)
       changed()
     } catch (e) {
@@ -353,7 +359,17 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void run('', form, 'Saved as a new version')
+            const changes = {
+                ...(form.title !== start.title && { title: form.title }),
+                ...(form.username !== start.username && { username: form.username }),
+                ...(form.value !== start.value && { value: form.value }),
+              }
+            if (!Object.keys(changes).length) {
+              setEditing(false)
+              setNote('Nothing was changed')
+              return
+            }
+            void run('', changes, 'Saved as a new version')
           }}
         >
           <label>
@@ -366,9 +382,10 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
           </label>
           <label>
             Stored value
-            <input
-              type="password"
+            <textarea
+              rows={4}
               autoComplete="off"
+              spellCheck={false}
               value={form.value}
               required
               onChange={(e) => setForm({ ...form, value: e.target.value })}
@@ -376,7 +393,15 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
           </label>
           <small>Saving keeps the earlier version, so you can restore it.</small>
           <div className="fieldActions">
-            <button type="button" disabled={busy} onClick={() => setEditing(false)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false)
+                setForm(empty)
+                setStart(empty)
+              }}
+            >
               Cancel
             </button>
             <button disabled={busy}>Save as new version</button>
@@ -633,7 +658,13 @@ function Detail({
                     <ArrowRight size={17} />
                   </a>
                   {writable && (
-                    <EditItem item={item} request={request} changed={() => setReload((n) => n + 1)} />
+                    <EditItem item={item} request={request} changed={() => {
+                      // The value shown before the change is no longer the stored one.
+                      epoch.current++
+                      V(null)
+                      M('')
+                      setReload((n) => n + 1)
+                    }} />
                   )}
                   {writable && (
                     <details className="itemMenu">

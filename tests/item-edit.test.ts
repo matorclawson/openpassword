@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
+import { releaseSigningSchema } from '../server/release-signing.ts'
 
 test('a vault item is corrected in place, with versions, conflicts and an audit trail that holds no values', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'op-item-edit-')),
@@ -64,4 +65,27 @@ test('a vault item is corrected in place, with versions, conflicts and an audit 
   const db = new DatabaseSync(join(dir, 'vault.sqlite'), { readOnly: true })
   assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM item_versions WHERE item=?').get(id)?.n), 0)
   db.close()
+})
+
+test('an editor cannot bring back a release signing key an owner replaced', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-item-signing-')),
+    api = service(dir)
+  t.after(async () => {
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object, cookie = '') =>
+    api.inject({ method: 'POST', url, payload, headers: { cookie } })
+  const login = async (token: string) =>
+    String((await post('/admin/login', { token })).headers['set-cookie']).split(';')[0]
+  const owner = await login(readFileSync(join(dir, 'operator.token'), 'utf8'))
+  const editor = await login((await post('/admin/members', { role: 'editor', label: 'Editor' }, owner)).json().token)
+  const signing = JSON.stringify({ schema: releaseSigningSchema })
+  const { id } = (await post('/admin/items', { title: 'Signer', username: '', value: signing }, owner)).json()
+  assert.equal((await post('/admin/items/' + id, { expected_version: 1, value: 'plain' }, owner)).statusCode, 200)
+  // The item now holds a plain value, so an editor may edit it, but not restore the signing key into it.
+  const refused = await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 2 }, editor)
+  assert.equal(refused.statusCode, 403, refused.body)
+  assert.equal((await post('/admin/items/' + id + '/reveal', {}, owner)).json().value, 'plain')
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 2 }, owner)).statusCode, 200)
 })

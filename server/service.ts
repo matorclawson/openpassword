@@ -1225,12 +1225,13 @@ function createService(
         .strict()
         .refine((x) => x.title !== undefined || x.username !== undefined || x.value !== undefined, 'Nothing to change')
         .parse(r.body),
-      key = id(r),
-      item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+      key = id(r)
     if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
-    if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
-      fail(403, 'Owner required for a release signing key')
+    // Everything below is read and written in one transaction, so a delete cannot land between the read and the write.
     return tx(() => {
+      const item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+      if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
+        fail(403, 'Owner required for a release signing key')
       const version = itemVersion(key)
       if (version !== b.expected_version)
         fail(409, 'This item changed since you opened it. Reload it and edit again (now version ' + version + ')')
@@ -1244,15 +1245,18 @@ function createService(
         profileId(s),
         now(),
       )
-      run(
-        'UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?',
-        b.title ?? item.title,
-        b.username ?? item.username,
-        b.value === undefined ? item.envelope : seal(b.value, key),
-        now(),
-        key,
-        s.tenant,
+      if (
+        !run(
+          'UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?',
+          b.title ?? item.title,
+          b.username ?? item.username,
+          b.value === undefined ? item.envelope : seal(b.value, key),
+          now(),
+          key,
+          s.tenant,
+        ).changes
       )
+        fail(404, 'Item unavailable')
       // Which fields changed is recorded, never their values.
       event(
         s.tenant,
@@ -1273,18 +1277,22 @@ function createService(
   api.post('/admin/items/:id/restore', async (r) => {
     const s = session(r),
       b = z.object({ version: z.number().int().positive(), expected_version: z.number().int().positive() }).strict().parse(r.body),
-      key = id(r),
-      item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+      key = id(r)
     if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
-    if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
-      fail(403, 'Owner required for a release signing key')
     return tx(() => {
+      const item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+      if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
+        fail(403, 'Owner required for a release signing key')
       const current = itemVersion(key)
       if (current !== b.expected_version)
         fail(409, 'This item changed since you opened it. Reload it and try again (now version ' + current + ')')
       const old = get('SELECT * FROM item_versions WHERE item=? AND version=?', key, b.version) ?? fail(404, 'That version is unavailable')
+      // A signing key an owner replaced stays out of an editor's reach in the history too.
+      if (s.role !== 'owner' && keyAccess.holdsSigningKey(open(old.envelope, key)))
+        fail(403, 'Owner required for a release signing key')
       run('INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)', key, current, item.title, item.username, item.envelope, profileId(s), now())
-      run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant)
+      if (!run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant).changes)
+        fail(404, 'Item unavailable')
       event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
       return { id: key, version: current + 1 }
     })
