@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 
 test('a vault item is corrected in place, with versions, conflicts and an audit trail that holds no values', async (t) => {
@@ -55,4 +56,12 @@ test('a vault item is corrected in place, with versions, conflicts and an audit 
   assert.equal(await reveal(), 'typo-value-1')
   assert.equal((await post('/admin/items/' + id + '/restore', { version: 3, expected_version: 4 }, owner)).json().version, 5)
   assert.equal(await reveal(), 'right-value-2')
+
+  // Deleting the item leaves no earlier value behind.
+  const gone = await api.inject({ method: 'DELETE', url: '/admin/items/' + id, headers: { cookie: owner } })
+  assert.equal(gone.statusCode, 200, gone.body)
+  assert.equal((await api.inject({ url: '/admin/items/' + id + '/versions', headers: { cookie: owner } })).statusCode, 404)
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'), { readOnly: true })
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM item_versions WHERE item=?').get(id)?.n), 0)
+  db.close()
 })

@@ -1319,6 +1319,8 @@ function createService(
         )
       if (!run('DELETE FROM items WHERE id=? AND tenant=?', id(r), s.tenant).changes)
         fail(404, 'Item unavailable')
+      // Deleting an item deletes every earlier value of it too.
+      run('DELETE FROM item_versions WHERE item=?', id(r))
       event(s.tenant, 'Vault item deleted', id(r))
       return { ok: true }
     })
