@@ -120,6 +120,14 @@ const tabs = [
   ['Workspace', Building2],
 ] as const
 type Tab = (typeof tabs)[number][0]
+// The sidebar shows five labelled groups; each page keeps its own address.
+const groups: { name: string; pages: Tab[] }[] = [
+  { name: 'Home', pages: ['Team overview'] },
+  { name: 'Vault', pages: ['Vault items', 'Private vault'] },
+  { name: 'Access', pages: ['Approvals', 'Agent access', 'Connections', 'Integrations'] },
+  { name: 'Activity', pages: ['Activity', 'Consumption'] },
+  { name: 'Settings', pages: ['Workspace'] },
+]
 const paths: Record<Tab, string> = {
   'Team overview': '/team',
   Connections: '/connections',
@@ -937,22 +945,37 @@ export default function Page() {
           }
         />
         <nav id="workspace-nav" aria-label="Workspace navigation">
-          {tabs
-            .filter(([t]) => t !== 'Team overview' || w.role === 'owner')
-            .map(([t, Icon]) => (
-              <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
-                <Icon size={18} />
-                {t}
-                {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0) > 0 && (
-                  <b>{w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)}</b>
-                )}
-                {t === 'Activity' && w.role !== 'viewer' && w.requests.length > 0 && (
-                  <b aria-label={w.requests.length + ' agent requests waiting'}>
-                    {w.requests.length}
-                  </b>
-                )}
-              </a>
-            ))}
+          {groups
+            .map((g) => ({ ...g, pages: g.pages.filter((t) => t !== 'Team overview' || w.role === 'owner') }))
+            .filter((g) => g.pages.length)
+            .map((g) => {
+              const open = g.pages.includes(tab),
+                waiting = (t: Tab) =>
+                  t === 'Approvals'
+                    ? w.approvals.length + (w.deposits?.length ?? 0) + (w.key_requests?.length ?? 0)
+                    : t === 'Activity' && w.role !== 'viewer'
+                      ? w.requests.length
+                      : 0,
+                count = g.pages.reduce((n, t) => n + waiting(t), 0)
+              return (
+                <div key={g.name} className="navGroup" data-open={open} role="group" aria-label={g.name}>
+                  <span className="navHeading">
+                    {g.name}
+                    {count > 0 && <b aria-label={count + ' waiting'}>{count}</b>}
+                  </span>
+                  {g.pages.map((t) => {
+                    const Icon = tabs.find(([n]) => n === t)![1]
+                    return (
+                      <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
+                        <Icon size={18} />
+                        {t}
+                        {waiting(t) > 0 && <b>{waiting(t)}</b>}
+                      </a>
+                    )
+                  })}
+                </div>
+              )
+            })}
         </nav>
         <div className="version">
           OpenPassword <code>v{w.version}</code>

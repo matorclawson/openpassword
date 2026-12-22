@@ -2181,3 +2181,19 @@ article.linked {
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* Sidebar groups: a quiet label over its pages, and a count on the label while something under it waits. */
+.navGroup {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.navHeading {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
