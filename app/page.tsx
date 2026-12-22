@@ -492,14 +492,17 @@ export default function Page() {
     K('')
     E('')
   }
+  const [retry, setRetry] = useState<(() => void) | null>(null)
   async function work(f: () => Promise<void>) {
     if (busy) return
     B(true)
     E('')
+    setRetry(null)
     try {
       await f()
     } catch (e) {
       E((e as Error).message)
+      if ((e as { passkey?: boolean }).passkey) setRetry(() => () => void work(f))
       if ((e as { status?: number }).status === 401) W(null)
     } finally {
       B(false)
@@ -709,6 +712,17 @@ export default function Page() {
   const error = err && (
     <p role="alert" className="error">
       {err}
+      {retry && (
+        <>
+          {' '}
+          <button type="button" onClick={retry}>
+            Try again
+          </button>{' '}
+          <button type="button" onClick={() => location.reload()}>
+            Sign in again
+          </button>
+        </>
+      )}
     </p>
   )
   if (!w)
