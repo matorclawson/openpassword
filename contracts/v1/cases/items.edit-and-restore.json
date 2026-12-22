@@ -1,0 +1,42 @@
+{
+  "steps": [
+    { "op": "sign_in", "save": { "cookie": "cookie" } },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items", "cookie": "$cookie",
+      "body": { "title": "Example key", "username": "ops", "value": "example-typo-1" },
+      "expect": { "status": 200 }, "save": { "item": "body.id" }
+    },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items/${item}", "cookie": "$cookie",
+      "body": { "expected_version": 1, "value": "example-fixed-2" },
+      "expect": { "status": 200, "body.version": 2 }
+    },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items/${item}", "cookie": "$cookie",
+      "body": { "expected_version": 1, "title": "Stale" },
+      "expect": { "status": 409 }
+    },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items/${item}", "cookie": "$cookie",
+      "body": { "expected_version": 2 },
+      "expect": { "status": 422 }
+    },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items/${item}/reveal", "cookie": "$cookie",
+      "expect": { "status": 200, "body.value": "example-fixed-2" }
+    },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items/${item}/restore", "cookie": "$cookie",
+      "body": { "version": 1, "expected_version": 2 },
+      "expect": { "status": 200, "body.version": 3 }
+    },
+    {
+      "op": "call", "method": "POST", "path": "/admin/items/${item}/reveal", "cookie": "$cookie",
+      "expect": { "status": 200, "body.value": "example-typo-1" }
+    },
+    {
+      "op": "call", "method": "GET", "path": "/admin/items/${item}/versions", "cookie": "$cookie",
+      "expect": { "status": 200 }, "counts": { "body": 3 }
+    }
+  ]
+}

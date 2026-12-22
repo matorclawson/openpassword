@@ -1,5 +1,5 @@
 'use client'
-import { usePasskey } from './passkeys-client'
+import { passkeyFailure, usePasskey } from './passkeys-client'
 import { CopyableValue } from './copyable'
 import {
   beginPasskey,
@@ -107,8 +107,8 @@ export function ConsoleLogin({
       await request('auth/passkey/finish', { id, response: await usePasskey(options) })
       sessionStorage.removeItem(laterKey)
       await done(false)
-    } catch {
-      setError('Passkey sign-in did not complete.')
+    } catch (e) {
+      setError(passkeyFailure(e)?.message ?? 'Passkey sign-in did not complete.')
     } finally {
       setBusy(false)
     }

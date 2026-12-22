@@ -1,3 +1,4 @@
+import { guardPasskey } from './passkeys-client'
 import { encryptPrivate, decryptPrivate, importVaultKey } from './private-crypto'
 export type VaultScope = { tenant: string; profile: string; check: string }
 export const custodyContext = (p: VaultScope, purpose: string) =>
@@ -17,7 +18,7 @@ const decode = (str: string) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0
 const encode = (v: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(v)))
 type PrfResult = { prf?: { results?: { first?: ArrayBuffer } } }
 async function deviceKey(id: string, salt: string) {
-  const assertion = (await navigator.credentials.get({
+  const assertion = (await guardPasskey(() => navigator.credentials.get({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       allowCredentials: [{ type: 'public-key', id: decode(id) }],
@@ -26,7 +27,7 @@ async function deviceKey(id: string, salt: string) {
         prf: { eval: { first: decode(salt) } },
       } as AuthenticationExtensionsClientInputs,
     },
-  })) as PublicKeyCredential | null
+  }))) as PublicKeyCredential | null
   if (!assertion || encode(assertion.rawId) !== id) throw Error('Device unavailable')
   const flags = new Uint8Array(
     (assertion.response as AuthenticatorAssertionResponse).authenticatorData,
@@ -44,7 +45,7 @@ export async function enrollDevice(
   material: string,
   register: () => Promise<{ id: string; expires: number }>,
 ) {
-  const cred = (await navigator.credentials.create({
+  const cred = (await guardPasskey(() => navigator.credentials.create({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       rp: { name: 'OpenPassword' },
@@ -60,7 +61,7 @@ export async function enrollDevice(
       authenticatorSelection: { userVerification: 'required', residentKey: 'discouraged' },
       extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
     },
-  })) as PublicKeyCredential | null
+  }))) as PublicKeyCredential | null
   if (!cred) throw Error('Device enrollment cancelled')
   const id = encode(cred.rawId),
     salt = encode(crypto.getRandomValues(new Uint8Array(32)).buffer)

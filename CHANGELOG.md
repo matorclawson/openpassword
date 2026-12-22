@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **`openpassword host proxy` can listen where a container can reach it.** `--bind ADDRESS` (a loopback or private address, never every address) and repeated `--host-name NAME` let a container call the proxy as, for example, `host.docker.internal`. The default is unchanged: 127.0.0.1 only. The proxy's key is still required on every request.
+- **Fix a typo in a vault item without making a new one.** The item page has **Edit item** and a **Version history** list with **Restore**. `POST /admin/items/{id}` takes `expected_version` and any of `title`, `username`, `value`, and answers 409 when the item changed since it was read. `GET /admin/items/{id}/versions` lists versions without values and `POST /admin/items/{id}/restore` `{version, expected_version}` makes an earlier one current as a new version. The audit trail records which fields changed, never their values. Adds one table, `item_versions`, and alters none. Contract case `items.edit-and-restore`.
+- **A removed computer is told so.** Its next request is refused with code `host_removed` (only after its own signature checks out), and `openpassword host reconnect` asks the owner to approve it again, signed with its old key so the workspace that removed it lists the request under Access → Approvals; the old identity is set aside once the new one is approved. Adds one table, `host_request_bindings`. The Computers list shows each state as a pill and offers the command for a removed one.
+- **A refused passkey prompt reads as one short sentence,** not the browser's text, and the console offers **Try again** and **Sign in again**.
+- **The sidebar is in five groups** (Home, Vault, Access, Activity, Settings), and ownership, visibility, role and delivery are option cards instead of dropdowns.
 
 ## 0.5.9 · 2026-12-15
 

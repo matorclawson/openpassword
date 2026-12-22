@@ -2181,3 +2181,64 @@ article.linked {
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* Sidebar groups: a quiet label over its pages, and a count on the label while something under it waits. */
+.navGroup {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.navHeading {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+/* Option cards (app/choice.tsx): a quiet bordered row per option, the chosen one marked by the accent. */
+.choice {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.choiceCard {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #d7d9df);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.choiceCard:has(input:checked) {
+  border-color: var(--accent, #4b5bd6);
+  box-shadow: 0 0 0 1px var(--accent, #4b5bd6);
+}
+.choiceCard input {
+  width: auto;
+  margin-top: 3px;
+  accent-color: var(--accent, #4b5bd6);
+}
+.choiceCard small {
+  display: block;
+  opacity: 0.7;
+}
+
+/* Status pills: Connected is green, Pending or waiting amber, Removed or expired red. Colour is never the only cue: the word is always shown. */
+.pill.warn {
+  background: color-mix(in srgb, #d9a21b 18%, var(--surface, #fff));
+  color: var(--ink);
+}
+.pill.bad {
+  background: color-mix(in srgb, #c8483d 16%, var(--surface, #fff));
+  color: var(--ink);
+}

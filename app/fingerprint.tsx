@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { deviceName } from './device-name'
-import { usePasskey } from './passkeys-client'
+import { passkeyFailure, usePasskey } from './passkeys-client'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 export type Attempt = { id: string; options: unknown }
@@ -31,8 +31,7 @@ export async function finishPasskey(request: Request, attempt: Attempt) {
 export function passkeyProblem(error: unknown) {
   const name = (error as Error).name
   if (name === 'InvalidStateError') return 'This device is already set up.'
-  if (name === 'NotAllowedError' || name === 'AbortError') return 'That did not finish. Try again.'
-  return (error as Error).message
+  return (passkeyFailure(error) ?? (error as Error)).message
 }
 
 // Signing in again with a connected account, when the last sign-in is too old to vouch for a first passkey.
