@@ -1144,11 +1144,11 @@ function createService(
     return { rows, total, page: current }
   })
   api.get('/admin/items/:id', async (r) => {
-    const s = session(r)
-    return (
-      get('SELECT id,title,username,updated FROM items WHERE tenant=? AND id=?', s.tenant, id(r)) ??
-      fail(404, 'Item unavailable in this workspace')
-    )
+    const s = session(r),
+      item =
+        get('SELECT id,title,username,updated FROM items WHERE tenant=? AND id=?', s.tenant, id(r)) ??
+        fail(404, 'Item unavailable in this workspace')
+    return { ...item, version: Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', item.id)?.n ?? 0) + 1 }
   })
   api.get('/admin/items/:id/history', async (r) => {
     const s = session(r)
@@ -1206,6 +1206,97 @@ function createService(
     })
     return { id: key }
   })
+  // Prior sealed values of an item, so a typo can be fixed in place and any earlier value restored. The current value
+  // stays in items.envelope; an item's version is one more than the number of rows kept here.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS item_versions(item TEXT NOT NULL, version INTEGER NOT NULL, title TEXT, username TEXT, envelope TEXT NOT NULL, actor TEXT, at INTEGER NOT NULL, PRIMARY KEY(item,version))',
+  )
+  const itemVersion = (key: string) =>
+    1 + Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', key)?.n ?? 0)
+  api.post('/admin/items/:id', async (r) => {
+    const s = session(r),
+      b = z
+        .object({
+          expected_version: z.number().int().positive(),
+          title: name.optional(),
+          username: z.string().max(500).optional(),
+          value: z.string().min(1).max(64000).optional(),
+        })
+        .strict()
+        .refine((x) => x.title !== undefined || x.username !== undefined || x.value !== undefined, 'Nothing to change')
+        .parse(r.body),
+      key = id(r)
+    if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
+    // Everything below is read and written in one transaction, so a delete cannot land between the read and the write.
+    return tx(() => {
+      const item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+      if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
+        fail(403, 'Owner required for a release signing key')
+      const version = itemVersion(key)
+      if (version !== b.expected_version)
+        fail(409, 'This item changed since you opened it. Reload it and edit again (now version ' + version + ')')
+      run(
+        'INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)',
+        key,
+        version,
+        item.title,
+        item.username,
+        item.envelope,
+        profileId(s),
+        now(),
+      )
+      if (
+        !run(
+          'UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?',
+          b.title ?? item.title,
+          b.username ?? item.username,
+          b.value === undefined ? item.envelope : seal(b.value, key),
+          now(),
+          key,
+          s.tenant,
+        ).changes
+      )
+        fail(404, 'Item unavailable')
+      // Which fields changed is recorded, never their values.
+      event(
+        s.tenant,
+        'Vault item edited (' + [b.title !== undefined && 'title', b.username !== undefined && 'username', b.value !== undefined && 'value'].filter(Boolean).join(', ') + ')',
+        key,
+      )
+      return { id: key, version: version + 1 }
+    })
+  })
+  // The versions of an item, newest first, without any value. The current one is listed with the time it was saved.
+  api.get('/admin/items/:id/versions', async (r) => {
+    const s = session(r),
+      item = get('SELECT id,title,username,updated FROM items WHERE id=? AND tenant=?', id(r), s.tenant) ?? fail(404, 'Item unavailable')
+    const kept = all('SELECT version,title,username,actor,at FROM item_versions WHERE item=? ORDER BY version DESC', item.id)
+    return [{ version: kept.length + 1, title: item.title, username: item.username, at: item.updated, current: true }, ...kept]
+  })
+  // Restoring makes an earlier value the current one as a new version, so the value it replaces stays restorable too.
+  api.post('/admin/items/:id/restore', async (r) => {
+    const s = session(r),
+      b = z.object({ version: z.number().int().positive(), expected_version: z.number().int().positive() }).strict().parse(r.body),
+      key = id(r)
+    if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
+    return tx(() => {
+      const item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+      if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
+        fail(403, 'Owner required for a release signing key')
+      const current = itemVersion(key)
+      if (current !== b.expected_version)
+        fail(409, 'This item changed since you opened it. Reload it and try again (now version ' + current + ')')
+      const old = get('SELECT * FROM item_versions WHERE item=? AND version=?', key, b.version) ?? fail(404, 'That version is unavailable')
+      // A signing key an owner replaced stays out of an editor's reach in the history too.
+      if (s.role !== 'owner' && keyAccess.holdsSigningKey(open(old.envelope, key)))
+        fail(403, 'Owner required for a release signing key')
+      run('INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)', key, current, item.title, item.username, item.envelope, profileId(s), now())
+      if (!run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant).changes)
+        fail(404, 'Item unavailable')
+      event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
+      return { id: key, version: current + 1 }
+    })
+  })
   api.post('/admin/items/:id/reveal', async (r) => {
     const s = session(r),
       item =
@@ -1236,6 +1327,8 @@ function createService(
         )
       if (!run('DELETE FROM items WHERE id=? AND tenant=?', id(r), s.tenant).changes)
         fail(404, 'Item unavailable')
+      // Deleting an item deletes every earlier value of it too.
+      run('DELETE FROM item_versions WHERE item=?', id(r))
       event(s.tenant, 'Vault item deleted', id(r))
       return { ok: true }
     })
@@ -1258,6 +1351,7 @@ function createService(
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
+      host_requests: s.role === 'owner' ? hostAccess.returning(t) : [],
       version: releasePackage.version,
       // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
       packaged: !!identity?.includes('+'),

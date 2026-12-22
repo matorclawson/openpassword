@@ -25,14 +25,8 @@ export function HostRequestPage({
   const [confirming, setConfirming] = useState(false)
   const path = 'admin/host-requests/' + encodeURIComponent(id)
   useEffect(() => {
-    if (!link) {
-      setProblem(
-        'This link is not complete. Copy the whole link the computer printed, including the part after #.',
-      )
-      return
-    }
     let live = true
-    request(path + '/view', { link })
+    request(path + '/view', link ? { link } : {})
       .then((v: View) => live && setView(v))
       .catch((e) => live && setProblem((e as Error).message))
     return () => {
@@ -109,7 +103,8 @@ export function HostRequestPage({
         <p>
           <strong>
             Approve only a computer you are connecting yourself, now, at its terminal. If someone sent
-            you this link, or you did not just run <code>openpassword host connect</code>, refuse it:
+            you this link, or you did not just run <code>openpassword host connect</code> or{' '}
+            <code>openpassword host reconnect</code>, refuse it:
             an approved computer can ask for agent access in this workspace.
           </strong>
         </p>
@@ -121,7 +116,7 @@ export function HostRequestPage({
           onSubmit={(e) => {
             e.preventDefault()
             void work(async () => {
-              await request(path + '/approve', { link, shown_code: view.code })
+              await request(path + '/approve', { ...(link && { link }), shown_code: view.code })
               setOutcome('approved')
             })
           }}
@@ -136,7 +131,7 @@ export function HostRequestPage({
                 disabled={busy}
                 onClick={() =>
                   void work(async () => {
-                    await request(path + '/deny', { link })
+                    await request(path + '/deny', link ? { link } : {})
                     setOutcome('denied')
                   })
                 }

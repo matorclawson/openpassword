@@ -31,7 +31,7 @@ export async function companyDemo(owner: Page, browser: Browser, origin: string)
   await owner.getByRole('button', { name: 'Save item' }).click()
   await owner.getByRole('button', { name: 'Add teammate' }).click()
   await owner.getByLabel('Member name').fill('Jane')
-  await owner.getByRole('dialog').getByRole('combobox').selectOption('editor')
+  await owner.getByRole('dialog').getByRole('radio', { name: /^Editor/ }).check()
   await capture(owner, '03-role')
   await owner.getByRole('button', { name: 'Create member token' }).click()
   const token = await owner
