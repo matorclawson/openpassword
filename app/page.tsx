@@ -886,6 +886,11 @@ export default function Page() {
           : w.managed_hosts && !g.host
             ? 'Needs a connected computer'
             : 'Active'
+  // The colour of a state's pill; the word is always shown too.
+  const grantTone = (g: Grant) => {
+    const state = grantState(g)
+    return state === 'Active' ? 'ok' : state === 'Revoked' || state === 'Expired' ? 'bad' : 'warn'
+  }
   const agentLinks = (c: Connection) => {
     const grants = w.grants.filter((g) => g.connection_id === c.id)
     return (
@@ -1290,7 +1295,12 @@ export default function Page() {
                             )}
                           </details>
                         </div>
-                        <span className={'pill ' + (c.active ? 'ok' : '')}>
+                        <span
+                          className={
+                            'pill ' +
+                            (!c.active || (c.access_expires_at && c.access_expires_at <= Date.now()) ? 'bad' : 'ok')
+                          }
+                        >
                           {!c.active
                             ? 'Revoked'
                             : c.access_expires_at && c.access_expires_at <= Date.now()
@@ -1348,7 +1358,7 @@ export default function Page() {
                           <div className="grow">
                             <strong>{g.label}</strong>
                             <small>
-                              {g.host || 'Not tied to a computer'} · {grantState(g)} · Expires{' '}
+                              {g.host || 'Not tied to a computer'} · <span className={'pill ' + grantTone(g)}>{grantState(g)}</span> · Expires{' '}
                               {stamp(g.expires)}
                             </small>
                             {(() => {
