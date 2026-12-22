@@ -43,4 +43,16 @@ test('a vault item is corrected in place, with versions, conflicts and an audit 
   const actions = history.json().map((e: { action: string }) => e.action)
   assert.ok(actions.includes('Vault item edited (value)') && actions.includes('Vault item edited (title)'), actions.join())
   assert.ok(!history.body.includes('typo-value-1') && !history.body.includes('right-value-2'))
+
+  const versions = (await api.inject({ url: '/admin/items/' + id + '/versions', headers: { cookie: owner } })).json()
+  assert.deepEqual(versions.map((v: { version: number }) => v.version), [3, 2, 1])
+  assert.ok(!JSON.stringify(versions).includes('value-'))
+  // Restoring version 1 brings the typo back as version 4; the corrected value stays restorable as version 3.
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 2 }, owner)).statusCode, 409)
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 3 }, viewer)).statusCode, 403)
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 9, expected_version: 3 }, owner)).statusCode, 404)
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 3 }, owner)).json().version, 4)
+  assert.equal(await reveal(), 'typo-value-1')
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 3, expected_version: 4 }, owner)).json().version, 5)
+  assert.equal(await reveal(), 'right-value-2')
 })

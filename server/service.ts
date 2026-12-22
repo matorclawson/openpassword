@@ -1262,6 +1262,33 @@ function createService(
       return { id: key, version: version + 1 }
     })
   })
+  // The versions of an item, newest first, without any value. The current one is listed with the time it was saved.
+  api.get('/admin/items/:id/versions', async (r) => {
+    const s = session(r),
+      item = get('SELECT id,title,username,updated FROM items WHERE id=? AND tenant=?', id(r), s.tenant) ?? fail(404, 'Item unavailable')
+    const kept = all('SELECT version,title,username,actor,at FROM item_versions WHERE item=? ORDER BY version DESC', item.id)
+    return [{ version: kept.length + 1, title: item.title, username: item.username, at: item.updated, current: true }, ...kept]
+  })
+  // Restoring makes an earlier value the current one as a new version, so the value it replaces stays restorable too.
+  api.post('/admin/items/:id/restore', async (r) => {
+    const s = session(r),
+      b = z.object({ version: z.number().int().positive(), expected_version: z.number().int().positive() }).strict().parse(r.body),
+      key = id(r),
+      item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
+    if (s.role === 'viewer') fail(403, 'Viewers cannot edit items')
+    if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
+      fail(403, 'Owner required for a release signing key')
+    return tx(() => {
+      const current = itemVersion(key)
+      if (current !== b.expected_version)
+        fail(409, 'This item changed since you opened it. Reload it and try again (now version ' + current + ')')
+      const old = get('SELECT * FROM item_versions WHERE item=? AND version=?', key, b.version) ?? fail(404, 'That version is unavailable')
+      run('INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)', key, current, item.title, item.username, item.envelope, profileId(s), now())
+      run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant)
+      event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
+      return { id: key, version: current + 1 }
+    })
+  })
   api.post('/admin/items/:id/reveal', async (r) => {
     const s = session(r),
       item =
