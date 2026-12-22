@@ -134,10 +134,13 @@ export function hosts(
   const requestId = z.object({ id: z.string().uuid() })
   // By its secret link, or, for a request bound to the owner's workspace, by its id alone.
   function waitingRequest(id: string, link: string | undefined, tenant: string) {
+    // A request bound to a workspace is decided only from that workspace, by its link as well as without it.
     const row = link
       ? db
-          .prepare("SELECT * FROM host_requests WHERE id=? AND link=? AND state='waiting' AND expires>?")
-          .get(id, digest(link), Date.now())
+          .prepare(
+            "SELECT q.* FROM host_requests q WHERE q.id=? AND q.link=? AND q.state='waiting' AND q.expires>? AND NOT EXISTS(SELECT 1 FROM host_request_bindings b WHERE b.request=q.id AND b.tenant<>?)",
+          )
+          .get(id, digest(link), Date.now(), tenant)
       : db
           .prepare(
             "SELECT q.* FROM host_requests q JOIN host_request_bindings b ON b.request=q.id WHERE q.id=? AND b.tenant=? AND q.state='waiting' AND q.expires>?",

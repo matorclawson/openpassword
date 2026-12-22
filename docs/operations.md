@@ -282,7 +282,7 @@ To first install the CLI on a computer, the owner copies one block from Workspac
 
 ## Enroll an agent host and approve its agents
 
-If an owner removes a computer, its next request is refused with code `host_removed`. On that computer, `openpassword host reconnect` checks with its own key, sets the old identity aside as `<identity>.removed-<time>` (it is kept, not deleted) and asks the owner to approve it again, as `host connect` does with no code. If the computer is still connected it changes nothing.
+If an owner removes a computer, its next request is refused with code `host_removed`. On that computer, `openpassword host reconnect` checks with its own key, asks the owner to approve it again, as `host connect` does with no code, signing the request with its old key so the workspace that removed it lists it under Access → Approvals. The old identity stays in place, so a failed or expired attempt can be run again; once the owner approves, it is set aside as `<identity>.removed-<time>` (kept, not deleted) and the new one takes its place. If the computer is still connected it changes nothing.
 
 Workspace → Computers issues a ten-minute, single-use enrollment ticket for a named machine. Enrollment registers a fresh Ed25519 public key. It authorizes the host to request grants. It grants no provider operations. New workspaces in the deployed service require host-bound grants from the outset. On upgrade, workspaces with existing grant history transition on first successful host enrollment. These rules include token refresh. Existing standalone clients must re-pair. Other workspaces retain their existing policy. Revoking the final host keeps this policy enabled.
 

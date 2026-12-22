@@ -82,6 +82,15 @@ test('a removed computer that asks again shows in its workspace’s approvals, a
   assert.equal((await send(url + '/view', {}, { cookie })).statusCode, 200)
   assert.equal((await send('/admin/host-requests/' + stranger.json().request_id + '/view', {}, { cookie })).statusCode, 404)
   assert.equal((await send(url + '/view', {}, { cookie: editor })).statusCode, 403)
+  // The printed link does not get round the binding: another workspace's owner is refused with it, too.
+  const link = req.approve_url.split('#')[1]
+  const home = (await workspace()).tenant
+  const other = (await admin('/admin/workspaces', { label: 'Other team' })).json()
+  assert.equal((await send('/admin/switch', { id: other.id }, { cookie })).statusCode, 200)
+  assert.equal((await send(url + '/view', { link }, { cookie })).statusCode, 404)
+  assert.equal((await send(url + '/view', {}, { cookie })).statusCode, 404)
+  assert.equal((await send('/admin/switch', { id: home }, { cookie })).statusCode, 200)
+  assert.equal((await send(url + '/view', { link }, { cookie })).statusCode, 200)
 
   assert.equal((await admin(url + '/approve', { shown_code: 'AAAA-AAAA' })).statusCode, 409)
   const approved = await admin(url + '/approve', { shown_code: req.code })

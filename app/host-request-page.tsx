@@ -103,7 +103,8 @@ export function HostRequestPage({
         <p>
           <strong>
             Approve only a computer you are connecting yourself, now, at its terminal. If someone sent
-            you this link, or you did not just run <code>openpassword host connect</code>, refuse it:
+            you this link, or you did not just run <code>openpassword host connect</code> or{' '}
+            <code>openpassword host reconnect</code>, refuse it:
             an approved computer can ask for agent access in this workspace.
           </strong>
         </p>

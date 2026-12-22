@@ -118,11 +118,15 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // private file until then, so running the command again goes on waiting for the same request instead of making
 // another; the identity file is written only once the owner has approved.
 type Signer = (at: string, method: string, route: string, authorization: string, body: unknown) => Promise<Record<string, string>>
-export async function requestConnection(origin: string, label: string, wait = delay, proveAs?: Signer) {
+// `returning` is a computer the workspace removed, asking again: it signs the request with its old key, and keeps that
+// identity in place until the new one is approved, so a failed or expired attempt can be run again and still reaches the
+// workspace it was removed from.
+type Returning = { sign: Signer; aside: string }
+export async function requestConnection(origin: string, label: string, wait = delay, returning?: Returning) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
     pendingPath = path + '.pending'
-  if (existsSync(path))
+  if (existsSync(path) && !returning)
     throw Error(
       'This computer is already connected to ' +
         origin +
@@ -131,7 +135,7 @@ export async function requestConnection(origin: string, label: string, wait = de
         ', then run this again.',
     )
   // A computer that was removed signs its request with its old key, which lets the workspace it was removed from list it.
-  const client = new OpenPassword(origin, undefined, proveAs)
+  const client = new OpenPassword(origin, undefined, returning?.sign)
   let pending: Pending | undefined
   if (existsSync(pendingPath)) {
     if ((statSync(pendingPath).mode & 0o077) !== 0)
@@ -175,6 +179,7 @@ export async function requestConnection(origin: string, label: string, wait = de
       { poll_token: pending.poll_token },
     )
     if (status.state === 'approved' && status.host_id) {
+      if (returning && existsSync(path)) renameSync(path, returning.aside)
       writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
         mode: 0o600,
         flag: 'wx',
@@ -216,10 +221,9 @@ export async function reconnect(origin: string, label: string, wait = delay) {
   } catch (e) {
     if ((e as { code?: string }).code !== 'host_removed') throw e
     const aside = path + '.removed-' + Date.now()
-    renameSync(path, aside)
-    console.error('This computer was removed from the workspace. Its old identity was kept at ' + aside + '.')
+    console.error('This computer was removed from the workspace. Its old identity is kept until the new one is approved, then set aside at ' + aside + '.')
     console.error('The owner will see this request under Access → Approvals as well as at the link below.')
-    return requestConnection(origin, label, wait, signer)
+    return requestConnection(origin, label, wait, { sign: signer, aside })
   }
   console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
