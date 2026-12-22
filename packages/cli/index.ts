@@ -383,7 +383,7 @@ async function main() {
     throw Error('Usage: openpassword host fleet request | sign --fleet ID --key KEY.pem --request FILE | enroll STATEMENT.json')
   }
   if (cmd === 'host' && args[0] === 'proxy') {
-    const { serveProxy, proxyListening } = await import('./proxy.js')
+    const { serveProxy, proxyListening, publishProxyKey } = await import('./proxy.js')
     const listening = proxyListening(args.slice(1))
     if (!process.env.OPENPASSWORD_HOST_SOCKET)
       throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
@@ -399,23 +399,8 @@ async function main() {
       .digest('hex')
       .slice(0, 16)
     const key = 'opx_' + randomBytes(32).toString('base64url')
-    const publish = (bound: number) => {
-      const keyFile =
-        process.env.OPENPASSWORD_PROXY_KEY_FILE ||
-        join(dir, 'proxy-' + named + '-' + bound + '.key')
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      rmSync(keyFile, { force: true })
-      writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
-      console.error('API key for this proxy is in ' + keyFile)
-      // On the way out, only a file that still holds this run's key is removed.
-      return () => {
-        try {
-          if (readFileSync(keyFile, 'utf8') === key + '\n') rmSync(keyFile)
-        } catch {
-          // Already gone, or no longer readable: there is nothing of this run's to remove.
-        }
-      }
-    }
+    const publish = (bound: number) =>
+      publishProxyKey({ dir, named, listening, key, bound, explicit: process.env.OPENPASSWORD_PROXY_KEY_FILE })
     serveProxy(client.origin, listening, key, publish, () => {
       pending ??= tokens()
         .then((t) => t.access_token)

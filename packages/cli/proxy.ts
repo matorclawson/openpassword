@@ -8,6 +8,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { isIP } from 'node:net'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { hostProof } from '@openpassword/client/host-proof'
 
 // The largest request the broker takes on the routes below.
@@ -75,16 +77,70 @@ export function proxyListening(args: string[]): Listening {
   }
   const port = Number(portText ?? 0)
   if (port > 65535) throw Error(usage)
-  if (isIP(bind) === 4) {
-    if (bind === '0.0.0.0' || !privateV4(bind.split('.').map(Number)))
+  if (bind.includes('%')) throw Error('--bind does not take an interface-scoped address; use the address of the network itself')
+  const family = isIP(bind)
+  if (family === 0) throw Error('--bind must be an IP address')
+  // The spelling a URL client sends in its Host header: lower case and compressed, whatever was typed here.
+  const canonical = family === 6 ? new URL('http://[' + bind + ']').hostname.slice(1, -1) : bind
+  if (family === 4) {
+    if (canonical === '0.0.0.0' || !privateV4(canonical.split('.').map(Number)))
       throw Error('--bind must be a loopback or private address, not ' + bind)
-  } else if (isIP(bind) === 6) {
-    if (!/^(::1|f[cd][0-9a-f]{2}:.*|fe80:.*)$/i.test(bind))
-      throw Error('--bind must be a loopback or private address, not ' + bind)
-  } else throw Error('--bind must be an IP address')
+  } else if (!/^(::1|f[cd][0-9a-f]{2}:.*)$/.test(canonical)) {
+    throw Error('--bind must be a loopback or private address, not ' + bind)
+  }
+  bind = canonical
   if (names.length && bind === '127.0.0.1' && !args.includes('--bind'))
     throw Error('--host-name needs --bind: the proxy listens on loopback only until it is told another address')
   return { port, bind, names }
+}
+
+// Writes this run's key where its callers will read it, and returns the function that takes it away again.
+// Another address on the same port is another listener, so it gets a file of its own; the default loopback keeps the name
+// earlier versions gave it. A file named by the operator may be shared by several proxies: one that a live proxy holds is
+// never replaced (the pid beside it says who holds it), and a stale one is.
+export function publishProxyKey(input: {
+  dir: string
+  named: string
+  listening: Listening
+  key: string
+  bound: number
+  explicit?: string
+  pid?: number
+}) {
+  const { dir, named, listening, key, bound, explicit } = input
+  const pid = input.pid ?? process.pid
+  const where =
+    listening.bind === '127.0.0.1' ? '' : createHash('sha256').update(listening.bind).digest('hex').slice(0, 8) + '-'
+  const keyFile = explicit || join(dir, 'proxy-' + named + '-' + where + bound + '.key')
+  const holder = keyFile + '.pid'
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (explicit) {
+    let live: number | undefined
+    try {
+      const other = Number(readFileSync(holder, 'utf8'))
+      if (Number.isInteger(other) && other !== pid) {
+        process.kill(other, 0)
+        live = other
+      }
+    } catch {
+      // No holder file, or its process is gone: the file is stale and is replaced.
+    }
+    if (live !== undefined) throw Error('Another running proxy (process ' + live + ') holds ' + keyFile + '. Give this one its own key file')
+    rmSync(holder, { force: true })
+    writeFileSync(holder, pid + '\n', { mode: 0o600, flag: 'wx' })
+  }
+  rmSync(keyFile, { force: true })
+  writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+  console.error('API key for this proxy is in ' + keyFile)
+  // On the way out, only a file that still holds this run's key is removed.
+  return () => {
+    try {
+      if (readFileSync(keyFile, 'utf8') === key + '\n') rmSync(keyFile)
+      if (explicit && readFileSync(holder, 'utf8') === pid + '\n') rmSync(holder)
+    } catch {
+      // Already gone, or no longer readable: there is nothing of this run's to remove.
+    }
+  }
 }
 
 export function serveProxy(
@@ -99,7 +155,7 @@ export function serveProxy(
   async function forward(request: IncomingMessage, response: ServerResponse) {
     // Only this address by its loopback names: a name made to resolve here is turned away.
     if (!own.includes(String(request.headers.host)))
-      return refuse(response, 403, 'Address this proxy by its loopback address')
+      return refuse(response, 403, 'Address this proxy by the address or host name it was started with')
     // A browser names the page it acts for. Nothing here is for a web page.
     if (request.headers.origin !== undefined)
       return refuse(response, 403, 'This proxy does not serve web pages')
@@ -186,8 +242,9 @@ export function serveProxy(
     ]
     try {
       withdraw = publish(bound)
-    } catch {
-      console.error('The proxy could not write its key file')
+    } catch (error) {
+      const held = (error as Error).message.startsWith('Another running proxy')
+      console.error(held ? (error as Error).message : 'The proxy could not write its key file')
       process.exitCode = 1
       server.close()
       return
