@@ -53,6 +53,28 @@ installed() {
   [ -f "$1" ] || die "$1 was not installed"
   trusted file "$1"
 }
+# The host daemon was ac.zeo.openpassword.bridge before the org-wide names. It is retired only once its replacement runs:
+# the old job is stopped and shown to be unloaded (so two bridges never serve one socket), and if the new one cannot start
+# the old one is loaded again, from the definition that is still in place.
+legacy_label=ac.zeo.openpassword.bridge
+legacy_loaded=0
+job_loaded() { launchctl print "system/$1" >/dev/null 2>&1; }
+retire_legacy_begin() { # the LaunchDaemons folder
+  legacy_loaded=0
+  if job_loaded "$legacy_label"; then
+    legacy_loaded=1
+    launchctl bootout "system/$legacy_label" 2>/dev/null || true
+    if job_loaded "$legacy_label"; then die "the old bridge job $legacy_label is still loaded and could not be stopped; nothing was changed"; fi
+  fi
+}
+retire_legacy_restore() { # the LaunchDaemons folder: the new host did not start
+  if [ "$legacy_loaded" = 1 ] && [ -f "$1/$legacy_label.plist" ]; then
+    launchctl bootstrap system "$1/$legacy_label.plist" || echo "WARNING: the old bridge could not be loaded again; load $1/$legacy_label.plist by hand" >&2
+  fi
+}
+retire_legacy_finish() { rm -f "$1/$legacy_label.plist"; }
+# Sourced to be tested: only the functions above are defined.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 if [ "${1:-}" = --check-path ]; then
   owners="0 $(id -u)"
   trusted "${2:?--check-path needs file or dir}" "${3:?--check-path needs a path}"
@@ -142,22 +164,25 @@ cp "$client" "$tmp"
 install -m 0644 -o root -g wheel "$tmp" "$lib/openpassword-cli.cjs"
 installed "$lib/openpassword-cli.cjs"
 sudo -u "$user" mkdir -p -m 0700 "$state"
-# The host daemon was installed as ac.zeo.openpassword.bridge before the org-wide ac.zeo.<product>.<service> names. Stop it and
-# take its definition away, so the same bridge socket is not served twice.
-old=/Library/LaunchDaemons/ac.zeo.openpassword.bridge.plist
-if [ -e "$old" ]; then
-  trusted file "$old"
-  launchctl bootout system/ac.zeo.openpassword.bridge 2>/dev/null || true
-  rm -f "$old"
-fi
+daemons=/Library/LaunchDaemons
+[ ! -e "$daemons/$legacy_label.plist" ] || trusted file "$daemons/$legacy_label.plist"
+# Both replacement definitions are written and checked before anything running is touched.
 for job in host keeper; do
-  target=/Library/LaunchDaemons/ac.zeo.openpassword.$job.plist
   "$job" > "$tmp"
   plutil -lint "$tmp" >/dev/null || die "the $job plist is not valid"
+done
+retire_legacy_begin
+for job in host keeper; do
+  target=$daemons/ac.zeo.openpassword.$job.plist
+  "$job" > "$tmp"
   install -m 0644 -o root -g wheel "$tmp" "$target"
   installed "$target"
   launchctl bootout "system/ac.zeo.openpassword.$job" 2>/dev/null || true
-  launchctl bootstrap system "$target" || die "could not load $job"
+  if ! launchctl bootstrap system "$target"; then
+    [ "$job" != host ] || retire_legacy_restore "$daemons"
+    die "could not load $job"
+  fi
+  [ "$job" != host ] || retire_legacy_finish "$daemons"
 done
 echo "DONE: the bridge and the keeper run as $user, without a login session."
 echo "The bridge starts serving once this computer is connected; see $state for their logs."
