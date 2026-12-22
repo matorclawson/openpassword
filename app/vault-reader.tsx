@@ -663,6 +663,7 @@ function Detail({
                       epoch.current++
                       V(null)
                       M('')
+                      S(false)
                       setReload((n) => n + 1)
                     }} />
                   )}
