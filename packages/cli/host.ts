@@ -18,6 +18,7 @@ import {
   existsSync,
   lstatSync,
   unlinkSync,
+  renameSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -191,6 +192,33 @@ export async function requestConnection(origin: string, label: string, wait = de
     }
     await wait(interval * 1000)
   }
+}
+// One command for a computer the server no longer knows. It asks the server, signed with its own key, whether it is
+// still connected. Only when the server says it was removed is the old identity set aside (kept, never deleted) and a
+// new request made, which the owner approves from Approvals as for any new computer.
+export async function reconnect(origin: string, label: string, wait = delay) {
+  const path = file(origin)
+  if (!existsSync(path)) return requestConnection(origin, label, wait)
+  const identity = readIdentity(origin),
+    key = createPrivateKey(identity.key)
+  const signer = async (at: string, method: string, route: string, authorization: string, body: unknown) => {
+    const time = String(Date.now()),
+      nonce = randomBytes(16).toString('base64url')
+    const text = body === undefined ? '' : String(body)
+    const fingerprint = hash(JSON.stringify([at, method, route, hash(authorization), hash(text)]))
+    const sig = sign(null, Buffer.from(['OpenPassword.host.1', identity.id, time, nonce, fingerprint].join('.')), key)
+    return { 'OpenPassword-Host': [identity.id, time, nonce, sig.toString('base64url')].join('.') }
+  }
+  try {
+    await new OpenPassword(origin, undefined, signer).request('/v1/hosts/self')
+  } catch (e) {
+    if ((e as { code?: string }).code !== 'host_removed') throw e
+    const aside = path + '.removed-' + Date.now()
+    renameSync(path, aside)
+    console.error('This computer was removed from the workspace. Its old identity was kept at ' + aside + '.')
+    return requestConnection(origin, label, wait)
+  }
+  console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
 // Connecting by a fleet key, with no owner's act for this computer: it writes what it asks, the holder of the fleet key
 // signs that, and the computer hands the signed statement in.

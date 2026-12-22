@@ -471,7 +471,7 @@ export function hosts(
     if (row.revoked)
       throw new Refusal(
         403,
-        'This computer was removed from the workspace. Reconnect it with: openpassword host connect <origin>',
+        'This computer was removed from the workspace. Reconnect it with: openpassword host reconnect',
         'host_removed',
       )
     if (Date.now() > cleanup) {
