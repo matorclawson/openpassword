@@ -430,7 +430,7 @@ export function hosts(
     const [id, time, nonce, sig, ...rest] = proof.split('.')
     const row = db
       .prepare(
-        'SELECT id,label,pub,tenant FROM cli_hosts WHERE id=? AND revoked=0 AND pub IS NOT NULL',
+        'SELECT id,label,pub,tenant,revoked FROM cli_hosts WHERE id=? AND pub IS NOT NULL',
       )
       .get(id)
     if (!row) deny()
@@ -467,6 +467,13 @@ export function hosts(
       )
     )
       deny()
+    // Said only after the signature is verified, so a stranger cannot learn which computer ids were once enrolled.
+    if (row.revoked)
+      throw new Refusal(
+        403,
+        'This computer was removed from the workspace. Reconnect it with: openpassword host connect <origin>',
+        'host_removed',
+      )
     if (Date.now() > cleanup) {
       db.prepare('DELETE FROM host_nonces WHERE expires<?').run(Date.now())
       cleanup = Date.now() + 30000
