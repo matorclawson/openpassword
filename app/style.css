@@ -2242,3 +2242,29 @@ article.linked {
   background: color-mix(in srgb, #c8483d 16%, var(--surface, #fff));
   color: var(--ink);
 }
+
+/* A vault row is its link plus a button that copies the item's reference; a button cannot sit inside a link. */
+.vaultRowWrap {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.vaultRowWrap:last-child {
+  border-bottom: 0;
+}
+.vaultRowWrap > .vaultRow {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+.copyRef {
+  flex: none;
+  margin-right: 16px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .copyRef {
+    margin-right: 8px;
+    padding-inline: 8px;
+  }
+}
