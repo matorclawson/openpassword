@@ -7,7 +7,7 @@ test('the proxy takes its key as a bearer token or as x-api-key, and serves /v1/
   let port = 0
   serveProxy(
     'http://127.0.0.1:1',
-    0,
+    { port: 0, bind: '127.0.0.1', names: [] },
     'opx_example',
     (bound) => {
       port = bound
