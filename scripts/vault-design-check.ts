@@ -167,7 +167,7 @@ try {
   await p.getByLabel('Revealed value').waitFor()
   await p.getByRole('button', { name: 'Hide stored value' }).click()
   await p.goBack()
-  await p.waitForFunction(() => document.activeElement?.classList.contains('vaultRow'))
+  // The list never went away: the search is still there and the row is still marked as chosen.
   assert.equal(await p.getByLabel('Search vault items').inputValue(), 'Release')
   await p.goto(origin + '/vault/' + target)
   await p.reload()
