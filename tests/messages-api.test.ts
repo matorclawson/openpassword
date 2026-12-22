@@ -1,0 +1,230 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { service } from '../server/service.ts'
+import { messagesToChat, chatToMessage } from '../server/messages.ts'
+
+// A mock provider and synthetic keys only.
+const model = 'example-model'
+const tariff = {
+  source: 'https://example.com/pricing',
+  as_of: '2026-12-04',
+  budget_micro_usd: 1000000,
+  input: 1000000,
+  output: 2000000,
+}
+const chunk = (data: object) => 'data: ' + JSON.stringify(data) + '\n\n'
+
+async function broker(t: TestContext, answer: (body: any) => Response) {
+  const dir = mkdtempSync(join(tmpdir(), 'op-messages-'))
+  const sent: any[] = []
+  const api = service(dir, undefined, async (_url, init) => {
+    const body = JSON.parse(String(init?.body))
+    sent.push(body)
+    return answer(body)
+  })
+  t.after(async () => {
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
+    api.inject({ method: 'POST', url, payload, headers })
+  const login = await post('/admin/login', { token: readFileSync(join(dir, 'operator.token'), 'utf8') })
+  const owner = { cookie: String(login.headers['set-cookie']).split(';')[0] }
+  const connection = (
+    await post('/admin/connections', { provider: 'openai', label: 'Models', external_identity: 'example', secret: 'test-token' }, owner)
+  ).json().connection_id
+  const made = await post(
+    '/admin/grants',
+    {
+      label: 'App',
+      connection_id: connection,
+      operations: ['openai.chat'],
+      hours: 1,
+      model_lease: { model, max_tokens: 100, calls: 100, tariff },
+    },
+    owner,
+  )
+  assert.equal(made.statusCode, 200, made.body)
+  const authorization = 'Bearer ' + made.json().access_token
+  let calls = 0
+  const ask = (payload: object, extra: Record<string, string> = {}) =>
+    post('/v1/messages', payload, { authorization, 'idempotency-key': 'call-' + calls++, ...extra })
+  return { ask, sent, post }
+}
+
+const plain = () =>
+  Response.json({
+    id: 'chatcmpl-1',
+    model,
+    choices: [{ message: { role: 'assistant', content: 'Hello there' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 3, completion_tokens: 4 },
+  })
+
+test('a Messages request is answered as a Messages reply, through the chat route', async (t) => {
+  const b = await broker(t, plain)
+  const res = await b.ask({
+    model,
+    max_tokens: 10,
+    system: [{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }],
+    metadata: { user_id: 'example' },
+    messages: [{ role: 'user', content: 'Hi' }],
+  })
+  assert.equal(res.statusCode, 200, res.body)
+  assert.deepEqual(res.json(), {
+    id: 'msg_chatcmpl-1',
+    type: 'message',
+    role: 'assistant',
+    model,
+    content: [{ type: 'text', text: 'Hello there' }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 3, output_tokens: 4 },
+  })
+  assert.deepEqual(b.sent[0], {
+    model,
+    messages: [
+      { role: 'system', content: 'Be brief.' },
+      { role: 'user', content: 'Hi' },
+    ],
+    stream: false,
+    max_tokens: 10,
+  })
+})
+
+test('tool calls go both ways: tool_use becomes tool_calls, tool_result a tool message', async (t) => {
+  const b = await broker(t, () =>
+    Response.json({
+      id: 'c2',
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'call_9', type: 'function', function: { name: 'lookup', arguments: '{"q":"x"}' } }],
+          },
+          finish_reason: 'tool_calls',
+        },
+      ],
+      usage: { prompt_tokens: 5, completion_tokens: 6 },
+    }),
+  )
+  const res = await b.ask({
+    model,
+    max_tokens: 10,
+    tools: [{ name: 'lookup', description: 'Find', input_schema: { type: 'object', properties: { q: { type: 'string' } } } }],
+    tool_choice: { type: 'any', disable_parallel_tool_use: true },
+    messages: [
+      { role: 'user', content: 'Find x' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 'call_1', name: 'lookup', input: { q: 'x' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: [{ type: 'text', text: 'found' }] }, { type: 'text', text: 'Thanks' }] },
+    ],
+  })
+  assert.equal(res.statusCode, 200, res.body)
+  assert.deepEqual(res.json().content, [{ type: 'tool_use', id: 'call_9', name: 'lookup', input: { q: 'x' } }])
+  assert.equal(res.json().stop_reason, 'tool_use')
+  assert.deepEqual(b.sent[0].messages, [
+    { role: 'user', content: 'Find x' },
+    {
+      role: 'assistant',
+      content: 'Looking.',
+      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"q":"x"}' } }],
+    },
+    { role: 'tool', tool_call_id: 'call_1', content: 'found' },
+    { role: 'user', content: 'Thanks' },
+  ])
+  assert.equal(b.sent[0].tool_choice, 'required')
+  assert.equal(b.sent[0].parallel_tool_calls, false)
+  assert.deepEqual(b.sent[0].tools[0].function.parameters, { type: 'object', properties: { q: { type: 'string' } } })
+})
+
+test('a stream is translated event by event and ends in message_stop only when the model stream was whole', async (t) => {
+  const whole =
+    chunk({ id: 's1', model, choices: [{ delta: { role: 'assistant', content: 'Hel' } }] }) +
+    chunk({ id: 's1', choices: [{ delta: { content: 'lo' } }] }) +
+    chunk({ id: 's1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_a', function: { name: 'lookup', arguments: '{"q"' } }] } }] }) +
+    chunk({ id: 's1', choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: ':"x"}' } }] } }] }) +
+    chunk({ id: 's1', choices: [{ delta: {}, finish_reason: 'tool_calls' }] }) +
+    chunk({ id: 's1', choices: [], usage: { prompt_tokens: 7, completion_tokens: 8 } }) +
+    'data: [DONE]\n\n'
+  const sse = (text: string) => new Response(text, { headers: { 'content-type': 'text/event-stream' } })
+  let body = whole
+  const b = await broker(t, () => sse(body))
+  const res = await b.ask({ model, max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'Hi' }] })
+  assert.equal(res.statusCode, 200, res.body)
+  const events = res.body
+    .split('\n\n')
+    .filter(Boolean)
+    .map((frame) => {
+      const [name, data] = frame.split('\n')
+      return [name.slice(7), JSON.parse(data.slice(6))] as const
+    })
+  assert.deepEqual(
+    events.map(([name]) => name),
+    ['message_start', 'content_block_start', 'content_block_delta', 'content_block_delta', 'content_block_stop', 'content_block_start', 'content_block_delta', 'content_block_delta', 'content_block_stop', 'message_delta', 'message_stop'],
+  )
+  assert.deepEqual(events[1][1].content_block, { type: 'text', text: '' })
+  assert.deepEqual(events[6][1].delta, { type: 'input_json_delta', partial_json: '{"q"' })
+  assert.deepEqual(events[5][1].content_block, { type: 'tool_use', id: 'call_a', name: 'lookup', input: {} })
+  assert.deepEqual(events[9][1], { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { input_tokens: 7, output_tokens: 8 } })
+  assert.equal(events[6][1].index, 1)
+  // The stream the broker asked for carries usage, as on the chat route.
+  assert.deepEqual(b.sent[0].stream_options, { include_usage: true })
+
+  // A stream cut before the model's own end marker never reaches message_stop.
+  body = whole.replace('data: [DONE]\n\n', '')
+  // The connection is torn down instead, so a client sees an error, never a finished message.
+  await assert.rejects(
+    b.ask({ model, max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'Hi' }] }),
+    /response destroyed before completion/,
+  )
+})
+
+test('what cannot be carried over exactly is refused by name, and nothing reaches the model', async (t) => {
+  const b = await broker(t, plain)
+  const base = { model, max_tokens: 10, messages: [{ role: 'user', content: 'Hi' }] }
+  const refused: [object, RegExp][] = [
+    [{ ...base, top_k: 5 }, /top_k/],
+    [{ ...base, top_p: 0.5 }, /top_p/],
+    [{ ...base, stop_sequences: ['x'] }, /stop_sequences/],
+    [{ ...base, thinking: { type: 'enabled', budget_tokens: 1024 } }, /thinking/],
+    [{ ...base, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] }] }, /image/],
+    [{ ...base, messages: [{ role: 'user', content: [{ type: 'document', source: {} }] }] }, /document/],
+    [{ ...base, messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'x', is_error: true }] }] }, /is_error/],
+    [{ ...base, tools: [{ type: 'bash_20250124', name: 'bash' }] }, /custom tools/],
+    [{ ...base, max_tokens: undefined }, /max_tokens/],
+    [{ ...base, temperature: 1.5 }, /temperature/],
+  ]
+  for (const [request, message] of refused) {
+    const res = await b.ask(request)
+    assert.equal(res.statusCode, 422, JSON.stringify(request))
+    assert.match(res.json().detail, message)
+  }
+  assert.equal(b.sent.length, 0, 'no refused request was sent on')
+  // Who is asking is settled before anything is said about the request.
+  const anonymous = await b.post('/v1/messages', { ...base, top_k: 5 })
+  assert.equal(anonymous.statusCode, 401)
+})
+
+test('the lease and the key rules of the chat route apply unchanged', async (t) => {
+  const b = await broker(t, plain)
+  const out = await b.ask({ model: 'another-model', max_tokens: 10, messages: [{ role: 'user', content: 'Hi' }] })
+  assert.equal(out.statusCode, 403)
+  const over = await b.ask({ model, max_tokens: 101, messages: [{ role: 'user', content: 'Hi' }] })
+  assert.equal(over.statusCode, 403)
+  const same = { model, max_tokens: 10, messages: [{ role: 'user', content: 'Hi' }] }
+  assert.equal((await b.ask(same, { 'idempotency-key': 'one' })).statusCode, 200)
+  assert.equal((await b.ask(same, { 'idempotency-key': 'one' })).statusCode, 409)
+})
+
+test('a finished reply that cannot be a Messages reply is an error, not a changed reply', () => {
+  assert.throws(() => chatToMessage({ choices: [{ message: { content: 'x' }, finish_reason: 'weird' }] }, model), /finish reason/)
+  assert.throws(
+    () => chatToMessage({ choices: [{ message: { tool_calls: [{ id: 'a', function: { name: 'n', arguments: 'not json' } }] }, finish_reason: 'tool_calls' }] }, model),
+    /JSON object/,
+  )
+  assert.equal(chatToMessage({ choices: [{ message: { content: 'x' }, finish_reason: 'content_filter' }] }, model).stop_reason, 'refusal')
+  assert.throws(() => messagesToChat({ model, max_tokens: 1, messages: [{ role: 'system', content: 'x' }] }), /role/)
+})

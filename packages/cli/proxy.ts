@@ -13,6 +13,7 @@ import { hostProof } from '@openpassword/client/host-proof'
 const largest = 1048576
 const routes: Record<string, string> = {
   '/v1/chat/completions': 'POST',
+  '/v1/messages': 'POST',
   '/v1/embeddings': 'POST',
   '/v1/models': 'GET',
 }
@@ -60,12 +61,16 @@ export function serveProxy(
     // A browser names the page it acts for. Nothing here is for a web page.
     if (request.headers.origin !== undefined)
       return refuse(response, 403, 'This proxy does not serve web pages')
-    if (!timingSafeEqual(digest(String(request.headers.authorization)), expected))
+    // An OpenAI client gives the key as a bearer token; an Anthropic one as x-api-key. Either is this proxy's own key.
+    const given =
+      request.headers.authorization ??
+      (typeof request.headers['x-api-key'] === 'string' ? 'Bearer ' + request.headers['x-api-key'] : undefined)
+    if (!timingSafeEqual(digest(String(given)), expected))
       return refuse(response, 401, 'Give this proxy’s key as the API key')
     const path = String(request.url),
       method = String(request.method)
     if (!Object.hasOwn(routes, path) || routes[path] !== method)
-      return refuse(response, 404, 'This proxy serves chat completions, embeddings and the model list')
+      return refuse(response, 404, 'This proxy serves chat completions, messages, embeddings and the model list')
     let body: Buffer | undefined,
       signed = ''
     if (method === 'POST') {

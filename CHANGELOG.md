@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The Anthropic Messages API, as a front door onto the chat route.** `POST /v1/messages` takes a Messages request (text, `tool_use` and `tool_result` blocks, `system`, `tools`, `tool_choice`, `stream`), runs it through the same model lease as `/v1/chat/completions` and answers in the Messages shape, streams included, so Anthropic-shaped clients such as Claude agents can use a model grant with no provider key. Fields that cannot be carried over exactly (`top_k`, `top_p`, `stop_sequences`, `thinking`, image and document blocks, `is_error`) are refused with 422 and the code `messages_unsupported`; `cache_control` and `metadata` are accepted and ignored. Text only; no new table. `openpassword host proxy` serves the route and takes its key as `x-api-key` too. Contract case `messages.refusals`.
+
 ## 0.5.9 · 2026-12-15
 
 - **A connection does not move while an approved write waits to run.** It now counts as unfinished work: let the agent run it, or revoke that access.

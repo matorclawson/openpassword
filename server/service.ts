@@ -1,4 +1,5 @@
 import { engines, claimEngineOwner } from './engines.ts'
+import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
 import { handover, HandoverError, type Settlement } from './handover.ts'
 import { releasing, refuseUpdating, interrupted, type HandoverOptions, type Release } from './release.ts'
@@ -807,6 +808,7 @@ function createService(
       ![
         '/v1/openapi.json',
         '/v1/chat/completions',
+        '/v1/messages',
         '/v1/embeddings',
         '/v1/models',
         '/v1/delegation/check',
@@ -2841,7 +2843,22 @@ function createService(
       bodies.set(r, body as Buffer)
       parse(r, String(body), done)
     })
-    scope.post('/v1/chat/completions', { bodyLimit: chatLimits.bytes }, chatCompletions)
+    scope.post('/v1/chat/completions', { bodyLimit: chatLimits.bytes }, (r, reply) => chatCompletions(r, reply))
+    // The Anthropic Messages API, translated onto the chat route (server/messages.ts).
+    scope.post('/v1/messages', { bodyLimit: chatLimits.bytes }, async (r, reply) => {
+      // Who is asking comes before anything is said about what they asked: the grant is checked (and counted once) first.
+      grant(r)
+      const asked = r.body as { model?: unknown }
+      const translated = messagesToChat(r.body)
+      // The chat route forwards the bytes it was given, so the translated request is what it is given.
+      r.body = translated
+      bodies.set(r, Buffer.from(JSON.stringify(translated)))
+      const model = String(asked.model)
+      return chatCompletions(r, reply, {
+        result: (done) => chatToMessage(done, model),
+        stream: (events) => chatToMessageStream(events, model),
+      })
+    })
     scope.post('/v1/embeddings', { bodyLimit: embeddingLimits.bytes }, createEmbeddings)
   })
   async function createEmbeddings(r: FastifyRequest, reply: import('fastify').FastifyReply) {
@@ -3041,7 +3058,17 @@ function createService(
       return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
     }
   }
-  async function chatCompletions(r: FastifyRequest, reply: import('fastify').FastifyReply) {
+  // `shape`, for a front door that speaks another API: it turns the finished reply, or the event stream, into that API's own.
+  // The lease, budget, approval and audit rules are the chat route's, because it is the chat route that runs.
+  type ChatShape = {
+    result(reply: unknown): unknown
+    stream(events: AsyncIterable<Buffer>): AsyncIterable<Buffer>
+  }
+  async function chatCompletions(
+    r: FastifyRequest,
+    reply: import('fastify').FastifyReply,
+    shape?: ChatShape,
+  ) {
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
       b = chat.parse(r.body)
@@ -3252,7 +3279,7 @@ function createService(
         return reply
           .type('text/event-stream')
           .header('X-Accel-Buffering', 'no')
-          .send(Readable.from(stream()))
+          .send(Readable.from(shape ? shape.stream(stream()) : stream()))
       }
       const chunks: Buffer[] = []
       let size = 0
@@ -3269,7 +3296,7 @@ function createService(
       authorizeResult()
       const result = JSON.parse(Buffer.concat(chunks).toString())
       finish('confirmed', result.usage)
-      return result
+      return shape ? shape.result(result) : result
     } catch {
       abort.abort()
       finish('ambiguous')

@@ -1,0 +1,267 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections",
+      "cookie": "$cookie",
+      "body": {
+        "provider": "openai",
+        "label": "Models",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "connection": "body.connection_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/grants",
+      "cookie": "$cookie",
+      "body": {
+        "label": "Example client",
+        "connection_id": "$connection",
+        "operations": [
+          "openai.chat"
+        ],
+        "hours": 1,
+        "model_lease": {
+          "model": "example-model",
+          "max_tokens": 100,
+          "calls": 10,
+          "tariff": {
+            "source": "https://example.com/pricing",
+            "as_of": "2026-12-04",
+            "budget_micro_usd": 1000000,
+            "input": 1000000,
+            "output": 2000000
+          }
+        }
+      },
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "token": "body.access_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-1"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "top_k": 5
+      },
+      "expect": {
+        "status": 401
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-2",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "top_k": 5
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-3",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "top_p": 0.5
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-4",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "stop_sequences": [
+          "x"
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-5",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ],
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024
+        }
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-6",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "AAAA"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-7",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "example-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "a",
+                "content": "x",
+                "is_error": true
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "messages_unsupported"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/messages",
+      "headers": {
+        "idempotency-key": "case-8",
+        "authorization": "Bearer ${token}"
+      },
+      "body": {
+        "model": "another-model",
+        "max_tokens": 10,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          }
+        ]
+      },
+      "expect": {
+        "status": 403
+      }
+    }
+  ]
+}
