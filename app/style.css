@@ -2371,3 +2371,11 @@ a.brand {
 .vaultSplit .directoryTools > span {
   white-space: nowrap;
 }
+/* Neither pane widens the page: what does not fit scrolls inside its pane. */
+.vaultSplit {
+  max-width: 100%;
+}
+.vaultList,
+.vaultPane {
+  overflow-x: auto;
+}
