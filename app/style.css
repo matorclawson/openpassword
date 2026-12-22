@@ -2232,3 +2232,13 @@ article.linked {
   display: block;
   opacity: 0.7;
 }
+
+/* Status pills: Connected is green, Pending or waiting amber, Removed or expired red. Colour is never the only cue: the word is always shown. */
+.pill.warn {
+  background: color-mix(in srgb, #d9a21b 18%, var(--surface, #fff));
+  color: var(--ink);
+}
+.pill.bad {
+  background: color-mix(in srgb, #c8483d 16%, var(--surface, #fff));
+  color: var(--ink);
+}
