@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
-import { messagesToChat, chatToMessage } from '../server/messages.ts'
+import { messagesToChat, chatToMessage, chatToMessageStream } from '../server/messages.ts'
 
 // A mock provider and synthetic keys only.
 const model = 'example-model'
@@ -326,4 +326,57 @@ test('content order the chat shape cannot keep, and unanswered tool calls, are r
 test('a legacy function_call reply is an error, never an empty tool_use', () => {
   assert.throws(() => chatToMessage({ choices: [{ message: { content: null, function_call: { name: 'n', arguments: '{}' } }, finish_reason: 'function_call' }] }, model), /finish reason/)
   assert.throws(() => chatToMessage({ choices: [{ message: { content: 'x' }, finish_reason: 'tool_calls' }] }, model), /disagree/)
+})
+
+async function* from(...parts: string[]) {
+  for (const part of parts) yield Buffer.from(part)
+}
+const drain = async (source: AsyncIterable<Buffer>) => {
+  const out: string[] = []
+  for await (const part of chatToMessageStream(source, model)) out.push(part.toString())
+  return out.join('')
+}
+const whole =
+  chunk({ id: 's', model, choices: [{ delta: { content: 'ok' } }] }) +
+  chunk({ id: 's', choices: [{ delta: {}, finish_reason: 'stop' }] }) +
+  'data: [DONE]\n\n'
+const interruption = '\n\ndata: ' + JSON.stringify({ error: { code: 'broker_update_interrupted', message: 'The broker was updated' } }) + '\n\n'
+
+test('an interruption after the end marker means the reply is not whole, however it arrives', async () => {
+  assert.ok((await drain(from(whole))).includes('message_stop'))
+  await assert.rejects(drain(from(whole, interruption)), /cut/, 'in a later buffer')
+  await assert.rejects(drain(from(whole + interruption)), /cut/, 'in the marker’s own buffer')
+  await assert.rejects(drain(from(whole, 'data: {"error":{"code":"x"}}')), /cut/, 'a last frame with no blank line after it')
+})
+
+test('streamed tool calls come out in the provider’s own index order, each with its id and name', async () => {
+  const call = (index: number, extra: object) => chunk({ id: 's', choices: [{ delta: { tool_calls: [{ index, ...extra }] } }] })
+  const end = chunk({ id: 's', choices: [{ delta: {}, finish_reason: 'tool_calls' }] }) + 'data: [DONE]\n\n'
+  const out = await drain(from(call(1, { id: 'b', function: { name: 'two', arguments: '{}' } }) + call(0, { id: 'a', function: { name: 'one', arguments: '{}' } }) + end))
+  assert.ok(out.indexOf('"name":"one"') < out.indexOf('"name":"two"'), out)
+  await assert.rejects(drain(from(call(0, { function: { name: 'one', arguments: '{}' } }) + end)), /id or name/)
+  await assert.rejects(drain(from(call(0, { id: 'a', function: { arguments: '{}' } }) + end)), /id or name/)
+  await assert.rejects(drain(from(call(-1, { id: 'a', function: { name: 'n', arguments: '{}' } }) + end)), /index/)
+})
+
+test('a tool call id names one call, and the results must match the calls one to one', async (t) => {
+  const b = await broker(t, plain)
+  const use = (id: string) => ({ type: 'tool_use', id, name: 'lookup', input: {} })
+  const result = (id: string) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })
+  const ask = (messages: object[]) => b.ask({ model, max_tokens: 10, messages })
+  const duplicate = await ask([{ role: 'user', content: 'a' }, { role: 'assistant', content: [use('a'), use('a')] }, { role: 'user', content: [result('a'), result('b')] }])
+  assert.equal(duplicate.statusCode, 422)
+  assert.match(duplicate.json().detail, /more than once/)
+  const mismatched = await ask([{ role: 'user', content: 'a' }, { role: 'assistant', content: [use('a'), use('b')] }, { role: 'user', content: [result('a'), result('c')] }])
+  assert.equal(mismatched.statusCode, 422)
+  // An id used again in a later turn is a second call by that name too.
+  const again = await ask([
+    { role: 'user', content: 'a' },
+    { role: 'assistant', content: [use('a')] },
+    { role: 'user', content: [result('a')] },
+    { role: 'assistant', content: [use('a')] },
+    { role: 'user', content: [result('a')] },
+  ])
+  assert.equal(again.statusCode, 422)
+  assert.equal(b.sent.length, 0)
 })

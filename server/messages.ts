@@ -72,6 +72,8 @@ export function messagesToChat(body: unknown): Json {
   if (body.system !== undefined) messages.push({ role: 'system', content: textOf(body.system, 'system') })
   // The ids of the tool calls the last assistant message made, which the very next message must answer, all of them.
   let pending: string[] = []
+  // Every tool call id used so far: an id names one call, so a repeat could not be matched to its result.
+  const calledBefore = new Set<string>()
   for (const message of body.messages as unknown[]) {
     if (!isObject(message) || (message.role !== 'user' && message.role !== 'assistant'))
       refuse('Each message needs the role user or assistant')
@@ -107,6 +109,8 @@ export function messagesToChat(body: unknown): Json {
         if (m.role !== 'assistant') refuse('tool_use blocks belong to assistant messages')
         if (typeof block.id !== 'string' || typeof block.name !== 'string' || !isObject(block.input))
           refuse('A tool_use block needs id, name and an input object')
+        if (calledBefore.has(block.id as string)) refuse('The tool_use id ' + block.id + ' is used more than once')
+        calledBefore.add(block.id as string)
         calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input) } })
       } else {
         if (m.role !== 'user') refuse('tool_result blocks belong to user messages')
@@ -119,7 +123,12 @@ export function messagesToChat(body: unknown): Json {
     }
     const answered = results.map((x) => String(x.tool_call_id))
     if (pending.length || answered.length) {
-      if (pending.length !== answered.length || new Set(answered).size !== answered.length || !pending.every((x) => answered.includes(x)))
+      if (
+        pending.length !== answered.length ||
+        new Set(answered).size !== answered.length ||
+        !pending.every((x) => answered.includes(x)) ||
+        !answered.every((x) => pending.includes(x))
+      )
         refuse('Each tool_use block must be answered by exactly one tool_result block in the next message')
     }
     pending = m.role === 'assistant' ? calls.map((x) => String(x.id)) : []
@@ -277,6 +286,7 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
     }
     for (const call of (delta.tool_calls as Json[] | undefined) ?? []) {
       const slot = Number(call.index ?? 0)
+      if (!Number.isInteger(slot) || slot < 0) throw new Error('A tool call has no valid index')
       const fn = (call.function ?? {}) as Json
       const held = tools.get(slot) ?? { id: undefined, name: undefined, args: '' }
       held.id ??= call.id
@@ -286,34 +296,44 @@ export async function* chatToMessageStream(source: AsyncIterable<Buffer>, model:
     }
     if (typeof choice.finish_reason === 'string') reason = choice.finish_reason
   }
+  // Every frame is read to the end of the source, the end marker's own buffer and what follows it included: the broker's
+  // interruption event can come after the marker, and the call is then ambiguous, so the stream must not end as whole.
+  function* handle(frame: string): Generator<Buffer> {
+    const line = frame.split(/\r?\n/).find((l) => l.startsWith('data:'))
+    if (!line) return
+    const text = line.slice(5).trim()
+    if (text === '[DONE]') {
+      finished = true
+      return
+    }
+    const data = JSON.parse(text) as Json
+    // A cut stream's own error event is not a chat chunk: end here, without a message_stop.
+    if (isObject(data.error)) throw new Error('The model stream was cut')
+    // Nothing but errors is expected once the model's stream has ended.
+    if (!finished) yield* chunk(data)
+  }
   for await (const part of source) {
-    // Read on after the end marker: the chat route settles the call only when its own stream has ended.
-    if (finished) continue
     buffer += decoder.write(part)
     for (;;) {
       const end = buffer.search(/\r?\n\r?\n/)
       if (end < 0) break
       const frame = buffer.slice(0, end)
       buffer = buffer.slice(end).replace(/^\r?\n\r?\n/, '')
-      const line = frame.split(/\r?\n/).find((l) => l.startsWith('data:'))
-      if (!line) continue
-      const text = line.slice(5).trim()
-      if (text === '[DONE]') {
-        finished = true
-        break
-      }
-      const data = JSON.parse(text) as Json
-      // A cut stream's own error event is not a chat chunk: end here, without a message_stop.
-      if (isObject(data.error)) throw new Error('The model stream was cut')
-      yield* chunk(data)
+      yield* handle(frame)
     }
   }
+  // A last frame the source did not end with a blank line.
+  buffer += decoder.end()
+  if (buffer.trim()) yield* handle(buffer)
   if (!finished) throw new Error('Incomplete model stream')
   const stop = stopReason(reason)
   if ((stop === 'tool_use') !== (tools.size > 0)) throw new Error('The finish reason and the tool calls disagree')
   yield* start()
   if (textOpen) yield event('content_block_stop', { type: 'content_block_stop', index })
-  for (const call of tools.values()) {
+  // In the provider's own order, and only whole calls: each needs the id and name a Messages block carries.
+  for (const [, call] of [...tools].sort((a, b) => a[0] - b[0])) {
+    if (typeof call.id !== 'string' || call.id === '' || typeof call.name !== 'string' || call.name === '')
+      throw new Error('A tool call lacks its id or name')
     const input = parseInput(call.args)
     index++
     yield event('content_block_start', {
