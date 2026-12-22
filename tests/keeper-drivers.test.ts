@@ -120,7 +120,7 @@ test('macOS: a timer is a launchd job loaded from a file of its boot, restarted 
   )
   const host = macDriver({ ...posix(root), waiter: ['/node', 'keeper/main.ts', 'timer'] }, runner, () => 1000)
   await host.armTimer(lease, 90000)
-  const name = 'org.openpassword.lease.' + lease + '.90000'
+  const name = 'ac.zeo.openpassword.lease.' + lease + '.90000'
   const file = join(root, 'state', 'timers', boot, name + '.plist')
   assert.ok(calls.includes('launchctl bootstrap system ' + file))
   const text = readFileSync(file, 'utf8')
@@ -143,7 +143,16 @@ test('macOS: a timer is a launchd job loaded from a file of its boot, restarted 
   assert.deepEqual(await host.armedTimers(), [])
   await host.armTimer(lease, 80000)
   await host.stopTimer(lease, 80000)
-  assert.ok(calls.includes('launchctl bootout system/org.openpassword.lease.' + lease + '.80000'))
+  assert.ok(calls.includes('launchctl bootout system/ac.zeo.openpassword.lease.' + lease + '.80000'))
+  // A timer armed before the org-wide names is still listed and stopped, once, under its old name.
+  const legacy = 'org.openpassword.lease.' + lease + '.60000'
+  const legacyFile = join(root, 'state', 'timers', boot, legacy + '.plist')
+  writeFileSync(legacyFile, '<plist/>')
+  assert.deepEqual(await host.armedTimers(), [{ lease, until: 60000 }])
+  await host.stopTimer(lease, 60000)
+  assert.ok(calls.includes('launchctl bootout system/' + legacy))
+  assert.equal(existsSync(legacyFile), false)
+  assert.deepEqual(await host.armedTimers(), [])
   // After a boot launchd holds none of the jobs: the earlier boot's file is not listed as armed, and is deleted.
   loaded = false
   await host.armTimer(lease, 70000)

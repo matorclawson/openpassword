@@ -25,8 +25,11 @@ export type MacSettings = PosixSettings & {
   sshd?: string
 }
 
-const label = (lease: string, until: number) => 'org.openpassword.lease.' + lease + '.' + until
-const labelPattern = /^org\.openpassword\.lease\.([0-9a-f-]{36})\.(\d+)\.plist$/
+// A timer job is named ac.zeo.openpassword.lease.<lease>.<until>. Before the org-wide names it was
+// org.openpassword.lease.<lease>.<until>; a timer armed under that name is still stopped and listed for one release.
+const label = (lease: string, until: number) => 'ac.zeo.openpassword.lease.' + lease + '.' + until
+const legacyLabel = (lease: string, until: number) => 'org.openpassword.lease.' + lease + '.' + until
+const labelPattern = /^(?:ac\.zeo|org)\.openpassword\.lease\.([0-9a-f-]{36})\.(\d+)\.plist$/
 const inRange = (id: number) => id >= limits.firstId && id <= limits.lastId
 const xml = (a: string) => a.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const plist = (name: string, args: string[], cwd: string, env: Record<string, string>) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -160,11 +163,12 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
       if (!(await loaded(name))) await must(runner, '/bin/launchctl', ['bootstrap', 'system', file])
     },
     stopTimer: async (lease, until) => {
-      const name = label(lease, until)
-      // The job that is running this removal is not stopped from inside itself; it ends when the removal is done.
-      if (process.env.OPENPASSWORD_TIMER_LABEL !== name && (await loaded(name)))
-        await must(runner, '/bin/launchctl', ['bootout', 'system/' + name])
-      await rm(join(await bootTimers(), name + '.plist'), { force: true })
+      for (const name of [label(lease, until), legacyLabel(lease, until)]) {
+        // The job that is running this removal is not stopped from inside itself; it ends when the removal is done.
+        if (process.env.OPENPASSWORD_TIMER_LABEL !== name && (await loaded(name)))
+          await must(runner, '/bin/launchctl', ['bootout', 'system/' + name])
+        await rm(join(await bootTimers(), name + '.plist'), { force: true })
+      }
     },
     armedTimers: async () => {
       const boot = await bootId()
@@ -181,6 +185,8 @@ export function macDriver(settings: MacSettings, runner: Runner = run, clock: ()
         .map((n) => labelPattern.exec(n))
         .filter((m): m is RegExpExecArray => !!m)
         .map((m) => ({ lease: m[1], until: Number(m[2]) }))
+        // A timer armed under both names is one timer.
+        .filter((t, i, all) => all.findIndex((o) => o.lease === t.lease && o.until === t.until) === i)
     },
 
     lockAccount: async (user) => {
