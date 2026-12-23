@@ -91,29 +91,30 @@ export function KeyAccess({
                 item_id: String(f.get('item')),
                 hours: Number(f.get('hours')),
                 shown_purpose: r.purpose,
+                shown_login: r.login,
                 always: f.get('always') === 'on',
               })
             }}
           >
             <strong>
-              {r.agent} asks for “{r.name}”
+              {r.agent} asks for {r.login ? 'the login ' : ''}“{r.name}”
             </strong>
             <small>
               On computer “{r.host.label || r.host.id}” · agent key fingerprint{' '}
               <code>{r.key_fingerprint}</code> · its purpose: {r.purpose}
             </small>
             <label>
-              Vault item
+              {r.login ? 'Login item' : 'Vault item'}
               <select
                 name="item"
                 required
-                defaultValue={listing.items.find((i) => i.title === r.name)?.id ?? ''}
+                defaultValue={listing.items.find((i) => i.title === r.name && (!r.login || (i.username && !i.release_rules)))?.id ?? ''}
               >
                 <option value="" disabled>
-                  Choose the key to send
+                  {r.login ? 'Choose the login to send' : 'Choose the key to send'}
                 </option>
                 {listing.items.map((i) => (
-                  <option key={i.id} value={i.id}>
+                  <option key={i.id} value={i.id} disabled={r.login && (!i.username || !!i.release_rules)}>
                     {i.title}
                     {i.username ? ' · ' + i.username : ''}
                     {i.release_rules ? ' · release signing key: one use, within 10 minutes' : ''}
@@ -130,7 +131,9 @@ export function KeyAccess({
               without asking me
             </label>
             <small>
-              The computer receives the key itself. Revoking cannot take back a key it has read.
+              {r.login
+                ? 'The computer receives the item’s username and its password. Revoking cannot take back what it has read.'
+                : 'The computer receives the key itself. Revoking cannot take back a key it has read.'}
             </small>
             <div className="actions">
               <button disabled={busy} type="submit">
@@ -155,7 +158,7 @@ export function KeyAccess({
               {r.item?.title} → {r.agent}
             </strong>
             <small>
-              “{r.name}” on “{r.host.label || r.host.id}” · ends{' '}
+              “{r.name}” on “{r.host.label || r.host.id}”{r.login ? ' · username and password' : ''} · ends{' '}
               {r.expires_at && when(r.expires_at)} ·{' '}
               {r.delivered_at ? 'last sent ' + when(r.delivered_at) : 'not sent yet'}
               {r.released ? ' · file deleted (' + r.released + ')' : ''}
@@ -188,7 +191,7 @@ export function KeyAccess({
             <article key={rule.id}>
               <div className="grow">
                 <strong>
-                  {rule.agent} may get “{rule.name}”
+                  {rule.agent} may get “{rule.name}”{rule.login ? ' with its username' : ''}
                 </strong>
                 <small>
                   {rule.item?.title ?? 'Item deleted'} · computer “{rule.host.label || rule.host.id}

@@ -40,6 +40,18 @@ openpassword secret file --agent bench --secret OPENAI_API_KEY="OpenAI key" \
   approving: it is the same request.
 - `openpassword secret drop --agent bench` deletes the agent's files now.
 
+## Ask for a login
+
+```sh
+openpassword secret exec --agent bench --login OPENREVIEW=openreview \
+  --purpose "fetch reviews" -- python fetch.py
+```
+
+`--login PREFIX=NAME` sets `PREFIX_USERNAME` and `PREFIX_PASSWORD` from one vault item. It works with `secret file` too,
+and beside `--secret`. **Approvals** says that the username is sent with the password, and only an item with a username
+can be chosen. **Always allow** on a login request covers later login requests; a rule made for a key alone never sends a
+username. A release signing key cannot be asked for this way. A server older than this refuses the request.
+
 ## Approve
 
 The request appears under **Approvals** without a reload, with the computer, the agent, its key fingerprint and its

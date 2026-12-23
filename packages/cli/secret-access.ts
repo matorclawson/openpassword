@@ -1,5 +1,6 @@
 // An agent asks for keys by name and receives them once the owner (or a standing rule of the owner's) approves:
 //   openpassword secret exec  --agent S --secret VAR=NAME ... --purpose TEXT -- COMMAND   (environment of COMMAND only)
+//   `--login PREFIX=NAME`, with exec or file, asks for a login: PREFIX_USERNAME and PREFIX_PASSWORD.
 //   openpassword secret file  --agent S --secret VAR=NAME ... --purpose TEXT --to PATH    (a .env file under ZEO_ROOT)
 //   openpassword secret drop  --agent S [--to PATH]                                       (delete such files now)
 //   openpassword secret keeper                                                           (deletes them when due)
@@ -34,8 +35,8 @@ import { stateDir } from '@openpassword/client/paths'
 import { reservedName, secretWaitExit } from './secret-exec.js'
 
 export const secretAccessUsage = [
-  'Usage: openpassword secret exec --agent AGENT --secret VARIABLE=NAME [--secret ...] --purpose TEXT [--hours N] [--wait SECONDS] -- COMMAND [ARGS...]',
-  '       openpassword secret file --agent AGENT --secret VARIABLE=NAME [--secret ...] --purpose TEXT [--hours N] [--wait SECONDS] --to PATH-UNDER-ZEO_ROOT',
+  'Usage: openpassword secret exec --agent AGENT (--secret VARIABLE=NAME | --login PREFIX=NAME) [...] --purpose TEXT [--hours N] [--wait SECONDS] -- COMMAND [ARGS...]',
+  '       openpassword secret file --agent AGENT (--secret VARIABLE=NAME | --login PREFIX=NAME) [...] --purpose TEXT [--hours N] [--wait SECONDS] --to PATH-UNDER-ZEO_ROOT',
   '       openpassword secret drop --agent AGENT [--to PATH-UNDER-ZEO_ROOT]',
   '       openpassword secret sign --agent AGENT --secret NAME --purpose TEXT --in FILE --signature FILE [--receipt FILE] [--wait SECONDS] [-- COMMAND [ARGS...]]',
   '       openpassword secret receipt --agent AGENT --request ID',
@@ -67,10 +68,14 @@ export type SecretAccessDeps = {
 // the command being run, whatever it looks like.
 export function asksByName(args: string[]) {
   const end = args.indexOf('--')
-  return args[0] !== 'exec' || args.slice(0, end < 0 ? args.length : end).includes('--secret')
+  return args[0] !== 'exec' || args.slice(0, end < 0 ? args.length : end).some((a) => a === '--secret' || a === '--login')
 }
 
-type Wanted = { variable: string; name: string }
+// For a login, `variable` is the prefix.
+type Wanted = { variable: string; name: string; login?: true }
+// The variables a wanted key sets.
+const variables = (w: { variable: string; login?: true }) =>
+  w.login ? [w.variable + '_USERNAME', w.variable + '_PASSWORD'] : [w.variable]
 type Options = {
   agent: string
   wanted: Wanted[]
@@ -90,13 +95,22 @@ export function parseSecretAccess(verb: 'exec' | 'file' | 'drop', args: string[]
   for (let i = 0; i < options.length; i += 2) {
     const [flag, value] = [options[i], options[i + 1]]
     if (value === undefined) throw Error(secretAccessUsage)
-    if (flag === '--secret') {
+    if (flag === '--secret' || flag === '--login') {
       const match = /^([A-Za-z_][A-Za-z0-9_]{0,127})=(.{1,100})$/s.exec(value)
-      if (!match) throw Error('Give each key as VARIABLE=NAME: the variable to set and what you call the key')
+      // A login's prefix is shorter, so that the two variables made from it are still names of this length.
+      if (!match || (flag === '--login' && match[1].length > 119))
+        throw Error(
+          flag === '--login'
+            ? 'Give each login as PREFIX=NAME: the start of the two variables to set and what you call the login'
+            : 'Give each key as VARIABLE=NAME: the variable to set and what you call the key',
+        )
       const [, variable, name] = match
-      if (reservedName.test(variable)) throw Error(variable + ' cannot hold a key')
-      if (wanted.some((w) => w.variable === variable)) throw Error(variable + ' is named twice')
-      wanted.push({ variable, name: name.trim() })
+      const asked: Wanted = { variable, name: name.trim(), ...(flag === '--login' ? { login: true as const } : {}) }
+      for (const set of variables(asked)) {
+        if (reservedName.test(set)) throw Error(set + ' cannot hold a key')
+        if (wanted.some((w) => variables(w).includes(set))) throw Error(set + ' is named twice')
+      }
+      wanted.push(asked)
     } else if (['--agent', '--purpose', '--hours', '--wait', '--to'].includes(flag) && !single.has(flag))
       single.set(flag, value)
     else throw Error(secretAccessUsage)
@@ -438,16 +452,17 @@ async function approved(
   deps: SecretAccessDeps,
   asked?: (ids: string[]) => Promise<void>,
 ) {
-  const answers: { variable: string; name: string; id: string; state: string; url: string }[] = []
-  for (const { variable, name } of o.wanted) {
+  const answers: (Wanted & { id: string; state: string; url: string })[] = []
+  for (const { variable, name, login } of o.wanted) {
     const a = await client.request<Answer>('/v1/secrets/requests', {
       agent: o.agent,
       key: agent.public,
       name,
       purpose: o.purpose,
       hours: o.hours,
+      ...(login ? { login } : {}),
     })
-    answers.push({ variable, name, id: a.id, state: a.state, url: a.approve_url })
+    answers.push({ variable, name, login, id: a.id, state: a.state, url: a.approve_url })
   }
   await asked?.(answers.map((a) => a.id))
   const until = Date.now() + o.waitMs
@@ -479,11 +494,21 @@ async function approved(
   }
 }
 async function issue(client: OpenPassword, id: string, delivery: 'command' | 'file') {
-  const a = await client.request<{ value: string; expires_at: string; approved_by?: string }>(
+  const a = await client.request<{ value: string; username?: string; expires_at: string; approved_by?: string }>(
     '/v1/secrets/requests/' + id + '/issue',
     { delivery },
   )
-  return { value: a.value, expires: Date.parse(a.expires_at), approvedBy: a.approved_by }
+  return { value: a.value, username: a.username, expires: Date.parse(a.expires_at), approvedBy: a.approved_by }
+}
+// What a wanted key puts in the environment or the file.
+function assigned(w: Wanted, issued: { value: string; username?: string }): [string, string][] {
+  if (!w.login) return [[w.variable, issued.value]]
+  if (!issued.username) throw Error(w.variable + ': no username was sent with this login')
+  const [username, password] = variables(w)
+  return [
+    [username, issued.username],
+    [password, issued.value],
+  ]
 }
 
 async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: SecretAccessDeps) {
@@ -509,7 +534,7 @@ async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: Secr
     expires = Infinity
   for (const a of answers) {
     const key = await issue(client, a.id, 'file')
-    text += envLine(a.variable, key.value)
+    for (const [variable, value] of assigned(a, key)) text += envLine(variable, value)
     expires = Math.min(expires, key.expires)
   }
   const replaced = ourRows()
@@ -548,19 +573,19 @@ async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: Secr
     db.close()
   }
   ;(deps.say ?? console.error)(
-    'Wrote ' + answers.map((a) => a.variable).join(', ') + ' to ' + path + ', deleted at ' + new Date(expires).toISOString(),
+    'Wrote ' + answers.flatMap(variables).join(', ') + ' to ' + path + ', deleted at ' + new Date(expires).toISOString(),
   )
 }
 
 async function toCommand(o: Options, client: OpenPassword, agent: Agent, deps: SecretAccessDeps) {
   const env = deps.env ?? process.env
-  for (const { variable } of o.wanted)
+  for (const variable of o.wanted.flatMap(variables))
     if (env[variable] !== undefined) throw Error(variable + ' is already set in this environment; unset it first')
   const base = { ...env }
   const values: Record<string, string> = {}
   for (const a of await approved(client, agent, o, deps)) {
     const issued = await issue(client, a.id, 'command')
-    values[a.variable] = issued.value
+    for (const [variable, value] of assigned(a, issued)) values[variable] = value
     // What a signer records beside what it signs.
     if (issued.approvedBy)
       (deps.say ?? console.error)('“' + a.name + '” approved by ' + issued.approvedBy + ', request ' + a.id)
