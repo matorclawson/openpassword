@@ -96,8 +96,9 @@ export function parseSecretAccess(verb: 'exec' | 'file' | 'drop', args: string[]
     const [flag, value] = [options[i], options[i + 1]]
     if (value === undefined) throw Error(secretAccessUsage)
     if (flag === '--secret' || flag === '--login') {
-      const match = /^([A-Za-z_][A-Za-z0-9_]{0,118})=(.{1,100})$/s.exec(value)
-      if (!match)
+      const match = /^([A-Za-z_][A-Za-z0-9_]{0,127})=(.{1,100})$/s.exec(value)
+      // A login's prefix is shorter, so that the two variables made from it are still names of this length.
+      if (!match || (flag === '--login' && match[1].length > 119))
         throw Error(
           flag === '--login'
             ? 'Give each login as PREFIX=NAME: the start of the two variables to set and what you call the login'
