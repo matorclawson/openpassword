@@ -24,6 +24,10 @@ import { Refusal } from './refusal.ts'
 import { digest } from './store.ts'
 import { holdsSigningKey, releaseSigner } from './release-signing.ts'
 
+// A request may be for a login: the item's username is then sent beside its value. The owner is told so and confirms it,
+// only a rule made for a login approves one without asking, and a release signing key is never one. What marks them is
+// kept in tables of their own, so an earlier release still reads the others and never sends a username.
+//
 // An unanswered request lapses after a day, so abandoned ones do not fill a computer's places for good.
 export const secretAccessLimits = { waiting: 20, waitingMs: 86400000, maxHours: 720, signingMs: 600000 } as const
 
@@ -69,6 +73,8 @@ export type SecretAccessView = {
   expires_at: string | null
   delivered_at: string | null
   released: string | null
+  // Whether the item's username is sent with its value.
+  login: boolean
 }
 export type ReleaseRuleView = {
   agent: string
@@ -85,6 +91,7 @@ export type SecretRuleView = {
   item: { id: string; title: string } | null
   hours: number
   until: string | null
+  login: boolean
 }
 
 type Row = Record<string, unknown>
@@ -112,6 +119,8 @@ export function secretAccess(
     CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));
     CREATE TABLE IF NOT EXISTS item_release_rules(item TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS secret_logins(access TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS secret_rule_logins(rule TEXT PRIMARY KEY);
     CREATE TRIGGER IF NOT EXISTS release_signer_ruleless AFTER DELETE ON item_release_rules BEGIN DELETE FROM release_signers WHERE item=OLD.item; END;
     CREATE TABLE IF NOT EXISTS secret_approvers(access TEXT PRIMARY KEY,approver TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS release_uses(access TEXT PRIMARY KEY,action TEXT NOT NULL,sha256 TEXT,approver TEXT NOT NULL,approved INTEGER NOT NULL,used INTEGER NOT NULL);
@@ -128,12 +137,14 @@ export function secretAccess(
   const itemOf = (tenant: unknown, item: unknown) =>
     item
       ? db
-          .prepare('SELECT id,title,envelope FROM items WHERE id=? AND tenant=?')
+          .prepare('SELECT id,title,username,envelope FROM items WHERE id=? AND tenant=?')
           .get(String(item), String(tenant))
       : undefined
   const releaseRules = (item: unknown) =>
     item ? db.prepare('SELECT * FROM item_release_rules WHERE item=?').get(String(item)) : undefined
   const signs = (item: unknown) => !!db.prepare('SELECT 1 FROM release_signers WHERE item=?').get(String(item))
+  const isLogin = (access: unknown) => !!db.prepare('SELECT 1 FROM secret_logins WHERE access=?').get(String(access))
+  const loginRule = (rule: unknown) => !!db.prepare('SELECT 1 FROM secret_rule_logins WHERE rule=?').get(String(rule))
   const boundTo = (rules: Row, row: Row) => rules.host === row.host && rules.key === row.key
   const approvedBy = (access: unknown) =>
     String(db.prepare('SELECT approver FROM secret_approvers WHERE access=?').get(String(access))?.approver ?? '')
@@ -174,6 +185,7 @@ export function secretAccess(
       expires_at: iso(row.expires),
       delivered_at: iso(row.delivered),
       released: row.released ? String(row.released) : null,
+      login: isLogin(row.id),
     }
   }
   function ruleView(row: Row): SecretRuleView {
@@ -188,6 +200,7 @@ export function secretAccess(
       item: item ? { id: String(item.id), title: String(item.title) } : null,
       hours: Number(row.hours),
       until: iso(row.expires),
+      login: loginRule(row.id),
     }
   }
 
@@ -250,7 +263,14 @@ export function secretAccess(
 
   api.post('/v1/secrets/requests', async (r) => {
     const b = z
-      .object({ agent: agentName, key: agentKey, name: keyName, purpose: z.string().trim().min(1).max(200), hours })
+      .object({
+        agent: agentName,
+        key: agentKey,
+        name: keyName,
+        purpose: z.string().trim().min(1).max(200),
+        hours,
+        login: z.literal(true).optional(),
+      })
       .strict()
       .parse(r.body)
     const host = caller(r, b.key),
@@ -260,7 +280,11 @@ export function secretAccess(
       // The same agent asking for the same name again is the same request while it waits or its access is live. A
       // purpose that names a file matches only itself.
       // Chosen in the database: spent and lapsed requests stay there for good, and are not read to be passed over.
-      const sameAsk = 'SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=?'
+      // A request for a login and one for the value alone are never the same request.
+      const sameAsk =
+        'SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND ' +
+        (b.login ? '' : 'NOT ') +
+        'EXISTS(SELECT 1 FROM secret_logins l WHERE l.access=secret_access.id)'
       const earlier = namesFile(b.purpose)
         ? db
             .prepare(
@@ -295,7 +319,10 @@ export function secretAccess(
           'SELECT * FROM secret_rules WHERE tenant=? AND host=? AND key=? AND agent=? AND name=? AND (expires IS NULL OR expires>?)',
         )
         .get(tenant, hostId, b.key, b.agent, b.name, Date.now())
-      const standing = rule && itemOf(tenant, rule.item) && !releaseRules(rule.item) ? rule : undefined
+      const ruled = rule ? itemOf(tenant, rule.item) : undefined
+      // A rule for the value alone never sends a username.
+      const standing =
+        rule && ruled && !releaseRules(rule.item) && (!b.login || (loginRule(rule.id) && ruled.username)) ? rule : undefined
       if (!standing) {
         const waiting = db
           .prepare("SELECT count(*) AS n FROM secret_access WHERE host=? AND state='waiting' AND created>?")
@@ -328,6 +355,7 @@ export function secretAccess(
         standing ? now : null,
         expires,
       )
+      if (b.login) db.prepare('INSERT INTO secret_logins VALUES(?)').run(access)
       event(tenant, standing ? 'Key request approved by a standing rule' : 'Key requested', access)
       return answer(db.prepare('SELECT * FROM secret_access WHERE id=?').get(access)!)
     })
@@ -352,6 +380,9 @@ export function secretAccess(
       const value = broker.open(String(item.envelope), String(item.id))
       if (typeof value !== 'string') fail(409, 'The key is not available')
       if (signs(row.item) || holdsSigningKey(value)) fail(409, 'This key signs inside OpenPassword and is never sent')
+      const login = isLogin(row.id)
+      if (login && rules) fail(409, 'A release signing key is not sent as a login')
+      if (login && !item.username) fail(409, 'This item has no username')
       const now = Date.now()
       if (rules) {
         // One statement claims the single use and ends the access, so two fetches cannot both have it.
@@ -366,7 +397,13 @@ export function secretAccess(
         b.delivery === 'file' ? 'Key delivered to a file' : 'Key delivered to a command',
         String(row.id),
       )
-      return { value, expires_at: iso(row.expires), ...(rules ? { approved_by: approvedBy(row.id) } : {}) }
+      if (login) event(String(row.tenant), 'Username sent with the key', String(row.id))
+      return {
+        value,
+        ...(login ? { username: String(item.username) } : {}),
+        expires_at: iso(row.expires),
+        ...(rules ? { approved_by: approvedBy(row.id) } : {}),
+      }
     })
   })
   // The whole client file goes up in one body, so this route alone takes a large one.
@@ -507,7 +544,15 @@ export function secretAccess(
       event(tenant, 'Key access revoked', String(row.id))
     }
   }
-  function addRule(tenant: string, from: Row, name: string, item: string, maxHours: number, until: number | null) {
+  function addRule(
+    tenant: string,
+    from: Row,
+    name: string,
+    item: string,
+    maxHours: number,
+    until: number | null,
+    login: boolean,
+  ) {
     const rule = randomUUID()
     db.prepare(
       'INSERT INTO secret_rules VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(host,key,agent,name) DO UPDATE SET id=excluded.id,item=excluded.item,hours=excluded.hours,expires=excluded.expires',
@@ -523,7 +568,8 @@ export function secretAccess(
       until,
       Date.now(),
     )
-    event(tenant, 'Standing key rule added', rule)
+    if (login) db.prepare('INSERT INTO secret_rule_logins VALUES(?)').run(rule)
+    event(tenant, login ? 'Standing login rule added' : 'Standing key rule added', rule)
     return rule
   }
 
@@ -537,6 +583,8 @@ export function secretAccess(
           // What the owner was shown: the agent may ask again with another purpose or length while the page is open.
           shown_purpose: z.string().max(200),
           always: z.boolean().optional(),
+          // Set by a page that told the owner the username goes too.
+          shown_login: z.boolean().optional(),
         })
         .strict()
         .parse(r.body)
@@ -546,15 +594,20 @@ export function secretAccess(
       if (row.purpose !== b.shown_purpose)
         fail(409, 'This is not the request you were shown. Reload the page')
       if (!hostOf(s.tenant, row.host)) fail(409, 'The computer that asked has been removed')
-      if (!itemOf(s.tenant, b.item_id)) fail(404, 'Item unavailable')
+      const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
       const rules = releaseRules(b.item_id)
+      const login = isLogin(row.id)
+      if (login && !b.shown_login)
+        fail(409, 'This request also gets the item’s username. Reload the page to see it before approving')
+      if (login && rules) fail(409, 'A release signing key is not sent as a login')
+      if (login && !item.username) fail(409, 'This item has no username. Choose a login item')
       if (rules && b.always) fail(409, 'This key asks every time: it cannot be always allowed')
       if (rules && !boundTo(rules, row)) fail(409, 'This key is bound to another computer or agent key')
       const now = Date.now()
       // A record of who approved: the owner's sign-in name where there is one.
       const name = db.prepare("SELECT username FROM profile_password WHERE id='owner'").get()?.username
       db.prepare('INSERT OR REPLACE INTO secret_approvers VALUES(?,?)').run(String(row.id), String(name ?? 'owner'))
-      const rule = b.always ? addRule(s.tenant, row, String(row.name), b.item_id, b.hours, null) : null
+      const rule = b.always ? addRule(s.tenant, row, String(row.name), b.item_id, b.hours, null, login) : null
       db.prepare("UPDATE secret_access SET state='approved',item=?,hours=?,decided=?,expires=?,rule=? WHERE id=?").run(
         b.item_id,
         b.hours,
@@ -606,6 +659,7 @@ export function secretAccess(
           days: z.number().int().min(1).max(3650).optional(),
           // Refuse instead of replacing: for a grant made without reviewing what rules already exist.
           only_new: z.boolean().optional(),
+          login: z.boolean().optional(),
         })
         .strict()
         .parse(r.body)
@@ -615,7 +669,8 @@ export function secretAccess(
           .prepare("SELECT * FROM secret_access WHERE id=? AND tenant=? AND state IN ('approved','revoked')")
           .get(b.access_id, s.tenant) ?? fail(404, 'Choose an agent you have approved before')
       if (!hostOf(s.tenant, from.host)) fail(409, 'That computer has been removed')
-      if (!itemOf(s.tenant, b.item_id)) fail(404, 'Item unavailable')
+      const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
+      if (b.login && !item.username) fail(409, 'This item has no username')
       if (releaseRules(b.item_id)) fail(409, 'This key asks every time: it cannot have a standing rule')
       // A rule is one per computer, agent key and name, across all items. Writing over it would move the name to this item
       // and leave what the old rule approved outside its Remove.
@@ -633,6 +688,7 @@ export function secretAccess(
         b.item_id,
         b.hours,
         b.days ? Date.now() + b.days * 86400000 : null,
+        !!b.login,
       )
       return ruleView(db.prepare('SELECT * FROM secret_rules WHERE id=?').get(rule)!)
     })

@@ -24,7 +24,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
-import { asksByName, envLine, keeper, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
+import { asksByName, envLine, keeper, keyFilePath, parseSecretAccess, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
 import type { SecretAccessDeps } from '../packages/cli/secret-access.ts'
 
 // Synthetic keys only.
@@ -1266,4 +1266,47 @@ test('which earlier request an ask joins: a signed file its own, any other purpo
     w.first.id, key, 'release', 'other key', digest, 0, 0,
   ) as { detail: string }[]
   assert.match(plan.map((p) => p.detail).join('; '), /secret_access_purpose \(host=\? AND key=\? AND agent=\? AND name=\? AND purpose=\?\)/)
+})
+
+test('a login is asked for as one: the owner is told, and a rule for a key alone never sends a username', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  const to = 'state/bench/login.env',
+    path = join(w.root, to)
+  const login = () =>
+    w.run('file', ['--agent', 'bench', '--login', 'REVIEW=openreview', '--purpose', 'fetch', '--wait', '0', '--to', to])
+  const plain = () => w.file('bench', 'openreview', 'state/bench/key.env')
+  // A rule for the value alone.
+  await assert.rejects(plain(), waitExit)
+  assert.equal((await w.approve(w.items.openai, { always: true })).statusCode, 200)
+  // The login is another request, which that rule does not approve.
+  await assert.rejects(login(), waitExit)
+  const [asked] = await w.waiting()
+  assert.equal(asked.login, true)
+  // A page that did not say the username goes too approves nothing.
+  assert.equal((await w.approve()).statusCode, 409)
+  const bare = (await w.send('POST', '/admin/items', { title: 'No user', username: '', value: other })).json().id
+  assert.equal((await w.approve(bare, { shown_login: true })).statusCode, 409)
+  assert.equal((await w.approve(w.items.openai, { shown_login: true, always: true })).statusCode, 200)
+  assert.equal(await login(), 0)
+  assert.equal(readFileSync(path, 'utf8'), 'REVIEW_USERNAME=agent@example.invalid\nREVIEW_PASSWORD=' + key + '\n')
+  assert.ok(w.events().includes('Username sent with the key'))
+  const [access] = (await w.list()).requests.filter((r: { login: boolean }) => r.login)
+  assert.equal(access.state, 'approved')
+  assert.equal((await w.list()).rules[0].login, true)
+  // Once that access ends, the login rule approves the next login request by itself.
+  w.vault('UPDATE secret_access SET expires=1 WHERE id=?', access.id)
+  await sweep(w.deps())
+  assert.equal(await login(), 0)
+  assert.equal((await w.waiting()).length, 0)
+  assertNoKey(w.answers.join('\n'), 'an owner view')
+})
+
+test('the two variables of a login are checked like any other', () => {
+  const parse = (...args: string[]) =>
+    parseSecretAccess('exec', ['--agent', 'a', '--purpose', 'p', ...args, '--', 'true'], { NODE_ENV: 'test' })
+  assert.deepEqual(parse('--login', 'SITE=my site').wanted, [{ variable: 'SITE', name: 'my site', login: true }])
+  assert.throws(() => parse('--login', 'SITE=x', '--secret', 'SITE_PASSWORD=y'), /named twice/)
+  assert.throws(() => parse('--login', 'OPENPASSWORD=x'), /cannot hold a key/)
+  assert.equal(asksByName(['exec', '--login', 'SITE=x', '--', 'true']), true)
 })
