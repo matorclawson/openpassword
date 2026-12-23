@@ -1,8 +1,8 @@
 'use client'
 // Settings, Updates: the running release against the latest one, its notes, and the Upgrade button. The upgrade itself is
 // done by a root unit that checks everything again (server/updates.ts, deploy/upgrade-apply.ts); this page asks and reports.
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { releaseKey, stillPending } from './updates-state'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { inOrder, releaseKey, stillPending } from './updates-state'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Check = {
@@ -59,20 +59,24 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   // The number of the last read started when an upgrade was accepted, until a later read has answered.
   const [pending, setPending] = useState<number | null>(null)
   const reads = useRef(0)
+  const newest = useMemo(() => inOrder(), [])
   const read = useCallback(
     (fresh = false) => {
       const started = ++reads.current
       return request('admin/updates' + (fresh ? '?refresh=1' : '')).then(
         (c: Check) => {
+          if (!newest(started)) return
           setCheck(c)
           setProblem('')
           setPending((acceptedAt) => stillPending(acceptedAt, started))
         },
         // While the service restarts for an upgrade the console cannot answer for a moment.
-        (e: Error) => setProblem(e.message),
+        (e: Error) => {
+          if (newest(started)) setProblem(e.message)
+        },
       )
     },
-    [request],
+    [request, newest],
   )
   useEffect(() => {
     if (!owner) return

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { releaseKey, stillPending } from '../app/updates-state.ts'
+import { inOrder, releaseKey, stillPending } from '../app/updates-state.ts'
 
 test('a confirmation names one release, also when the version stays and the bytes change', () => {
   const seen = { version: '0.6.0', commit: 'a', sha256: 'b' }
@@ -15,4 +15,12 @@ test('an accepted upgrade stays pending until a read started after it has answer
   assert.equal(stillPending(3, 3), 3)
   assert.equal(stillPending(3, 4), null)
   assert.equal(stillPending(null, 4), null)
+})
+
+test('an older answer arriving after a newer one is dropped', () => {
+  const newest = inOrder()
+  assert.equal(newest(1), true)
+  assert.equal(newest(3), true)
+  assert.equal(newest(2), false)
+  assert.equal(newest(4), true)
 })
