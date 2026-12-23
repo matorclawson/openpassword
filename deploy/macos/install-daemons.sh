@@ -53,9 +53,9 @@ installed() {
   [ -f "$1" ] || die "$1 was not installed"
   trusted file "$1"
 }
-# The host daemon was ac.zeo.openpassword.bridge before the org-wide names. It is retired only once its replacement runs:
-# the old job is stopped and shown to be unloaded (so two bridges never serve one socket), and if the new one cannot start
-# the old one is loaded again, from the definition that is still in place.
+# The host daemon was ac.zeo.openpassword.bridge before the org-wide names. It is retired only once its replacement serves:
+# the old job is stopped and shown to be unloaded (so two bridges never serve one socket), and if the new one cannot be
+# loaded, or does not answer where the old one did, it is removed and the old one is loaded again from its definition.
 legacy_label=ac.zeo.openpassword.bridge
 legacy_loaded=0
 # Set once the old job has been stopped and until the new host runs: an exit in between, whatever its cause, puts it back.
@@ -80,10 +80,28 @@ retire_legacy_begin() { # the LaunchDaemons folder
 retire_legacy_restore() { # the LaunchDaemons folder: the new host did not start
   restore_on_failure=0
   if [ "$legacy_loaded" = 1 ] && [ -f "$1/$legacy_label.plist" ]; then
+    # The replacement goes first, definition too: left behind, both would load after a restart and compete for the socket.
+    launchctl bootout system/ac.zeo.openpassword.host 2>/dev/null || true
+    rm -f "$1/ac.zeo.openpassword.host.plist"
     launchctl bootstrap system "$1/$legacy_label.plist" || echo "WARNING: the old bridge could not be loaded again; load $1/$legacy_label.plist by hand" >&2
   fi
 }
 retire_legacy_finish() { restore_on_failure=0; rm -f "$1/$legacy_label.plist"; }
+# Whether a bridge answers on the socket: any HTTP answer counts, a refused or silent socket does not.
+bridge_answers() { curl -s -o /dev/null --max-time 2 --unix-socket "$1" http://bridge/; }
+# launchd accepting a definition does not mean the program serves. If the old bridge was answering, the new one has to
+# answer, within the time given, before the old definition is given up.
+confirm_host() { # the LaunchDaemons folder, the socket, whether the old bridge answered, seconds to wait
+  if [ "$3" = 1 ]; then
+    local left=$4
+    until bridge_answers "$2"; do
+      [ "$left" -gt 0 ] || die "the new host did not start answering on $2"
+      left=$((left - 1))
+      sleep 1
+    done
+  fi
+  retire_legacy_finish "$1"
+}
 # Every way out of the cutover goes through here: a failed exit after the old job was stopped loads it again.
 cutover_exit() {
   local status=$?
@@ -193,12 +211,14 @@ for job in host keeper; do
   installed "$target"
 done
 # Then the cutover. From here to the new host running, any failure puts the old bridge job back.
+answered=0
+! bridge_answers "$sock" || answered=1
 retire_legacy_begin "$daemons"
 for job in host keeper; do
   target=$daemons/ac.zeo.openpassword.$job.plist
   launchctl bootout "system/ac.zeo.openpassword.$job" 2>/dev/null || true
   launchctl bootstrap system "$target" || die "could not load $job"
-  [ "$job" != host ] || retire_legacy_finish "$daemons"
+  [ "$job" != host ] || confirm_host "$daemons" "$sock" "$answered" 30
 done
 echo "DONE: the bridge and the keeper run as $user, without a login session."
 echo "The bridge starts serving once this computer is connected; see $state for their logs."

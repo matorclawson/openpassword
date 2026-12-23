@@ -5,7 +5,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
+  existsSync, mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -317,7 +317,29 @@ ${script}
   const back = run(`retire_legacy_begin ${dir}; retire_legacy_restore ${dir}; test -f ${plist} && echo definition-kept`)
   assert.match(back.out, reloaded)
   assert.match(back.out, /definition-kept/)
+  // launchd accepts the new job but it never serves: the replacement is removed and the old one is loaded again.
+  writeFileSync(plist, '<plist/>')
+  const replacement = join(dir, 'ac.zeo.openpassword.host.plist')
+  writeFileSync(replacement, '<plist/>')
+  const silent = run(`die() { echo "$*" >&2; exit 1; }
+bridge_answers() { return 1; }
+retire_legacy_begin ${dir}; confirm_host ${dir} ${dir}/bridge.sock 1 1; echo went-on`)
+  assert.notEqual(silent.status, 0)
+  assert.doesNotMatch(silent.out, /went-on/)
+  assert.match(silent.out, /did not start answering/)
+  assert.match(silent.out, /bootout system\/ac\.zeo\.openpassword\.host[^\n]*\nlaunchctl bootstrap system [^\n]*bridge\.plist/)
+  assert.equal(existsSync(plist), true)
+  assert.equal(existsSync(replacement), false)
+  // It answers, or nothing answered before: the old definition is given up.
+  for (const answered of ['1', '0']) {
+    writeFileSync(plist, '<plist/>')
+    const fine = run(`bridge_answers() { [ ${answered} = 1 ]; }
+retire_legacy_begin ${dir}; confirm_host ${dir} ${dir}/bridge.sock ${answered} 1`)
+    assert.equal(fine.status, 0, fine.out)
+    assert.equal(existsSync(plist), false)
+  }
   // Any other failure after the old job was stopped (a write, a step the script does not name) puts it back too.
+  writeFileSync(plist, '<plist/>')
   const crashed = run(`retire_legacy_begin ${dir}; false`)
   assert.notEqual(crashed.status, 0)
   assert.match(crashed.out, reloaded, crashed.out)
