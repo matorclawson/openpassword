@@ -1,7 +1,10 @@
 #!/bin/bash
 # macOS: the host bridge (ac.zeo.openpassword.host) and the key-file keeper (ac.zeo.openpassword.keeper) as system daemons, so they run with no login session and come back
 # after a restart. They run as the account whose programs receive keys, from a copy of the client that only root can
-# change. One run per computer, as root:
+# change. Layout: the program in /usr/local/libexec/ac.zeo/openpassword (versions/<digest> and a `current` link), its identity
+# and state in ~ACCOUNT/Library/Application Support/ac.zeo/openpassword/state, its logs in ~ACCOUNT/Library/Logs/ac.zeo/openpassword.
+# DIR/state/openpassword-host, where they were before, becomes a link to the state folder, so socket paths already in use keep
+# working. One run per computer, as root:
 #   sudo bash install-daemons.sh --user ACCOUNT --zeo-root DIR --broker URL --node NODE --client FILE --client-sha256 HEX
 # With --print DIR nothing is installed: the two plists are written to DIR for reading.
 # With --check-path file|dir PATH nothing is installed: it says whether root or the caller alone can change PATH.
@@ -53,60 +56,158 @@ installed() {
   [ -f "$1" ] || die "$1 was not installed"
   trusted file "$1"
 }
-# The host daemon was ac.zeo.openpassword.bridge before the org-wide names. It is retired only once its replacement serves:
-# the old job is stopped and shown to be unloaded (so two bridges never serve one socket), and if the new one cannot be
-# loaded, or does not answer where the old one did, it is removed and the old one is loaded again from its definition.
+# The cutover replaces whatever runs now: the old bridge job (ac.zeo.openpassword.bridge, its name before the org-wide ones)
+# or an earlier install of the two jobs. What ran is stopped and shown to be unloaded (so two bridges never serve one socket),
+# its definitions are kept aside, and on any failure everything is put back: definitions, program link, state, jobs.
 legacy_label=ac.zeo.openpassword.bridge
-legacy_loaded=0
-# Set once the old job has been stopped and until the new host runs: an exit in between, whatever its cause, puts it back.
+jobs="$legacy_label ac.zeo.openpassword.host ac.zeo.openpassword.keeper"
+# Set while something has been changed and the new host has not been shown to run: an exit in between puts it back.
 restore_on_failure=0
+was_loaded=
 daemons=/Library/LaunchDaemons
+keep=
 job_loaded() { launchctl print "system/$1" >/dev/null 2>&1; }
-retire_legacy_begin() { # the LaunchDaemons folder
-  legacy_loaded=0
-  if job_loaded "$legacy_label"; then
-    # What is stopped must be loadable again: the only copy of a running job's definition is its file.
-    [ -f "$1/$legacy_label.plist" ] || die "the old bridge job $legacy_label is running but $1/$legacy_label.plist is missing, so it could not be restored; nothing was changed"
-    legacy_loaded=1
-    launchctl bootout "system/$legacy_label" 2>/dev/null || true
-    if job_loaded "$legacy_label"; then
-      # Still running, so nothing was stopped; there is nothing to put back.
-      legacy_loaded=0
-      die "the old bridge job $legacy_label is still loaded and could not be stopped; nothing was changed"
+# Everything that touches the account's folders runs as the account: root never follows a path the account can change.
+as_user() { sudo -u "$user" "$@"; }
+stop_jobs() { # the LaunchDaemons folder, a folder of root's to keep the definitions in
+  local label
+  keep=$2
+  was_loaded=
+  for label in $jobs; do
+    if job_loaded "$label" && [ ! -f "$1/$label.plist" ]; then
+      # What is stopped must be loadable again: the only copy of a running job's definition is its file.
+      die "the job $label is running but $1/$label.plist is missing, so it could not be restored; nothing was changed"
     fi
-    restore_on_failure=1
-  fi
+    [ ! -f "$1/$label.plist" ] || cp -p "$1/$label.plist" "$keep/$label.plist"
+    if job_loaded "$label"; then was_loaded="$was_loaded $label"; fi
+  done
+  # Everything that runs is noted before anything is stopped, so a failure part way loads all of it again.
+  restore_on_failure=1
+  for label in $was_loaded; do
+    launchctl bootout "system/$label" 2>/dev/null || true
+    ! job_loaded "$label" || die "the job $label is still loaded and could not be stopped"
+  done
 }
-retire_legacy_restore() { # the LaunchDaemons folder: the new host did not start
-  restore_on_failure=0
-  if [ "$legacy_loaded" = 1 ] && [ -f "$1/$legacy_label.plist" ]; then
-    # The replacement goes first, definition too: left behind, both would load after a restart and compete for the socket.
-    launchctl bootout system/ac.zeo.openpassword.host 2>/dev/null || true
-    rm -f "$1/ac.zeo.openpassword.host.plist"
-    launchctl bootstrap system "$1/$legacy_label.plist" || echo "WARNING: the old bridge could not be loaded again; load $1/$legacy_label.plist by hand" >&2
+# The state folder moves once. Old and new both holding files is a question for a person, not for this script.
+moved=0
+move_state() { # the old folder, the new folder
+  moved=0
+  if [ -L "$1" ]; then
+    [ "$(as_user readlink "$1")" = "$2" ] || die "$1 is a link to somewhere else"
+    as_user mkdir -p -m 0700 "$2"
+    return 0
   fi
+  as_user mkdir -p -m 0700 "$(dirname "$2")" "$(dirname "$1")"
+  if [ -d "$1" ]; then
+    if [ -e "$2" ]; then
+      [ -z "$(as_user ls -A "$2")" ] || die "both $1 and $2 hold files; keep one and run this again"
+      as_user rmdir "$2"
+    fi
+    [ ! -e "$1.before-layout" ] || die "$1.before-layout is left from an earlier run; check it and remove it"
+    as_user rm -f "$1/bridge.sock"
+    moved=1
+    as_user cp -Rp "$1" "$2"
+    as_user diff -r "$1" "$2" >/dev/null || die "the copy of the state folder differs from the original"
+    as_user mv "$1" "$1.before-layout"
+  else
+    as_user mkdir -p -m 0700 "$2"
+    moved=2
+  fi
+  as_user ln -s "$2" "$1"
 }
-retire_legacy_finish() { restore_on_failure=0; rm -f "$1/$legacy_label.plist"; }
+# Every step is checked by hand: this is called where the shell does not stop at a failed command. The copy is removed only
+# once the original is back where it was, so a failure never leaves the only copy of the key gone.
+undo_state() { # the old folder, the new folder
+  [ "$moved" != 0 ] || return 0
+  if [ -L "$1" ]; then as_user rm -f "$1" || return 1; fi
+  if [ "$moved" = 1 ]; then
+    if [ -d "$1.before-layout" ]; then
+      [ ! -e "$1" ] || return 1
+      as_user mv "$1.before-layout" "$1" || return 1
+    fi
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    as_user rm -rf "$2" || return 1
+  fi
+  [ ! -L "$1" ] || return 1
+  moved=0
+}
 # Whether a bridge answers on the socket: any HTTP answer counts, a refused or silent socket does not.
-bridge_answers() { curl -s -o /dev/null --max-time 2 --unix-socket "$1" http://bridge/; }
-# launchd accepting a definition does not mean the program serves. If the old bridge was answering, the new one has to
-# answer, within the time given, before the old definition is given up.
-confirm_host() { # the LaunchDaemons folder, the socket, whether the old bridge answered, seconds to wait
-  if [ "$3" = 1 ]; then
-    local left=$4
-    until bridge_answers "$2"; do
-      [ "$left" -gt 0 ] || die "the new host did not start answering on $2"
-      left=$((left - 1))
-      sleep 1
-    done
-  fi
-  retire_legacy_finish "$1"
+bridge_answers() { as_user curl -s -o /dev/null --max-time 2 --unix-socket "$1" http://bridge/; }
+# launchd accepting a definition does not mean the program serves. If a bridge was answering, the new one has to answer too.
+confirm_host() { # the socket, whether one answered before, seconds to wait
+  [ "$2" = 1 ] || return 0
+  local left=$3
+  until bridge_answers "$1"; do
+    [ "$left" -gt 0 ] || die "the new host did not start answering on $1"
+    left=$((left - 1))
+    sleep 1
+  done
 }
-# Every way out of the cutover goes through here: a failed exit after the old job was stopped loads it again.
+# `current` names the version that runs. It is replaced by rename, never followed while it is made.
+previous=
+point_current() { # the program folder, the link's target ("" removes the link)
+  if [ -z "$2" ]; then rm -f "$1/current"; return; fi
+  ln -sfn "$2" "$1/current.new" || return 1
+  mv -fh "$1/current.new" "$1/current" 2>/dev/null || mv -fT "$1/current.new" "$1/current"
+}
+# What `current` names now, for putting back. Only a link that is not there means a first install: one that cannot be read, or
+# names something else, stops the run here, before anything is changed, because putting back would lose it.
+read_current() { # the program folder
+  previous=
+  if [ -L "$1/current" ]; then
+    previous=$(readlink "$1/current") || die "cannot read $1/current"
+    [[ "$previous" =~ ^versions/[0-9a-f]{16}$ ]] || die "$1/current does not name a version: $previous"
+  else
+    [ ! -e "$1/current" ] || die "$1/current is not a link"
+  fi
+}
+# One installer at a time: the jobs, the link and the state are shared. A run that stopped halfway keeps the lock.
+lock=
+take_lock() { # the program folder
+  mkdir "$1/.installing" 2>/dev/null || die "another install is running, or one stopped halfway: check, then remove $1/.installing"
+  lock=$1/.installing
+}
+# The jobs this run has loaded or tried to load. Putting back starts by showing each of them gone.
+started=
+incomplete=0
+halfway() { # what could not be done
+  incomplete=1
+  echo "STOPPED HALFWAY: $1. Saved definitions are in $keep; the state is in ${old_state:-}, ${old_state:-}.before-layout or ${state:-}. Put it right by hand, then remove ${lock:-the lock}." >&2
+}
+put_back() { # the LaunchDaemons folder
+  local label failed=0
+  restore_on_failure=0
+  for label in $started; do
+    launchctl bootout "system/$label" 2>/dev/null || true
+    if job_loaded "$label"; then halfway "the new job $label is still loaded, so nothing was put back"; return 1; fi
+  done
+  if ! undo_state "${old_state:-}" "${state:-}"; then halfway "the state folder could not be moved back, so no job was started"; return 1; fi
+  for label in $jobs; do
+    if [ -f "$keep/$label.plist" ]; then cp -p "$keep/$label.plist" "$1/$label.plist" || failed=1
+    else rm -f "$1/$label.plist" || failed=1; fi
+  done
+  if [ -n "${lib_current_set:-}" ]; then point_current "$lib" "$previous" || failed=1; fi
+  if [ "$failed" != 0 ]; then halfway "a definition or the program link could not be restored"; return 1; fi
+  for label in $was_loaded; do
+    job_loaded "$label" || launchctl bootstrap system "$1/$label.plist" || halfway "$label could not be loaded again from $1/$label.plist"
+  done
+}
+# The new host runs: what was kept for going back is given up.
+finish_cutover() { # the LaunchDaemons folder, the old state folder
+  restore_on_failure=0
+  rm -f "$1/$legacy_label.plist"
+  [ "$moved" != 1 ] || as_user rm -rf "$2.before-layout"
+}
+# Every way out of the cutover goes through here.
 cutover_exit() {
   local status=$?
-  if [ "$status" != 0 ] && [ "$restore_on_failure" = 1 ]; then retire_legacy_restore "$daemons"; fi
+  if [ "$status" != 0 ] && [ "$restore_on_failure" = 1 ]; then put_back "$daemons" || true; fi
   rm -f "${tmp:-}"
+  # What is needed to recover by hand stays, and so does the lock, so no later run writes over it.
+  if [ "$incomplete" = 0 ]; then
+    [ -z "$keep" ] || rm -rf "$keep"
+    [ -z "$lock" ] || rmdir "$lock"
+  fi
   return "$status"
 }
 # Sourced to be tested: only the functions above are defined.
@@ -136,8 +237,18 @@ plain='^[A-Za-z0-9._/:-]+$'
 for v in "$user" "$zeo_root" "$broker" "$node" "$client"; do [[ "$v" =~ $plain ]] || die "a value is missing or has an unexpected character"; done
 [[ "$sha" =~ ^[a-f0-9]{64}$ ]] || die "--client-sha256 is 64 hex digits"
 [[ "$zeo_root" = /* && "$node" = /* && "$client" = /* && "$broker" = https://* ]] || die "paths are absolute and the broker is https"
-lib=/usr/local/libexec/openpassword-host
-state=$zeo_root/state/openpassword-host
+lib=/usr/local/libexec/ac.zeo/openpassword
+if [ "$(uname -s)" = Darwin ]; then
+  home=$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)
+else
+  home=$(getent passwd "$user" | cut -d: -f6 || true)
+fi
+# Reading the definitions on a computer without the account is still possible.
+[ -n "$home" ] || [ -z "$print" ] || home=/Users/$user
+[[ "$home" = /* && "$home" =~ $plain ]] || die "no home folder for $user that can be written into a definition"
+old_state=$zeo_root/state/openpassword-host
+state="$home/Library/Application Support/ac.zeo/openpassword/state"
+logs=$home/Library/Logs/ac.zeo/openpassword
 sock=$state/bridge.sock
 [ "${#sock}" -lt 104 ] || die "the socket path is too long"
 
@@ -152,7 +263,7 @@ plist() { # label, then the client's arguments
 <key>UserName</key><string>$user</string>
 <key>ProgramArguments</key><array>
   <string>$node</string>
-  <string>$lib/openpassword-cli.cjs</string>
+  <string>$lib/current/openpassword-cli.cjs</string>
 HEAD
   for a in "$@"; do echo "  <string>$a</string>"; done
   cat <<ENVIRONMENT
@@ -165,7 +276,7 @@ HEAD
 </dict>
 <key>RunAtLoad</key><true/>
 <key>Umask</key><integer>63</integer>
-<key>StandardErrorPath</key><string>$state/$label.log</string>
+<key>StandardErrorPath</key><string>$logs/$label.log</string>
 ENVIRONMENT
 }
 host() { plist ac.zeo.openpassword.host host serve; echo '<key>KeepAlive</key><true/>'; echo '</dict></plist>'; }
@@ -187,38 +298,49 @@ node=$(realpath "$node") || die "no such program"
 [[ "$node" =~ $plain ]] || die "the program's real path has an unexpected character"
 trusted file "$node"
 # Where the client and the daemon definitions go, before anything is written there.
+version=$lib/versions/${sha:0:16}
 trusted dir "$lib"
-trusted file "$lib/openpassword-cli.cjs"
-for job in host keeper; do trusted file "/Library/LaunchDaemons/ac.zeo.openpassword.$job.plist"; done
-install -d -m 0755 -o root -g wheel "$lib"
-trusted dir "$lib"
-tmp=$(mktemp "$lib/.client.XXXXXX")
+trusted dir "$version"
+trusted file "$version/openpassword-cli.cjs"
+for label in $jobs; do trusted file "$daemons/$label.plist"; done
+install -d -m 0755 -o root -g wheel "$lib" "$lib/versions" "$version"
+trusted dir "$version"
+[ ! -e "$lib/current" ] && [ ! -L "$lib/current" ] || { [ -L "$lib/current" ] && [ "$(stat -f %u "$lib/current")" = 0 ]; } || die "$lib/current is not root's link"
 trap cutover_exit EXIT
+take_lock "$lib"
+read_current "$lib"
+tmp=$(mktemp "$lib/.client.XXXXXX")
 # Checked after the copy, so what was checked is what runs.
 cp "$client" "$tmp"
 [ "$(shasum -a 256 < "$tmp" | cut -c1-64)" = "$sha" ] || die "the client does not have that digest"
-install -m 0644 -o root -g wheel "$tmp" "$lib/openpassword-cli.cjs"
-installed "$lib/openpassword-cli.cjs"
-sudo -u "$user" mkdir -p -m 0700 "$state"
-[ ! -e "$daemons/$legacy_label.plist" ] || trusted file "$daemons/$legacy_label.plist"
-# Both replacement definitions are written, checked and put in place before anything running is touched: a plist that
-# cannot be written fails here, while the old bridge still runs. A new definition changes nothing until it is loaded.
+install -m 0644 -o root -g wheel "$tmp" "$version/openpassword-cli.cjs"
+installed "$version/openpassword-cli.cjs"
+as_user mkdir -p -m 0700 "$logs"
+# Both definitions are written and checked before anything running is touched: a plist that cannot be written fails here,
+# while what runs now still runs.
+staged=$(mktemp -d "$lib/.staged.XXXXXX")
+keep=$staged
 for job in host keeper; do
-  target=$daemons/ac.zeo.openpassword.$job.plist
-  "$job" > "$tmp"
-  plutil -lint "$tmp" >/dev/null || die "the $job plist is not valid"
-  install -m 0644 -o root -g wheel "$tmp" "$target"
-  installed "$target"
+  "$job" > "$staged/new-$job.plist"
+  plutil -lint "$staged/new-$job.plist" >/dev/null || die "the $job plist is not valid"
 done
-# Then the cutover. From here to the new host running, any failure puts the old bridge job back.
+# Then the cutover. From here to the new host running, any failure puts back what was there.
 answered=0
-! bridge_answers "$sock" || answered=1
-retire_legacy_begin "$daemons"
+! bridge_answers "$old_state/bridge.sock" || answered=1
+stop_jobs "$daemons" "$staged"
+move_state "$old_state" "$state"
+lib_current_set=1
+point_current "$lib" "versions/${sha:0:16}"
 for job in host keeper; do
   target=$daemons/ac.zeo.openpassword.$job.plist
-  launchctl bootout "system/ac.zeo.openpassword.$job" 2>/dev/null || true
+  install -m 0644 -o root -g wheel "$staged/new-$job.plist" "$target"
+  installed "$target"
+  started="$started ac.zeo.openpassword.$job"
   launchctl bootstrap system "$target" || die "could not load $job"
-  [ "$job" != host ] || confirm_host "$daemons" "$sock" "$answered" 30
 done
+confirm_host "$sock" "$answered" 30
+finish_cutover "$daemons" "$old_state"
+rm -rf /usr/local/libexec/openpassword-host
 echo "DONE: the bridge and the keeper run as $user, without a login session."
-echo "The bridge starts serving once this computer is connected; see $state for their logs."
+echo "The bridge starts serving once this computer is connected: run \`openpassword host connect\` as $user with"
+echo "OPENPASSWORD_HOST_HOME=\"$state\". Logs are in $logs."
