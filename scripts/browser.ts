@@ -213,7 +213,7 @@ try {
       await p.getByText('Live', { exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname, '/activity')
       await p.request.delete(origin + '/api/admin/grants/' + token.device_id)
-      await p.getByText('Access revoked', { exact: true }).waitFor()
+      await p.locator('article strong').getByText('Access revoked', { exact: true }).waitFor()
       // The row names the agent access it is about and links to it, rather than showing its ID.
       const revoked = p.locator('article').filter({ hasText: 'Access revoked' }).first()
       const named = revoked.getByRole('link', { name: 'Remote Codex', exact: true })
@@ -221,7 +221,7 @@ try {
       assert.equal(await named.getAttribute('href'), '/grants')
       assert.equal(await revoked.getByText(token.device_id).count(), 0)
       await p.reload()
-      await p.getByText('Access revoked', { exact: true }).waitFor()
+      await p.locator('article strong').getByText('Access revoked', { exact: true }).waitFor()
       await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Agents & Access', exact: true }).click()
       await p.getByRole('navigation', { name: 'Agents & Access sections' }).getByRole('link', { name: 'Usage', exact: true }).click()
       await p.getByText('No brokered API requests in this period.').waitFor()
