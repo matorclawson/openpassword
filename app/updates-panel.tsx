@@ -1,7 +1,8 @@
 'use client'
 // Settings, Updates: the running release against the latest one, its notes, and the Upgrade button. The upgrade itself is
 // done by a root unit that checks everything again (server/updates.ts, deploy/upgrade-apply.ts); this page asks and reports.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { releaseKey, stillPending } from './updates-state'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Check = {
@@ -52,18 +53,25 @@ const reasons: Record<string, string> = {
 export function UpdatesPanel({ request, owner }: { request: Request; owner: boolean }) {
   const [check, setCheck] = useState<Check>()
   const [problem, setProblem] = useState('')
-  const [confirming, setConfirming] = useState(false)
+  // The release the owner started to confirm, not merely that something is being confirmed.
+  const [confirmed, setConfirmed] = useState('')
   const [asking, setAsking] = useState(false)
+  // The number of the last read started when an upgrade was accepted, until a later read has answered.
+  const [pending, setPending] = useState<number | null>(null)
+  const reads = useRef(0)
   const read = useCallback(
-    (fresh = false) =>
-      request('admin/updates' + (fresh ? '?refresh=1' : '')).then(
+    (fresh = false) => {
+      const started = ++reads.current
+      return request('admin/updates' + (fresh ? '?refresh=1' : '')).then(
         (c: Check) => {
           setCheck(c)
           setProblem('')
+          setPending((acceptedAt) => stillPending(acceptedAt, started))
         },
         // While the service restarts for an upgrade the console cannot answer for a moment.
         (e: Error) => setProblem(e.message),
-      ),
+      )
+    },
     [request],
   )
   useEffect(() => {
@@ -72,13 +80,15 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   }, [read, owner])
   // While an upgrade waits or runs, look again every few seconds.
   useEffect(() => {
-    if (!owner || !(check?.busy || asking)) return
+    if (!owner || !(check?.busy || asking || pending !== null)) return
     const timer = setInterval(() => void read(), 4000)
     return () => clearInterval(timer)
-  }, [owner, check?.busy, asking, read])
+  }, [owner, check?.busy, asking, pending, read])
   if (!owner) return <p role="status">Only an owner can see and start upgrades.</p>
   if (!check) return <p role={problem ? 'alert' : 'status'}>{problem || 'Looking for updates…'}</p>
   const latest = check.latest
+  // A refresh that changes the release closes the confirmation: what is confirmed is what was on screen.
+  const confirming = !!latest && confirmed === releaseKey(latest)
   async function upgrade() {
     if (!latest) return
     setAsking(true)
@@ -90,7 +100,8 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
         commit: latest.commit,
         sha256: latest.sha256,
       })
-      setConfirming(false)
+      setConfirmed('')
+      setPending(reads.current)
       await read(true)
     } catch (e) {
       setProblem((e as Error).message)
@@ -144,19 +155,19 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
               from here.
             </p>
           )}
-          {check.updatable && latest.installable && !check.busy && (
+          {check.updatable && latest.installable && !check.busy && pending === null && (
             <div className="actions">
               {confirming ? (
                 <>
                   <button className="primary" disabled={asking} onClick={() => void upgrade()}>
                     Yes, upgrade to v{latest.version}
                   </button>
-                  <button type="button" className="quietLink" onClick={() => setConfirming(false)}>
+                  <button type="button" className="quietLink" onClick={() => setConfirmed('')}>
                     Not now
                   </button>
                 </>
               ) : (
-                <button className="primary" onClick={() => setConfirming(true)}>
+                <button className="primary" onClick={() => setConfirmed(releaseKey(latest))}>
                   Upgrade to v{latest.version}
                 </button>
               )}
@@ -170,7 +181,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
           )}
         </>
       )}
-      {check.busy && (
+      {(check.busy || pending !== null) && (
         <p role="status">
           An upgrade is waiting or running. This page looks again every few seconds.
         </p>
