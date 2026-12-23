@@ -121,6 +121,8 @@ export function secretAccess(
     CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS secret_logins(access TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS secret_rule_logins(rule TEXT PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS login_rule_deleted AFTER DELETE ON secret_rules BEGIN DELETE FROM secret_rule_logins WHERE rule=OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS login_rule_replaced AFTER UPDATE OF id ON secret_rules BEGIN DELETE FROM secret_rule_logins WHERE rule=OLD.id; END;
     CREATE TRIGGER IF NOT EXISTS release_signer_ruleless AFTER DELETE ON item_release_rules BEGIN DELETE FROM release_signers WHERE item=OLD.item; END;
     CREATE TABLE IF NOT EXISTS secret_approvers(access TEXT PRIMARY KEY,approver TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS release_uses(access TEXT PRIMARY KEY,action TEXT NOT NULL,sha256 TEXT,approver TEXT NOT NULL,approved INTEGER NOT NULL,used INTEGER NOT NULL);

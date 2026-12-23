@@ -1299,6 +1299,27 @@ test('a login is asked for as one: the owner is told, and a rule for a key alone
   await sweep(w.deps())
   assert.equal(await login(), 0)
   assert.equal((await w.waiting()).length, 0)
+  // A rule that is replaced or removed takes its mark with it.
+  const marks = () => w.vault('SELECT rule FROM secret_rule_logins').length
+  assert.equal(marks(), 1)
+  const replaced = await w.send('POST', '/admin/secret-rules', {
+    access_id: access.id,
+    name: 'openreview',
+    item_id: w.items.openai,
+    hours: 1,
+  })
+  assert.equal(replaced.statusCode, 200, replaced.body)
+  assert.equal(marks(), 0)
+  const again = await w.send('POST', '/admin/secret-rules', {
+    access_id: access.id,
+    name: 'openreview',
+    item_id: w.items.openai,
+    hours: 1,
+    login: true,
+  })
+  assert.equal(marks(), 1)
+  assert.equal((await w.send('DELETE', '/admin/secret-rules/' + again.json().id)).statusCode, 200)
+  assert.equal(marks(), 0)
   assertNoKey(w.answers.join('\n'), 'an owner view')
 })
 

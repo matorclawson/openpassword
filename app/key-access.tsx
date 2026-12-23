@@ -108,7 +108,7 @@ export function KeyAccess({
               <select
                 name="item"
                 required
-                defaultValue={listing.items.find((i) => i.title === r.name && (!r.login || i.username))?.id ?? ''}
+                defaultValue={listing.items.find((i) => i.title === r.name && (!r.login || (i.username && !i.release_rules)))?.id ?? ''}
               >
                 <option value="" disabled>
                   {r.login ? 'Choose the login to send' : 'Choose the key to send'}
