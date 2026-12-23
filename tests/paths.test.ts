@@ -135,12 +135,12 @@ test('an ended request gives way to another server’s identity, a waiting one i
       { mode: 0o600 },
     )
     const child = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'connect'], {
-      env: { HOME: home, ZEO_ROOT: root, OPENPASSWORD_BROKER: origin, PATH: process.env.PATH },
+      env: { HOME: home, ZEO_ROOT: root, OPENPASSWORD_BROKER: origin, PATH: process.env.PATH } as NodeJS.ProcessEnv,
       stdio: ['ignore', 'ignore', 'pipe'],
       timeout: 20000,
     })
     let said = ''
-    child.stderr.on('data', (part) => (said += part))
+    child.stderr!.on('data', (part: Buffer) => (said += part))
     await once(child, 'close')
     return said
   }
