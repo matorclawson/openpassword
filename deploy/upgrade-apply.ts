@@ -66,12 +66,12 @@ const members = [
   'requested_at',
 ]
 
+// Run by plain node, which only strips types: no parameter properties or other syntax that needs transforming.
 class Refused extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  readonly code: string
+  constructor(code: string, message: string) {
     super(message)
+    this.code = code
   }
 }
 const refuse = (code: string, message: string): never => {
@@ -130,36 +130,58 @@ export const newer = (a: string, b: string) => {
 // broker could not already reach. Root keeps to what the broker cannot write: a private copy in its scratch, which the helper
 // fills through a descriptor root opened, and which root then reads, hashes and verifies for itself.
 const own = fileURLToPath(import.meta.url)
-function helper(paths: Paths, args: string[], fd?: number) {
-  const owner = fs.lstatSync(paths.spool)
-  if (!owner.isDirectory() || owner.isSymbolicLink())
-    return refuse('path', 'The spool is not a plain directory')
-  const root = typeof process.getuid === 'function' && process.getuid() === 0
-  if (root && owner.uid === 0)
-    return refuse('path', "The spool is owned by root, so it is not the broker's")
-  const run = spawnSync(
-    process.execPath,
-    [...process.execArgv, own, '--helper', root ? '.' : paths.spool, ...args],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe', ...(fd === undefined ? [] : [fd])],
-      maxBuffer: 1 << 20,
-      timeout: 20 * 60_000,
-      // The helper starts inside the spool, entered by root before the uid is dropped: it never has to walk the path to it, which a
-      // DynamicUser broker keeps under a root-only /var/lib/private.
-      ...(root ? { cwd: fs.realpathSync(paths.spool), uid: owner.uid, gid: owner.gid } : {}),
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } as unknown as NodeJS.ProcessEnv,
-    },
-  )
-  if (run.status !== 0)
-    return refuse(
-      run.status === 3 ? 'path' : 'error',
-      String(run.stderr || 'The spool helper failed')
-        .trim()
-        .split('\n')[0]
-        .slice(0, 200),
+// The spool is opened once, refusing a link, and everything about it is read from that descriptor: who owns it, and on Linux the
+// directory the helper starts in (the descriptor's own entry under /proc), so a swap of the path after the open changes nothing.
+export function openSpool(spool: string) {
+  let fd: number
+  try {
+    fd = fs.openSync(
+      spool,
+      fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW,
     )
-  return String(run.stdout)
+  } catch {
+    return refuse('path', 'The spool is not a plain directory')
+  }
+  const owner = fs.fstatSync(fd)
+  return {
+    fd,
+    owner,
+    cwd: process.platform === 'linux' ? '/proc/' + process.pid + '/fd/' + fd : spool,
+  }
+}
+function helper(paths: Paths, args: string[], out?: number) {
+  const spool = openSpool(paths.spool)
+  try {
+    const { uid, gid } = spool.owner
+    const root = typeof process.getuid === 'function' && process.getuid() === 0
+    if (root && uid === 0)
+      return refuse('path', "The spool is owned by root, so it is not the broker's")
+    const run = spawnSync(
+      process.execPath,
+      [...process.execArgv, own, '--helper', root ? '.' : paths.spool, ...args],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe', ...(out === undefined ? [] : [out])],
+        maxBuffer: 1 << 20,
+        timeout: 20 * 60_000,
+        // The helper starts inside the spool, entered by root before the uid is dropped: it never has to walk the path to it,
+        // which a DynamicUser broker keeps under a root-only /var/lib/private.
+        ...(root ? { cwd: spool.cwd, uid, gid } : {}),
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } as unknown as NodeJS.ProcessEnv,
+      },
+    )
+    if (run.status !== 0)
+      return refuse(
+        run.status === 3 ? 'path' : 'error',
+        String(run.stderr || 'The spool helper failed')
+          .trim()
+          .split('\n')[0]
+          .slice(0, 200),
+      )
+    return String(run.stdout)
+  } finally {
+    fs.closeSync(spool.fd)
+  }
 }
 
 // What the helper does, as the broker's own uid. Nothing it says is trusted by root beyond bytes root will check again.
@@ -167,6 +189,8 @@ const refused = (message: string) => Object.assign(new Error(message), { code: 3
 const plain = (path: string) => {
   if (!fs.lstatSync(path).isDirectory()) throw refused('A spool folder is not a plain directory')
 }
+// Nonblocking: opening a FIFO the broker left must not wait for a writer; what was opened is then checked to be a file.
+const untrusted = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
 function helperMain(spool: string, [op, a, b]: string[]) {
   const inbox = join(spool, 'inbox')
   if (op === 'list')
@@ -181,7 +205,7 @@ function helperMain(spool: string, [op, a, b]: string[]) {
     )
   if (op === 'read-request') {
     plain(inbox)
-    const fd = fs.openSync(join(inbox, a), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+    const fd = fs.openSync(join(inbox, a), untrusted)
     try {
       const f = fs.fstatSync(fd)
       if (!f.isFile() || f.size > 4096) throw refused('Not a small regular file')
@@ -199,7 +223,7 @@ function helperMain(spool: string, [op, a, b]: string[]) {
     const [, version] = a.split('/')
     plain(join(spool, 'staging'))
     plain(join(spool, 'staging', version))
-    const input = fs.openSync(join(spool, a), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+    const input = fs.openSync(join(spool, a), untrusted)
     try {
       if (!fs.fstatSync(input).isFile()) throw refused('Not a regular file')
       const buffer = Buffer.alloc(1 << 20)

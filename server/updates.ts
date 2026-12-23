@@ -177,6 +177,9 @@ export function updates(options: {
               published: release.published,
               signed: !!release.signature,
               installable: !!(release.archive && release.sha256 && release.commit),
+              // What an upgrade request has to name back: a release can be republished under the same version.
+              commit: release.commit,
+              sha256: release.sha256,
             }
           : null,
         newer: !!(release && run.version && newer(release.version, run.version)),
@@ -186,7 +189,7 @@ export function updates(options: {
       }
     },
     // Stage the release the owner was shown. A version other than the latest one is refused.
-    async stage(version: string, requestedBy: string) {
+    async stage(version: string, requestedBy: string, shown: { commit: string; sha256: string }) {
       const run = running()
       if (!run.installed || !run.version || !arch || platform !== 'linux')
         throw new Refusal(409, 'This installation cannot be upgraded from here')
@@ -204,6 +207,11 @@ export function updates(options: {
           throw new Refusal(
             409,
             'The release notes do not give the archive digest and commit this console needs',
+          )
+        if (release.commit !== shown.commit || release.sha256 !== shown.sha256)
+          throw new Refusal(
+            409,
+            'The release was published again since you looked. Reload and review it',
           )
         if (release.archive.size > archiveLimit)
           throw new Refusal(409, 'The archive is larger than allowed')

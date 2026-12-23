@@ -14,8 +14,11 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import {
   apply,
+  openSpool,
   applyAll,
   newer,
   parseRequest,
@@ -306,4 +309,39 @@ test('a request that cannot be claimed is refused before the installer is asked'
   assert.equal(w.asked(), null)
   assert.equal(w.outcome().code, 'claim')
   assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
+})
+
+test('the unit runs this file with plain node, so it must start without any TypeScript loader', (t) => {
+  const script = fileURLToPath(new URL('../deploy/upgrade-apply.ts', import.meta.url))
+  const w = world(t)
+  writeFileSync(join(w.paths.spool, 'inbox', 'r1.json'), '{}')
+  const run = spawnSync(process.execPath, [script, '--helper', w.paths.spool, 'list'], {
+    encoding: 'utf8',
+    env: {} as unknown as NodeJS.ProcessEnv,
+  })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.stdout.trim(), 'r1.json')
+})
+
+test(
+  'a FIFO where a request or an archive should be is refused at once, not waited on',
+  { timeout: 20_000 },
+  (t) => {
+    const w = world(t)
+    execFileSync('mkfifo', [join(w.paths.spool, 'inbox', 'pipe.json')])
+    assert.equal(apply(w.paths, 'pipe.json').code, 'path')
+    const file = w.request('0.6.0')
+    const archive = join(w.paths.spool, 'staging/0.6.0/openpassword-0.6.0-linux-x64.tar.gz')
+    rmSync(archive)
+    execFileSync('mkfifo', [archive])
+    assert.equal(apply(w.paths, file).code, 'path')
+    assert.equal(w.asked(), null)
+  },
+)
+
+test('the spool is opened without following a link, and its owner is read from what was opened', (t) => {
+  const w = world(t)
+  const link = join(w.root, 'linked-spool')
+  symlinkSync(w.paths.spool, link)
+  assert.throws(() => openSpool(link), /not a plain directory/)
 })

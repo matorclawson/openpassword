@@ -13,6 +13,7 @@ const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
 const commit = 'b'.repeat(40)
 const body = 'archive-bytes-0.6.0'
 const digest = createHash('sha256').update(body).digest('hex')
+const shown = { commit, sha256: digest }
 const release = (extra: Record<string, unknown> = {}, notes?: string) => ({
   tag_name: 'v0.6.0',
   html_url: 'https://github.com/rodriveracom/openpassword/releases/tag/v0.6.0',
@@ -123,7 +124,7 @@ test('a rate limit or an unreachable GitHub is said in words', async (t) => {
 
 test('staging downloads the archive and signature, checks the digest, and leaves one typed request', async (t) => {
   const g = github(t)
-  assert.deepEqual(await g.u.stage('0.6.0', 'Owner'), { queued: true, version: '0.6.0' })
+  assert.deepEqual(await g.u.stage('0.6.0', 'Owner', shown), { queued: true, version: '0.6.0' })
   const files = readdirSync(join(g.home, 'updates', 'staging', '0.6.0')).sort()
   assert.deepEqual(files, [
     `openpassword-0.6.0-linux-${arch}.tar.gz`,
@@ -135,32 +136,36 @@ test('staging downloads the archive and signature, checks the digest, and leaves
     ['0.6.0', commit, digest, true],
   )
   // One at a time.
-  await assert.rejects(g.u.stage('0.6.0', 'Owner'), /already waiting/)
+  await assert.rejects(g.u.stage('0.6.0', 'Owner', shown), /already waiting/)
 })
 
 test('what the browser may ask for is only the latest newer version, and what GitHub serves must match its notes', async (t) => {
-  await assert.rejects(github(t).u.stage('0.7.0', 'Owner'), /not the latest/)
-  await assert.rejects(github(t).u.stage('../../etc', 'Owner'), /Not a version/)
+  await assert.rejects(github(t).u.stage('0.7.0', 'Owner', shown), /not the latest/)
+  await assert.rejects(github(t).u.stage('../../etc', 'Owner', shown), /Not a version/)
   await assert.rejects(
-    github(t, { identity: '0.6.0+aaaaaaaaaaaa' }).u.stage('0.6.0', 'Owner'),
+    github(t, { identity: '0.6.0+aaaaaaaaaaaa' }).u.stage('0.6.0', 'Owner', shown),
     /not newer/,
   )
   await assert.rejects(
-    github(t, { identity: '0.5.9' }).u.stage('0.6.0', 'Owner'),
+    github(t, { identity: '0.5.9' }).u.stage('0.6.0', 'Owner', shown),
     /cannot be upgraded/,
   )
   await assert.rejects(
-    github(t, { latest: () => Response.json(release({}, 'no digest')) }).u.stage('0.6.0', 'Owner'),
+    github(t, { latest: () => Response.json(release({}, 'no digest')) }).u.stage(
+      '0.6.0',
+      'Owner',
+      shown,
+    ),
     /do not give the archive digest/,
   )
   // Bytes that are not the published digest are removed, with the staging folder, and nothing is requested.
   const bad = github(t, { archive: 'tampered' })
-  await assert.rejects(bad.u.stage('0.6.0', 'Owner'), /does not match the digest/)
+  await assert.rejects(bad.u.stage('0.6.0', 'Owner', shown), /does not match the digest/)
   assert.equal(existsSync(join(bad.home, 'updates', 'staging', '0.6.0')), false)
   assert.equal(existsSync(join(bad.home, 'updates', 'inbox', '0.6.0.json')), false)
   // A download that lands anywhere but GitHub's own hosts is refused.
   const elsewhere = github(t, { host: 'evil.example' })
-  await assert.rejects(elsewhere.u.stage('0.6.0', 'Owner'), /unexpected address/)
+  await assert.rejects(elsewhere.u.stage('0.6.0', 'Owner', shown), /unexpected address/)
   assert.equal(readdirSync(join(elsewhere.home, 'updates', 'inbox')).length, 0)
 })
 
@@ -197,15 +202,15 @@ test('each redirect hop is checked before it is asked, two stagings never overla
     platform: 'linux',
     arch,
   })
-  await assert.rejects(u.stage('0.6.0', 'Owner'), /unexpected address/)
+  await assert.rejects(u.stage('0.6.0', 'Owner', shown), /unexpected address/)
   assert.equal(
     hops.some((h) => h.startsWith('http://')),
     false,
   )
   // Two at once: the second is refused while the first is still working.
   const g = github(t)
-  const first = g.u.stage('0.6.0', 'Owner')
-  await assert.rejects(g.u.stage('0.6.0', 'Owner'), /already waiting/)
+  const first = g.u.stage('0.6.0', 'Owner', shown)
+  await assert.rejects(g.u.stage('0.6.0', 'Owner', shown), /already waiting/)
   await first
   // An `installing` outcome from long ago is a worker that died.
   const stale = github(t)
@@ -221,6 +226,21 @@ test('each redirect hop is checked before it is asked, two stagings never overla
     JSON.stringify({ state: 'installing', at: new Date().toISOString() }),
   )
   assert.equal((await stale.u.check()).busy, true)
+})
+
+test('a release published again under the same version is not the one the owner reviewed', async (t) => {
+  const g = github(t)
+  const seen = (await g.u.check()).latest!
+  assert.deepEqual([seen.commit, seen.sha256], [commit, digest])
+  await assert.rejects(
+    g.u.stage('0.6.0', 'Owner', { ...shown, commit: 'c'.repeat(40) }),
+    /published again/,
+  )
+  await assert.rejects(
+    g.u.stage('0.6.0', 'Owner', { ...shown, sha256: 'd'.repeat(64) }),
+    /published again/,
+  )
+  assert.equal(existsSync(join(g.home, 'updates', 'inbox', '0.6.0.json')), false)
 })
 
 test('the Updates routes are for the owner, and a checkout says it cannot upgrade', async (t) => {
@@ -243,5 +263,9 @@ test('the Updates routes are for the owner, and a checkout says it cannot upgrad
     403,
   )
   assert.equal((await api.inject({ url: '/admin/updates' })).statusCode, 401)
-  assert.equal((await post('/admin/updates/upgrade', { version: '0.6.0' }, editor)).statusCode, 403)
+  assert.equal(
+    (await post('/admin/updates/upgrade', { version: '0.6.0', commit, sha256: digest }, editor))
+      .statusCode,
+    403,
+  )
 })
