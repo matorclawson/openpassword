@@ -2182,22 +2182,6 @@ article.linked {
   border-radius: 6px;
 }
 
-/* Sidebar groups: a quiet label over its pages, and a count on the label while something under it waits. */
-.navGroup {
-  display: grid;
-  gap: 2px;
-  margin-bottom: 10px;
-}
-.navHeading {
-  display: flex;
-  justify-content: space-between;
-  padding: 4px 10px;
-  font-size: 0.72em;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  opacity: 0.6;
-}
-
 /* Option cards (app/choice.tsx): a quiet bordered row per option, the chosen one marked by the accent. */
 .choice {
   border: 0;
@@ -2267,4 +2251,141 @@ article.linked {
     margin-right: 8px;
     padding-inline: 8px;
   }
+}
+
+/* Section tabs: the pages of a space with several, above its content. */
+.spaceTabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.spaceTabs a {
+  padding: 10px 14px;
+  color: var(--quiet);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.spaceTabs a[aria-current='page'] {
+  color: var(--ink);
+  border-bottom-color: var(--color-secondary, currentColor);
+  font-weight: 600;
+}
+a.brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* The vault as two panes: the list beside the chosen item. */
+.vaultSplit {
+  display: grid;
+  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+  min-height: calc(100vh - 150px);
+}
+.vaultList {
+  border-right: 1px solid var(--line);
+  min-width: 0;
+  padding-bottom: 20px;
+}
+.listHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 10px;
+}
+.listHeader h1 {
+  margin: 0;
+  font-size: 1.3rem;
+}
+.vaultFilter {
+  display: flex;
+  gap: 6px;
+  padding: 0 20px 12px;
+}
+.vaultFilter span,
+.vaultFilter a {
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.85em;
+}
+.vaultFilter [aria-current] {
+  background: var(--color-muted);
+  font-weight: 600;
+}
+.vaultPane {
+  min-width: 0;
+  padding: 12px 24px 24px;
+}
+.paneEmpty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 50vh;
+  color: var(--quiet);
+}
+.vaultSplit .listLabels,
+.vaultSplit .vaultRow time,
+.vaultSplit .vaultRow > svg {
+  display: none;
+}
+.vaultSplit .vaultRow {
+  grid-template-columns: 44px minmax(0, 1fr);
+  padding: 12px 16px;
+}
+.vaultSplit .vaultRow[aria-current='page'] {
+  background: color-mix(in srgb, var(--color-secondary) 16%, var(--surface));
+}
+.vaultSplit .copyRef {
+  margin-right: 10px;
+  padding: 2px 8px;
+  font-size: 0.78em;
+}
+@media (min-width: 901px) {
+  .vaultPane .backlink:not(.keep) {
+    display: none;
+  }
+  /* Each pane scrolls on its own, so choosing a row far down the list leaves the item in view. */
+  .vaultSplit {
+    height: calc(100vh - 150px);
+    min-height: 0;
+  }
+  .vaultList,
+  .vaultPane {
+    overflow-y: auto;
+    max-height: 100%;
+  }
+}
+@media (max-width: 900px) {
+  .vaultSplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vaultSplit.hasItem .vaultList,
+  .vaultSplit:not(.hasItem) .vaultPane {
+    display: none;
+  }
+}
+.vaultSplit .directoryTools {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.vaultSplit .find kbd {
+  display: none;
+}
+.vaultSplit .directoryTools > span {
+  white-space: nowrap;
+}
+/* Neither pane widens the page: what does not fit scrolls inside its pane. */
+.vaultSplit {
+  max-width: 100%;
+}
+.vaultList,
+.vaultPane {
+  overflow-x: auto;
 }

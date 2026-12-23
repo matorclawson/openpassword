@@ -98,7 +98,7 @@ try {
   const contrast: Record<string, unknown> = {}
   for (const theme of ['light', 'dark']) {
     await p.getByLabel('Appearance').selectOption(theme)
-    const primary = p.getByRole('button', { name: 'Add item' })
+    const primary = p.getByRole('button', { name: 'New item' })
     const samples: Record<string, unknown> = {}
     async function measure(name: string, selector: string, focus = false) {
       samples[name] = await p
@@ -132,11 +132,11 @@ try {
         }, focus)
     }
     await p.mouse.move(0, 0)
-    await measure('primary', '.vaultIntro button')
+    await measure('primary', '.listHeader button')
     await primary.hover()
-    await measure('hover', '.vaultIntro button')
+    await measure('hover', '.listHeader button')
     await primary.evaluate((b) => ((b as HTMLButtonElement).disabled = true))
-    await measure('disabled', '.vaultIntro button')
+    await measure('disabled', '.listHeader button')
     await primary.evaluate((b) => ((b as HTMLButtonElement).disabled = false))
     await measure('row-title', '.rowText strong')
     await measure('account', '.rowText small')
@@ -167,7 +167,8 @@ try {
   await p.getByLabel('Revealed value').waitFor()
   await p.getByRole('button', { name: 'Hide stored value' }).click()
   await p.goBack()
-  await p.waitForFunction(() => document.activeElement?.classList.contains('vaultRow'))
+  // The list stays; a row far down opens its item where it can be seen.
+  // The list never went away: the search is still there and the row is still marked as chosen.
   assert.equal(await p.getByLabel('Search vault items').inputValue(), 'Release')
   await p.goto(origin + '/vault/' + target)
   await p.reload()
@@ -279,10 +280,35 @@ try {
   await p.goto(origin + '/vault')
   await p.locator('.vaultRow').first().waitFor()
   assert.equal(await p.locator('.vaultRow').count(), 30)
+  // Two panes, a long list: choosing a row below the fold keeps the item in view, and narrow screens keep keyboard focus.
+  await p.setViewportSize({ width: 1440, height: 700 })
+  await p.goto(origin + '/vault')
+  await p.locator('.vaultRow').nth(24).waitFor()
+  await p.locator('.vaultRow').nth(24).scrollIntoViewIfNeeded()
+  await p.locator('.vaultRow').nth(24).click()
+  const heading = p.locator('.vaultPane h1')
+  await heading.waitFor()
+  assert.ok(await heading.evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight), 'the item is in view')
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.goto(origin + '/vault')
+  await p.locator('.vaultRow').nth(3).click()
+  await p.locator('.vaultPane h1').waitFor()
+  assert.equal(await p.evaluate(() => document.activeElement?.tagName), 'H1', 'focus moves to the opened item')
+  await p.keyboard.press('Control+k')
+  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search vault items')
+  await p.locator('.vaultRow').nth(3).click()
+  await p.locator('.vaultPane h1').waitFor()
+  await p.getByRole('link', { name: 'Back to vault' }).click()
+  await p.waitForFunction(() => document.activeElement?.classList.contains('vaultRow'))
+  await p.setViewportSize({ width: 1440, height: 960 })
+  await p.goto(origin + '/vault/' + target + '/history')
+  await p.getByRole('link', { name: 'Back to item' }).waitFor()
+  await p.goto(origin + '/vault')
+  await p.locator('.vaultRow').first().waitFor()
   await p.setViewportSize({ width: 320, height: 780 })
   await p.locator('.directoryTools>span').evaluate((el) => (el.textContent = '999,999,999 items'))
   await p
-    .getByRole('button', { name: 'Add item' })
+    .getByRole('button', { name: 'New item' })
     .evaluate((el) => (el.textContent = 'Gespeicherten Anmeldeeintrag hinzufügen'))
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await p.setViewportSize({ width: 1440, height: 960 })
