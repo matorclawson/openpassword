@@ -146,6 +146,14 @@ try {
     contrast[theme] = samples
   }
   writeFileSync(join(out, 'contrast.json'), JSON.stringify(contrast, null, 2))
+  // The New item dialog: the template gallery, then a template's form.
+  await p.getByRole('button', { name: 'New item' }).click()
+  await p.getByRole('dialog').getByRole('button', { name: /API credentials/ }).waitFor()
+  await snap('new-item-gallery')
+  await p.getByRole('dialog').getByRole('button', { name: /API credentials/ }).click()
+  await p.getByRole('dialog').getByLabel('credential', { exact: true }).waitFor()
+  await snap('new-item-form')
+  await p.keyboard.press('Escape')
   await p.keyboard.press('Control+k')
   await p.keyboard.type('missing-filter')
   await p.getByRole('button', { name: 'Clear vault search' }).click()

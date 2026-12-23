@@ -1,0 +1,106 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
+import { service } from '../server/service.ts'
+import { releaseSigningSchema } from '../server/release-signing.ts'
+
+test('an item has a category, tags and further fields, versioned with it, secret ones sealed', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-templates-')),
+    api = service(dir)
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  t.after(async () => {
+    db.close()
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object, cookie = '') => api.inject({ method: 'POST', url, payload, headers: { cookie } })
+  const get = (url: string, cookie = '') => api.inject({ url, headers: { cookie } })
+  const login = async (token: string) => String((await post('/admin/login', { token })).headers['set-cookie']).split(';')[0]
+  const owner = await login(readFileSync(join(dir, 'operator.token'), 'utf8'))
+  const viewer = await login((await post('/admin/members', { role: 'viewer', label: 'Reader' }, owner)).json().token)
+
+  const legacy = (await post('/admin/items', { title: 'Old item', username: 'me', value: 'plain-secret' }, owner)).json().id
+  const made = await post(
+    '/admin/items',
+    {
+      title: 'deepgram',
+      username: 'api.deepgram.com',
+      value: 'sk-primary-0001',
+      category: 'api_credentials',
+      tags: ['voice', 'prod'],
+      fields: [
+        { label: 'hostname', value: 'api.deepgram.com', secret: false },
+        { label: 'env var', value: 'DEEPGRAM_API_KEY', secret: false },
+        { label: 'webhook secret', value: 'whsec-0002', secret: true },
+      ],
+    },
+    owner,
+  )
+  assert.equal(made.statusCode, 200, made.body)
+  const id = made.json().id
+
+  // An item made before categories reads as a password, with nothing extra.
+  const old = (await get('/admin/items/' + legacy, owner)).json()
+  assert.deepEqual([old.category, old.tags, old.fields, old.secret_fields], ['password', [], [], []])
+  // The list names the category and filters by it.
+  const all = (await get('/admin/items', owner)).json().rows
+  assert.deepEqual(all.map((r: { title: string; category: string }) => [r.title, r.category]).sort(), [['Old item', 'password'], ['deepgram', 'api_credentials']])
+  const only = (await get('/admin/items?category=api_credentials', owner)).json()
+  assert.deepEqual(only.rows.map((r: { id: string }) => r.id), [id])
+  assert.equal((await get('/admin/items?category=nonsense', owner)).statusCode, 422)
+
+  // The item page shows the clear fields and the labels of the secret ones, never their values, to anyone who can see it.
+  for (const who of [owner, viewer]) {
+    const shown = await get('/admin/items/' + id, who)
+    const item = shown.json()
+    assert.equal(item.category, 'api_credentials')
+    assert.deepEqual(item.tags, ['voice', 'prod'])
+    assert.deepEqual(item.fields, [{ label: 'hostname', value: 'api.deepgram.com' }, { label: 'env var', value: 'DEEPGRAM_API_KEY' }])
+    assert.deepEqual(item.secret_fields, ['webhook secret'])
+    assert.ok(!shown.body.includes('whsec-0002') && !shown.body.includes('sk-primary-0001'))
+  }
+  // The secret field is sealed at rest.
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM item_docs').all()).includes('whsec-0002'))
+  // Opening it is a reveal, for those who may reveal.
+  const revealed = (await post('/admin/items/' + id + '/reveal', {}, owner)).json()
+  assert.equal(revealed.value, 'sk-primary-0001')
+  assert.deepEqual(revealed.fields.map((f: { label: string; value: string }) => [f.label, f.value]), [
+    ['hostname', 'api.deepgram.com'],
+    ['env var', 'DEEPGRAM_API_KEY'],
+    ['webhook secret', 'whsec-0002'],
+  ])
+
+  // An edit of tags or fields is a new version; a title-only edit keeps the fields in force.
+  const edited = await post('/admin/items/' + id, { expected_version: 1, tags: ['voice'], fields: [{ label: 'hostname', value: 'eu.deepgram.com', secret: false }] }, owner)
+  assert.equal(edited.json().version, 2, edited.body)
+  assert.equal((await post('/admin/items/' + id, { expected_version: 2, title: 'deepgram eu' }, owner)).json().version, 3)
+  const now = (await get('/admin/items/' + id, owner)).json()
+  assert.deepEqual([now.tags, now.fields, now.secret_fields], [['voice'], [{ label: 'hostname', value: 'eu.deepgram.com' }], []])
+  // Restoring version 1 brings its tags and fields back, secret one included, as version 4.
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 3 }, owner)).json().version, 4)
+  const back = (await post('/admin/items/' + id + '/reveal', {}, owner)).json()
+  assert.deepEqual(back.fields.map((f: { label: string }) => f.label), ['hostname', 'env var', 'webhook secret'])
+  assert.deepEqual((await get('/admin/items/' + id, owner)).json().tags, ['voice', 'prod'])
+  // Restoring an item that never had fields clears them rather than keeping a later set.
+  const plain = (await post('/admin/items', { title: 'Plain', username: '', value: 'p1' }, owner)).json().id
+  assert.equal((await post('/admin/items/' + plain, { expected_version: 1, fields: [{ label: 'note', value: 'x', secret: false }] }, owner)).json().version, 2)
+  assert.equal((await post('/admin/items/' + plain, { expected_version: 2, value: 'p2' }, owner)).json().version, 3)
+  assert.equal((await post('/admin/items/' + plain + '/restore', { version: 1, expected_version: 3 }, owner)).json().version, 4)
+  assert.deepEqual((await get('/admin/items/' + plain, owner)).json().fields, [])
+
+  // A release signing key item holds the signing key document and nothing else.
+  assert.equal((await post('/admin/items', { title: 'Signer', username: '', value: 'not a key', category: 'release_signing_key' }, owner)).statusCode, 422)
+  assert.equal((await post('/admin/items', { title: 'Signer', username: '', value: JSON.stringify({ schema: releaseSigningSchema }), category: 'release_signing_key' }, owner)).statusCode, 200)
+  // Limits: too many tags, an unknown category, an unknown field member.
+  assert.equal((await post('/admin/items', { title: 'T', username: '', value: 'v', tags: Array(21).fill('t') }, owner)).statusCode, 422)
+  assert.equal((await post('/admin/items', { title: 'T', username: '', value: 'v', category: 'bogus' }, owner)).statusCode, 422)
+  assert.equal((await post('/admin/items', { title: 'T', username: '', value: 'v', fields: [{ label: 'a', value: 'b', secret: false, extra: 1 }] }, owner)).statusCode, 422)
+
+  // Deleting the item deletes its fields, categories and tags.
+  assert.equal((await api.inject({ method: 'DELETE', url: '/admin/items/' + id, headers: { cookie: owner } })).statusCode, 200)
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM item_docs WHERE item=?').get(id)?.n), 0)
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM item_meta WHERE item=?').get(id)?.n), 0)
+})
