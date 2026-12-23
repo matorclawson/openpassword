@@ -139,13 +139,15 @@ function helper(paths: Paths, args: string[], fd?: number) {
     return refuse('path', "The spool is owned by root, so it is not the broker's")
   const run = spawnSync(
     process.execPath,
-    [...process.execArgv, own, '--helper', paths.spool, ...args],
+    [...process.execArgv, own, '--helper', root ? '.' : paths.spool, ...args],
     {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe', ...(fd === undefined ? [] : [fd])],
       maxBuffer: 1 << 20,
       timeout: 20 * 60_000,
-      ...(root ? { uid: owner.uid, gid: owner.gid } : {}),
+      // The helper starts inside the spool, entered by root before the uid is dropped: it never has to walk the path to it, which a
+      // DynamicUser broker keeps under a root-only /var/lib/private.
+      ...(root ? { cwd: fs.realpathSync(paths.spool), uid: owner.uid, gid: owner.gid } : {}),
       env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } as unknown as NodeJS.ProcessEnv,
     },
   )
@@ -360,14 +362,16 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
       signed,
       at: at(),
     })
+    // The request and its staging are cleared before the installer runs, while this release's own files are certain to exist: the
+    // archive is already a private copy, and a failed install is recorded below, so nothing is left to run again.
+    try {
+      helper(paths, ['clean', file, request.version])
+    } catch {}
     const run = spawnSync(
       paths.installer,
       ['--install', archive, request.sha256, request.version, request.commit],
       { encoding: 'utf8', timeout: 30 * 60_000 },
     )
-    try {
-      helper(paths, ['clean', file, request.version])
-    } catch {}
     if (run.status === 0) {
       writeOutcome(paths, {
         state: 'installed',

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   apply,
+  applyAll,
   newer,
   parseRequest,
   requestSchema,
@@ -279,4 +280,18 @@ test('a large archive is hashed in blocks, not read whole into memory', (t) => {
     }),
   )
   assert.equal(apply(w.paths, 'r1.json').state, 'installed')
+})
+
+test('a stray file in the inbox is not a request, and a request is cleared before the installer runs', (t) => {
+  const w = world(t)
+  writeFileSync(join(w.paths.spool, 'inbox', '.temp-crash'), 'x')
+  writeFileSync(join(w.paths.spool, 'inbox', 'notes.txt'), 'x')
+  const file = w.request('0.6.0')
+  const results = applyAll(w.paths)
+  assert.deepEqual(
+    results.map((r) => [r.state, r.version]),
+    [['installed', '0.6.0']],
+  )
+  assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
+  assert.equal(existsSync(join(w.paths.spool, 'inbox', 'notes.txt')), true)
 })
