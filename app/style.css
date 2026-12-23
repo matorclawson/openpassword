@@ -2348,8 +2348,18 @@ a.brand {
   font-size: 0.78em;
 }
 @media (min-width: 901px) {
-  .vaultPane .backlink {
+  .vaultPane .backlink:not(.keep) {
     display: none;
+  }
+  /* Each pane scrolls on its own, so choosing a row far down the list leaves the item in view. */
+  .vaultSplit {
+    height: calc(100vh - 150px);
+    min-height: 0;
+  }
+  .vaultList,
+  .vaultPane {
+    overflow-y: auto;
+    max-height: 100%;
   }
 }
 @media (max-width: 900px) {
