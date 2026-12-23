@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Connect a remote MCP server and see its tools.** Connections gains **Remote MCP servers**: the owner signs in once to a Streamable HTTP server that uses OAuth, OpenPassword keeps the tokens sealed and renews them, and the console lists the tools the server offers. No agent can call them yet. Adds two tables, `mcp_servers` and `mcp_states`, and alters none.
+
 ## 0.5.10 · 2026-12-23
 
 - **Agents can ask for a login.** `openpassword secret exec --login PREFIX=NAME` (and `secret file`) delivers `PREFIX_USERNAME` and `PREFIX_PASSWORD` from one item, after the owner approves on a page that says the username is sent. Standing rules made for a key alone never send a username. Adds two tables, `secret_logins` and `secret_rule_logins`, and alters none.

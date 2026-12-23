@@ -28,6 +28,7 @@ import { ActivityFeed, watchActivity } from './activity-feed'
 import { describeActivityId, requestAnchor } from './activity-names'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
+import { RemoteMcp } from './remote-mcp'
 import { UpdatesPanel } from './updates-panel'
 import { ApprovalPreview } from './approval-preview'
 import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
@@ -1735,6 +1736,9 @@ export default function Page() {
                   />
                 )}
               </section>
+              {tab === 'Connections' && w.role === 'owner' && (
+                <RemoteMcp key={w.tenant} request={request} />
+              )}
             </>
           )}
         </div>

@@ -111,6 +111,7 @@ import {
   vetDestination,
   type Lookup,
 } from './egress.ts'
+import { remoteMcp } from './remote-mcp.ts'
 import { readBuild } from './build-info.ts'
 
 const fail = (statusCode: number, message: string): never => {
@@ -2647,6 +2648,20 @@ function createService(
       storeConnection(s, c, { ...d, ownership: 'organization' }, seal(d.secret, c))
       return c
     },
+  })
+  remoteMcp(api, db, {
+    origin,
+    // Resolved and checked at the moment of sending, like a stored-key call; a test's transport is used after the check.
+    outbound: async (url, init) => {
+      const target = await vetDestination(url.hostname, resolveHost, egressHosts, ownAddresses())
+      return (transport === fetch ? pinnedFetch(target) : transport)(url, init)
+    },
+    session,
+    seal,
+    open,
+    event,
+    tx,
+    version: releasePackage.version,
   })
   const keyAccess = secretAccess(api, db, {
     origin,
