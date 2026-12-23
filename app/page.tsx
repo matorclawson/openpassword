@@ -28,6 +28,7 @@ import { ActivityFeed, watchActivity } from './activity-feed'
 import { describeActivityId, requestAnchor } from './activity-names'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
+import { UpdatesPanel } from './updates-panel'
 import { ApprovalPreview } from './approval-preview'
 import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
 import { sealInput } from './intake'
@@ -45,6 +46,7 @@ import {
   Plus,
   ChevronRight,
   Building2,
+  Download,
   LockKeyhole,
   LogOut,
   Layers,
@@ -123,6 +125,7 @@ const tabs = [
   ['Consumption', Activity],
   ['Activity', Activity],
   ['Workspace', Building2],
+  ['Updates', Download],
 ] as const
 type Tab = (typeof tabs)[number][0]
 // The sidebar has five spaces. A space with several pages shows them as tabs above its content; every page keeps its address.
@@ -135,10 +138,11 @@ const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
     pages: ['Agent access', 'Connections', 'Integrations', 'Consumption'],
   },
   { name: 'Activity', home: 'Activity', pages: ['Activity'] },
-  { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Team overview'] },
+  { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Updates', 'Team overview'] },
 ]
 const paths: Record<Tab, string> = {
   'Team overview': '/team',
+  Updates: '/updates',
   Connections: '/connections',
   Integrations: '/integrations',
   'Agent access': '/agent-access',
@@ -1052,7 +1056,9 @@ export default function Page() {
         {(() => {
           const space = spaces.find((x) => x.pages.includes(tab))
           const pages =
-            space?.pages.filter((t) => t !== 'Team overview' || w.role === 'owner') ?? []
+            space?.pages.filter(
+              (t) => (t !== 'Team overview' && t !== 'Updates') || w.role === 'owner',
+            ) ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>
               {pages.map((t) => (
@@ -1109,6 +1115,8 @@ export default function Page() {
                 addKey={(provider) => show('connection', provider)}
               />
             </>
+          ) : tab === 'Updates' ? (
+            <UpdatesPanel key={w.tenant} request={request} owner={w.role === 'owner'} />
           ) : tab === 'Team overview' ? (
             <TeamOverview
               key={w.tenant}

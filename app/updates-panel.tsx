@@ -1,0 +1,209 @@
+'use client'
+// Settings, Updates: the running release against the latest one, its notes, and the Upgrade button. The upgrade itself is
+// done by a root unit that checks everything again (server/updates.ts, deploy/upgrade-apply.ts); this page asks and reports.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { inOrder, releaseKey, stillPending } from './updates-state'
+
+type Request = (path: string, body?: unknown, method?: string) => Promise<any>
+type Check = {
+  running: string | null
+  updatable: boolean
+  latest: {
+    version: string
+    commit: string | null
+    sha256: string | null
+    notes: string
+    url: string
+    published: string
+    signed: boolean
+    installable: boolean
+  } | null
+  newer: boolean
+  problem: string
+  last: {
+    state: string
+    version?: string | null
+    from?: string
+    signed?: boolean
+    code?: string
+    message?: string
+    at?: string
+  } | null
+  busy: boolean
+}
+const states: Record<string, string> = {
+  installing: 'Installing',
+  installed: 'Installed',
+  failed: 'Failed (rolled back if the new release did not pass its checks)',
+  rejected: 'Refused before installing',
+}
+const reasons: Record<string, string> = {
+  digest: 'the archive did not match its digest',
+  signature: 'the signature did not verify against the trust key',
+  unsigned: 'the release has no signature and a trust key is installed',
+  no_trust_key: 'no release trust key is installed on this server',
+  not_newer: 'that version is not newer than the one running',
+  malformed: 'the request was not in the expected form',
+  path: 'the staged file was not a plain file',
+  trust: 'the trust key file is not protected',
+  installer: 'the installer stopped',
+  error: 'an unexpected error',
+}
+
+export function UpdatesPanel({ request, owner }: { request: Request; owner: boolean }) {
+  const [check, setCheck] = useState<Check>()
+  const [problem, setProblem] = useState('')
+  // The release the owner started to confirm, not merely that something is being confirmed.
+  const [confirmed, setConfirmed] = useState('')
+  const [asking, setAsking] = useState(false)
+  // The number of the last read started when an upgrade was accepted, until a later read has answered.
+  const [pending, setPending] = useState<number | null>(null)
+  const reads = useRef(0)
+  const newest = useMemo(() => inOrder(), [])
+  const read = useCallback(
+    (fresh = false) => {
+      const started = ++reads.current
+      return request('admin/updates' + (fresh ? '?refresh=1' : '')).then(
+        (c: Check) => {
+          if (!newest(started)) return
+          setCheck(c)
+          setProblem('')
+          setPending((acceptedAt) => stillPending(acceptedAt, started))
+        },
+        // While the service restarts for an upgrade the console cannot answer for a moment.
+        (e: Error) => {
+          if (newest(started)) setProblem(e.message)
+        },
+      )
+    },
+    [request, newest],
+  )
+  useEffect(() => {
+    if (!owner) return
+    void read()
+  }, [read, owner])
+  // While an upgrade waits or runs, look again every few seconds.
+  useEffect(() => {
+    if (!owner || !(check?.busy || asking || pending !== null)) return
+    const timer = setInterval(() => void read(), 4000)
+    return () => clearInterval(timer)
+  }, [owner, check?.busy, asking, pending, read])
+  if (!owner) return <p role="status">Only an owner can see and start upgrades.</p>
+  if (!check) return <p role={problem ? 'alert' : 'status'}>{problem || 'Looking for updates…'}</p>
+  const latest = check.latest
+  // A refresh that changes the release closes the confirmation: what is confirmed is what was on screen.
+  const confirming = !!latest && confirmed === releaseKey(latest)
+  async function upgrade() {
+    if (!latest) return
+    setAsking(true)
+    setProblem('')
+    try {
+      // What was shown is named back, so a release published again under the same version is not installed unseen.
+      await request('admin/updates/upgrade', {
+        version: latest.version,
+        commit: latest.commit,
+        sha256: latest.sha256,
+      })
+      setConfirmed('')
+      setPending(reads.current)
+      await read(true)
+    } catch (e) {
+      setProblem((e as Error).message)
+    } finally {
+      setAsking(false)
+    }
+  }
+  const last = check.last
+  return (
+    <section className="updates" aria-label="Updates">
+      <div className="cardTitle">
+        <h2>Updates</h2>
+        <button type="button" onClick={() => void read(true)}>
+          Check again
+        </button>
+      </div>
+      {problem && <p role="alert">{problem}</p>}
+      {check.problem && <p role="status">{check.problem}</p>}
+      <dl className="versions">
+        <dt>Running</dt>
+        <dd>{check.running ? 'v' + check.running : 'unknown'}</dd>
+        <dt>Latest</dt>
+        <dd>
+          {latest ? 'v' + latest.version : 'not known'}
+          {latest && latest.published ? (
+            <small> · published {latest.published.slice(0, 10)}</small>
+          ) : null}
+        </dd>
+      </dl>
+      {!check.updatable && (
+        <p>This installation cannot be upgraded from here: it is not a packaged Linux install.</p>
+      )}
+      {latest && !check.newer && <p>You are on the latest release.</p>}
+      {latest && check.newer && (
+        <>
+          <p>
+            <span className={latest.signed ? 'pill ok' : 'pill warn'}>
+              {latest.signed ? 'Signed' : 'No signature'}
+            </span>{' '}
+            <a href={latest.url} target="_blank" rel="noreferrer noopener">
+              Release page
+            </a>
+          </p>
+          <details open>
+            <summary>What is in v{latest.version}</summary>
+            <pre className="notes">{latest.notes || 'No notes were published.'}</pre>
+          </details>
+          {!latest.installable && (
+            <p role="status">
+              The release notes do not give the archive digest and commit, so it cannot be installed
+              from here.
+            </p>
+          )}
+          {check.updatable && latest.installable && !check.busy && pending === null && (
+            <div className="actions">
+              {confirming ? (
+                <>
+                  <button className="primary" disabled={asking} onClick={() => void upgrade()}>
+                    Yes, upgrade to v{latest.version}
+                  </button>
+                  <button type="button" className="quietLink" onClick={() => setConfirmed('')}>
+                    Not now
+                  </button>
+                </>
+              ) : (
+                <button className="primary" onClick={() => setConfirmed(releaseKey(latest))}>
+                  Upgrade to v{latest.version}
+                </button>
+              )}
+            </div>
+          )}
+          {confirming && (
+            <small>
+              The console restarts and is unavailable for a moment. If the new release fails its
+              checks, the old one is put back.
+            </small>
+          )}
+        </>
+      )}
+      {(check.busy || pending !== null) && (
+        <p role="status">
+          An upgrade is waiting or running. This page looks again every few seconds.
+        </p>
+      )}
+      <h3>Last upgrade</h3>
+      {last ? (
+        <p>
+          {states[last.state] ?? last.state}
+          {last.version ? ' · v' + last.version : ''}
+          {last.from ? ' from v' + last.from : ''}
+          {last.signed === false ? ' · unsigned' : ''}
+          {last.code ? ' · ' + (reasons[last.code] ?? last.code) : ''}
+          {last.at ? ' · ' + last.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
+          {last.state === 'failed' && last.message ? <small> · {last.message}</small> : null}
+        </p>
+      ) : (
+        <p>None yet.</p>
+      )}
+    </section>
+  )
+}
