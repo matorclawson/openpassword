@@ -63,23 +63,15 @@ test('a revealed secret is matched by its place, so repeated labels keep their o
   assert.equal(revealedSecrets(['token', 'other'], opened), undefined)
 })
 
-test('one click is offered to agents approved before with no rule for the item or the name, each key on its own', () => {
-  const asked = (id: string, agent: string, state = 'approved', key = 'f' + agent) => ({
+test('one click is offered to agents approved before, under their current key, with no rule for the item or the name', () => {
+  const asked = (id: string, agent: string, state = 'approved', key = 'f' + agent, expires_at: string | null = 't') => ({
     id,
     state,
+    expires_at,
     agent,
     key_fingerprint: key,
     host: { id: 'h1' },
   })
-  const requests = [
-    asked('7', 'y', 'denied'),
-    asked('1', 'a'),
-    asked('2', 'a'),
-    asked('3', 'b'),
-    asked('4', 'c'),
-    asked('5', 'a', 'approved', 'other-key'),
-    asked('0', 'w', 'waiting'),
-  ]
   const rule = (item: string, name: string, agent: string) => ({
     item: { id: item },
     name,
@@ -87,8 +79,18 @@ test('one click is offered to agents approved before with no rule for the item o
     key_fingerprint: 'f' + agent,
     host: { id: 'h1' },
   })
-  // b has this item already; c uses the name for another item; a second key of agent a is its own recipient.
+  // b has this item already; c uses the name for another item.
   const rules = [rule('item', 'x', 'b'), rule('other', 'my-key', 'c')]
-  assert.deepEqual(quickGrants(requests, rules, 'item', 'my-key').map((r) => r.id), ['1', '5'])
-  assert.deepEqual(quickGrants(requests, rules, 'item', 'my-key', 'release_signing_key'), [])
+  const ids = (requests: ReturnType<typeof asked>[], category?: string) =>
+    quickGrants(requests, rules, 'item', 'my-key', category).map((r) => r.id)
+  assert.deepEqual(ids([asked('1', 'a'), asked('3', 'b'), asked('4', 'c'), asked('2', 'd')]), ['1', '2'])
+  // A lease that ran out still counts; an unanswered request says nothing.
+  assert.deepEqual(ids([asked('0', 'a', 'waiting', 'fa', null), asked('1', 'a', 'expired')]), ['1'])
+  assert.deepEqual(ids([asked('1', 'a', 'expired', 'fa', null)]), [])
+  // Revoked (also a removed computer) and denied are not offered, whatever came before.
+  for (const state of ['revoked', 'denied']) assert.deepEqual(ids([asked('1', 'a', state), asked('2', 'a')]), [], state)
+  // After a new key, the old one is never offered, approved or not.
+  assert.deepEqual(ids([asked('5', 'a', 'waiting', 'new', null), asked('1', 'a')]), [])
+  assert.deepEqual(ids([asked('6', 'a', 'approved', 'new'), asked('1', 'a')]), ['6'])
+  assert.deepEqual(ids([asked('1', 'a')], 'release_signing_key'), [])
 })

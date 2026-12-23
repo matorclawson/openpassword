@@ -18,14 +18,17 @@ export const askName = (title: string) =>
 // How long the one-click grant allows at a time.
 export const quickHours = 8
 
-// Who can be allowed with one click: agents the owner has approved before (the server takes no others), the latest askers
-// first, three at most. An agent is its computer, name and key together. One that already has a rule for this item, or a rule
-// under this name for any item, is left to the Give access drawer and the Approvals page. A release signing key is never
-// offered here: each of its uses is approved.
+// Who can be allowed with one click: agents the owner approved before, the latest askers first, three at most. `requests` is
+// newest first, as the server lists them. An agent is its computer and name, under the key of its newest request only, so a
+// key it has replaced is never offered. Its newest decided request under that key has to be an approval, still running or
+// run out: one the owner revoked or denied, or whose computer is gone, is not offered. One that already has a rule for this
+// item, or a rule under this name for any item, is left to Give access and Approvals. A release signing key is never offered
+// here: each of its uses is approved.
 export function quickGrants<
   R extends {
     id: string
     state: string
+    expires_at: string | null
     agent: string
     key_fingerprint: string
     host: { id: string }
@@ -44,13 +47,21 @@ export function quickGrants<
   category?: string,
 ) {
   if (category === 'release_signing_key') return []
-  const who = (x: { agent: string; key_fingerprint: string; host: { id: string } }) =>
+  const recipient = (x: { agent: string; key_fingerprint: string; host: { id: string } }) =>
     JSON.stringify([x.host.id, x.key_fingerprint, x.agent])
-  const have = new Set(rules.filter((r) => r.item?.id === itemId || r.name === name).map(who))
-  const askers = new Map<string, R>()
+  const have = new Set(rules.filter((r) => r.item?.id === itemId || r.name === name).map(recipient))
+  const currentKey = new Map<string, string>()
+  const decided = new Set<string>()
+  const offered: R[] = []
   for (const r of requests) {
-    if (r.state !== 'approved' && r.state !== 'revoked') continue
-    if (!askers.has(who(r)) && !have.has(who(r))) askers.set(who(r), r)
+    const agent = JSON.stringify([r.host.id, r.agent])
+    if (!currentKey.has(agent)) currentKey.set(agent, r.key_fingerprint)
+    // Still waiting, or lapsed unanswered: nobody has decided anything by it.
+    const undecided = r.state === 'waiting' || (r.state === 'expired' && r.expires_at === null)
+    if (undecided || decided.has(agent) || currentKey.get(agent) !== r.key_fingerprint) continue
+    decided.add(agent)
+    if ((r.state === 'approved' || r.state === 'expired') && !have.has(recipient(r)))
+      offered.push(r)
   }
-  return [...askers.values()].slice(0, 3)
+  return offered.slice(0, 3)
 }
