@@ -1137,8 +1137,11 @@ function createService(
   api.post('/admin/updates/upgrade', async (r) => {
     const s = session(r)
     if (s.role !== 'owner') fail(403, 'Owner required')
-    const { version } = z.object({ version: z.string().max(20) }).strict().parse(r.body)
-    const queued = await upgrades.stage(version, 'Owner')
+    const { version, commit, sha256 } = z
+      .object({ version: z.string().max(20), commit: z.string().max(40), sha256: z.string().max(64) })
+      .strict()
+      .parse(r.body)
+    const queued = await upgrades.stage(version, 'Owner', { commit, sha256 })
     event(s.tenant, 'Upgrade requested (' + version + ')', version)
     return queued
   })
