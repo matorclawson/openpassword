@@ -300,7 +300,7 @@ LOADED=' ${loaded} '
 launchctl() { echo "launchctl $*" >> "$LOG"
   case $1 in
     print) [[ "$LOADED" = *" \${2#system/} "* ]] ;;
-    bootout) [ "\${STUCK:-}" = "\${2#system/}" ] || LOADED=\${LOADED/ \${2#system/} / }; return 0 ;;
+    bootout) local label=\${2#system/}; [ "\${STUCK:-}" = "$label" ] || LOADED=\${LOADED/ $label / }; return 0 ;;
     bootstrap) n=\${3##*/}; LOADED="$LOADED\${n%.plist} " ;;
   esac; }
 as_user() { "$@"; }
