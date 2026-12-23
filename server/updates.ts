@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { Refusal } from './refusal.ts'
 
@@ -248,18 +248,21 @@ export function updates(options: {
           const hash = createHash('sha256')
           let size = 0
           const file = join(folder, asset.name)
-          const counter = new Readable({ read() {} })
-          const source = Readable.fromWeb(response.body as never)
-          source.on('data', (chunk: Buffer) => {
-            size += chunk.length
-            hash.update(chunk)
-            if (size > limit)
-              source.destroy(new Refusal(502, asset.name + ' is larger than allowed'))
-            else counter.push(chunk)
+          // One pipeline from the network to the file: a slow disk slows the download, and nothing queues in memory.
+          const count = new Transform({
+            transform(chunk: Buffer, _encoding, done) {
+              size += chunk.length
+              if (size > limit)
+                return done(new Refusal(502, asset.name + ' is larger than allowed'))
+              hash.update(chunk)
+              done(null, chunk)
+            },
           })
-          source.on('end', () => counter.push(null))
-          source.on('error', (e) => counter.destroy(e))
-          await pipeline(counter, createWriteStream(file, { mode: 0o600 }))
+          await pipeline(
+            Readable.fromWeb(response.body as never),
+            count,
+            createWriteStream(file, { mode: 0o600 }),
+          )
           return hash.digest('hex')
         }
         try {

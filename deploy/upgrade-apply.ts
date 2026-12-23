@@ -7,6 +7,7 @@
 //   (tests call `apply` with their own paths and a stand-in installer)
 import * as fs from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 
@@ -124,71 +125,143 @@ export const newer = (a: string, b: string) => {
   return false
 }
 
-// A directory of the spool that is a real directory, not a link the broker put in its place. The broker owns the spool, so every
-// use of one of its paths by root is preceded by this, and nothing here follows a link it did not look at.
-function realDir(path: string) {
-  const s = fs.lstatSync(path)
-  if (!s.isDirectory() || s.isSymbolicLink())
-    return refuse('path', 'A spool folder is not a plain directory')
-  return path
-}
-const safeDir = (path: string) => {
-  try {
-    realDir(path)
-    return true
-  } catch {
-    return false
-  }
+// The spool belongs to the broker, which can replace any path in it between one look and the next. So root never walks it: every
+// touch of the spool is done by a copy of this program running as the spool's own owner (`--helper`), which can reach nothing the
+// broker could not already reach. Root keeps to what the broker cannot write: a private copy in its scratch, which the helper
+// fills through a descriptor root opened, and which root then reads, hashes and verifies for itself.
+const own = fileURLToPath(import.meta.url)
+function helper(paths: Paths, args: string[], fd?: number) {
+  const owner = fs.lstatSync(paths.spool)
+  if (!owner.isDirectory() || owner.isSymbolicLink())
+    return refuse('path', 'The spool is not a plain directory')
+  const root = typeof process.getuid === 'function' && process.getuid() === 0
+  if (root && owner.uid === 0)
+    return refuse('path', "The spool is owned by root, so it is not the broker's")
+  const run = spawnSync(
+    process.execPath,
+    [...process.execArgv, own, '--helper', paths.spool, ...args],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe', ...(fd === undefined ? [] : [fd])],
+      maxBuffer: 1 << 20,
+      timeout: 20 * 60_000,
+      ...(root ? { uid: owner.uid, gid: owner.gid } : {}),
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } as unknown as NodeJS.ProcessEnv,
+    },
+  )
+  if (run.status !== 0)
+    return refuse(
+      run.status === 3 ? 'path' : 'error',
+      String(run.stderr || 'The spool helper failed')
+        .trim()
+        .split('\n')[0]
+        .slice(0, 200),
+    )
+  return String(run.stdout)
 }
 
-// A regular file under the spool, reached with no link on the way, copied to `to` with mode 0600; returns the sha256 of what was
-// copied, read once in blocks. The copy is what is used.
-function copyOut(spool: string, relative: string, to: string, limit: number) {
-  const base = fs.realpathSync(spool)
-  const parts = relative.split('/')
-  let at = base
-  for (const part of parts.slice(0, -1)) realDir((at = join(at, part)))
-  const from = join(at, parts[parts.length - 1])
-  const s = fs.lstatSync(from)
-  if (!s.isFile() || s.isSymbolicLink() || s.size > limit)
-    return refuse('path', 'Not a regular file of a sensible size')
-  const input = fs.openSync(from, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
-  const hash = createHash('sha256')
-  try {
-    // What was opened is what was looked at: the same file, still a regular one.
-    const f = fs.fstatSync(input)
-    if (!f.isFile() || f.ino !== s.ino || f.dev !== s.dev)
-      return refuse('path', 'The archive changed while it was opened')
-    const output = fs.openSync(to, 'wx', 0o600)
+// What the helper does, as the broker's own uid. Nothing it says is trusted by root beyond bytes root will check again.
+const refused = (message: string) => Object.assign(new Error(message), { code: 3 })
+const plain = (path: string) => {
+  if (!fs.lstatSync(path).isDirectory()) throw refused('A spool folder is not a plain directory')
+}
+function helperMain(spool: string, [op, a, b]: string[]) {
+  const inbox = join(spool, 'inbox')
+  if (op === 'list')
+    return console.log(
+      fs.existsSync(inbox)
+        ? fs
+            .readdirSync(inbox)
+            .filter((f) => /^[A-Za-z0-9._-]+\.json$/.test(f))
+            .sort()
+            .join('\n')
+        : '',
+    )
+  if (op === 'read-request') {
+    plain(inbox)
+    const fd = fs.openSync(join(inbox, a), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
     try {
+      const f = fs.fstatSync(fd)
+      if (!f.isFile() || f.size > 4096) throw refused('Not a small regular file')
+      const buf = Buffer.alloc(f.size)
+      fs.readSync(fd, buf, 0, f.size, 0)
+      process.stdout.write(buf)
+    } finally {
+      fs.closeSync(fd)
+    }
+    return
+  }
+  if (op === 'copy') {
+    // a is `staging/<version>/<name>`, b the byte limit; the bytes go to descriptor 3, which root opened.
+    const limit = Number(b)
+    const [, version] = a.split('/')
+    plain(join(spool, 'staging'))
+    plain(join(spool, 'staging', version))
+    const input = fs.openSync(join(spool, a), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+    try {
+      if (!fs.fstatSync(input).isFile()) throw refused('Not a regular file')
       const buffer = Buffer.alloc(1 << 20)
       let n: number
       let total = 0
       while ((n = fs.readSync(input, buffer, 0, buffer.length, null)) > 0) {
         total += n
-        if (total > limit) return refuse('path', 'Larger than allowed')
-        hash.update(buffer.subarray(0, n))
-        fs.writeSync(output, buffer, 0, n)
+        if (total > limit) throw refused('Larger than allowed')
+        fs.writeSync(3, buffer, 0, n)
       }
-      fs.fsyncSync(output)
     } finally {
-      fs.closeSync(output)
+      fs.closeSync(input)
     }
+    return
+  }
+  if (op === 'reject') {
+    plain(inbox)
+    const rejected = join(spool, 'rejected')
+    if (!fs.existsSync(rejected)) fs.mkdirSync(rejected, { mode: 0o700 })
+    plain(rejected)
+    return fs.renameSync(
+      join(inbox, a),
+      join(rejected, Date.now() + '-' + a.replace(/[^A-Za-z0-9._-]/g, '_')),
+    )
+  }
+  if (op === 'clean') {
+    // The request, then the files of its version folder one by one: nothing is removed recursively.
+    plain(inbox)
+    fs.rmSync(join(inbox, a), { force: true })
+    const folder = join(spool, 'staging', b || 'none')
+    if (b && fs.existsSync(folder)) {
+      plain(join(spool, 'staging'))
+      plain(folder)
+      for (const f of fs.readdirSync(folder)) fs.unlinkSync(join(folder, f))
+      fs.rmdirSync(folder)
+    }
+    return
+  }
+  throw new Error('unknown helper operation')
+}
+
+// A regular file of the spool copied, by the helper, into a private file of root's: the descriptor is root's, the path is root's,
+// and the bytes are hashed from the copy after the helper has gone. Returns that digest.
+function copyOut(paths: Paths, relative: string, to: string, limit: number) {
+  const output = fs.openSync(to, 'wx', 0o600)
+  try {
+    helper(paths, ['copy', relative, String(limit)], output)
+    fs.fsyncSync(output)
+  } finally {
+    fs.closeSync(output)
+  }
+  const s = fs.lstatSync(to)
+  if (!s.isFile() || s.size > limit) return refuse('path', 'Not a regular file of a sensible size')
+  const hash = createHash('sha256')
+  const input = fs.openSync(to, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const buffer = Buffer.alloc(1 << 20)
+    let n: number
+    while ((n = fs.readSync(input, buffer, 0, buffer.length, null)) > 0)
+      hash.update(buffer.subarray(0, n))
   } finally {
     fs.closeSync(input)
   }
   return hash.digest('hex')
-}
-
-// After an install attempt: the request, and the staging folder of that version, removed only through real directories.
-function cleanUp(paths: Paths, inbox: string, file: string, request: Request) {
-  try {
-    if (safeDir(paths.spool) && safeDir(inbox)) fs.rmSync(join(inbox, file), { force: true })
-    const staging = join(paths.spool, 'staging')
-    const folder = join(staging, request.version)
-    if (safeDir(paths.spool) && safeDir(staging) && safeDir(folder))
-      fs.rmSync(folder, { recursive: true, force: true })
-  } catch {}
 }
 
 function writeOutcome(paths: Paths, outcome: Record<string, unknown>) {
@@ -227,26 +300,15 @@ export type Result = { state: string; code?: string; version?: string }
 
 // One request from the inbox, start to end. Never throws for a bad request: it is moved to rejected/ and recorded.
 export function apply(paths: Paths, file: string, now = () => new Date()): Result {
-  const inbox = join(paths.spool, 'inbox')
   const at = () => now().toISOString()
   let request: Request | undefined
   let temp: string | undefined
-  // Moving the request aside is done only while the folders are plain directories; otherwise it is left, and the outcome says so.
   const reject = (code: string, message: string): Result => {
     try {
-      if (safeDir(paths.spool) && safeDir(inbox)) {
-        const rejected = join(paths.spool, 'rejected')
-        if (!fs.existsSync(rejected)) fs.mkdirSync(rejected, { mode: 0o700 })
-        if (safeDir(rejected))
-          fs.renameSync(
-            join(inbox, file),
-            join(rejected, Date.now() + '-' + file.replace(/[^A-Za-z0-9._-]/g, '_')),
-          )
-        else fs.unlinkSync(join(inbox, file))
-      }
+      helper(paths, ['reject', file])
     } catch {
       try {
-        if (safeDir(inbox)) fs.unlinkSync(join(inbox, file))
+        helper(paths, ['clean', file, ''])
       } catch {}
     }
     writeOutcome(paths, {
@@ -259,23 +321,7 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
     return { state: 'rejected', code, version: request?.version }
   }
   try {
-    realDir(paths.spool)
-    realDir(inbox)
-    const path = join(inbox, file)
-    const s = fs.lstatSync(path)
-    if (!s.isFile() || s.isSymbolicLink() || s.size > 4096)
-      return reject('malformed', 'Not a small regular file')
-    const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
-    try {
-      const f = fs.fstatSync(fd)
-      if (!f.isFile() || f.ino !== s.ino || f.size > 4096)
-        return reject('malformed', 'Not a small regular file')
-      const buf = Buffer.alloc(f.size)
-      fs.readSync(fd, buf, 0, f.size, 0)
-      request = parseRequest(buf.toString('utf8'))
-    } finally {
-      fs.closeSync(fd)
-    }
+    request = parseRequest(helper(paths, ['read-request', file]) as string)
     const running = paths.running()
     if (!newer(request.version, running))
       return reject('not_newer', 'Version ' + request.version + ' is not newer than ' + running)
@@ -283,7 +329,7 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
     temp = fs.mkdtempSync(join(paths.scratch, 'apply-'))
     const archive = join(temp, 'archive')
     // Everything below reads the copy, so what was checked is what is installed.
-    if (copyOut(paths.spool, request.archive, archive, 2 * 1024 ** 3) !== request.sha256)
+    if (copyOut(paths, request.archive, archive, 2 * 1024 ** 3) !== request.sha256)
       return reject('digest', 'The archive does not match its digest')
     const key = trustKey(paths)
     let signed = false
@@ -291,7 +337,7 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
       if (!request.signature)
         return reject('unsigned', 'The release has no signature and a trust key is installed')
       const sig = join(temp, 'signature')
-      copyOut(paths.spool, request.signature, sig, 4096)
+      copyOut(paths, request.signature, sig, 4096)
       const name = request.archive.split('/').pop()!
       const ok = verify(
         null,
@@ -319,7 +365,9 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
       ['--install', archive, request.sha256, request.version, request.commit],
       { encoding: 'utf8', timeout: 30 * 60_000 },
     )
-    cleanUp(paths, inbox, file, request)
+    try {
+      helper(paths, ['clean', file, request.version])
+    } catch {}
     if (run.status === 0) {
       writeOutcome(paths, {
         state: 'installed',
@@ -358,17 +406,21 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
 
 // All waiting requests, oldest first, one at a time.
 export function applyAll(paths: Paths) {
-  const inbox = join(paths.spool, 'inbox')
-  const files = fs.existsSync(inbox)
-    ? fs
-        .readdirSync(inbox)
-        .filter((f) => f.endsWith('.json'))
-        .sort()
-    : []
-  return files.map((f) => apply(paths, f))
+  return helper(paths, ['list'])
+    .split('\n')
+    .filter(Boolean)
+    .map((f) => apply(paths, f))
 }
 
-if (
+if (process.argv[2] === '--helper') {
+  try {
+    helperMain(process.argv[3], process.argv.slice(4))
+  } catch (e) {
+    console.error(String((e as Error).message))
+    const code = (e as { code?: number | string }).code
+    process.exit(code === 3 || code === 'ELOOP' || code === 'ENOTDIR' ? 3 : 1)
+  }
+} else if (
   process.argv[1] &&
   import.meta.url.endsWith(process.argv[1].split('/').pop()!) &&
   process.argv[2] !== '--test'
