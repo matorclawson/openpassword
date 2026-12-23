@@ -21,10 +21,14 @@ function holdsEntry(place: string, pattern: RegExp): boolean {
   }
 }
 
-// Whether everything in a place (but `others`) is what an unfinished act leaves behind.
-function onlyLeftovers(place: string, leftover: RegExp, others: readonly string[] = []): boolean {
+// Whether everything in a place (but `others`) is what a finished or abandoned act leaves behind.
+function onlyLeftovers(
+  place: string,
+  leftover: (path: string) => boolean,
+  others: readonly string[] = [],
+): boolean {
   try {
-    return readdirSync(place).every((entry) => others.includes(entry) || leftover.test(entry))
+    return readdirSync(place).every((entry) => others.includes(entry) || leftover(join(place, entry)))
   } catch {
     return false
   }
@@ -43,7 +47,7 @@ export function stateDir(
   earlier: string,
   env: Record<string, string | undefined> = process.env,
   others: readonly string[] = [],
-  settled?: { active: RegExp; leftover: RegExp },
+  settled?: { active: RegExp; leftover: (path: string) => boolean },
 ): string {
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(tool)) throw Error('Invalid tool name')
   const root = env.ZEO_ROOT

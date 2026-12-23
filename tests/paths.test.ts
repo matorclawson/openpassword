@@ -1,4 +1,8 @@
 import { test } from 'node:test'
+import { spawn } from 'node:child_process'
+import { createHash, generateKeyPairSync } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -65,7 +69,7 @@ test('a leftover request does not conflict with the identity in the other place'
   const root = join(base, 'zeo'),
     earlier = join(base, 'hosts'),
     place = join(root, 'state', 'openpassword-host')
-  const settled = { active: /\.json$/, leftover: /\.json\.(pending|lock)$/ }
+  const settled = { active: /\.json$/, leftover: (path: string) => /\.json\.(pending|lock)$/.test(path) }
   const at = () => stateDir('openpassword-host', earlier, { ZEO_ROOT: root }, [], settled)
   mkdirSync(earlier, { recursive: true })
   mkdirSync(place, { recursive: true })
@@ -88,4 +92,62 @@ test('a leftover request does not conflict with the identity in the other place'
   rmSync(join(earlier, 'a.json'))
   rmSync(join(place, 'a.json'))
   assert.throws(at)
+})
+
+// Which request a computer goes on waiting for, with an identity for another server kept in the earlier place.
+test('an ended request gives way to another server’s identity, a waiting one is never skipped', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'paths-'))
+  const observed: string[] = []
+  const broker = createServer((request, response) => {
+    observed.push(request.url!)
+    response.writeHead(409, { 'content-type': 'application/json' }).end('{}')
+  })
+  broker.listen(0, '127.0.0.1')
+  await once(broker, 'listening')
+  t.after(() => {
+    broker.close()
+    rmSync(scratch, { recursive: true, force: true })
+  })
+  const origin = 'http://127.0.0.1:' + (broker.address() as { port: number }).port
+  const home = join(scratch, 'home'),
+    root = join(scratch, 'zeo'),
+    earlier = join(home, '.config', 'openpassword', 'hosts'),
+    place = join(root, 'state', 'openpassword-host')
+  const named = (at: string) => createHash('sha256').update(at).digest('hex') + '.json'
+  const key = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' })
+  mkdirSync(earlier, { recursive: true })
+  mkdirSync(place, { recursive: true })
+  const other = 'https://existing.example'
+  writeFileSync(join(earlier, named(other)), JSON.stringify({ origin: other, id: 'existing', key }), { mode: 0o600 })
+  const connect = async (expires: number) => {
+    observed.length = 0
+    writeFileSync(
+      join(place, named(origin) + '.pending'),
+      JSON.stringify({
+        origin,
+        key,
+        request_id: 'pending-fixture',
+        poll_token: 'fixture',
+        expires_at: new Date(expires).toISOString(),
+        code: 'ABCD-EFGH',
+        approve_url: origin + '/computers/approve/pending-fixture',
+      }),
+      { mode: 0o600 },
+    )
+    const child = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'connect'], {
+      env: { HOME: home, ZEO_ROOT: root, OPENPASSWORD_BROKER: origin, PATH: process.env.PATH },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      timeout: 20000,
+    })
+    let said = ''
+    child.stderr.on('data', (part) => (said += part))
+    await once(child, 'close')
+    return said
+  }
+  // Still waiting: the two places are refused, and no second request is made.
+  assert.match(await connect(Date.now() + 60000), /state exists in both/)
+  assert.deepEqual(observed, [])
+  // Ended: the identity's place is used, and this server is asked anew.
+  assert.doesNotMatch(await connect(Date.now() - 1000), /state exists in both/)
+  assert.deepEqual(observed, ['/v1/hosts/enrollments'])
 })

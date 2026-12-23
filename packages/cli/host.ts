@@ -32,10 +32,21 @@ type Identity = { origin: string; id: string; key: string }
 const home =
   process.env.OPENPASSWORD_HOST_HOME ||
   stateDir('openpassword-host', join(homedir(), '.config/openpassword/hosts'), process.env, [], {
-    // An identity file, against a request that was never finished and its lock.
+    // An identity file, against what a request that has ended leaves behind. One still waiting is state: `host connect`
+    // for its server must find it, so two places are then refused rather than chosen between.
     active: /^[a-f0-9]{64}\.json$/,
-    leftover: /^[a-f0-9]{64}\.json\.(pending|lock)$/,
+    leftover: endedRequest,
   })
+// Whether a file is a request past its end, or the lock beside one. A request that cannot be read is not.
+function endedRequest(path: string): boolean {
+  if (/[a-f0-9]{64}\.json\.lock$/.test(path)) return true
+  if (!/[a-f0-9]{64}\.json\.pending$/.test(path)) return false
+  try {
+    return Date.parse((JSON.parse(readFileSync(path, 'utf8')) as { expires_at: string }).expires_at) <= Date.now()
+  } catch {
+    return false
+  }
+}
 const file = (origin: string) => join(home, hash(origin) + '.json')
 export async function enroll(origin: string, ticket: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
