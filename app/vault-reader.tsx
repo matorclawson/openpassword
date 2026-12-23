@@ -1,5 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
+import { CopyableValue } from './copyable'
+import { itemReference } from './item-reference'
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,6 +35,26 @@ type Props = {
   open: (modal: string, id?: string) => void
 }
 // A visual bookmark derived solely from the public record ID.
+function CopyReference({ title, id, workspace }: { title: string; id: string; workspace: string }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  return (
+    <button
+      type="button"
+      className="copyRef"
+      aria-label={'Copy reference for ' + title}
+      onClick={() => {
+        if (!navigator.clipboard?.writeText) return setState('failed')
+        navigator.clipboard.writeText(itemReference(title, id, workspace)).then(
+          () => setState('copied'),
+          () => setState('failed'),
+        )
+        setTimeout(() => setState('idle'), 2000)
+      }}
+    >
+      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy reference'}
+    </button>
+  )
+}
 function ItemMark({ id }: { id: string }) {
   let hash = 0
   for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
@@ -244,40 +266,44 @@ export function VaultReader({
               <span>Last changed</span>
             </div>
             {list.rows.map((i) => (
-              <a
-                id={'row-' + i.id}
-                key={i.id}
-                className="vaultRow"
-                href={'/vault/' + i.id}
-                onKeyDown={(e) => {
-                  const next =
-                    e.key === 'ArrowDown'
-                      ? e.currentTarget.nextElementSibling
-                      : e.key === 'ArrowUp'
-                        ? e.currentTarget.previousElementSibling
-                        : null
-                  if (next instanceof HTMLAnchorElement) {
+              <div className="vaultRowWrap" key={i.id}>
+                <a
+                  id={'row-' + i.id}
+                  className="vaultRow"
+                  href={'/vault/' + i.id}
+                  onKeyDown={(e) => {
+                    const next =
+                      e.key === 'ArrowDown'
+                        ? e.currentTarget.parentElement?.nextElementSibling?.querySelector('a')
+                        : e.key === 'ArrowUp'
+                          ? e.currentTarget.parentElement?.previousElementSibling?.querySelector(
+                              'a',
+                            )
+                          : null
+                    if (next instanceof HTMLAnchorElement) {
+                      e.preventDefault()
+                      next.focus()
+                    }
+                  }}
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
                     e.preventDefault()
-                    next.focus()
-                  }
-                }}
-                onClick={(e) => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-                  e.preventDefault()
-                  last.current = i.id
-                  scroll.current = window.scrollY
-                  history.pushState(null, '', e.currentTarget.href)
-                  window.scrollTo(0, 0)
-                }}
-              >
-                <ItemMark id={i.id} />
-                <span className="rowText">
-                  <strong>{i.title}</strong>
-                  <small>{i.username || workspace}</small>
-                </span>
-                <Time at={i.updated} />
-                <ChevronRight size={17} />
-              </a>
+                    last.current = i.id
+                    scroll.current = window.scrollY
+                    history.pushState(null, '', e.currentTarget.href)
+                    window.scrollTo(0, 0)
+                  }}
+                >
+                  <ItemMark id={i.id} />
+                  <span className="rowText">
+                    <strong>{i.title}</strong>
+                    <small>{i.username || workspace}</small>
+                  </span>
+                  <Time at={i.updated} />
+                  <ChevronRight size={17} />
+                </a>
+                <CopyReference title={i.title} id={i.id} workspace={workspace} />
+              </div>
             ))}
             {list.total > 30 && (
               <div className="pager">
@@ -309,7 +335,15 @@ export function VaultReader({
 type Version = { version: number; title: string; username: string; at: number; current?: boolean }
 // Fixing a typo in place: the form starts from the stored value (reading it is recorded like any reveal), saving makes
 // a new version, and any earlier version can be brought back, so nothing is lost by an edit.
-function EditItem({ item, request, changed }: { item: Item; request: Request; changed: () => void }) {
+function EditItem({
+  item,
+  request,
+  changed,
+}: {
+  item: Item
+  request: Request
+  changed: () => void
+}) {
   const empty = { title: '', username: '', value: '' }
   const [editing, setEditing] = useState(false),
     [form, setForm] = useState(empty),
@@ -318,7 +352,8 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
     [versions, setVersions] = useState<Version[]>([]),
     [note, setNote] = useState(''),
     [busy, setBusy] = useState(false)
-  const loadVersions = () => request('admin/items/' + item.id + '/versions').then(setVersions, () => {})
+  const loadVersions = () =>
+    request('admin/items/' + item.id + '/versions').then(setVersions, () => {})
   useEffect(() => {
     void loadVersions()
   }, [item.id, item.version])
@@ -360,12 +395,14 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
           onSubmit={(e) => {
             e.preventDefault()
             const changes = {
-                ...(form.title !== start.title && { title: form.title }),
-                ...(form.username !== start.username && { username: form.username }),
-                ...(form.value !== start.value && { value: form.value }),
-              }
+              ...(form.title !== start.title && { title: form.title }),
+              ...(form.username !== start.username && { username: form.username }),
+              ...(form.value !== start.value && { value: form.value }),
+            }
             if (!Object.keys(changes).length) {
               setEditing(false)
+              setForm(empty)
+              setStart(empty)
               setNote('Nothing was changed')
               return
             }
@@ -374,11 +411,20 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
         >
           <label>
             Title
-            <input value={form.title} maxLength={200} required onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            <input
+              value={form.title}
+              maxLength={200}
+              required
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+            />
           </label>
           <label>
             Username
-            <input value={form.username} maxLength={500} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+            <input
+              value={form.username}
+              maxLength={500}
+              onChange={(e) => setForm({ ...form, username: e.target.value })}
+            />
           </label>
           <label>
             Stored value
@@ -423,7 +469,12 @@ function EditItem({ item, request, changed }: { item: Item; request: Request; ch
                 {v.current ? (
                   ' · current'
                 ) : (
-                  <button disabled={busy} onClick={() => void run('/restore', { version: v.version }, 'Restored as a new version')}>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void run('/restore', { version: v.version }, 'Restored as a new version')
+                    }
+                  >
                     Restore
                   </button>
                 )}
@@ -569,6 +620,10 @@ function Detail({
               <p>{workspace}</p>
             </div>
           </div>
+          <CopyableValue
+            value={itemReference(item.title, id, workspace)}
+            what="the item reference"
+          />
           {audit ? (
             <section className="readerCard">
               <h2>Activity history</h2>
@@ -658,14 +713,18 @@ function Detail({
                     <ArrowRight size={17} />
                   </a>
                   {writable && (
-                    <EditItem item={item} request={request} changed={() => {
-                      // The value shown before the change is no longer the stored one.
-                      epoch.current++
-                      V(null)
-                      M('')
-                      S(false)
-                      setReload((n) => n + 1)
-                    }} />
+                    <EditItem
+                      item={item}
+                      request={request}
+                      changed={() => {
+                        // The value shown before the change is no longer the stored one.
+                        epoch.current++
+                        V(null)
+                        M('')
+                        S(false)
+                        setReload((n) => n + 1)
+                      }}
+                    />
                   )}
                   {writable && (
                     <details className="itemMenu">

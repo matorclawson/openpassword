@@ -19,6 +19,7 @@ import {
   lstatSync,
   unlinkSync,
   renameSync,
+  rmSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -121,7 +122,35 @@ type Signer = (at: string, method: string, route: string, authorization: string,
 // `returning` is a computer the workspace removed, asking again: it signs the request with its old key, and keeps that
 // identity in place until the new one is approved, so a failed or expired attempt can be run again and still reaches the
 // workspace it was removed from.
-type Returning = { sign: Signer; aside: string }
+type Returning = { sign: Signer; aside: string; oldId: string }
+// The re-read, replacement and clean-up of an identity happen in one critical section per identity file, across processes:
+// the system grants the lock to one process at a time and takes it back however that process ends. A waiter that is
+// refused the lock for a long time stops rather than guess.
+function holdIdentity(path: string) {
+  const lock = new DatabaseSync(path + '.lock', { timeout: 20000 })
+  lock.exec('BEGIN EXCLUSIVE')
+  return () => {
+    try {
+      lock.close()
+    } catch {
+      // Already closed.
+    }
+  }
+}
+// Takes away the pending request this run was waiting on, and only that one: another command may have replaced the file
+// with a newer request since, and its key and poll token are not this run's to discard. Done under the identity lock, so
+// the file cannot change between the comparison and the removal.
+function clearPending(path: string, pendingPath: string, requestId: string) {
+  const release = holdIdentity(path)
+  try {
+    const now = JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending
+    if (now.request_id === requestId) rmSync(pendingPath, { force: true })
+  } catch {
+    // Already gone, or not readable: nothing of this run's to remove.
+  } finally {
+    release()
+  }
+}
 export async function requestConnection(origin: string, label: string, wait = delay, returning?: Returning) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const path = file(origin),
@@ -143,7 +172,7 @@ export async function requestConnection(origin: string, label: string, wait = de
     pending = JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending
     if (Date.parse(pending.expires_at) <= Date.now() || !pending.code || !pending.approve_url) {
       // Ended, or written without what it takes to show it again: ask anew.
-      unlinkSync(pendingPath)
+      clearPending(path, pendingPath, pending.request_id)
       pending = undefined
     } else {
       console.error('Still waiting for the owner to approve this computer.')
@@ -179,22 +208,47 @@ export async function requestConnection(origin: string, label: string, wait = de
       { poll_token: pending.poll_token },
     )
     if (status.state === 'approved' && status.host_id) {
-      if (returning && existsSync(path)) renameSync(path, returning.aside)
-      writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
-        mode: 0o600,
-        flag: 'wx',
-        flush: true,
-      })
-      unlinkSync(pendingPath)
-      console.log('Computer connected:', status.host_id)
-      return status.host_id
+      const release = holdIdentity(path)
+      // Under the lock already: only this run's own request is removed.
+      const clearOwn = () => {
+        try {
+          if ((JSON.parse(readFileSync(pendingPath, 'utf8')) as Pending).request_id === pending!.request_id) rmSync(pendingPath, { force: true })
+        } catch {
+          // Already gone.
+        }
+      }
+      try {
+        if (existsSync(path)) {
+          // Two commands can wait on one request. Whichever finishes second finds the first one's identity in place and
+          // must not set it aside: only the identity this run started from is replaced.
+          const current = (JSON.parse(readFileSync(path, 'utf8')) as Identity).id
+          if (current === status.host_id) {
+            clearOwn()
+            console.log('Computer connected:', status.host_id)
+            return status.host_id
+          }
+          if (!returning || current !== returning.oldId)
+            throw Error('This computer’s identity changed while it waited. Run openpassword host reconnect again.')
+          renameSync(path, returning.aside)
+        }
+        writeFileSync(path, JSON.stringify({ id: status.host_id, origin, key: pending.key }), {
+          mode: 0o600,
+          flag: 'wx',
+          flush: true,
+        })
+        clearOwn()
+        console.log('Computer connected:', status.host_id)
+        return status.host_id
+      } finally {
+        release()
+      }
     }
     if (status.state === 'denied') {
-      unlinkSync(pendingPath)
+      clearPending(path, pendingPath, pending.request_id)
       throw Error('The owner refused to connect this computer.')
     }
     if (status.state !== 'waiting') {
-      unlinkSync(pendingPath)
+      clearPending(path, pendingPath, pending.request_id)
       throw Error('No one approved this computer in time. Run the command again for a new code.')
     }
     await wait(interval * 1000)
@@ -223,7 +277,7 @@ export async function reconnect(origin: string, label: string, wait = delay) {
     const aside = path + '.removed-' + Date.now()
     console.error('This computer was removed from the workspace. Its old identity is kept until the new one is approved, then set aside at ' + aside + '.')
     console.error('The owner will see this request under Access → Approvals as well as at the link below.')
-    return requestConnection(origin, label, wait, { sign: signer, aside })
+    return requestConnection(origin, label, wait, { sign: signer, aside, oldId: identity.id })
   }
   console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
