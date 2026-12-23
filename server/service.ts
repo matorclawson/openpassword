@@ -1,4 +1,5 @@
 import { engines, claimEngineOwner } from './engines.ts'
+import { updates } from './updates.ts'
 import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
 import { handover, HandoverError, type Settlement } from './handover.ts'
@@ -1123,6 +1124,21 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS connection_items(conn TEXT PRIMARY KEY,item TEXT NOT NULL); CREATE INDEX IF NOT EXISTS connection_items_by_item ON connection_items(item)',
   )
+  // The console's Updates tab: look at the latest release, and stage one for the root unit to install (server/updates.ts).
+  const upgrades = updates({ home: dir, fetch: transport, identity: () => identity })
+  api.get('/admin/updates', async (r) => {
+    const s = session(r)
+    if (s.role !== 'owner') fail(403, 'Owner required')
+    return upgrades.check(String((r.query as { refresh?: string }).refresh ?? '') === '1')
+  })
+  api.post('/admin/updates/upgrade', async (r) => {
+    const s = session(r)
+    if (s.role !== 'owner') fail(403, 'Owner required')
+    const { version } = z.object({ version: z.string().max(20) }).strict().parse(r.body)
+    const queued = await upgrades.stage(version, 'Owner')
+    event(s.tenant, 'Upgrade requested (' + version + ')', version)
+    return queued
+  })
   api.get('/admin/items', async (r) => {
     const s = session(r)
     const { q, page } = z

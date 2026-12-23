@@ -35,6 +35,8 @@ export const approvalExempt: ReadonlySet<string> = new Set([
 // where a stored key may be sent is another (the route serves both PUT and DELETE). Moving a connection to another
 // workspace is another: it carries agent access and webhooks with it.
 export const passkeyRequired: ReadonlySet<string> = new Set([
+  // Upgrading replaces the code the service runs: a stolen session alone must not start it.
+  '/admin/updates/upgrade',
   '/admin/deposits/:id/approve',
   '/admin/connections/:id/call-policy',
   // Letting a computer receive the stored key itself is the strongest thing an owner can allow on a connection.
