@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { invocation, name } from '../packages/schemas/index.ts'
 import { chat, embeddings } from './models.ts'
+import { messagesRequest } from './messages.ts'
 import { bundleRequest } from './bundles.ts'
 import { depositRequest, depositState } from './deposits.ts'
 
@@ -391,6 +392,14 @@ export const httpContract = {
     '/v1/chat/completions': {
       post: endpoint('chat', 'Generate a completion with the model lease', {
         body: schema(chat),
+        compatible: true,
+        stream: true,
+        parameters: [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }],
+      }),
+    },
+    '/v1/messages': {
+      post: endpoint('messages', 'Generate a completion with the model lease, in the Anthropic Messages shape', {
+        body: schema(messagesRequest),
         compatible: true,
         stream: true,
         parameters: [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }],

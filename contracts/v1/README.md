@@ -73,7 +73,7 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 ## Protocol version
 
 Requests under `/v1/` carry exactly one `OpenPassword-Protocol-Version: 1`, checked before the body is read.
-`/v1/openapi.json`, `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/delegation/check` are answered without it.
+`/v1/openapi.json`, `/v1/chat/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/models` and `/v1/delegation/check` are answered without it.
 
 | code | status | meaning |
 | --- | --- | --- |
