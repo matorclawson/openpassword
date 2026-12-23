@@ -68,6 +68,7 @@ test('one click is offered to agents approved before, under their current key, w
     id,
     state,
     expires_at,
+    host_connected: true,
     agent,
     key_fingerprint: key,
     host: { id: 'h1' },
@@ -93,4 +94,7 @@ test('one click is offered to agents approved before, under their current key, w
   assert.deepEqual(ids([asked('5', 'a', 'waiting', 'new', null), asked('1', 'a')]), [])
   assert.deepEqual(ids([asked('6', 'a', 'approved', 'new'), asked('1', 'a')]), ['6'])
   assert.deepEqual(ids([asked('1', 'a')], 'release_signing_key'), [])
+  // A removed computer's lapsed approval is not offered and takes none of the three places.
+  const gone = { ...asked('9', 'z', 'expired'), host_connected: false }
+  assert.deepEqual(ids([gone, asked('1', 'a'), asked('2', 'd'), asked('3', 'e')]), ['1', '2', '3'])
 })

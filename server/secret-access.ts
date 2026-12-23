@@ -60,6 +60,8 @@ export type SecretAccessView = {
   agent: string
   key_fingerprint: string
   host: { id: string; label: string }
+  // False once the computer is removed: a lapsed approval keeps reading `expired`, so the state alone does not say.
+  host_connected: boolean
   hours: number
   item: { id: string; title: string } | null
   rule_id: string | null
@@ -164,6 +166,7 @@ export function secretAccess(
       agent: String(row.agent),
       key_fingerprint: agentKeyFingerprint(String(row.key)),
       host: { id: String(row.host), label: host ? String(host.label) : '' },
+      host_connected: !!host,
       hours: Number(row.hours),
       item: item ? { id: String(item.id), title: String(item.title) } : null,
       rule_id: row.rule ? String(row.rule) : null,

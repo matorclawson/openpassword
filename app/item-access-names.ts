@@ -21,7 +21,7 @@ export const quickHours = 8
 // Who can be allowed with one click: agents the owner approved before, the latest askers first, three at most. `requests` is
 // newest first, as the server lists them. An agent is its computer and name, under the key of its newest request only, so a
 // key it has replaced is never offered. Its newest decided request under that key has to be an approval, still running or
-// run out: one the owner revoked or denied, or whose computer is gone, is not offered. One that already has a rule for this
+// run out: one the owner revoked or denied is not offered, nor is one whose computer has been removed. One that already has a rule for this
 // item, or a rule under this name for any item, is left to Give access and Approvals. A release signing key is never offered
 // here: each of its uses is approved.
 export function quickGrants<
@@ -29,6 +29,7 @@ export function quickGrants<
     id: string
     state: string
     expires_at: string | null
+    host_connected: boolean
     agent: string
     key_fingerprint: string
     host: { id: string }
@@ -60,8 +61,8 @@ export function quickGrants<
     const undecided = r.state === 'waiting' || (r.state === 'expired' && r.expires_at === null)
     if (undecided || decided.has(agent) || currentKey.get(agent) !== r.key_fingerprint) continue
     decided.add(agent)
-    if ((r.state === 'approved' || r.state === 'expired') && !have.has(recipient(r)))
-      offered.push(r)
+    const approved = r.state === 'approved' || r.state === 'expired'
+    if (approved && r.host_connected && !have.has(recipient(r))) offered.push(r)
   }
   return offered.slice(0, 3)
 }

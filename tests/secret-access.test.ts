@@ -382,6 +382,10 @@ test('a removed computer, a deleted item and `secret drop` each end a file', asy
   w.vault('UPDATE cli_hosts SET revoked=1 WHERE id=?', w.first.id)
   await sweep(w.deps())
   assert.ok(!existsSync(path), 'removing the computer ends it')
+  // A lapsed approval still reads `expired` for a removed computer, so the list also says the computer is gone.
+  w.vault('UPDATE secret_access SET expires=? WHERE host=?', Date.now() - 1, w.first.id)
+  const lapsed = (await w.list()).requests.find((r: { state: string }) => r.state === 'expired')
+  assert.equal(lapsed.host_connected, false)
 })
 
 test('`secret exec --secret` puts the key in the command’s environment and nowhere else', async (t) => {
