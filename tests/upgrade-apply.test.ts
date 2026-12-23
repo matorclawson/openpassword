@@ -295,3 +295,15 @@ test('a stray file in the inbox is not a request, and a request is cleared befor
   assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
   assert.equal(existsSync(join(w.paths.spool, 'inbox', 'notes.txt')), true)
 })
+
+test('a request that cannot be claimed is refused before the installer is asked', (t) => {
+  const w = world(t)
+  const file = w.request('0.6.0')
+  // A folder inside the version folder: the non-recursive clean cannot remove it, so the claim fails.
+  mkdirSync(join(w.paths.spool, 'staging/0.6.0/trap'))
+  const result = apply(w.paths, file)
+  assert.deepEqual([result.state, result.code], ['rejected', 'claim'])
+  assert.equal(w.asked(), null)
+  assert.equal(w.outcome().code, 'claim')
+  assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
+})

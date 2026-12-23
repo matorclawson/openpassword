@@ -364,9 +364,16 @@ export function apply(paths: Paths, file: string, now = () => new Date()): Resul
     })
     // The request and its staging are cleared before the installer runs, while this release's own files are certain to exist: the
     // archive is already a private copy, and a failed install is recorded below, so nothing is left to run again.
+    // The request is claimed first: if it cannot be cleared, nothing is installed, so a failed claim can never leave an
+    // install that already ran queued to run again.
     try {
       helper(paths, ['clean', file, request.version])
-    } catch {}
+    } catch {
+      return reject(
+        'claim',
+        'The request could not be cleared from the spool, so nothing was installed',
+      )
+    }
     const run = spawnSync(
       paths.installer,
       ['--install', archive, request.sha256, request.version, request.commit],
