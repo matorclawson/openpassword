@@ -58,3 +58,34 @@ test("another tool's entries in the earlier place are not this tool's state", (t
   rmSync(place, { recursive: true })
   assert.equal(stateDir('openpassword-cli', earlier, { ZEO_ROOT: root }, ['hosts']), earlier)
 })
+
+test('a leftover request does not conflict with the identity in the other place', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'paths-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const root = join(base, 'zeo'),
+    earlier = join(base, 'hosts'),
+    place = join(root, 'state', 'openpassword-host')
+  const settled = { active: /\.json$/, leftover: /\.json\.(pending|lock)$/ }
+  const at = () => stateDir('openpassword-host', earlier, { ZEO_ROOT: root }, [], settled)
+  mkdirSync(earlier, { recursive: true })
+  mkdirSync(place, { recursive: true })
+  writeFileSync(join(earlier, 'a.json'), 'i')
+  writeFileSync(join(place, 'a.json.pending'), 'p')
+  writeFileSync(join(place, 'a.json.lock'), '')
+  assert.equal(at(), earlier)
+  // Anything else beside the leftover is state: refused.
+  writeFileSync(join(place, 'a.json.removed-1'), 'r')
+  assert.throws(at)
+  rmSync(join(place, 'a.json.removed-1'))
+  // The other way round.
+  writeFileSync(join(place, 'a.json'), 'i')
+  rmSync(join(earlier, 'a.json'))
+  writeFileSync(join(earlier, 'a.json.pending'), 'p')
+  assert.equal(at(), place)
+  // Two identities, or none, cannot be told apart.
+  writeFileSync(join(earlier, 'a.json'), 'i')
+  assert.throws(at)
+  rmSync(join(earlier, 'a.json'))
+  rmSync(join(place, 'a.json'))
+  assert.throws(at)
+})

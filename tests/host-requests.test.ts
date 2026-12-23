@@ -281,8 +281,8 @@ test(
 
     // The identity works: the broker knows this computer by its signature. This process serves the CLI, so each run
     // is awaited, never run synchronously.
-    async function cli(args: string[], input = '') {
-      const run = spawn(process.execPath, ['packages/cli/dist/index.js', ...args], { env })
+    async function cli(args: string[], input = '', environment: NodeJS.ProcessEnv = env) {
+      const run = spawn(process.execPath, ['packages/cli/dist/index.js', ...args], { env: environment })
       let stdout = '',
         stderr = ''
       run.stdout.on('data', (part) => (stdout += part))
@@ -306,6 +306,12 @@ test(
     assert.equal(self.status, 0, self.stderr)
     assert.equal(JSON.parse(self.stdout).host_id, approved.json().host_id)
     assert.equal(JSON.parse(self.stdout).label, 'Synthetic runner')
+    assert.match(self.stderr, /Connected as Synthetic runner to /)
+    // Without the bridge's setting, the account that holds the identity is still told it is connected.
+    const { OPENPASSWORD_HOST_SOCKET: _, ...unbridged } = env
+    const direct = await cli(['host', 'status'], '', unbridged)
+    assert.equal(direct.status, 0, direct.stderr)
+    assert.equal(JSON.parse(direct.stdout).host_id, approved.json().host_id)
     // Asking again is refused while this computer is connected, and names how to start over.
     const again = await cli(['host', 'connect'], '\n')
     assert.notEqual(again.status, 0)
