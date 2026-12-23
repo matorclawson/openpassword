@@ -1,0 +1,156 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { apply, newer, parseRequest, requestSchema, signedMessage, type Paths } from '../deploy/upgrade-apply.ts'
+
+// The root side of the console's Upgrade, run against a temporary root with a stand-in installer.
+const commit = 'a'.repeat(40)
+function world(t: { after: (f: () => void) => void }, options: { trust?: boolean; marker?: boolean; installer?: string } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'op-apply-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const paths: Paths = {
+    spool: join(root, 'spool'),
+    state: join(root, 'state'),
+    trust: join(root, 'etc', 'release-trust.pub'),
+    unsignedMarker: join(root, 'etc', 'unsigned-ok'),
+    scratch: join(root, 'scratch'),
+    installer: join(root, 'upgrade.sh'),
+    running: () => '0.5.9',
+    rootUid: process.getuid!(),
+  }
+  for (const d of ['spool/staging', 'spool/inbox', 'etc']) mkdirSync(join(root, d), { recursive: true })
+  const keys = generateKeyPairSync('ed25519')
+  if (options.trust !== false) {
+    writeFileSync(paths.trust, keys.publicKey.export({ type: 'spki', format: 'pem' }), { mode: 0o644 })
+    chmodSync(paths.trust, 0o644)
+  }
+  if (options.marker) writeFileSync(paths.unsignedMarker, '', { mode: 0o644 })
+  // The stand-in installer records what it was asked and where the archive was read from.
+  writeFileSync(paths.installer, options.installer ?? `#!/bin/sh\necho "$@" > ${root}/installer.args\nexit 0\n`, { mode: 0o755 })
+  const stage = (version: string, body = 'archive-bytes-' + version) => {
+    const name = `openpassword-${version}-linux-x64.tar.gz`
+    mkdirSync(join(paths.spool, 'staging', version), { recursive: true })
+    writeFileSync(join(paths.spool, 'staging', version, name), body)
+    const digest = createHash('sha256').update(body).digest('hex')
+    writeFileSync(join(paths.spool, 'staging', version, name + '.sig'), sign(null, Buffer.from(signedMessage(name, version, commit, digest)), keys.privateKey).toString('base64'))
+    return { name, digest }
+  }
+  const request = (version: string, extra: Record<string, unknown> = {}, file = 'r1.json') => {
+    const { name, digest } = stage(version)
+    const r = {
+      schema: requestSchema,
+      version,
+      commit,
+      sha256: digest,
+      archive: `staging/${version}/${name}`,
+      signature: `staging/${version}/${name}.sig`,
+      requested_by: 'Owner',
+      requested_at: '2026-12-23T00:00:00.000Z',
+      ...extra,
+    }
+    writeFileSync(join(paths.spool, 'inbox', file), JSON.stringify(r))
+    return file
+  }
+  const outcome = () => JSON.parse(readFileSync(join(paths.state, 'last-upgrade.json'), 'utf8'))
+  const asked = () => (existsSync(join(root, 'installer.args')) ? readFileSync(join(root, 'installer.args'), 'utf8').trim() : null)
+  return { root, paths, keys, request, stage, outcome, asked }
+}
+
+test('a signed, newer, intact release is installed from a private copy, and the request and staging are cleared', (t) => {
+  const w = world(t)
+  const file = w.request('0.6.0')
+  const result = apply(w.paths, file)
+  assert.deepEqual(result, { state: 'installed', version: '0.6.0' })
+  const args = w.asked()!.split(' ')
+  assert.equal(args[0], '--install')
+  // The installer read a copy in root's scratch, not the broker-writable staging file.
+  assert.ok(args[1].startsWith(w.paths.scratch) || args[1].includes('/scratch/'), args[1])
+  assert.deepEqual(args.slice(3), ['0.6.0', commit])
+  assert.deepEqual(w.outcome(), { ...w.outcome(), state: 'installed', version: '0.6.0', from: '0.5.9', signed: true })
+  assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
+  assert.equal(existsSync(join(w.paths.spool, 'staging', '0.6.0')), false)
+  assert.deepEqual(readdirSync(w.paths.scratch), [], 'no copy is left behind')
+})
+
+test('what is refused is refused before the installer is asked, and is moved aside with its reason', (t) => {
+  const refused = (code: string, setup: (w: ReturnType<typeof world>) => string, options = {}) => {
+    const w = world(t, options)
+    const file = setup(w)
+    const result = apply(w.paths, file)
+    assert.equal(result.state, 'rejected', code)
+    assert.equal(result.code, code)
+    assert.equal(w.asked(), null, code + ': the installer was not asked')
+    assert.equal(w.outcome().code, code)
+    assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
+    assert.equal(readdirSync(join(w.paths.spool, 'rejected')).length, 1)
+  }
+  refused('digest', (w) => {
+    const f = w.request('0.6.0')
+    // The archive changed after the broker checked it.
+    writeFileSync(join(w.paths.spool, 'staging/0.6.0/openpassword-0.6.0-linux-x64.tar.gz'), 'swapped')
+    return f
+  })
+  refused('signature', (w) => {
+    const f = w.request('0.6.0')
+    writeFileSync(join(w.paths.spool, 'staging/0.6.0/openpassword-0.6.0-linux-x64.tar.gz.sig'), Buffer.alloc(64).toString('base64'))
+    return f
+  })
+  refused('signature', (w) => {
+    // A signature for another version does not carry over.
+    const other = w.stage('0.6.1')
+    const f = w.request('0.6.0')
+    writeFileSync(join(w.paths.spool, 'staging/0.6.0/openpassword-0.6.0-linux-x64.tar.gz.sig'), readFileSync(join(w.paths.spool, 'staging/0.6.1', other.name + '.sig')))
+    return f
+  })
+  refused('unsigned', (w) => w.request('0.6.0', { signature: null }))
+  refused('no_trust_key', (w) => w.request('0.6.0'), { trust: false })
+  refused('not_newer', (w) => w.request('0.5.9'))
+  refused('not_newer', (w) => w.request('0.4.0'))
+  refused('malformed', (w) => w.request('0.6.0', { extra: 'x' }))
+  refused('malformed', (w) => w.request('0.6.0', { version: '0.6' }))
+  refused('malformed', (w) => w.request('0.6.0', { archive: 'staging/../../etc/passwd' }))
+  refused('malformed', (w) => w.request('0.6.0', { sha256: 'abc' }))
+  refused('path', (w) => {
+    const f = w.request('0.6.0')
+    const archive = join(w.paths.spool, 'staging/0.6.0/openpassword-0.6.0-linux-x64.tar.gz')
+    rmSync(archive)
+    symlinkSync('/etc/hosts', archive)
+    return f
+  })
+  refused('path', (w) => {
+    const f = w.request('0.6.0')
+    rmSync(join(w.paths.spool, 'staging/0.6.0'), { recursive: true })
+    symlinkSync(w.root, join(w.paths.spool, 'staging/0.6.0'))
+    return f
+  })
+  refused('trust', (w) => {
+    chmodSync(w.paths.trust, 0o666)
+    return w.request('0.6.0')
+  })
+})
+
+test('with no trust key, an unsigned release installs only when the operator has set the marker, and says it was unsigned', (t) => {
+  const w = world(t, { trust: false, marker: true })
+  const result = apply(w.paths, w.request('0.6.0', { signature: null }))
+  assert.equal(result.state, 'installed')
+  assert.equal(w.outcome().signed, false)
+})
+
+test('a failing installer is recorded as failed with its last words, and the request is not left to run again', (t) => {
+  const w = world(t, { installer: '#!/bin/sh\necho "health check failed; rolled back" >&2\nexit 7\n' })
+  const file = w.request('0.6.0')
+  assert.deepEqual(apply(w.paths, file), { state: 'failed', code: 'installer', version: '0.6.0' })
+  assert.equal(w.outcome().status, 7)
+  assert.match(w.outcome().message, /rolled back/)
+  assert.equal(existsSync(join(w.paths.spool, 'inbox', file)), false)
+})
+
+test('versions compare as numbers, and a request has exactly its members', () => {
+  assert.ok(newer('0.10.0', '0.9.9') && newer('1.0.0', '0.99.99') && !newer('0.5.9', '0.5.9') && !newer('0.5.8', '0.5.9'))
+  assert.throws(() => parseRequest('not json'), /not JSON/)
+  assert.throws(() => parseRequest('[]'), /not an object/)
+  assert.throws(() => parseRequest(JSON.stringify({ schema: requestSchema })), /other members/)
+})
