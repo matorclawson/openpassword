@@ -1,7 +1,34 @@
 'use client'
 import { useState } from 'react'
-import { KeyRound, Plus, X } from 'lucide-react'
+import {
+  Banknote,
+  CreditCard,
+  Database,
+  FileText,
+  KeyRound,
+  LogIn,
+  NotebookPen,
+  Plus,
+  Server,
+  Signature,
+  Terminal,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { templates, type Template } from './item-templates'
+
+const icons: Record<string, LucideIcon> = {
+  api_credentials: KeyRound,
+  login: LogIn,
+  ssh_key: Terminal,
+  card: CreditCard,
+  bank_account: Banknote,
+  database: Database,
+  server: Server,
+  secure_note: NotebookPen,
+  release_signing_key: Signature,
+  document: FileText,
+}
 
 // The New item dialog's body: first a gallery of templates, then the form for the one chosen. The form's inputs are read
 // by `itemBody` (app/item-templates.ts) when the dialog is saved, so everything here is a named input.
@@ -13,18 +40,21 @@ export function NewItem({ preset }: { preset?: string }) {
   if (!chosen)
     return (
       <div className="templateGallery" role="group" aria-label="Item type">
-        {templates.map((t) => (
-          <button
-            type="button"
-            key={t.category}
-            className="templateCard"
-            onClick={() => setChosen(t)}
-          >
-            <KeyRound size={22} aria-hidden="true" />
-            <strong>{t.name}</strong>
-            <small>{t.hint}</small>
-          </button>
-        ))}
+        {templates.map((t) => {
+          const Icon = icons[t.category] ?? KeyRound
+          return (
+            <button
+              type="button"
+              key={t.category}
+              className="templateCard"
+              onClick={() => setChosen(t)}
+            >
+              <Icon size={22} aria-hidden="true" />
+              <strong>{t.name}</strong>
+              <small>{t.hint}</small>
+            </button>
+          )
+        })}
         <p className="note">
           A credential only you can unlock goes in <a href="/private-vault">your private vault</a>.
         </p>

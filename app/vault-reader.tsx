@@ -907,6 +907,7 @@ function Detail({
                     <ItemAccess
                       itemId={id}
                       title={item.title}
+                      category={item.category}
                       request={request}
                       changed={() => setReload((n) => n + 1)}
                     />

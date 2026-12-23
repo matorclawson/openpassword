@@ -13,6 +13,8 @@ export const categories = [
   'api_credentials',
   'login',
   'ssh_key',
+  'card',
+  'bank_account',
   'database',
   'server',
   'secure_note',
