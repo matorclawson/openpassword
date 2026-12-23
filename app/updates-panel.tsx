@@ -9,6 +9,8 @@ type Check = {
   updatable: boolean
   latest: {
     version: string
+    commit: string | null
+    sha256: string | null
     notes: string
     url: string
     published: string
@@ -82,7 +84,12 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     setAsking(true)
     setProblem('')
     try {
-      await request('admin/updates/upgrade', { version: latest.version })
+      // What was shown is named back, so a release published again under the same version is not installed unseen.
+      await request('admin/updates/upgrade', {
+        version: latest.version,
+        commit: latest.commit,
+        sha256: latest.sha256,
+      })
       setConfirming(false)
       await read(true)
     } catch (e) {
