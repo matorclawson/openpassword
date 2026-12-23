@@ -2495,3 +2495,34 @@ dialog:has(.templateGallery) form > button.primary:last-of-type {
   color: var(--quiet);
   font-size: 0.9em;
 }
+
+/* Activity filters. */
+.feedFilters {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chipRow > span {
+  min-width: 3.5rem;
+  color: var(--quiet);
+  font-size: 0.85em;
+}
+.chip {
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: none;
+  color: var(--ink);
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.chip.on {
+  background: var(--color-muted);
+  font-weight: 600;
+}

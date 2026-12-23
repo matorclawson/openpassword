@@ -129,7 +129,11 @@ type Tab = (typeof tabs)[number][0]
 const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
   { name: 'Vault', home: 'Vault items', pages: ['Vault items', 'Private vault'] },
   { name: 'Approvals', home: 'Approvals', pages: ['Approvals'] },
-  { name: 'Agents & Access', home: 'Agent access', pages: ['Agent access', 'Connections', 'Integrations', 'Consumption'] },
+  {
+    name: 'Agents & Access',
+    home: 'Agent access',
+    pages: ['Agent access', 'Connections', 'Integrations', 'Consumption'],
+  },
   { name: 'Activity', home: 'Activity', pages: ['Activity'] },
   { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Team overview'] },
 ]
@@ -800,7 +804,8 @@ export default function Page() {
       <div className="grow">
         <strong>Add a key for {d.provider_name}</strong>
         <small>
-          {d.label} · from “{d.host.label || d.host.id}” · key fingerprint <code>{d.fingerprint}</code>
+          {d.label} · from “{d.host.label || d.host.id}” · key fingerprint{' '}
+          <code>{d.fingerprint}</code>
         </small>
       </div>
       <a href={'/deposits/' + d.id}>Review</a>
@@ -984,7 +989,13 @@ export default function Page() {
                 <Icon size={18} />
                 {sp.name}
                 {waiting > 0 && (
-                  <b aria-label={sp.name === 'Activity' ? waiting + ' agent requests waiting' : waiting + ' waiting'}>
+                  <b
+                    aria-label={
+                      sp.name === 'Activity'
+                        ? waiting + ' agent requests waiting'
+                        : waiting + ' waiting'
+                    }
+                  >
                     {waiting}
                   </b>
                 )}
@@ -1040,12 +1051,17 @@ export default function Page() {
         </header>
         {(() => {
           const space = spaces.find((x) => x.pages.includes(tab))
-          const pages = space?.pages.filter((t) => t !== 'Team overview' || w.role === 'owner') ?? []
+          const pages =
+            space?.pages.filter((t) => t !== 'Team overview' || w.role === 'owner') ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>
               {pages.map((t) => (
                 <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
-                  {t}
+                  {(
+                    { 'Agent access': 'Agents & Hosts', Consumption: 'Usage' } as Partial<
+                      Record<Tab, string>
+                    >
+                  )[t] ?? t}
                 </a>
               ))}
             </nav>
@@ -1310,7 +1326,9 @@ export default function Page() {
                         <span
                           className={
                             'pill ' +
-                            (!c.active || (c.access_expires_at && c.access_expires_at <= Date.now()) ? 'bad' : 'ok')
+                            (!c.active || (c.access_expires_at && c.access_expires_at <= Date.now())
+                              ? 'bad'
+                              : 'ok')
                           }
                         >
                           {!c.active
@@ -1370,8 +1388,9 @@ export default function Page() {
                           <div className="grow">
                             <strong>{g.label}</strong>
                             <small>
-                              {g.host || 'Not tied to a computer'} · <span className={'pill ' + grantTone(g)}>{grantState(g)}</span> · Expires{' '}
-                              {stamp(g.expires)}
+                              {g.host || 'Not tied to a computer'} ·{' '}
+                              <span className={'pill ' + grantTone(g)}>{grantState(g)}</span> ·
+                              Expires {stamp(g.expires)}
                             </small>
                             {(() => {
                               const c = w.connections.find((c) => c.id === g.connection_id)
@@ -1435,9 +1454,9 @@ export default function Page() {
                   !given &&
                   !w.approvals.some((a) => a.id === linked) && (
                     <p role="status">
-                      That request is not waiting here. It may have been decided or have expired, or it
-                      may belong to another workspace or to a connection your account cannot approve:
-                      check which workspace you are in. Anything waiting here is below.
+                      That request is not waiting here. It may have been decided or have expired, or
+                      it may belong to another workspace or to a connection your account cannot
+                      approve: check which workspace you are in. Anything waiting here is below.
                     </p>
                   )}
                 {tab === 'Approvals' && w.role === 'owner' && (
@@ -1449,8 +1468,8 @@ export default function Page() {
                       <div className="grow">
                         <strong>{h.label} is asking to connect again</strong>
                         <small>
-                          <span className="pill warn">Pending</span> It was removed from this workspace. Compare the
-                          code <code>{h.code}</code> with its terminal.
+                          <span className="pill warn">Pending</span> It was removed from this
+                          workspace. Compare the code <code>{h.code}</code> with its terminal.
                         </small>
                       </div>
                       <a className="button" href={'/computers/approve/' + h.id}>
@@ -1908,7 +1927,13 @@ export default function Page() {
                 options={[
                   { value: 'personal', label: 'Me', hint: 'Private until shared' },
                   ...(w.role === 'owner'
-                    ? [{ value: 'organization', label: 'Organization', hint: 'Everyone in this workspace' }]
+                    ? [
+                        {
+                          value: 'organization',
+                          label: 'Organization',
+                          hint: 'Everyone in this workspace',
+                        },
+                      ]
                     : []),
                 ]}
               />
@@ -1921,7 +1946,9 @@ export default function Page() {
                 Connection label (Required)
                 <input
                   name="label"
-                  defaultValue={w.connections.find((connection) => connection.id === selected)?.label}
+                  defaultValue={
+                    w.connections.find((connection) => connection.id === selected)?.label
+                  }
                   required
                   onInput={(event) => {
                     const input = event.currentTarget
@@ -1996,7 +2023,9 @@ export default function Page() {
             {['connection', 'rotate'].includes(modal) && w.role !== 'viewer' && (
               <ItemPicker request={request} selected={sourceItem} select={setSourceItem} />
             )}
-            {modal === 'rotate' && <p>Existing agent access will use the replacement credential.</p>}
+            {modal === 'rotate' && (
+              <p>Existing agent access will use the replacement credential.</p>
+            )}
             {modal === 'reconnect' && (
               <>
                 <p>
@@ -2093,8 +2122,16 @@ export default function Page() {
                   legend="Role (Required)"
                   defaultValue="viewer"
                   options={[
-                    { value: 'viewer', label: 'Viewer', hint: 'Can see what exists and the history' },
-                    { value: 'editor', label: 'Editor', hint: 'Can open shared passwords and give access' },
+                    {
+                      value: 'viewer',
+                      label: 'Viewer',
+                      hint: 'Can see what exists and the history',
+                    },
+                    {
+                      value: 'editor',
+                      label: 'Editor',
+                      hint: 'Can open shared passwords and give access',
+                    },
                   ]}
                 />
               </>
@@ -2190,8 +2227,8 @@ export default function Page() {
                       required={checked.includes(templateSendAction)}
                     />
                     <small>
-                      Template and free-form sends count together, per day (UTC), whoever they are from or to,
-                      and you still approve each one.{' '}
+                      Template and free-form sends count together, per day (UTC), whoever they are
+                      from or to, and you still approve each one.{' '}
                       {checked.includes(templateSendAction)
                         ? 'Template messages are never sent without this limit.'
                         : 'Leave empty for no daily limit.'}
@@ -2203,8 +2240,8 @@ export default function Page() {
                     Calls it may make without asking, until this access ends (Optional)
                     <input name="call_budget" type="number" min="1" max="1000" />
                     <small>
-                      Up to this many image calls or key reveals are made without asking you. Leave empty to be asked
-                      every time.
+                      Up to this many image calls or key reveals are made without asking you. Leave
+                      empty to be asked every time.
                     </small>
                   </label>
                 )}
@@ -2262,7 +2299,9 @@ export default function Page() {
                       </label>
                       <label className="check">
                         <input type="checkbox" name="add_missing_limit" />
-                        <span>If a request sets no length limit, use the agent access limit (Optional)</span>
+                        <span>
+                          If a request sets no length limit, use the agent access limit (Optional)
+                        </span>
                       </label>
                       <details>
                         <summary>Spending limit (Optional)</summary>
@@ -2332,7 +2371,11 @@ export default function Page() {
                       legend="How the agent receives it (Required)"
                       defaultValue="enroll"
                       options={[
-                        { value: 'enroll', label: 'A one-time code', hint: 'For the command-line client' },
+                        {
+                          value: 'enroll',
+                          label: 'A one-time code',
+                          hint: 'For the command-line client',
+                        },
                         { value: 'api', label: 'API access tokens' },
                       ]}
                     />

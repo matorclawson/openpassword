@@ -1,7 +1,14 @@
 'use client'
 import { useEffect, useState } from 'react'
 
-type Event = { id: number; action: string; actor: string; subject: string; at: number }
+type Event = {
+  id: number
+  action: string
+  actor: string
+  subject: string
+  at: number
+  subject_title?: string | null
+}
 
 // Follows the workspace's activity by long-polling until `signal` aborts. `onEvents` gets each page of new events,
 // newest first, and `first` says whether it is the initial page; `onStatus` gets the connection state in words.
@@ -80,14 +87,57 @@ export function ActivityFeed({
     )
     return () => controller.abort()
   }, [])
+  const [filters, setFilters] = useState<{ agent?: string; item?: string; action?: string }>({})
+  const [page, setPage] = useState(1)
+  // An item named by its title, whether or not the workspace payload lists it; one since deleted says so.
+  const subjectName = (e: Event) =>
+    describe(e.subject)?.label ??
+    e.subject_title ??
+    (e.subject.startsWith('item_') ? 'a deleted item' : e.subject)
   const name = (id: string) => describe(id)?.label ?? id
-  const visible = events.filter((e) =>
-    [e.action, e.actor, e.subject, name(e.actor), name(e.subject)]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+  const isItem = (e: Event) => e.subject.startsWith('item_')
+  const visible = events
+    .filter((e) =>
+      [e.action, e.actor, e.subject, name(e.actor), subjectName(e)]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+    )
+    .filter(
+      (e) =>
+        (!filters.agent || name(e.actor) === filters.agent) &&
+        (!filters.item || (isItem(e) && subjectName(e) === filters.item)) &&
+        (!filters.action || e.action === filters.action),
+    )
+  const pageSize = 25
+  const pages = Math.max(1, Math.ceil(visible.length / pageSize))
+  const shown = visible.slice(
+    (Math.min(page, pages) - 1) * pageSize,
+    Math.min(page, pages) * pageSize,
   )
-  const link = (id: string) => {
+  // The few most frequent values of a column of the loaded events, as chips.
+  const top = (values: string[]) =>
+    [...values.reduce((m, v) => m.set(v, (m.get(v) ?? 0) + 1), new Map<string, number>())]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([v]) => v)
+  const chips: [keyof typeof filters, string, string[]][] = [
+    ['agent', 'Agent', top(events.map((e) => name(e.actor)))],
+    ['item', 'Item', top(events.filter(isItem).map(subjectName))],
+    ['action', 'Action', top(events.map((e) => e.action))],
+  ]
+  const link = (e: Event) => {
+    const d = describe(e.subject)
+    if (d) return d.href ? <a href={d.href}>{d.label}</a> : <>{d.label}</>
+    if (isItem(e))
+      return e.subject_title ? (
+        <a href={'/vault/' + e.subject}>{e.subject_title}</a>
+      ) : (
+        <>a deleted item</>
+      )
+    return <code>{e.subject}</code>
+  }
+  const actorLink = (id: string) => {
     const d = describe(id)
     if (!d) return <code>{id}</code>
     return d.href ? <a href={d.href}>{d.label}</a> : <>{d.label}</>
@@ -97,12 +147,35 @@ export function ActivityFeed({
       <small className="feedStatus" role="status">
         {status}
       </small>
-      {visible.map((e) => (
+      <div className="feedFilters">
+        {chips.map(([key, label, values]) =>
+          values.length > 1 || filters[key] ? (
+            <div key={key} role="group" aria-label={label + ' filter'} className="chipRow">
+              <span>{label}</span>
+              {values.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={filters[key] === v ? 'chip on' : 'chip'}
+                  aria-pressed={filters[key] === v}
+                  onClick={() => {
+                    setFilters({ ...filters, [key]: filters[key] === v ? undefined : v })
+                    setPage(1)
+                  }}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          ) : null,
+        )}
+      </div>
+      {shown.map((e) => (
         <article key={e.id}>
           <div className="grow">
             <strong>{e.action}</strong>
             <small>
-              {link(e.actor)} · {link(e.subject)}
+              {actorLink(e.actor)} · {link(e)}
             </small>
           </div>
           <time dateTime={new Date(e.at).toISOString()}>
@@ -113,7 +186,26 @@ export function ActivityFeed({
           </time>
         </article>
       ))}
-      {!visible.length && <p>{query ? 'No matching events.' : 'Waiting for activity.'}</p>}
+      {!visible.length && (
+        <p>
+          {query || Object.values(filters).some(Boolean)
+            ? 'No matching events.'
+            : 'Waiting for activity.'}
+        </p>
+      )}
+      {pages > 1 && (
+        <div className="pager">
+          <button aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            ‹
+          </button>
+          <span>
+            Page {Math.min(page, pages)} of {pages}
+          </span>
+          <button aria-label="Next page" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+            ›
+          </button>
+        </div>
+      )}
     </>
   )
 }
