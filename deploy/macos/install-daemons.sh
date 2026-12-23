@@ -214,17 +214,20 @@ exec '$node' '$lib/current/openpassword-cli.cjs' "\$@"
 COMMAND
 }
 install_command() { # the account's home
-  local target=$1/.local/bin/openpassword
+  local target=$1/.local/bin/openpassword staged
   if as_user test -e "$target" || as_user test -L "$target"; then
-    if ! as_user grep -qxF "$command_mark" "$target"; then
+    if ! as_user grep -qxF "$command_mark" "$target" 2>/dev/null; then
       echo "NOTE: $target was not written by this installer, so it is left as it is."
       return 0
     fi
   fi
   as_user mkdir -p "$1/.local/bin" || return 1
-  command_script | as_user tee "$target.new" >/dev/null || return 1
-  as_user chmod 0755 "$target.new" || return 1
-  as_user mv -f "$target.new" "$target" || return 1
+  # Staged under a name made for this run, so no file that is already there is written over or moved.
+  staged=$(as_user mktemp "$1/.local/bin/.openpassword.XXXXXX") || return 1
+  if ! { command_script | as_user tee "$staged" >/dev/null && as_user chmod 0755 "$staged" && as_user mv -f "$staged" "$target"; }; then
+    as_user rm -f "$staged"
+    return 1
+  fi
   echo "The command is $target; put $1/.local/bin on the PATH if it is not there."
 }
 # Every way out of the cutover goes through here.

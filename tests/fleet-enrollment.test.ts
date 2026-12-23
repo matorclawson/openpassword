@@ -481,8 +481,11 @@ install_command '${home}'`],
     '',
   ])
   assert.equal(run({ OPENPASSWORD_BROKER: 'https://other.example' })[0], 'https://other.example')
-  // Run again over its own command.
+  // Run again over its own command. A file beside it, whatever its name, is not the installer's to use.
+  writeFileSync(command + '.new', 'kept\n')
   assert.equal(install().status, 0)
+  assert.equal(readFileSync(command + '.new', 'utf8'), 'kept\n')
+  assert.deepEqual(readdirSync(join(home, '.local/bin')).sort(), ['openpassword', 'openpassword.new'])
   writeFileSync(command, 'someone’s own\n')
   const left = install()
   assert.equal(left.status, 0, left.stderr)
