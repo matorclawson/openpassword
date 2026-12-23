@@ -343,6 +343,7 @@ test('a finished cutover leaves the state in the new folder, the old path linkin
   assert.equal(existsSync(c.plist('ac.zeo.openpassword.bridge')), false)
   assert.equal(readlinkSync(join(c.lib, 'current')), 'versions/two')
   // Run again, over its own result: the link is kept and nothing is moved.
+  mkdirSync(c.keep) // each run of the installer makes its own; the last one's went with it
   const again = c.run(`stop_jobs '${c.daemons}' '${c.keep}'; move_state "$old_state" "$state"; echo moved=$moved; finish_cutover '${c.daemons}' "$old_state"`, '')
   assert.equal(again.status, 0, again.out)
   assert.match(again.out, /moved=0/)
