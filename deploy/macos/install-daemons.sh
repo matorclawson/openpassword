@@ -6,7 +6,8 @@
 # DIR/state/openpassword-host, where they were before, becomes a link to the state folder, so socket paths already in use keep
 # working. One run per computer, as root:
 #   sudo bash install-daemons.sh --user ACCOUNT --zeo-root DIR --broker URL --node NODE --client FILE --client-sha256 HEX
-# With --print DIR nothing is installed: the two plists are written to DIR for reading.
+# The account also gets the command ~ACCOUNT/.local/bin/openpassword, which runs that client with the daemons' settings.
+# With --print DIR nothing is installed: the two plists and the command are written to DIR for reading.
 # With --check-path file|dir PATH nothing is installed: it says whether root or the caller alone can change PATH.
 # The computer is connected separately (`openpassword host connect`, or `host fleet`), as ACCOUNT.
 set -euo pipefail
@@ -198,6 +199,37 @@ finish_cutover() { # the LaunchDaemons folder, the old state folder
   rm -f "$1/$legacy_label.plist"
   [ "$moved" != 1 ] || as_user rm -rf "$2.before-layout"
 }
+# The account's `openpassword` command: the installed client with the daemons' server, socket and identity, so a shell
+# needs no settings to speak of this computer. A setting already in the environment stands. Written as the account,
+# never as root, and only where there is nothing or an earlier one of this installer's.
+command_mark='# Written by the OpenPassword daemon installer.'
+command_script() {
+  cat <<COMMAND
+#!/bin/sh
+$command_mark
+export OPENPASSWORD_BROKER="\${OPENPASSWORD_BROKER:-$broker}"
+export OPENPASSWORD_HOST_SOCKET="\${OPENPASSWORD_HOST_SOCKET:-$sock}"
+export OPENPASSWORD_HOST_HOME="\${OPENPASSWORD_HOST_HOME:-$state}"
+exec '$node' '$lib/current/openpassword-cli.cjs' "\$@"
+COMMAND
+}
+install_command() { # the account's home
+  local target=$1/.local/bin/openpassword staged
+  if as_user test -e "$target" || as_user test -L "$target"; then
+    if ! as_user grep -qxF "$command_mark" "$target" 2>/dev/null; then
+      echo "NOTE: $target was not written by this installer, so it is left as it is."
+      return 0
+    fi
+  fi
+  as_user mkdir -p "$1/.local/bin" || return 1
+  # Staged under a name made for this run, so no file that is already there is written over or moved.
+  staged=$(as_user mktemp "$1/.local/bin/.openpassword.XXXXXX") || return 1
+  if ! { command_script | as_user tee "$staged" >/dev/null && as_user chmod 0755 "$staged" && as_user mv -f "$staged" "$target"; }; then
+    as_user rm -f "$staged"
+    return 1
+  fi
+  echo "The command is $target; put $1/.local/bin on the PATH if it is not there."
+}
 # Every way out of the cutover goes through here.
 cutover_exit() {
   local status=$?
@@ -286,6 +318,7 @@ keeper() { plist ac.zeo.openpassword.keeper secret keeper; echo '<key>StartInter
 if [ -n "$print" ]; then
   host > "$print/ac.zeo.openpassword.host.plist"
   keeper > "$print/ac.zeo.openpassword.keeper.plist"
+  command_script > "$print/openpassword"
   exit 0
 fi
 
@@ -341,6 +374,8 @@ done
 confirm_host "$sock" "$answered" 30
 finish_cutover "$daemons" "$old_state"
 rm -rf /usr/local/libexec/openpassword-host
+# After the daemons run: a command that cannot be written undoes nothing.
+install_command "$home" || echo "NOTE: the openpassword command could not be written in $home/.local/bin."
 echo "DONE: the bridge and the keeper run as $user, without a login session."
 echo "The bridge starts serving once this computer is connected: run \`openpassword host connect\` as $user with"
 echo "OPENPASSWORD_HOST_HOME=\"$state\". Logs are in $logs."
