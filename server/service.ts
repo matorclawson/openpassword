@@ -1,9 +1,6 @@
 import { engines, claimEngineOwner } from './engines.ts'
-<<<<<<< HEAD
 import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
-=======
 import { updates } from './updates.ts'
->>>>>>> upstream/main
 import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
 import { handover, HandoverError, type Settlement } from './handover.ts'
@@ -1128,10 +1125,8 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS connection_items(conn TEXT PRIMARY KEY,item TEXT NOT NULL); CREATE INDEX IF NOT EXISTS connection_items_by_item ON connection_items(item)',
   )
-<<<<<<< HEAD
   const itemDocs = itemFields(db, seal, open)
   const categoryOf = (column: string) => "COALESCE((SELECT category FROM item_meta m WHERE m.item=" + column + "),'password')"
-=======
   // The console's Updates tab: look at the latest release, and stage one for the root unit to install (server/updates.ts).
   const upgrades = updates({ home: dir, fetch: transport, identity: () => identity })
   api.get('/admin/updates', async (r) => {
@@ -1150,7 +1145,6 @@ function createService(
     event(s.tenant, 'Upgrade requested (' + version + ')', version)
     return queued
   })
->>>>>>> upstream/main
   api.get('/admin/items', async (r) => {
     const s = session(r)
     const { q, page, category } = z
