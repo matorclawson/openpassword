@@ -25,12 +25,28 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { OpenPassword } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
+import { hostProof } from '@openpassword/client/host-proof'
 
 const hash = (x: string | Uint8Array) => createHash('sha256').update(x).digest('hex')
 type Identity = { origin: string; id: string; key: string }
 const home =
   process.env.OPENPASSWORD_HOST_HOME ||
-  stateDir('openpassword-host', join(homedir(), '.config/openpassword/hosts'))
+  stateDir('openpassword-host', join(homedir(), '.config/openpassword/hosts'), process.env, [], {
+    // An identity file, against what a request that has ended leaves behind. One still waiting is state: `host connect`
+    // for its server must find it, so two places are then refused rather than chosen between.
+    active: /^[a-f0-9]{64}\.json$/,
+    leftover: endedRequest,
+  })
+// Whether a file is a request past its end, or the lock beside one. A request that cannot be read is not.
+function endedRequest(path: string): boolean {
+  if (/[a-f0-9]{64}\.json\.lock$/.test(path)) return true
+  if (!/[a-f0-9]{64}\.json\.pending$/.test(path)) return false
+  try {
+    return Date.parse((JSON.parse(readFileSync(path, 'utf8')) as { expires_at: string }).expires_at) <= Date.now()
+  } catch {
+    return false
+  }
+}
 const file = (origin: string) => join(home, hash(origin) + '.json')
 export async function enroll(origin: string, ticket: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -254,15 +270,10 @@ export async function requestConnection(origin: string, label: string, wait = de
     await wait(interval * 1000)
   }
 }
-// One command for a computer the server no longer knows. It asks the server, signed with its own key, whether it is
-// still connected. Only when the server says it was removed is the old identity set aside (kept, never deleted) and a
-// new request made, which the owner approves from Approvals as for any new computer.
-export async function reconnect(origin: string, label: string, wait = delay) {
-  const path = file(origin)
-  if (!existsSync(path)) return requestConnection(origin, label, wait)
-  const identity = readIdentity(origin),
-    key = createPrivateKey(identity.key)
-  const signer = async (at: string, method: string, route: string, authorization: string, body: unknown) => {
+// Signs a request with the identity file itself, for a command run by the account that holds it.
+function identitySigner(identity: Identity): Signer {
+  const key = createPrivateKey(identity.key)
+  return async (at: string, method: string, route: string, authorization: string, body: unknown) => {
     const time = String(Date.now()),
       nonce = randomBytes(16).toString('base64url')
     const text = body === undefined ? '' : String(body)
@@ -270,6 +281,31 @@ export async function reconnect(origin: string, label: string, wait = delay) {
     const sig = sign(null, Buffer.from(['OpenPassword.host.1', identity.id, time, nonce, fingerprint].join('.')), key)
     return { 'OpenPassword-Host': [identity.id, time, nonce, sig.toString('base64url')].join('.') }
   }
+}
+// Whether the server still knows this computer. It signs through the bridge when one is named, and otherwise with the
+// identity file, so a shell without the bridge's setting is not told that a connected computer is unapproved.
+export async function hostStatus(origin: string) {
+  const bridged = !!process.env.OPENPASSWORD_HOST_SOCKET
+  if (!bridged && !existsSync(file(origin)))
+    throw Error(
+      'No identity for ' +
+        origin +
+        ' is kept here. Set OPENPASSWORD_BROKER to the server this computer connected to, or OPENPASSWORD_HOST_SOCKET ' +
+        'to its bridge. To connect this computer, run openpassword host connect.',
+    )
+  const signer = bridged ? hostProof : identitySigner(readIdentity(origin))
+  return new OpenPassword(origin, undefined, signer).request<{ host_id: string; label: string; workspace: string }>(
+    '/v1/hosts/self',
+  )
+}
+// One command for a computer the server no longer knows. It asks the server, signed with its own key, whether it is
+// still connected. Only when the server says it was removed is the old identity set aside (kept, never deleted) and a
+// new request made, which the owner approves from Approvals as for any new computer.
+export async function reconnect(origin: string, label: string, wait = delay) {
+  const path = file(origin)
+  if (!existsSync(path)) return requestConnection(origin, label, wait)
+  const identity = readIdentity(origin),
+    signer = identitySigner(identity)
   try {
     await new OpenPassword(origin, undefined, signer).request('/v1/hosts/self')
   } catch (e) {
@@ -399,4 +435,4 @@ export function serveHost(origin: string, socket: string) {
       server.close()
     })
 }
-export { hostProof as proof } from '@openpassword/client/host-proof'
+export { hostProof as proof }
