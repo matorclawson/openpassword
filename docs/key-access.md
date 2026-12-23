@@ -155,5 +155,7 @@ revoke it and remove its computers.
 `deploy/macos/install-daemons.sh`, run once with sudo, installs the bridge and the keeper as system daemons under a named
 account, from a copy of the client that only root can change. The program is in `/usr/local/libexec/ac.zeo/openpassword/`; the host's identity and state are in that account's
 `~/Library/Application Support/ac.zeo/openpassword/state` and its logs in `~/Library/Logs/ac.zeo/openpassword/`. `ZEO_ROOT/state/openpassword-host`
-is a link to the state folder, so `OPENPASSWORD_HOST_SOCKET` may name either. A ZEO_ROOT on a removable or external volume may also need
+is a link to the state folder, so `OPENPASSWORD_HOST_SOCKET` may name either. The account also gets the command
+`~/.local/bin/openpassword`, which runs the installed client with the daemons' server, socket and identity, so
+`openpassword host status` there needs no settings; a command of that name from elsewhere is left as it is. A ZEO_ROOT on a removable or external volume may also need
 the system's permission for that volume.

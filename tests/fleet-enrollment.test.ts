@@ -444,3 +444,51 @@ test('the installer writes and checks both new definitions before it stops anyth
   assert.ok(write > 0 && stop > write, 'the plists are checked before the old job is stopped')
   assert.ok(script.indexOf('trap cutover_exit EXIT') > 0)
 })
+
+test('the account gets an openpassword command with the daemons’ settings, and someone else’s is left alone', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'command-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const node = join(dir, 'node'),
+    home = join(dir, 'home'),
+    command = join(home, '.local/bin/openpassword')
+  writeFileSync(
+    node,
+    '#!/bin/sh\nprintf "%s\\n" "$OPENPASSWORD_BROKER" "$OPENPASSWORD_HOST_SOCKET" "$OPENPASSWORD_HOST_HOME" "$@"\n',
+    { mode: 0o755 },
+  )
+  const install = () =>
+    spawnSync(
+      'bash',
+      ['-c', `source deploy/macos/install-daemons.sh
+as_user() { "$@"; }
+node='${node}'; lib='${dir}/lib'; broker=https://vault.example; sock='${dir}/a state/bridge.sock'; state='${dir}/a state'
+install_command '${home}'`],
+      { encoding: 'utf8' },
+    )
+  const first = install()
+  assert.equal(first.status, 0, first.stderr)
+  const run = (env: Record<string, string>) =>
+    execFileSync(command, ['host', 'status', 'two words'], { env: env as unknown as NodeJS.ProcessEnv, encoding: 'utf8' })
+      .split('\n')
+  assert.deepEqual(run({}), [
+    'https://vault.example',
+    dir + '/a state/bridge.sock',
+    dir + '/a state',
+    dir + '/lib/current/openpassword-cli.cjs',
+    'host',
+    'status',
+    'two words',
+    '',
+  ])
+  assert.equal(run({ OPENPASSWORD_BROKER: 'https://other.example' })[0], 'https://other.example')
+  // Run again over its own command. A file beside it, whatever its name, is not the installer's to use.
+  writeFileSync(command + '.new', 'kept\n')
+  assert.equal(install().status, 0)
+  assert.equal(readFileSync(command + '.new', 'utf8'), 'kept\n')
+  assert.deepEqual(readdirSync(join(home, '.local/bin')).sort(), ['openpassword', 'openpassword.new'])
+  writeFileSync(command, 'someone’s own\n')
+  const left = install()
+  assert.equal(left.status, 0, left.stderr)
+  assert.match(left.stdout, /left as it is/)
+  assert.equal(readFileSync(command, 'utf8'), 'someone’s own\n')
+})
