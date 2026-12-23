@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { enroll, requestConnection, reconnect, serveHost, proof, fleetRequest, fleetSign, fleetEnroll } from './host.js'
+import { enroll, requestConnection, reconnect, serveHost, proof, fleetRequest, fleetSign, fleetEnroll, hostStatus } from './host.js'
 import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
@@ -65,7 +65,11 @@ async function tokens(revoke = false) {
     if (previous && Date.parse(previous.access_expires_at) > Date.now() + 30000) return previous
   }
   return identity(async (previous, save) => {
-    if (!previous) throw Error('Pair this device first')
+    if (!previous)
+      throw Error(
+        'No agent access is paired for this profile: run openpassword pair. This is separate from connecting the ' +
+          'computer, which openpassword host status reports.',
+      )
     let current = previous
     if (Date.parse(current.access_expires_at) <= Date.now() + 30000) {
       current = await agentClient().refresh(current.refresh_token)
@@ -336,7 +340,9 @@ async function main() {
     throw Error('The deposit expired. Nothing was added.')
   }
   if (cmd === 'host' && args.length === 1 && args[0] === 'status') {
-    console.log(JSON.stringify(await client.request('/v1/hosts/self')))
+    const self = await hostStatus(client.origin)
+    console.log(JSON.stringify(self))
+    console.error('Connected as ' + self.label + ' to ' + client.origin)
     return
   }
   if (cmd === 'host' && args.length === 1 && args[0] === 'reconnect') {
