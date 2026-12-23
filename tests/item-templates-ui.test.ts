@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { categories } from '../server/item-fields.ts'
-import { itemBody, templates } from '../app/item-templates.ts'
+import { itemBody, revealedSecrets, templates } from '../app/item-templates.ts'
 
 test('every template is a category the server knows, with exactly one primary secret', () => {
   for (const t of templates) {
@@ -48,4 +48,16 @@ test('the form becomes the body the server takes: the primary secret as value, t
   only.set('title', 'n')
   only.set('value:0', 'text\nwith lines')
   assert.deepEqual(itemBody(note, only), { title: 'n', username: '', value: 'text\nwith lines', category: 'secure_note' })
+})
+
+test('a revealed secret is matched by its place, so repeated labels keep their own values', () => {
+  const opened = [
+    { label: 'token', value: 'public-id', secret: false },
+    { label: 'token', value: 'first', secret: true },
+    { label: 'token', value: 'second', secret: true },
+  ]
+  assert.deepEqual(revealedSecrets(['token', 'token'], opened)?.map((f) => f.value), ['first', 'second'])
+  // What no longer lines up with the labels on the page is not shown at all.
+  assert.equal(revealedSecrets(['token'], opened), undefined)
+  assert.equal(revealedSecrets(['token', 'other'], opened), undefined)
 })

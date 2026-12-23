@@ -124,3 +124,11 @@ export function itemBody(template: Template, form: FormData) {
     ...(fields.length ? { fields } : {}),
   }
 }
+
+// The secret fields of a reveal, in the order the page lists their labels. Labels may repeat, also between clear and secret
+// fields, so a field is found by its place among the secret ones, never by its name. A reveal that does not line up with what
+// the page shows (the item changed since it loaded) gives nothing, and the page keeps everything masked.
+export function revealedSecrets<F extends { label: string; secret?: boolean }>(labels: string[], opened: F[]) {
+  const secrets = opened.filter((f) => f.secret)
+  return secrets.length === labels.length && secrets.every((f, i) => f.label === labels[i]) ? secrets : undefined
+}
