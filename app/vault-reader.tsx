@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
 import { templates } from './item-templates'
+import { ItemAccess } from './item-access'
 import {
   ArrowLeft,
   ArrowRight,
@@ -35,7 +36,7 @@ type Item = {
 }
 type Listing = { rows: Item[]; page: number; total: number }
 type Audit = { id: number; action: string; at: number }
-type Request = (path: string, body?: unknown) => Promise<any>
+type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Props = {
   relationships: (item: Item) => React.ReactNode
   path: string
@@ -348,6 +349,7 @@ export function VaultReader({
           <Detail
             key={id + '/' + section}
             {...{ id, workspace, writable, request, open, relationships }}
+            owner={role === 'owner'}
             audit={section === 'history'}
           />
         ) : (
@@ -611,7 +613,9 @@ function Detail({
   open,
   audit,
   relationships,
+  owner,
 }: {
+  owner: boolean
   relationships: Props['relationships']
   id: string
   workspace: string
@@ -873,6 +877,14 @@ function Detail({
                 </section>
                 <section className="recordContext">
                   {relationships(item)}
+                  {owner && (
+                    <ItemAccess
+                      itemId={id}
+                      title={item.title}
+                      request={request}
+                      changed={() => setReload((n) => n + 1)}
+                    />
+                  )}
                   <div className="readerMeta">
                     <div>
                       <span>Last changed</span>

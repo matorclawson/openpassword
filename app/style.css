@@ -2465,3 +2465,33 @@ dialog:has(.templateGallery) button.primary[type='submit'],
 dialog:has(.templateGallery) form > button.primary:last-of-type {
   display: none;
 }
+
+/* Agent access on an item. */
+.itemAccess {
+  display: grid;
+  gap: 8px;
+}
+.itemAccess h3 {
+  margin: 8px 0 0;
+  font-size: 0.95em;
+}
+.accessDrawer {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pills button {
+  cursor: pointer;
+}
+.itemAccess .recent {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 0.9em;
+}
