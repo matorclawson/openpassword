@@ -6,6 +6,8 @@ const key = (scope: Audience) => JSON.stringify([scope.tenant, scope.actor ?? nu
 
 // SQLite owns the cursor and payload. In-memory notifications only wake matching readers.
 export function activity(db: DatabaseSync, journal = false) {
+  // The item table is made by the service after this runs; titles are read from it, so it is made here too, the same way.
+  db.exec('CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, tenant TEXT, title TEXT, username TEXT, envelope TEXT, updated INTEGER)')
   db.exec('CREATE INDEX IF NOT EXISTS events_actor_cursor ON events(tenant,actor,id)')
   if (journal)
     db.exec(
@@ -16,7 +18,12 @@ export function activity(db: DatabaseSync, journal = false) {
       ' FROM events WHERE tenant=?' +
       (journal ? ' AND id <= (SELECT visible FROM engine_cursor WHERE id=1)' : '') +
       (scoped ? ' AND actor=?' : '')
-    const fields = 'SELECT id,action,subject,at,actor'
+    // A tenant-wide reader is shown an item's title beside its id, so the log reads in words; an agent's own view is not.
+    const fields =
+      'SELECT id,action,subject,at,actor' +
+      (scoped
+        ? ''
+        : ',(SELECT title FROM items i WHERE i.id=events.subject AND i.tenant=events.tenant) AS subject_title')
     return {
       latest: db.prepare(fields + where + ' ORDER BY id DESC LIMIT 100'),
       after: db.prepare(fields + where + ' AND id>? ORDER BY id LIMIT 100'),
@@ -55,7 +62,8 @@ export function activity(db: DatabaseSync, journal = false) {
       const scope = authorize()
       const page = read(scope, after)
       // No await between the durable read and registration on the broker event loop.
-      if (after === undefined || page.events.length || !wait || signal.aborted || closed) return page
+      if (after === undefined || page.events.length || !wait || signal.aborted || closed)
+        return page
       const k = key(scope)
       const group = waiting.get(k) ?? new Set<() => void>()
       if (count >= 4096 || group.size >= 512)
@@ -75,8 +83,7 @@ export function activity(db: DatabaseSync, journal = false) {
         group.add(wake)
         count++
       })
-      if (key(authorize()) !== k)
-        throw new Refusal(409, 'Workspace changed')
+      if (key(authorize()) !== k) throw new Refusal(409, 'Workspace changed')
       return read(scope, after)
     },
   }

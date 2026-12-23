@@ -2379,3 +2379,150 @@ a.brand {
 .vaultPane {
   overflow-x: auto;
 }
+
+/* New item: a gallery of templates, then the form for the chosen one. */
+.templateGallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+.templateGallery .note {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+.templateCard {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  justify-items: start;
+  padding: 14px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.templateCard:hover,
+.templateCard:focus-visible {
+  border-color: var(--color-secondary, currentColor);
+}
+.templateCard small {
+  color: var(--quiet);
+}
+.templateHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.extraField {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr auto auto;
+  gap: 6px;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.vaultPill {
+  display: flex;
+  gap: 6px;
+}
+.vaultPill span,
+.vaultPill a {
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.85em;
+}
+.vaultPill [aria-current] {
+  background: var(--color-muted);
+  font-weight: 600;
+}
+.vaultFilter select {
+  margin-left: auto;
+  max-width: 11rem;
+}
+.fieldList {
+  display: grid;
+  gap: 8px;
+}
+.tagList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag {
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: var(--color-muted);
+  font-size: 0.85em;
+}
+/* Choosing a type is not saving: the dialog's Save button waits for a type's form. */
+dialog:has(.templateGallery) button.primary[type='submit'],
+dialog:has(.templateGallery) form > button.primary:last-of-type {
+  display: none;
+}
+
+/* Agent access on an item. */
+.itemAccess {
+  display: grid;
+  gap: 8px;
+}
+.itemAccess h3 {
+  margin: 8px 0 0;
+  font-size: 0.95em;
+}
+.accessDrawer {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pills button {
+  cursor: pointer;
+}
+.itemAccess .recent {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 0.9em;
+}
+
+/* Activity filters. */
+.feedFilters {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chipRow > span {
+  min-width: 3.5rem;
+  color: var(--quiet);
+  font-size: 0.85em;
+}
+.chip {
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: none;
+  color: var(--ink);
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.chip.on {
+  background: var(--color-muted);
+  font-weight: 600;
+}

@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
+import { templates } from './item-templates'
+import { ItemAccess } from './item-access'
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,10 +23,20 @@ import {
   UserRound,
 } from 'lucide-react'
 
-type Item = { id: string; title: string; username: string; updated: number; version?: number }
+type Item = {
+  id: string
+  title: string
+  username: string
+  updated: number
+  version?: number
+  category?: string
+  tags?: string[]
+  fields?: { label: string; value: string }[]
+  secret_fields?: string[]
+}
 type Listing = { rows: Item[]; page: number; total: number }
 type Audit = { id: number; action: string; at: number }
-type Request = (path: string, body?: unknown) => Promise<any>
+type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Props = {
   relationships: (item: Item) => React.ReactNode
   path: string
@@ -55,6 +67,7 @@ function CopyReference({ title, id, workspace }: { title: string; id: string; wo
     </button>
   )
 }
+const typeOf = (category?: string) => templates.find((t) => t.category === category)
 function ItemMark({ id }: { id: string }) {
   let hash = 0
   for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
@@ -108,7 +121,8 @@ export function VaultReader({
   relationships,
 }: Props) {
   const [, , id, section] = path.split('/')
-  const [q, Q] = useState(''),
+  const [category, setCategory] = useState(''),
+    [q, Q] = useState(''),
     [page, P] = useState(1),
     [list, L] = useState<Listing>(),
     [error, E] = useState(''),
@@ -120,7 +134,13 @@ export function VaultReader({
     E('')
     const timer = setTimeout(
       () => {
-        request('admin/items?q=' + encodeURIComponent(q) + '&page=' + page)
+        request(
+          'admin/items?q=' +
+            encodeURIComponent(q) +
+            '&page=' +
+            page +
+            (category ? '&category=' + category : ''),
+        )
           .then((data) => {
             if (active) L(data)
           })
@@ -137,7 +157,7 @@ export function VaultReader({
       clearTimeout(timer)
       active = false
     }
-  }, [q, page, revision, attempt, request])
+  }, [q, page, category, revision, attempt, request])
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
@@ -169,6 +189,23 @@ export function VaultReader({
         <div className="vaultFilter" role="group" aria-label="Which vault">
           <span aria-current="true">Shared</span>
           <a href="/private-vault">Private</a>
+          <select
+            aria-label="Category"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value)
+              P(1)
+              L(undefined)
+            }}
+          >
+            <option value="">All categories</option>
+            {templates.map((t) => (
+              <option key={t.category} value={t.category}>
+                {t.name}
+              </option>
+            ))}
+            <option value="password">Password</option>
+          </select>
         </div>
         <section className="directory" aria-label="Vault directory">
           <div className="directoryTools">
@@ -312,6 +349,7 @@ export function VaultReader({
           <Detail
             key={id + '/' + section}
             {...{ id, workspace, writable, request, open, relationships }}
+            owner={role === 'owner'}
             audit={section === 'history'}
           />
         ) : (
@@ -336,7 +374,8 @@ function EditItem({
   request: Request
   changed: () => void
 }) {
-  const empty = { title: '', username: '', value: '' }
+  type Row = { label: string; value: string; secret: boolean }
+  const empty = { title: '', username: '', value: '', tags: '', fields: [] as Row[] }
   const [editing, setEditing] = useState(false),
     [form, setForm] = useState(empty),
     // What the form started from, so only a field that was changed is sent: a metadata-only edit never resends the value.
@@ -353,8 +392,14 @@ function EditItem({
     setBusy(true)
     setNote('')
     try {
-      const { value } = await request('admin/items/' + item.id + '/reveal', {})
-      const begun = { title: item.title, username: item.username, value }
+      const { value, fields } = await request('admin/items/' + item.id + '/reveal', {})
+      const begun = {
+        title: item.title,
+        username: item.username,
+        value,
+        tags: (item.tags ?? []).join(', '),
+        fields: (fields ?? []) as Row[],
+      }
       setStart(begun)
       setForm(begun)
       setEditing(true)
@@ -390,6 +435,15 @@ function EditItem({
               ...(form.title !== start.title && { title: form.title }),
               ...(form.username !== start.username && { username: form.username }),
               ...(form.value !== start.value && { value: form.value }),
+              ...(form.tags !== start.tags && {
+                tags: form.tags
+                  .split(',')
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              }),
+              ...(JSON.stringify(form.fields) !== JSON.stringify(start.fields) && {
+                fields: form.fields.filter((f) => f.label.trim() !== '' && f.value !== ''),
+              }),
             }
             if (!Object.keys(changes).length) {
               setEditing(false)
@@ -427,6 +481,78 @@ function EditItem({
               value={form.value}
               required
               onChange={(e) => setForm({ ...form, value: e.target.value })}
+            />
+          </label>
+          {form.fields.map((f, i) => (
+            <fieldset key={i} className="extraField">
+              <input
+                aria-label="Field name"
+                value={f.label}
+                maxLength={100}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    fields: form.fields.map((x, j) =>
+                      j === i ? { ...x, label: e.target.value } : x,
+                    ),
+                  })
+                }
+              />
+              <input
+                aria-label={'Value of ' + f.label}
+                autoComplete="off"
+                value={f.value}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    fields: form.fields.map((x, j) =>
+                      j === i ? { ...x, value: e.target.value } : x,
+                    ),
+                  })
+                }
+              />
+              <label className="inline">
+                <input
+                  type="checkbox"
+                  checked={f.secret}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      fields: form.fields.map((x, j) =>
+                        j === i ? { ...x, secret: e.target.checked } : x,
+                      ),
+                    })
+                  }
+                />{' '}
+                secret
+              </label>
+              <button
+                type="button"
+                aria-label={'Remove ' + f.label}
+                onClick={() => setForm({ ...form, fields: form.fields.filter((_, j) => j !== i) })}
+              >
+                ×
+              </button>
+            </fieldset>
+          ))}
+          <button
+            type="button"
+            className="quietLink"
+            onClick={() =>
+              setForm({
+                ...form,
+                fields: [...form.fields, { label: '', value: '', secret: false }],
+              })
+            }
+          >
+            + add another field
+          </button>
+          <label>
+            Tags
+            <input
+              value={form.tags}
+              placeholder="comma, separated"
+              onChange={(e) => setForm({ ...form, tags: e.target.value })}
             />
           </label>
           <small>Saving keeps the earlier version, so you can restore it.</small>
@@ -487,7 +613,9 @@ function Detail({
   open,
   audit,
   relationships,
+  owner,
 }: {
+  owner: boolean
   relationships: Props['relationships']
   id: string
   workspace: string
@@ -506,7 +634,9 @@ function Detail({
     [value, V] = useState<string | null>(null),
     [msg, M] = useState(''),
     [busy, S] = useState(false),
-    [reload, setReload] = useState(0)
+    [reload, setReload] = useState(0),
+    // The item's further fields as the last reveal gave them; gone whenever the stored value is hidden.
+    [opened, setOpened] = useState<{ label: string; value: string }[]>([])
   const epoch = useRef(0)
   useEffect(() => {
     let active = true
@@ -547,6 +677,9 @@ function Detail({
     }
   }, [])
   useEffect(() => {
+    if (value === null) setOpened([])
+  }, [value])
+  useEffect(() => {
     if (value === null) return
     const timer = setTimeout(() => V(null), 30000)
     return () => clearTimeout(timer)
@@ -561,7 +694,10 @@ function Detail({
       if (copy) {
         await navigator.clipboard.writeText(result.value)
         if (ticket === epoch.current) M('Value copied')
-      } else V(result.value)
+      } else {
+        V(result.value)
+        setOpened(result.fields ?? [])
+      }
     } catch (e) {
       if (ticket === epoch.current) {
         V(null)
@@ -654,7 +790,9 @@ function Detail({
                   </div>
                   <div className="field">
                     <label>
-                      <KeyRound size={15} /> Stored value
+                      <KeyRound size={15} />{' '}
+                      {typeOf(item.category)?.fields.find((f) => f.primary)?.label ??
+                        'Stored value'}
                     </label>
                     <code
                       aria-label={value === null ? 'Value hidden' : 'Revealed value'}
@@ -686,9 +824,67 @@ function Detail({
                     )}
                     <span role="status">{msg}</span>
                   </div>
+                  {item.fields?.length || item.secret_fields?.length ? (
+                    <div className="fieldList">
+                      {item.fields?.map((f) => (
+                        <div className="field" key={'v:' + f.label}>
+                          <label>{f.label}</label>
+                          {/^https?:\/\//.test(f.value) ? (
+                            <a href={f.value} target="_blank" rel="noreferrer noopener">
+                              {f.value}
+                            </a>
+                          ) : (
+                            <code>{f.value}</code>
+                          )}
+                          <button
+                            aria-label={'Copy ' + f.label}
+                            onClick={() => void navigator.clipboard?.writeText(f.value)}
+                          >
+                            <Copy size={14} /> Copy
+                          </button>
+                        </div>
+                      ))}
+                      {item.secret_fields?.map((label) => {
+                        const shown = opened.find((f) => f.label === label)
+                        return (
+                          <div className="field" key={'s:' + label}>
+                            <label>{label}</label>
+                            <code className={shown ? '' : 'masked'}>
+                              {shown ? shown.value : '••••  ••••  ••••'}
+                            </code>
+                            {shown && (
+                              <button
+                                aria-label={'Copy ' + label}
+                                onClick={() => void navigator.clipboard?.writeText(shown.value)}
+                              >
+                                <Copy size={14} /> Copy
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                  {item.tags?.length ? (
+                    <p className="tagList" aria-label="Tags">
+                      {item.tags.map((t) => (
+                        <span key={t} className="tag">
+                          {t}
+                        </span>
+                      ))}
+                    </p>
+                  ) : null}
                 </section>
                 <section className="recordContext">
                   {relationships(item)}
+                  {owner && (
+                    <ItemAccess
+                      itemId={id}
+                      title={item.title}
+                      request={request}
+                      changed={() => setReload((n) => n + 1)}
+                    />
+                  )}
                   <div className="readerMeta">
                     <div>
                       <span>Last changed</span>

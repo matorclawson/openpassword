@@ -44,7 +44,10 @@ export function KeyAccess({
     () =>
       request('admin/secret-access').then(
         (l: Listing) => {
-          const now = l.requests.filter((r) => r.state === 'waiting').map((r) => r.id).join()
+          const now = l.requests
+            .filter((r) => r.state === 'waiting')
+            .map((r) => r.id)
+            .join()
           if (shown.current !== undefined && shown.current !== now) again.current()
           shown.current = now
           setListing(l)
@@ -70,12 +73,9 @@ export function KeyAccess({
     })
   if (problem && !listing) return <p role="alert">{problem}</p>
   if (!listing) return <p role="status">Reading key requests…</p>
-  const signing = listing.items.filter((i) => i.release_rules),
-    // Every computer and agent key that has asked, newest first.
-    askers = [...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
+  const signing = listing.items.filter((i) => i.release_rules)
   const waiting = listing.requests.filter((r) => r.state === 'waiting'),
-    live = listing.requests.filter((r) => r.state === 'approved'),
-    known = [...new Map(listing.requests.filter((r) => (r.state === 'approved' || r.state === 'revoked' || r.state === 'expired' || r.state === 'used')).map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
+    live = listing.requests.filter((r) => r.state === 'approved')
   return (
     <section className="keyAccess" aria-label="Keys for agents">
       {problem && <p role="alert">{problem}</p>}
@@ -99,12 +99,16 @@ export function KeyAccess({
               {r.agent} asks for “{r.name}”
             </strong>
             <small>
-              On computer “{r.host.label || r.host.id}” · agent key fingerprint <code>{r.key_fingerprint}</code> · its
-              purpose: {r.purpose}
+              On computer “{r.host.label || r.host.id}” · agent key fingerprint{' '}
+              <code>{r.key_fingerprint}</code> · its purpose: {r.purpose}
             </small>
             <label>
               Vault item
-              <select name="item" required defaultValue={listing.items.find((i) => i.title === r.name)?.id ?? ''}>
+              <select
+                name="item"
+                required
+                defaultValue={listing.items.find((i) => i.title === r.name)?.id ?? ''}
+              >
                 <option value="" disabled>
                   Choose the key to send
                 </option>
@@ -122,14 +126,21 @@ export function KeyAccess({
               <input name="hours" type="number" min={1} max={720} defaultValue={r.hours} required />
             </label>
             <label className="check">
-              <input name="always" type="checkbox" /> Always allow this agent to get “{r.name}” without asking me
+              <input name="always" type="checkbox" /> Always allow this agent to get “{r.name}”
+              without asking me
             </label>
-            <small>The computer receives the key itself. Revoking cannot take back a key it has read.</small>
+            <small>
+              The computer receives the key itself. Revoking cannot take back a key it has read.
+            </small>
             <div className="actions">
               <button disabled={busy} type="submit">
                 Approve
               </button>
-              <button disabled={busy} type="button" onClick={() => act('admin/secret-access/' + r.id + '/deny', {})}>
+              <button
+                disabled={busy}
+                type="button"
+                onClick={() => act('admin/secret-access/' + r.id + '/deny', {})}
+              >
                 Deny
               </button>
             </div>
@@ -144,7 +155,8 @@ export function KeyAccess({
               {r.item?.title} → {r.agent}
             </strong>
             <small>
-              “{r.name}” on “{r.host.label || r.host.id}” · ends {r.expires_at && when(r.expires_at)} ·{' '}
+              “{r.name}” on “{r.host.label || r.host.id}” · ends{' '}
+              {r.expires_at && when(r.expires_at)} ·{' '}
               {r.delivered_at ? 'last sent ' + when(r.delivered_at) : 'not sent yet'}
               {r.released ? ' · file deleted (' + r.released + ')' : ''}
             </small>
@@ -165,138 +177,57 @@ export function KeyAccess({
           </button>
         </article>
       ))}
-      {listing.rules.length > 0 && <h2>Allowed without asking</h2>}
-      {listing.rules.map((rule) => (
-        <article key={rule.id}>
-          <div className="grow">
-            <strong>
-              {rule.agent} may get “{rule.name}”
-            </strong>
-            <small>
-              {rule.item?.title ?? 'Item deleted'} · computer “{rule.host.label || rule.host.id}” · agent key{' '}
-              <code>{rule.key_fingerprint}</code> · up to {rule.hours} hours at a time
-              {rule.until ? ' · rule ends ' + when(rule.until) : ''}
-            </small>
-          </div>
-          <button
-            disabled={busy}
-            onClick={() => act('admin/secret-rules/' + rule.id + '?revoke=true', undefined, 'DELETE')}
-          >
-            Remove and revoke
-          </button>
-        </article>
-      ))}
-      {known.length > 0 && (
+      {(listing.rules.length > 0 || signing.length > 0) && (
         <details>
-          <summary>Allow an agent another key in advance</summary>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              act('admin/secret-rules', {
-                access_id: String(f.get('agent')),
-                name: String(f.get('name')),
-                item_id: String(f.get('item')),
-                hours: Number(f.get('hours')),
-              })
-              e.currentTarget.reset()
-            }}
-          >
-            <label>
-              Agent
-              <select name="agent" required>
-                {known.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.agent} on {r.host.label || r.host.id} ({r.key_fingerprint})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              The name it will ask for
-              <input name="name" required maxLength={100} />
-            </label>
-            <label>
-              Vault item
-              <select name="item" required>
-                {listing.items.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Hours at a time
-              <input name="hours" type="number" min={1} max={720} defaultValue={8} required />
-            </label>
-            <button disabled={busy} type="submit">
-              Allow
-            </button>
-          </form>
-        </details>
-      )}
-      {signing.length > 0 && <h2>Release signing keys</h2>}
-      {signing.map((i) => (
-        <article key={i.id}>
-          <div className="grow">
-            <strong>{i.title}</strong>
-            <small>
-              Only {i.release_rules!.agent} on “{i.release_rules!.host.label || 'a removed computer'}” (agent key{' '}
-              <code>{i.release_rules!.key_fingerprint}</code>) · asks every time · one use, within 10 minutes
-              {i.release_rules!.signer ? ' · signs here, the signing key is never sent' : ''}
-            </small>
-          </div>
-          <button disabled={busy} onClick={() => act('admin/secret-items/' + i.id + '/rules', undefined, 'DELETE')}>
-            Remove signing rules
-          </button>
-        </article>
-      ))}
-      {askers.length > 0 && listing.items.length > 0 && (
-        <details>
-          <summary>Make a key a release signing key</summary>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              act(
-                'admin/secret-items/' + String(f.get('item')) + '/rules',
-                { access_id: String(f.get('asker')), signer: f.get('signer') === 'on' },
-                'PUT',
-              )
-            }}
-          >
-            <label>
-              Vault item
-              <select name="item" required>
-                {listing.items.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              The only computer and agent that may ask
-              <select name="asker" required>
-                {askers.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.agent} on {r.host.label || r.host.id} ({r.key_fingerprint})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="check">
-              <input name="signer" type="checkbox" /> Release signer: its Ed25519 key signs here and is never sent
-            </label>
-            <small>
-              Every use then needs your approval, lasts 10 minutes and can be fetched once. Standing rules and live
-              access for this item end now.
-            </small>
-            <button disabled={busy} type="submit">
-              Set signing rules
-            </button>
-          </form>
+          <summary>
+            Standing rules ({listing.rules.length + signing.length}){' '}
+            <small>Give new ones from the item.</small>
+          </summary>
+          {listing.rules.length > 0 && <h2>Allowed without asking</h2>}
+          {listing.rules.map((rule) => (
+            <article key={rule.id}>
+              <div className="grow">
+                <strong>
+                  {rule.agent} may get “{rule.name}”
+                </strong>
+                <small>
+                  {rule.item?.title ?? 'Item deleted'} · computer “{rule.host.label || rule.host.id}
+                  ” · agent key <code>{rule.key_fingerprint}</code> · up to {rule.hours} hours at a
+                  time
+                  {rule.until ? ' · rule ends ' + when(rule.until) : ''}
+                </small>
+              </div>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  act('admin/secret-rules/' + rule.id + '?revoke=true', undefined, 'DELETE')
+                }
+              >
+                Remove and revoke
+              </button>
+            </article>
+          ))}
+          {signing.length > 0 && <h2>Release signing keys</h2>}
+          {signing.map((i) => (
+            <article key={i.id}>
+              <div className="grow">
+                <strong>{i.title}</strong>
+                <small>
+                  Only {i.release_rules!.agent} on “
+                  {i.release_rules!.host.label || 'a removed computer'}” (agent key{' '}
+                  <code>{i.release_rules!.key_fingerprint}</code>) · asks every time · one use,
+                  within 10 minutes
+                  {i.release_rules!.signer ? ' · signs here, the signing key is never sent' : ''}
+                </small>
+              </div>
+              <button
+                disabled={busy}
+                onClick={() => act('admin/secret-items/' + i.id + '/rules', undefined, 'DELETE')}
+              >
+                Remove signing rules
+              </button>
+            </article>
+          ))}
         </details>
       )}
     </section>
