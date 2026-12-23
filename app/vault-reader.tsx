@@ -55,6 +55,9 @@ function CopyReference({ title, id, workspace }: { title: string; id: string; wo
     </button>
   )
 }
+// Whether the vault shows one pane at a time (the stylesheet's 900px rule).
+const narrow = () =>
+  typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches
 function ItemMark({ id }: { id: string }) {
   let hash = 0
   for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
@@ -113,7 +116,8 @@ export function VaultReader({
     [list, L] = useState<Listing>(),
     [error, E] = useState(''),
     [attempt, A] = useState(0)
-  const search = useRef<HTMLInputElement>(null)
+  const search = useRef<HTMLInputElement>(null),
+    opener = useRef('')
   const writable = role !== 'viewer'
   useEffect(() => {
     let active = true
@@ -142,12 +146,27 @@ export function VaultReader({
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault()
-        search.current?.focus()
+        // On a narrow screen an open item hides the list and its search: go back to the list, then focus the search.
+        if (id && narrow()) {
+          history.pushState(null, '', '/vault')
+          setTimeout(() => search.current?.focus(), 80)
+        } else search.current?.focus()
       }
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [])
+  }, [id])
+  // The row that opened the item gets focus back when the list returns on a narrow screen, and the row of the chosen item is
+  // kept in view in the scrolling list.
+  useEffect(() => {
+    if (id) {
+      opener.current = id
+      document.getElementById('row-' + id)?.scrollIntoView({ block: 'nearest' })
+    } else if (opener.current && narrow()) {
+      document.getElementById('row-' + opener.current)?.focus({ preventScroll: false })
+      opener.current = ''
+    }
+  }, [id, list])
   // Two panes, as in a password manager: the list stays where it is and the chosen item opens beside it. On a narrow
   // screen one pane shows at a time: the item once one is chosen, else the list.
   return (
@@ -496,6 +515,7 @@ function Detail({
   open: Props['open']
   audit: boolean
 }) {
+  const heading = useRef<HTMLHeadingElement>(null)
   const [item, I] = useState<Item>(),
     [events, H] = useState<Audit[]>([]),
     [before, B] = useState<number[]>(() => {
@@ -580,11 +600,15 @@ function Detail({
     const cursor = next.at(-1)
     history.replaceState(null, '', location.pathname + (cursor ? '?before=' + cursor : ''))
   }
+  // On a narrow screen the item replaces the list, so focus moves to it rather than staying on a row that is no longer shown.
+  useEffect(() => {
+    if (item && narrow()) heading.current?.focus()
+  }, [item?.id])
   const back = audit ? '/vault/' + id : '/vault'
   return (
     <div className="vaultContent reader">
       <a
-        className="backlink"
+        className={'backlink' + (audit ? ' keep' : '')}
         href={back}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey) return
@@ -608,7 +632,9 @@ function Detail({
                 <KeyRound size={16} />
                 {audit ? 'Item activity' : 'Vault item'}
               </div>
-              <h1>{item.title}</h1>
+              <h1 tabIndex={-1} ref={heading}>
+                {item.title}
+              </h1>
               <p>{workspace}</p>
             </div>
           </div>
