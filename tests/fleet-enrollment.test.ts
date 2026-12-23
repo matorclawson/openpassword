@@ -381,7 +381,7 @@ test('the cutover refuses, changing nothing that stays changed, when it could no
 })
 
 // The new job was loaded, then the run fails: what is put back depends on each step of putting back succeeding.
-const failAfterStart = (c: ReturnType<typeof cutover>, prelude = '') =>
+const failAfterStart = (c: ReturnType<typeof cutover>, prelude = 'true') =>
   `${prelude}; ${begin(c)}; started=ac.zeo.openpassword.host; launchctl bootstrap system '${c.plist('ac.zeo.openpassword.host')}'; false`
 
 test('a restore that cannot finish says so, starts nothing, and keeps the state, the saved definitions and the lock', (t) => {
