@@ -181,7 +181,7 @@ export function KeyAccess({
         <details>
           <summary>
             Standing rules ({listing.rules.length + signing.length}){' '}
-            <small>Grant new ones on the item.</small>
+            <small>Give new ones from the item.</small>
           </summary>
           {listing.rules.length > 0 && <h2>Allowed without asking</h2>}
           {listing.rules.map((rule) => (

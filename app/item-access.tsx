@@ -85,7 +85,7 @@ export function ItemAccess({
       <div className="cardTitle">
         <h2>Keys for agents</h2>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>
-          Grant access
+          Give access
         </button>
       </div>
       {note && <p role="status">{note}</p>}
@@ -170,7 +170,7 @@ export function ItemAccess({
                 </small>
               )}
               <button className="primary" disabled={busy} type="submit">
-                Grant
+                Give access
               </button>
             </>
           )}
