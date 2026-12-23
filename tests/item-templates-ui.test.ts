@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { quickGrants } from '../app/item-access-names.ts'
 import assert from 'node:assert/strict'
 import { categories } from '../server/item-fields.ts'
 import { itemBody, revealedSecrets, templates } from '../app/item-templates.ts'
@@ -12,7 +13,7 @@ test('every template is a category the server knows, with exactly one primary se
   }
   assert.equal(new Set(templates.map((t) => t.category)).size, templates.length)
   // The ones the Operator named.
-  for (const c of ['api_credentials', 'login', 'ssh_key', 'database', 'server', 'secure_note', 'release_signing_key', 'document'])
+  for (const c of ['card', 'bank_account', 'api_credentials', 'login', 'ssh_key', 'database', 'server', 'secure_note', 'release_signing_key', 'document'])
     assert.ok(templates.some((t) => t.category === c), c)
 })
 
@@ -60,4 +61,15 @@ test('a revealed secret is matched by its place, so repeated labels keep their o
   // What no longer lines up with the labels on the page is not shown at all.
   assert.equal(revealedSecrets(['token'], opened), undefined)
   assert.equal(revealedSecrets(['token', 'other'], opened), undefined)
+})
+
+test('one click is offered to agents that have asked and have no rule for the item yet, never for a signing key', () => {
+  const asked = (id: string, agent: string, state = 'approved') => ({ id, state, agent, key_fingerprint: 'f' + agent, host: { id: 'h1' } })
+  const requests = [asked('7', 'y', 'denied'), asked('1', 'a'), asked('2', 'a'), asked('3', 'b'), asked('4', 'c'), asked('5', 'd'), asked('6', 'e'), asked('0', 'w', 'waiting'), asked('9', 'x', 'denied')]
+  const rules = [
+    { item: { id: 'item' }, agent: 'b', host: { id: 'h1' } },
+    { item: { id: 'other' }, agent: 'c', host: { id: 'h1' } },
+  ]
+  assert.deepEqual(quickGrants(requests, rules, 'item').map((r) => r.id), ['1', '4', '5'])
+  assert.deepEqual(quickGrants(requests, rules, 'item', 'release_signing_key'), [])
 })

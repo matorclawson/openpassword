@@ -2,7 +2,7 @@
 // Agent access on the item itself: who has this key out now, who may get it without asking, and a drawer to give an agent
 // access. The owner's other views of key requests (the approvals queue) are unchanged; this is where access is granted.
 import { useCallback, useEffect, useState } from 'react'
-import { askName, lengths } from './item-access-names'
+import { askName, lengths, quickGrants, quickHours } from './item-access-names'
 import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from '../server/secret-access'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
@@ -24,11 +24,13 @@ const when = (iso: string) =>
 export function ItemAccess({
   itemId,
   title,
+  category,
   request,
   changed,
 }: {
   itemId: string
   title: string
+  category?: string
   request: Request
   changed: () => void
 }) {
@@ -80,6 +82,7 @@ export function ItemAccess({
     ...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values(),
   ]
   const chosen = askers.find((a) => a.id === agent) ?? askers[0]
+  const quick = signing ? [] : quickGrants(listing.requests, listing.rules, itemId, category)
   return (
     <section className="itemAccess" aria-label="Agent access to this item">
       <div className="cardTitle">
@@ -89,6 +92,35 @@ export function ItemAccess({
         </button>
       </div>
       {note && <p role="status">{note}</p>}
+      {!open && quick.length > 0 && (
+        <div className="quickGrant" role="group" aria-label="Allow with one click">
+          {quick.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act(
+                  () =>
+                    request('admin/secret-rules', {
+                      access_id: r.id,
+                      name: askName(title),
+                      item_id: itemId,
+                      hours: quickHours,
+                    }),
+                  r.agent + ' may get this key for up to ' + quickHours + 'h at a time.',
+                )
+              }
+            >
+              Allow {r.agent} on {r.host.label || r.host.id}
+            </button>
+          ))}
+          <small>
+            No approval each time, up to {quickHours}h at a time, until you remove it. It asks for “
+            {askName(title)}”.
+          </small>
+        </div>
+      )}
       {open && (
         <form
           className="accessDrawer"

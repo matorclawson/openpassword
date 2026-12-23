@@ -49,6 +49,32 @@ export const templates: Template[] = [
     ],
   },
   {
+    category: 'card',
+    name: 'Card',
+    hint: 'A payment card',
+    fields: [
+      { label: 'cardholder', account: true },
+      { label: 'card number', secret: true, primary: true },
+      { label: 'expiry', placeholder: 'MM/YY' },
+      { label: 'security code', secret: true },
+      { label: 'PIN', secret: true },
+      { label: 'billing postcode' },
+    ],
+  },
+  {
+    category: 'bank_account',
+    name: 'Bank account',
+    hint: 'An account and its numbers',
+    fields: [
+      { label: 'bank', account: true },
+      { label: 'account holder' },
+      { label: 'account number', secret: true, primary: true },
+      { label: 'routing number or sort code' },
+      { label: 'IBAN', secret: true },
+      { label: 'SWIFT or BIC' },
+    ],
+  },
+  {
     category: 'database',
     name: 'Database',
     hint: 'A database and its login',
