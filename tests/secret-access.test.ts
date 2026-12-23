@@ -1329,5 +1329,10 @@ test('the two variables of a login are checked like any other', () => {
   assert.deepEqual(parse('--login', 'SITE=my site').wanted, [{ variable: 'SITE', name: 'my site', login: true }])
   assert.throws(() => parse('--login', 'SITE=x', '--secret', 'SITE_PASSWORD=y'), /named twice/)
   assert.throws(() => parse('--login', 'OPENPASSWORD=x'), /cannot hold a key/)
+  // A variable may be 128 characters; a login's prefix leaves room for `_USERNAME`.
+  assert.equal(parse('--secret', 'V'.repeat(128) + '=x').wanted.length, 1)
+  assert.throws(() => parse('--secret', 'V'.repeat(129) + '=x'), /VARIABLE=NAME/)
+  assert.equal(parse('--login', 'P'.repeat(119) + '=x').wanted.length, 1)
+  assert.throws(() => parse('--login', 'P'.repeat(120) + '=x'), /PREFIX=NAME/)
   assert.equal(asksByName(['exec', '--login', 'SITE=x', '--', 'true']), true)
 })
