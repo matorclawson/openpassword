@@ -2536,3 +2536,6 @@ dialog:has(.templateGallery) form > button.primary:last-of-type {
   background: var(--color-muted);
   font-weight: 600;
 }
+
+.quickGrant { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.quickGrant small { flex-basis: 100%; }

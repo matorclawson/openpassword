@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { quickGrants } from '../app/item-access-names.ts'
 import assert from 'node:assert/strict'
 import { categories } from '../server/item-fields.ts'
 import { itemBody, revealedSecrets, templates } from '../app/item-templates.ts'
@@ -12,7 +13,7 @@ test('every template is a category the server knows, with exactly one primary se
   }
   assert.equal(new Set(templates.map((t) => t.category)).size, templates.length)
   // The ones the Operator named.
-  for (const c of ['api_credentials', 'login', 'ssh_key', 'database', 'server', 'secure_note', 'release_signing_key', 'document'])
+  for (const c of ['card', 'bank_account', 'api_credentials', 'login', 'ssh_key', 'database', 'server', 'secure_note', 'release_signing_key', 'document'])
     assert.ok(templates.some((t) => t.category === c), c)
 })
 
@@ -60,4 +61,40 @@ test('a revealed secret is matched by its place, so repeated labels keep their o
   // What no longer lines up with the labels on the page is not shown at all.
   assert.equal(revealedSecrets(['token'], opened), undefined)
   assert.equal(revealedSecrets(['token', 'other'], opened), undefined)
+})
+
+test('one click is offered to agents approved before, under their current key, with no rule for the item or the name', () => {
+  const asked = (id: string, agent: string, state = 'approved', key = 'f' + agent, expires_at: string | null = 't') => ({
+    id,
+    state,
+    expires_at,
+    host_connected: true,
+    agent,
+    key_fingerprint: key,
+    host: { id: 'h1' },
+  })
+  const rule = (item: string, name: string, agent: string) => ({
+    item: { id: item },
+    name,
+    agent,
+    key_fingerprint: 'f' + agent,
+    host: { id: 'h1' },
+  })
+  // b has this item already; c uses the name for another item.
+  const rules = [rule('item', 'x', 'b'), rule('other', 'my-key', 'c')]
+  const ids = (requests: ReturnType<typeof asked>[], category?: string) =>
+    quickGrants(requests, rules, 'item', 'my-key', category).map((r) => r.id)
+  assert.deepEqual(ids([asked('1', 'a'), asked('3', 'b'), asked('4', 'c'), asked('2', 'd')]), ['1', '2'])
+  // A lease that ran out still counts; an unanswered request says nothing.
+  assert.deepEqual(ids([asked('0', 'a', 'waiting', 'fa', null), asked('1', 'a', 'expired')]), ['1'])
+  assert.deepEqual(ids([asked('1', 'a', 'expired', 'fa', null)]), [])
+  // Revoked (also a removed computer) and denied are not offered, whatever came before.
+  for (const state of ['revoked', 'denied']) assert.deepEqual(ids([asked('1', 'a', state), asked('2', 'a')]), [], state)
+  // After a new key, the old one is never offered, approved or not.
+  assert.deepEqual(ids([asked('5', 'a', 'waiting', 'new', null), asked('1', 'a')]), [])
+  assert.deepEqual(ids([asked('6', 'a', 'approved', 'new'), asked('1', 'a')]), ['6'])
+  assert.deepEqual(ids([asked('1', 'a')], 'release_signing_key'), [])
+  // A removed computer's lapsed approval is not offered and takes none of the three places.
+  const gone = { ...asked('9', 'z', 'expired'), host_connected: false }
+  assert.deepEqual(ids([gone, asked('1', 'a'), asked('2', 'd'), asked('3', 'e')]), ['1', '2', '3'])
 })

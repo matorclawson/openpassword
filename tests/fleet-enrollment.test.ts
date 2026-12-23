@@ -314,13 +314,13 @@ ${script}
   return { dir, daemons, keep, lib, old, next, plist, run }
 }
 const begin = (c: ReturnType<typeof cutover>) =>
-  `stop_jobs '${c.daemons}' '${c.keep}'; move_state "$old_state" "$state"; lib_current_set=1; point_current "$lib" two
+  `stop_jobs '${c.daemons}' '${c.keep}'; move_state "$old_state" "$state"; lib_current_set=1; point_current "$lib" versions/two
 printf 'new definition' > '${c.plist('ac.zeo.openpassword.host')}'`
 
 test('a cutover whose new host never answers puts back the definitions, the program link, the state and the jobs', (t) => {
   const c = cutover(t)
   symlinkSync('versions/one', join(c.lib, 'current'))
-  const r = c.run(`previous=one; ${begin(c)}; bridge_answers() { return 1; }; confirm_host "$state/bridge.sock" 1 1; echo went-on`)
+  const r = c.run(`previous=versions/one; ${begin(c)}; bridge_answers() { return 1; }; confirm_host "$state/bridge.sock" 1 1; echo went-on`)
   assert.notEqual(r.status, 0)
   assert.doesNotMatch(r.out, /went-on/)
   assert.match(r.out, /did not start answering/)
@@ -378,6 +378,45 @@ test('the cutover refuses, changing nothing that stays changed, when it could no
   assert.equal(readFileSync(join(both.old, 'identity.json'), 'utf8'), 'key')
   assert.equal(readFileSync(join(both.next, 'identity.json'), 'utf8'), 'another key')
   assert.match(c.log, /bootstrap system [^\n]*ac\.zeo\.openpassword\.bridge\.plist/)
+})
+
+// The new job was loaded, then the run fails: what is put back depends on each step of putting back succeeding.
+const failAfterStart = (c: ReturnType<typeof cutover>, prelude = '') =>
+  `${prelude}; ${begin(c)}; started=ac.zeo.openpassword.host; launchctl bootstrap system '${c.plist('ac.zeo.openpassword.host')}'; false`
+
+test('a restore that cannot finish says so, starts nothing, and keeps the state, the saved definitions and the lock', (t) => {
+  // The original state folder cannot be moved back.
+  const c = cutover(t)
+  const a = c.run(
+    `take_lock "$lib"; ${failAfterStart(c, 'as_user() { if [ "$1" = mv ] && [[ "$2" = *before-layout ]]; then return 1; fi; "$@"; }')}`,
+  )
+  assert.notEqual(a.status, 0)
+  assert.match(a.out, /STOPPED HALFWAY: the state folder could not be moved back/)
+  assert.equal(readFileSync(join(c.old + '.before-layout', 'identity.json'), 'utf8'), 'key')
+  assert.equal(readFileSync(join(c.next, 'identity.json'), 'utf8'), 'key')
+  assert.equal(readFileSync(join(c.keep, 'ac.zeo.openpassword.bridge.plist'), 'utf8'), 'bridge definition')
+  assert.equal(existsSync(join(c.lib, '.installing')), true)
+  assert.doesNotMatch(a.log, /bootstrap system [^\n]*bridge\.plist/)
+  // The new job will not unload: nothing is put back under it.
+  const d = cutover(t)
+  const b = d.run(`STUCK=ac.zeo.openpassword.host; ${failAfterStart(d)}`)
+  assert.match(b.out, /STOPPED HALFWAY: the new job ac\.zeo\.openpassword\.host is still loaded/)
+  assert.equal(readlinkSync(d.old), d.next)
+  assert.equal(existsSync(d.keep), true)
+  assert.doesNotMatch(b.log, /bootstrap system [^\n]*bridge\.plist/)
+})
+
+test('one installer at a time: a second is refused before it changes anything, and a clean exit frees the lock', (t) => {
+  const c = cutover(t)
+  const ok = c.run('take_lock "$lib"')
+  assert.equal(ok.status, 0, ok.out)
+  assert.equal(existsSync(join(c.lib, '.installing')), false)
+  mkdirSync(join(c.lib, '.installing'))
+  const second = c.run(`take_lock "$lib"; ${begin(c)}`)
+  assert.notEqual(second.status, 0)
+  assert.match(second.out, /another install is running/)
+  assert.equal(existsSync(join(c.lib, '.installing')), true, 'the other run keeps its lock')
+  assert.doesNotMatch(second.log, /bootout/)
 })
 
 test('the installer writes and checks both new definitions before it stops anything', () => {

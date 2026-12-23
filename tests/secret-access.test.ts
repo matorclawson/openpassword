@@ -292,6 +292,17 @@ test('a standing rule approves its agent and name by itself, and only those', as
     hours: 2,
   })
   assert.equal(added.statusCode, 200, added.body)
+  // A one-click grant only ever adds: the same agent and name on another item is refused, and the first rule stands.
+  const again = await w.send('POST', '/admin/secret-rules', {
+    access_id: approved.id,
+    name: 'spare',
+    item_id: approved.item!.id,
+    hours: 8,
+    only_new: true,
+  })
+  assert.equal(again.statusCode, 409, again.body)
+  const kept = (await w.list()).rules.filter((r: { name: string }) => r.name === 'spare')
+  assert.deepEqual([kept.map((r: { id: string }) => r.id), kept[0].item?.id], [[added.json().id], w.items.other])
   assert.equal(await w.file('bench', 'spare', 'bench/spare.env'), 0)
   assert.equal(readFileSync(join(w.root, 'bench/spare.env'), 'utf8'), 'OPENAI_API_KEY=' + other + '\n')
   assert.ok(w.events().includes('Key request approved by a standing rule'))
@@ -371,6 +382,10 @@ test('a removed computer, a deleted item and `secret drop` each end a file', asy
   w.vault('UPDATE cli_hosts SET revoked=1 WHERE id=?', w.first.id)
   await sweep(w.deps())
   assert.ok(!existsSync(path), 'removing the computer ends it')
+  // A lapsed approval still reads `expired` for a removed computer, so the list also says the computer is gone.
+  w.vault('UPDATE secret_access SET expires=? WHERE host=?', Date.now() - 1, w.first.id)
+  const lapsed = (await w.list()).requests.find((r: { state: string }) => r.state === 'expired')
+  assert.equal(lapsed.host_connected, false)
 })
 
 test('`secret exec --secret` puts the key in the command’s environment and nowhere else', async (t) => {

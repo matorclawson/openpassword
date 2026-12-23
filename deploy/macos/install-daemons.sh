@@ -115,14 +115,20 @@ move_state() { # the old folder, the new folder
   fi
   as_user ln -s "$2" "$1"
 }
+# Every step is checked by hand: this is called where the shell does not stop at a failed command. The copy is removed only
+# once the original is back where it was, so a failure never leaves the only copy of the key gone.
 undo_state() { # the old folder, the new folder
   [ "$moved" != 0 ] || return 0
-  [ ! -L "$1" ] || as_user rm -f "$1"
+  if [ -L "$1" ]; then as_user rm -f "$1" || return 1; fi
   if [ "$moved" = 1 ]; then
-    if [ -d "$1.before-layout" ]; then as_user mv "$1.before-layout" "$1"; fi
-    # The original is back in place, so the copy, which holds the same key, goes.
-    [ ! -d "$1" ] || as_user rm -rf "$2"
+    if [ -d "$1.before-layout" ]; then
+      [ ! -e "$1" ] || return 1
+      as_user mv "$1.before-layout" "$1" || return 1
+    fi
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    as_user rm -rf "$2" || return 1
   fi
+  [ ! -L "$1" ] || return 1
   moved=0
 }
 # Whether a bridge answers on the socket: any HTTP answer counts, a refused or silent socket does not.
@@ -139,22 +145,40 @@ confirm_host() { # the socket, whether one answered before, seconds to wait
 }
 # `current` names the version that runs. It is replaced by rename, never followed while it is made.
 previous=
-point_current() { # the program folder, the version folder's name ("" removes the link)
-  if [ -z "$2" ]; then rm -f "$1/current"; return 0; fi
-  ln -sfn "versions/$2" "$1/current.new"
+point_current() { # the program folder, the link's target ("" removes the link)
+  if [ -z "$2" ]; then rm -f "$1/current"; return; fi
+  ln -sfn "$2" "$1/current.new" || return 1
   mv -fh "$1/current.new" "$1/current" 2>/dev/null || mv -fT "$1/current.new" "$1/current"
 }
+# One installer at a time: the jobs, the link and the state are shared. A run that stopped halfway keeps the lock.
+lock=
+take_lock() { # the program folder
+  mkdir "$1/.installing" 2>/dev/null || die "another install is running, or one stopped halfway: check, then remove $1/.installing"
+  lock=$1/.installing
+}
+# The jobs this run has loaded or tried to load. Putting back starts by showing each of them gone.
+started=
+incomplete=0
+halfway() { # what could not be done
+  incomplete=1
+  echo "STOPPED HALFWAY: $1. Saved definitions are in $keep; the state is in ${old_state:-}, ${old_state:-}.before-layout or ${state:-}. Put it right by hand, then remove ${lock:-the lock}." >&2
+}
 put_back() { # the LaunchDaemons folder
-  local label
+  local label failed=0
   restore_on_failure=0
-  for label in ac.zeo.openpassword.host ac.zeo.openpassword.keeper; do launchctl bootout "system/$label" 2>/dev/null || true; done
-  for label in $jobs; do
-    if [ -f "$keep/$label.plist" ]; then cp -p "$keep/$label.plist" "$1/$label.plist"; else rm -f "$1/$label.plist"; fi
+  for label in $started; do
+    launchctl bootout "system/$label" 2>/dev/null || true
+    if job_loaded "$label"; then halfway "the new job $label is still loaded, so nothing was put back"; return 1; fi
   done
-  [ -z "${lib_current_set:-}" ] || point_current "$lib" "$previous"
-  undo_state "${old_state:-}" "${state:-}" || echo "WARNING: the state folder could not be moved back; see ${old_state:-}.before-layout" >&2
+  if ! undo_state "${old_state:-}" "${state:-}"; then halfway "the state folder could not be moved back, so no job was started"; return 1; fi
+  for label in $jobs; do
+    if [ -f "$keep/$label.plist" ]; then cp -p "$keep/$label.plist" "$1/$label.plist" || failed=1
+    else rm -f "$1/$label.plist" || failed=1; fi
+  done
+  if [ -n "${lib_current_set:-}" ]; then point_current "$lib" "$previous" || failed=1; fi
+  if [ "$failed" != 0 ]; then halfway "a definition or the program link could not be restored"; return 1; fi
   for label in $was_loaded; do
-    job_loaded "$label" || launchctl bootstrap system "$1/$label.plist" || echo "WARNING: $label could not be loaded again; load $1/$label.plist by hand" >&2
+    job_loaded "$label" || launchctl bootstrap system "$1/$label.plist" || halfway "$label could not be loaded again from $1/$label.plist"
   done
 }
 # The new host runs: what was kept for going back is given up.
@@ -166,9 +190,13 @@ finish_cutover() { # the LaunchDaemons folder, the old state folder
 # Every way out of the cutover goes through here.
 cutover_exit() {
   local status=$?
-  if [ "$status" != 0 ] && [ "$restore_on_failure" = 1 ]; then put_back "$daemons"; fi
+  if [ "$status" != 0 ] && [ "$restore_on_failure" = 1 ]; then put_back "$daemons" || true; fi
   rm -f "${tmp:-}"
-  [ -z "$keep" ] || rm -rf "$keep"
+  # What is needed to recover by hand stays, and so does the lock, so no later run writes over it.
+  if [ "$incomplete" = 0 ]; then
+    [ -z "$keep" ] || rm -rf "$keep"
+    [ -z "$lock" ] || rmdir "$lock"
+  fi
   return "$status"
 }
 # Sourced to be tested: only the functions above are defined.
@@ -267,9 +295,11 @@ for label in $jobs; do trusted file "$daemons/$label.plist"; done
 install -d -m 0755 -o root -g wheel "$lib" "$lib/versions" "$version"
 trusted dir "$version"
 [ ! -e "$lib/current" ] && [ ! -L "$lib/current" ] || { [ -L "$lib/current" ] && [ "$(stat -f %u "$lib/current")" = 0 ]; } || die "$lib/current is not root's link"
-previous=$(readlink "$lib/current" 2>/dev/null | sed 's|^versions/||' || true)
-tmp=$(mktemp "$lib/.client.XXXXXX")
 trap cutover_exit EXIT
+take_lock "$lib"
+previous=$(readlink "$lib/current" 2>/dev/null || true)
+[[ -z "$previous" || "$previous" =~ ^versions/[0-9a-f]{16}$ ]] || die "$lib/current does not name a version: $previous"
+tmp=$(mktemp "$lib/.client.XXXXXX")
 # Checked after the copy, so what was checked is what runs.
 cp "$client" "$tmp"
 [ "$(shasum -a 256 < "$tmp" | cut -c1-64)" = "$sha" ] || die "the client does not have that digest"
@@ -290,11 +320,12 @@ answered=0
 stop_jobs "$daemons" "$staged"
 move_state "$old_state" "$state"
 lib_current_set=1
-point_current "$lib" "${sha:0:16}"
+point_current "$lib" "versions/${sha:0:16}"
 for job in host keeper; do
   target=$daemons/ac.zeo.openpassword.$job.plist
   install -m 0644 -o root -g wheel "$staged/new-$job.plist" "$target"
   installed "$target"
+  started="$started ac.zeo.openpassword.$job"
   launchctl bootstrap system "$target" || die "could not load $job"
 done
 confirm_host "$sock" "$answered" 30
