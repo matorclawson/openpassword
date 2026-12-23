@@ -601,6 +601,8 @@ export function secretAccess(
           item_id: z.string().min(1).max(100),
           hours,
           days: z.number().int().min(1).max(3650).optional(),
+          // Refuse instead of replacing: for a grant made without reviewing what rules already exist.
+          only_new: z.boolean().optional(),
         })
         .strict()
         .parse(r.body)
@@ -612,6 +614,15 @@ export function secretAccess(
       if (!hostOf(s.tenant, from.host)) fail(409, 'That computer has been removed')
       if (!itemOf(s.tenant, b.item_id)) fail(404, 'Item unavailable')
       if (releaseRules(b.item_id)) fail(409, 'This key asks every time: it cannot have a standing rule')
+      // A rule is one per computer, agent key and name, across all items. Writing over it would move the name to this item
+      // and leave what the old rule approved outside its Remove.
+      if (
+        b.only_new &&
+        db
+          .prepare('SELECT 1 FROM secret_rules WHERE host=? AND key=? AND agent=? AND name=?')
+          .get(String(from.host), String(from.key), String(from.agent), b.name)
+      )
+        fail(409, 'This agent already has a standing rule for that name. Review it in Approvals, or use Give access.')
       const rule = addRule(
         s.tenant,
         from,

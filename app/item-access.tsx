@@ -82,7 +82,9 @@ export function ItemAccess({
     ...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values(),
   ]
   const chosen = askers.find((a) => a.id === agent) ?? askers[0]
-  const quick = signing ? [] : quickGrants(listing.requests, listing.rules, itemId, category)
+  const quick = signing
+    ? []
+    : quickGrants(listing.requests, listing.rules, itemId, askName(title), category)
   return (
     <section className="itemAccess" aria-label="Agent access to this item">
       <div className="cardTitle">
@@ -107,12 +109,13 @@ export function ItemAccess({
                       name: askName(title),
                       item_id: itemId,
                       hours: quickHours,
+                      only_new: true,
                     }),
                   r.agent + ' may get this key for up to ' + quickHours + 'h at a time.',
                 )
               }
             >
-              Allow {r.agent} on {r.host.label || r.host.id}
+              Allow {r.agent} on {r.host.label || r.host.id} · key <code>{r.key_fingerprint}</code>
             </button>
           ))}
           <small>
@@ -168,7 +171,7 @@ export function ItemAccess({
                 >
                   {askers.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.agent} on {r.host.label || r.host.id}
+                      {r.agent} on {r.host.label || r.host.id} · key {r.key_fingerprint}
                     </option>
                   ))}
                 </select>

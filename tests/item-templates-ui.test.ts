@@ -63,13 +63,32 @@ test('a revealed secret is matched by its place, so repeated labels keep their o
   assert.equal(revealedSecrets(['token', 'other'], opened), undefined)
 })
 
-test('one click is offered to agents that have asked and have no rule for the item yet, never for a signing key', () => {
-  const asked = (id: string, agent: string, state = 'approved') => ({ id, state, agent, key_fingerprint: 'f' + agent, host: { id: 'h1' } })
-  const requests = [asked('7', 'y', 'denied'), asked('1', 'a'), asked('2', 'a'), asked('3', 'b'), asked('4', 'c'), asked('5', 'd'), asked('6', 'e'), asked('0', 'w', 'waiting'), asked('9', 'x', 'denied')]
-  const rules = [
-    { item: { id: 'item' }, agent: 'b', host: { id: 'h1' } },
-    { item: { id: 'other' }, agent: 'c', host: { id: 'h1' } },
+test('one click is offered to agents approved before with no rule for the item or the name, each key on its own', () => {
+  const asked = (id: string, agent: string, state = 'approved', key = 'f' + agent) => ({
+    id,
+    state,
+    agent,
+    key_fingerprint: key,
+    host: { id: 'h1' },
+  })
+  const requests = [
+    asked('7', 'y', 'denied'),
+    asked('1', 'a'),
+    asked('2', 'a'),
+    asked('3', 'b'),
+    asked('4', 'c'),
+    asked('5', 'a', 'approved', 'other-key'),
+    asked('0', 'w', 'waiting'),
   ]
-  assert.deepEqual(quickGrants(requests, rules, 'item').map((r) => r.id), ['1', '4', '5'])
-  assert.deepEqual(quickGrants(requests, rules, 'item', 'release_signing_key'), [])
+  const rule = (item: string, name: string, agent: string) => ({
+    item: { id: item },
+    name,
+    agent,
+    key_fingerprint: 'f' + agent,
+    host: { id: 'h1' },
+  })
+  // b has this item already; c uses the name for another item; a second key of agent a is its own recipient.
+  const rules = [rule('item', 'x', 'b'), rule('other', 'my-key', 'c')]
+  assert.deepEqual(quickGrants(requests, rules, 'item', 'my-key').map((r) => r.id), ['1', '5'])
+  assert.deepEqual(quickGrants(requests, rules, 'item', 'my-key', 'release_signing_key'), [])
 })

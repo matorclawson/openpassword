@@ -18,8 +18,10 @@ export const askName = (title: string) =>
 // How long the one-click grant allows at a time.
 export const quickHours = 8
 
-// Who can be allowed with one click: agents the owner has approved before (the server takes no others) with no standing
-// rule for this item yet, the latest askers first, three at most. A release signing key is never offered here: each of its uses is approved.
+// Who can be allowed with one click: agents the owner has approved before (the server takes no others), the latest askers
+// first, three at most. An agent is its computer, name and key together. One that already has a rule for this item, or a rule
+// under this name for any item, is left to the Give access drawer and the Approvals page. A release signing key is never
+// offered here: each of its uses is approved.
 export function quickGrants<
   R extends {
     id: string
@@ -30,19 +32,25 @@ export function quickGrants<
   },
 >(
   requests: R[],
-  rules: { item?: { id: string } | null; agent: string; host: { id: string } }[],
+  rules: {
+    item?: { id: string } | null
+    name: string
+    agent: string
+    key_fingerprint: string
+    host: { id: string }
+  }[],
   itemId: string,
+  name: string,
   category?: string,
 ) {
   if (category === 'release_signing_key') return []
-  const have = new Set(
-    rules.filter((r) => r.item?.id === itemId).map((r) => r.host.id + '\n' + r.agent),
-  )
+  const who = (x: { agent: string; key_fingerprint: string; host: { id: string } }) =>
+    JSON.stringify([x.host.id, x.key_fingerprint, x.agent])
+  const have = new Set(rules.filter((r) => r.item?.id === itemId || r.name === name).map(who))
   const askers = new Map<string, R>()
   for (const r of requests) {
     if (r.state !== 'approved' && r.state !== 'revoked') continue
-    const key = r.host.id + r.key_fingerprint + r.agent
-    if (!askers.has(key) && !have.has(r.host.id + '\n' + r.agent)) askers.set(key, r)
+    if (!askers.has(who(r)) && !have.has(who(r))) askers.set(who(r), r)
   }
   return [...askers.values()].slice(0, 3)
 }
