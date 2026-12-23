@@ -372,7 +372,8 @@ function EditItem({
   request: Request
   changed: () => void
 }) {
-  const empty = { title: '', username: '', value: '' }
+  type Row = { label: string; value: string; secret: boolean }
+  const empty = { title: '', username: '', value: '', tags: '', fields: [] as Row[] }
   const [editing, setEditing] = useState(false),
     [form, setForm] = useState(empty),
     // What the form started from, so only a field that was changed is sent: a metadata-only edit never resends the value.
@@ -389,8 +390,14 @@ function EditItem({
     setBusy(true)
     setNote('')
     try {
-      const { value } = await request('admin/items/' + item.id + '/reveal', {})
-      const begun = { title: item.title, username: item.username, value }
+      const { value, fields } = await request('admin/items/' + item.id + '/reveal', {})
+      const begun = {
+        title: item.title,
+        username: item.username,
+        value,
+        tags: (item.tags ?? []).join(', '),
+        fields: (fields ?? []) as Row[],
+      }
       setStart(begun)
       setForm(begun)
       setEditing(true)
@@ -426,6 +433,15 @@ function EditItem({
               ...(form.title !== start.title && { title: form.title }),
               ...(form.username !== start.username && { username: form.username }),
               ...(form.value !== start.value && { value: form.value }),
+              ...(form.tags !== start.tags && {
+                tags: form.tags
+                  .split(',')
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              }),
+              ...(JSON.stringify(form.fields) !== JSON.stringify(start.fields) && {
+                fields: form.fields.filter((f) => f.label.trim() !== '' && f.value !== ''),
+              }),
             }
             if (!Object.keys(changes).length) {
               setEditing(false)
@@ -463,6 +479,78 @@ function EditItem({
               value={form.value}
               required
               onChange={(e) => setForm({ ...form, value: e.target.value })}
+            />
+          </label>
+          {form.fields.map((f, i) => (
+            <fieldset key={i} className="extraField">
+              <input
+                aria-label="Field name"
+                value={f.label}
+                maxLength={100}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    fields: form.fields.map((x, j) =>
+                      j === i ? { ...x, label: e.target.value } : x,
+                    ),
+                  })
+                }
+              />
+              <input
+                aria-label={'Value of ' + f.label}
+                autoComplete="off"
+                value={f.value}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    fields: form.fields.map((x, j) =>
+                      j === i ? { ...x, value: e.target.value } : x,
+                    ),
+                  })
+                }
+              />
+              <label className="inline">
+                <input
+                  type="checkbox"
+                  checked={f.secret}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      fields: form.fields.map((x, j) =>
+                        j === i ? { ...x, secret: e.target.checked } : x,
+                      ),
+                    })
+                  }
+                />{' '}
+                secret
+              </label>
+              <button
+                type="button"
+                aria-label={'Remove ' + f.label}
+                onClick={() => setForm({ ...form, fields: form.fields.filter((_, j) => j !== i) })}
+              >
+                ×
+              </button>
+            </fieldset>
+          ))}
+          <button
+            type="button"
+            className="quietLink"
+            onClick={() =>
+              setForm({
+                ...form,
+                fields: [...form.fields, { label: '', value: '', secret: false }],
+              })
+            }
+          >
+            + add another field
+          </button>
+          <label>
+            Tags
+            <input
+              value={form.tags}
+              placeholder="comma, separated"
+              onChange={(e) => setForm({ ...form, tags: e.target.value })}
             />
           </label>
           <small>Saving keeps the earlier version, so you can restore it.</small>
