@@ -150,6 +150,17 @@ point_current() { # the program folder, the link's target ("" removes the link)
   ln -sfn "$2" "$1/current.new" || return 1
   mv -fh "$1/current.new" "$1/current" 2>/dev/null || mv -fT "$1/current.new" "$1/current"
 }
+# What `current` names now, for putting back. Only a link that is not there means a first install: one that cannot be read, or
+# names something else, stops the run here, before anything is changed, because putting back would lose it.
+read_current() { # the program folder
+  previous=
+  if [ -L "$1/current" ]; then
+    previous=$(readlink "$1/current") || die "cannot read $1/current"
+    [[ "$previous" =~ ^versions/[0-9a-f]{16}$ ]] || die "$1/current does not name a version: $previous"
+  else
+    [ ! -e "$1/current" ] || die "$1/current is not a link"
+  fi
+}
 # One installer at a time: the jobs, the link and the state are shared. A run that stopped halfway keeps the lock.
 lock=
 take_lock() { # the program folder
@@ -297,8 +308,7 @@ trusted dir "$version"
 [ ! -e "$lib/current" ] && [ ! -L "$lib/current" ] || { [ -L "$lib/current" ] && [ "$(stat -f %u "$lib/current")" = 0 ]; } || die "$lib/current is not root's link"
 trap cutover_exit EXIT
 take_lock "$lib"
-previous=$(readlink "$lib/current" 2>/dev/null || true)
-[[ -z "$previous" || "$previous" =~ ^versions/[0-9a-f]{16}$ ]] || die "$lib/current does not name a version: $previous"
+read_current "$lib"
 tmp=$(mktemp "$lib/.client.XXXXXX")
 # Checked after the copy, so what was checked is what runs.
 cp "$client" "$tmp"

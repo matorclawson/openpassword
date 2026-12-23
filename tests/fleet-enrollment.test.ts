@@ -419,6 +419,24 @@ test('one installer at a time: a second is refused before it changes anything, a
   assert.doesNotMatch(second.log, /bootout/)
 })
 
+test('the link to the version that runs is read, or the run stops: a failed read is never a first install', (t) => {
+  const c = cutover(t)
+  const read = (prelude = 'true') => c.run(`${prelude}; take_lock "$lib"; read_current "$lib"; echo "previous=[$previous]"`)
+  assert.match(read().out, /previous=\[\]/)
+  symlinkSync('versions/0123456789abcdef', join(c.lib, 'current'))
+  assert.match(read().out, /previous=\[versions\/0123456789abcdef\]/)
+  const failed = read('readlink() { return 1; }')
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.out, /cannot read/)
+  assert.doesNotMatch(failed.out, /previous=/)
+  rmSync(join(c.lib, 'current'))
+  symlinkSync('/tmp/elsewhere', join(c.lib, 'current'))
+  assert.match(read().out, /does not name a version/)
+  rmSync(join(c.lib, 'current'))
+  writeFileSync(join(c.lib, 'current'), 'x')
+  assert.match(read().out, /is not a link/)
+})
+
 test('the installer writes and checks both new definitions before it stops anything', () => {
   const script = readFileSync('deploy/macos/install-daemons.sh', 'utf8')
   const write = script.indexOf('plutil -lint "$staged/new-$job.plist"')
