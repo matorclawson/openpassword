@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
-import { templates } from './item-templates'
+import { templates, revealedSecrets } from './item-templates'
 import { ItemAccess } from './item-access'
 import {
   ArrowLeft,
@@ -656,7 +656,7 @@ function Detail({
     [busy, S] = useState(false),
     [reload, setReload] = useState(0),
     // The item's further fields as the last reveal gave them; gone whenever the stored value is hidden.
-    [opened, setOpened] = useState<{ label: string; value: string }[]>([])
+    [opened, setOpened] = useState<{ label: string; value: string; secret?: boolean }[]>([])
   const epoch = useRef(0)
   useEffect(() => {
     let active = true
@@ -852,8 +852,8 @@ function Detail({
                   </div>
                   {item.fields?.length || item.secret_fields?.length ? (
                     <div className="fieldList">
-                      {item.fields?.map((f) => (
-                        <div className="field" key={'v:' + f.label}>
+                      {item.fields?.map((f, i) => (
+                        <div className="field" key={'v:' + i}>
                           <label>{f.label}</label>
                           {/^https?:\/\//.test(f.value) ? (
                             <a href={f.value} target="_blank" rel="noreferrer noopener">
@@ -870,10 +870,10 @@ function Detail({
                           </button>
                         </div>
                       ))}
-                      {item.secret_fields?.map((label) => {
-                        const shown = opened.find((f) => f.label === label)
+                      {item.secret_fields?.map((label, i) => {
+                        const shown = revealedSecrets(item.secret_fields!, opened)?.[i]
                         return (
-                          <div className="field" key={'s:' + label}>
+                          <div className="field" key={'s:' + i}>
                             <label>{label}</label>
                             <code className={shown ? '' : 'masked'}>
                               {shown ? shown.value : '••••  ••••  ••••'}
