@@ -30,7 +30,7 @@ export function Section({
                     'Let an agent use one service account, only for the actions you pick, until a date.',
                   Approvals: 'Review the exact request before a provider write.',
                   'Vault items': 'Store shared passwords and secure notes.',
-                  Workspace: 'Your sign-in, and the people and computers here.',
+                  Workspace: 'How you sign in, and what models have cost.',
                   Security: 'Pause every agent, one service or one action.',
                   Applications: 'Other apps that use this workspace to sign people in.',
                   Activity: 'Inspect recent access decisions and provider activity.',
@@ -56,7 +56,7 @@ export function Section({
         {(searchable || tab === 'Consumption') && (
         <div className="toolbar">
           {/* A one-subject settings page names itself once, in its own heading. */}
-          {tab === 'Applications' ? <span /> : <h2>
+          {tab === 'Applications' || tab === 'People' ? <span /> : <h2>
             {(
               {
                 'Agent access': 'Agent access',
