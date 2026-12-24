@@ -3601,3 +3601,6 @@ dialog form > .formGroup:first-child {
   padding: 0;
   border: 0;
 }
+.desk ul.overviewStatus {
+  margin-top: 14px;
+}
