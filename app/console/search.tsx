@@ -84,8 +84,6 @@ export function Search({ w }: { w: Workspace }) {
   useEffect(() => {
     const open = () => {
       if (document.querySelector('dialog[open]')) return
-      setTyped('')
-      choose(0)
       show(true)
       dialog.current?.showModal()
       void load()
@@ -122,7 +120,12 @@ export function Search({ w }: { w: Workspace }) {
     router.push(entry.href)
   }
   return (
-    <dialog ref={dialog} className="palette" aria-label="Search" onClose={() => show(false)}>
+    <dialog ref={dialog} className="palette" aria-label="Search" onClose={() => {
+      // Cleared on the way out: a box cleared as it opens can keep the old words under fast typing.
+      show(false)
+      setTyped('')
+      choose(0)
+    }}>
       <input
         role="combobox"
         aria-label="Search pages, vault items and agents"
