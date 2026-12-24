@@ -404,7 +404,15 @@ dialog.palette {
     grid-template-columns: minmax(0, 1fr);
   }
   .shell aside {
-    padding: 8px 12px;
+    padding: 14px 12px 8px;
+  }
+  .shell aside button.mobileNavToggle {
+    width: var(--control);
+    height: var(--control);
+    min-height: var(--control);
+  }
+  .searchOnly .search kbd {
+    display: none;
   }
   .shell .modelPlate,
   .shell aside nav::before {
@@ -462,7 +470,12 @@ dialog.palette {
 
 @media (max-width: 800px) {
   .desk > header {
-    top: 14px;
+    top: 7px;
+    right: 54px;
+  }
+  html[data-palette='dark'] .login .loginArt {
+    border-right: 0;
+    border-bottom: 1.5px solid #efece4;
   }
 }
 .vaultPane :is(.recordActions button, .recordHeader button, .copyReference),
