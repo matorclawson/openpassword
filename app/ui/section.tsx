@@ -1,7 +1,7 @@
 'use client'
 // A screen with a heading, its one creating action, and a searchable panel.
 import type { ReactNode } from 'react'
-import { Command, Plus, Search } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { useConsole } from '../console/context'
 
 export function Section({
@@ -64,7 +64,7 @@ export function Section({
                 onChange={(e) => Q(e.target.value)}
                 placeholder={'Search ' + tab.toLowerCase()}
               />
-              <Command size={12} />K
+              <kbd>/</kbd>
             </label>
           </div>
         )}
