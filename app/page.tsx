@@ -14,21 +14,18 @@ import { revokeGone, revokeTarget } from './revoke-target'
 import { BundlePage } from './bundle-page'
 import { DepositPage } from './deposit-page'
 import { HostRequestPage } from './host-request-page'
-import { KeyAccess } from './key-access'
-import type { DepositView } from '../server/deposits'
 import { budgetMicro, rateMicro } from './money'
 import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
-import { ActivityFeed, watchActivity } from './activity-feed'
-import { describeActivityId, requestAnchor } from './activity-names'
+import { watchActivity } from './activity-feed'
+import { describeActivityId } from './activity-names'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { RemoteMcp } from './remote-mcp'
 import { UpdatesPanel } from './updates-panel'
-import { ApprovalPreview } from './approval-preview'
 import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
 import { sealInput } from './intake'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -56,6 +53,9 @@ import {
 import { request } from './console/api'
 import { Brand, ExpiryField, RevokeButton } from './console/parts'
 import { WorkspaceSettings } from './screens/workspace-settings'
+import { approvalCards } from './screens/approval-cards'
+import { Approvals } from './screens/approvals'
+import { ActivityScreen } from './screens/activity'
 import { paths, spaces, tabs, type Tab } from './console/nav'
 import { approvalWords, budgetActions, draftActions, googleScopes, readsOnly, stamp } from './console/words'
 import type { Approval, Connection, Grant, Workspace } from './console/types'
@@ -556,85 +556,9 @@ export default function Page() {
   const list = w.connections.filter((c) =>
     includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
   )
-  // A deposited key waiting for the owner, as Approvals and the pinned list on /activity show it.
-  const depositCard = (d: DepositView) => (
-    <article key={d.id}>
-      <div className="grow">
-        <strong>Add a key for {d.provider_name}</strong>
-        <small>
-          {d.label} · from “{d.host.label || d.host.id}” · key fingerprint{' '}
-          <code>{d.fingerprint}</code>
-        </small>
-      </div>
-      <a href={'/deposits/' + d.id}>Review</a>
-    </article>
-  )
-  // A provider write waiting for approval, approved or denied in place wherever it is shown.
-  const approvalCard = (a: Approval) => {
-    const agent = w.grants.find((g) => g.id === a.actor)?.label,
-      decide = (approve: boolean) =>
-        work(async () => {
-          await request('admin/approvals/' + a.id, {
-            approve,
-            ...(a.op === 'loops.contacts.import_chunk'
-              ? {
-                  shown_manifest_sha256: (a.preview as { manifest_sha256: string }).manifest_sha256,
-                }
-              : {}),
-          })
-          DN('')
-          GV(
-            (approve ? 'Approved: ' : 'Denied: ') +
-              describeAction(a.op) +
-              (agent ? ' for ' + agent : '') +
-              '.',
-          )
-          await load()
-        })
-    return (
-      <article
-        key={a.id}
-        className={a.id === linked ? 'linked' : undefined}
-        aria-current={a.id === linked ? 'true' : undefined}
-        ref={(e) => {
-          if (e && a.id === linked && scrolled.current !== a.id) {
-            scrolled.current = a.id
-            e.scrollIntoView({ block: 'center' })
-          }
-        }}
-      >
-        <div className="grow">
-          <strong>{describeAction(a.op)}</strong>
-          <small>
-            {agent} → {w.connections.find((c) => c.id === a.conn)?.label} · {a.op}
-          </small>
-          <ApprovalPreview operation={a.op} value={a.preview} />
-          <div className="actions">
-            {denying === a.id ? (
-              <>
-                <span>Deny this request? It is not carried out, and the agent is told no.</span>
-                <button disabled={busy} onClick={() => decide(false)}>
-                  Yes, deny
-                </button>
-                <button disabled={busy} onClick={() => DN('')}>
-                  Keep it
-                </button>
-              </>
-            ) : (
-              <>
-                <button disabled={busy} onClick={() => decide(true)}>
-                  Approve request
-                </button>
-                <button disabled={busy} onClick={() => DN(a.id)}>
-                  Deny
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </article>
-    )
-  }
+  const { depositCard, approvalCard } = approvalCards({
+    w, linked, scrolled, denying, deny: DN, busy, work, load, said: GV,
+  })
   const btn = (text: string, fn: () => void) => (
     <button type="button" onClick={fn}>
       {text}
@@ -1205,120 +1129,30 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
-                {tab === 'Approvals' &&
-                  linked &&
-                  !given &&
-                  !w.approvals.some((a) => a.id === linked) && (
-                    <p role="status">
-                      That request is not waiting here. It may have been decided or have expired, or
-                      it may belong to another workspace or to a connection your account cannot
-                      approve: check which workspace you are in. Anything waiting here is below.
-                    </p>
-                  )}
-                {tab === 'Approvals' && w.role === 'owner' && (
-                  <KeyAccess busy={busy} request={request} work={work} reload={load} />
+                {tab === 'Approvals' && (
+                  <Approvals
+                    {...{ w, linked, given, busy, work, load, includes, depositCard, approvalCard }}
+                  />
                 )}
-                {tab === 'Approvals' &&
-                  (w.host_requests ?? []).map((h) => (
-                    <article key={h.id}>
-                      <div className="grow">
-                        <strong>{h.label} is asking to connect again</strong>
-                        <small>
-                          <span className="pill warn">Pending</span> It was removed from this
-                          workspace. Compare the code <code>{h.code}</code> with its terminal.
-                        </small>
-                      </div>
-                      <a className="button" href={'/computers/approve/' + h.id}>
-                        Review
-                      </a>
-                    </article>
-                  ))}
-                {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
-                {tab === 'Approvals' &&
-                  (w.approvals.length || w.deposits?.length ? (
-                    w.approvals
-                      .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
-                      .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
-                      .map(approvalCard)
-                  ) : w.key_requests?.length || w.host_requests?.length ? null : (
-                    <div className="empty">
-                      <ShieldCheck />
-                      <h3>No pending requests</h3>
-                      <p>Provider writes appear here before execution.</p>
-                    </div>
-                  ))}
                 {tab === 'Workspace' && (
                   <WorkspaceSettings
                     key={w.tenant}
                     {...{ w, revision, load, show, work, includes }}
                   />
                 )}
-                {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
-                {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
-                  <p>
-                    {btn(
-                      'Notify me when something new waits',
-                      () => void Notification.requestPermission().then(NP),
-                    )}
-                  </p>
-                )}
-                {tab === 'Activity' &&
-                  w.role !== 'viewer' &&
-                  w.requests.length +
-                    w.approvals.length +
-                    (w.deposits?.length ?? 0) +
-                    (w.key_requests?.length ?? 0) +
-                    (w.host_requests?.length ?? 0) >
-                    0 && (
-                    <section className="authentication pinned" aria-labelledby="waiting-heading">
-                      <h2 id="waiting-heading">Waiting for you</h2>
-                      {w.requests.map((r) => (
-                        <article key={r.id} id={requestAnchor(r.id)}>
-                          <div className="grow">
-                            <strong>{r.label} asks for access</strong>
-                            <small>
-                              From {r.host} · request {r.id}
-                            </small>
-                          </div>
-                          {btn('Give ' + r.label + ' access', () => {
-                            show('grant')
-                            AQ(r.id)
-                            GV('')
-                            // Reading only, to start: anything that writes stays one tick away and asks each time.
-                            C(readsOf(active[0]))
-                          })}
-                        </article>
-                      ))}
-                      {(w.host_requests ?? []).map((h) => (
-                        <article key={h.id}>
-                          <div className="grow">
-                            <strong>{h.label} is asking to connect again</strong>
-                            <small>It was removed from this workspace</small>
-                          </div>
-                          <a className="button" href={'/computers/approve/' + h.id}>
-                            Review
-                          </a>
-                        </article>
-                      ))}
-                      {(w.deposits ?? []).map(depositCard)}
-                      {w.approvals.map(approvalCard)}
-                      {(w.key_requests?.length ?? 0) > 0 && (
-                        <article>
-                          <div className="grow">
-                            <strong>Key requests waiting: {w.key_requests?.length}</strong>
-                            <small>An agent asks to use a key</small>
-                          </div>
-                          {btn('Review approvals', () => go('Approvals'))}
-                        </article>
-                      )}
-                    </section>
-                  )}
                 {tab === 'Activity' && (
-                  <ActivityFeed
-                    key={w.tenant}
-                    query={q}
-                    describe={describe}
-                    onNew={() => void load().catch(() => {})}
+                  <ActivityScreen
+                    {...{ w, q, describe, load, depositCard, approvalCard }}
+                    canNotify={notifying === 'default'}
+                    notify={() => void Notification.requestPermission().then(NP)}
+                    give={(id) => {
+                      show('grant')
+                      AQ(id)
+                      GV('')
+                      // Reading only, to start: anything that writes stays one tick away and asks each time.
+                      C(readsOf(active[0]))
+                    }}
+                    review={() => go('Approvals')}
                   />
                 )}
               </section>
