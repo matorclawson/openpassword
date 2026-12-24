@@ -3440,3 +3440,17 @@ dialog:not(.drawer) .formFoot {
   border: 0;
   border-top: 1px solid var(--line);
 }
+/* Team's heading sits where every other page's does, and its step button matches the other buttons. */
+.desk .teamHead {
+  padding-top: 0;
+}
+.desk .teamHead h1 {
+  margin: 0;
+}
+.desk .teamHead p {
+  margin-top: 4px;
+}
+.desk .teamJourney li button.primary {
+  font-size: 14px;
+  padding: 8px 14px;
+}
