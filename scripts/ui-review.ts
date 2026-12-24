@@ -72,6 +72,8 @@ async function agent(token: string, path: string, body: object, key?: string) {
 
 // The first write left waiting, for the picture of one approval opened by its link.
 let waitingApproval = ''
+// A write with long arguments, for the picture of how much of them an approval shows.
+let longApproval = ''
 
 async function populate(page: Page) {
   const connect = async (provider: string, label: string, identity: string) =>
@@ -137,6 +139,8 @@ async function populate(page: Page) {
     assert.equal(held.status, 'approval_required')
     waitingApproval ||= String(held.execution_id)
   }
+  const long = 'Quarterly product notes for every subscriber: what changed, what is deprecated, what moves in the next release, and the dates of each maintenance window, with the links a reader needs to act on them'
+  longApproval = String((await invoke(writer, loops, 'loops.newsletter.create_campaign', { name: long }, 'long-arguments')).execution_id)
   await post(page, '/admin/items', { title: 'Example mail login', username: 'studio@example.com', value: 'synthetic', category: 'login' })
   await post(page, '/admin/items', { title: 'Voice API key', username: '', value: 'synthetic', category: 'api_credentials' })
   await post(page, '/admin/items', { title: 'Build host key', username: '', value: 'synthetic', category: 'ssh_key' })
@@ -238,6 +242,20 @@ try {
         ['pairing-device', '/device'],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
+        ['approval-long-arguments', '/approvals/' + longApproval],
+        // The second agent's save is refused here, and the first is answered without reaching the broker.
+        ['drawer-partial-save', '/vault/mcp_fixture', async (p) => {
+          let asked = 0
+          await p.unroute('**/api/admin/mcp/mcp_fixture/grants')
+          await p.route('**/api/admin/mcp/mcp_fixture/grants', (route) =>
+            route.fulfill(asked++ ? { status: 409, json: { error: 'The tool list changed. Read it again.' } } : { json: {} }),
+          )
+          await p.getByRole('button', { name: 'Add agent' }).click()
+          await p.getByRole('button', { name: 'All read-only' }).click()
+          await p.locator('.also label').first().click()
+          await p.getByRole('button', { name: 'Save access' }).click()
+          await p.locator('dialog[open] [role=alert]').waitFor()
+        }],
         // Opened without the signed-in session, last so the number follows the screens above.
         ['sign-in', '/'],
       ]
