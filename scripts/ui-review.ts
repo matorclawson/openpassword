@@ -229,7 +229,7 @@ try {
           for (const [name, path, act] of screens) {
             const file = String(++n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
             await page.goto(origin + path)
-            await page.locator('main h1, main h2').first().waitFor()
+            await page.locator('main h1:visible, main h2:visible').first().waitFor()
             await delay(700)
             await act?.(page)
             await page.evaluate(() => document.fonts.ready)
