@@ -33,6 +33,12 @@ export async function checkShortcuts(page: Page, origin: string) {
   await page.keyboard.press('Escape')
   await page.waitForFunction("window.asked === 'Discard what you typed?'")
   assert.equal(await dialog.isVisible(), true)
+  // The close button asks the same question.
+  await page.evaluate("window.asked = ''")
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.waitForFunction("window.asked === 'Discard what you typed?'")
+  assert.equal(await dialog.isVisible(), true)
+  await page.evaluate("window.confirm = () => true")
   await dialog.getByRole('button', { name: 'Close' }).click()
   await dialog.waitFor({ state: 'hidden' })
   await page.goto(origin + '/settings/security')
