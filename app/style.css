@@ -2739,3 +2739,23 @@ ul.toolList {
   color: var(--quiet);
   overflow-wrap: anywhere;
 }
+.drawer .drawerBody label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.drawer select,
+.drawer input[type='number'],
+.drawer input[type='search'] {
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.drawer input[type='search'] {
+  flex-shrink: 0;
+}
