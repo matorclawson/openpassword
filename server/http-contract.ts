@@ -262,6 +262,38 @@ export const httpContract = {
         result: schema(z.object({ ok: z.literal(true) })),
       }),
     },
+    '/v1/mcp/tools': {
+      get: endpoint('mcpTools', 'List the remote MCP tools this agent access may call', {
+        result: schema(
+          z.array(
+            z.object({
+              server_id: text,
+              server: text,
+              name: text,
+              description: z.string(),
+              input_schema: z.unknown(),
+              ask: z.boolean(),
+              remaining_today: z.number().int(),
+            }),
+          ),
+        ),
+      }),
+    },
+    '/v1/mcp/calls': {
+      post: endpoint('mcpCall', 'Call a remote MCP tool; send the same key again after the owner approves', {
+        body: schema(
+          z
+            .object({
+              server_id: text,
+              tool: text,
+              arguments: z.record(z.string(), z.unknown()),
+              idempotency_key: text,
+            })
+            .strict(),
+        ),
+        result: schema(z.object({ call_id: text, state: text, result: z.unknown().optional() })),
+      }),
+    },
     '/v1/whoami': {
       get: endpoint('whoami', 'Identify the authenticated agent', {
         result: schema(

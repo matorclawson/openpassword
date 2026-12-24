@@ -1737,7 +1737,11 @@ export default function Page() {
                 )}
               </section>
               {tab === 'Connections' && w.role === 'owner' && (
-                <RemoteMcp key={w.tenant} request={request} />
+                <RemoteMcp
+                  key={w.tenant}
+                  request={request}
+                  agents={w.grants.filter((g) => grantState(g) === 'Active' && g.host)}
+                />
               )}
             </>
           )}

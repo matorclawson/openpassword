@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Connect a remote MCP server and see its tools.** Connections gains **Remote MCP servers**: the owner signs in once to a Streamable HTTP server that uses OAuth, OpenPassword keeps the tokens sealed and renews them, and the console lists the tools the server offers. No agent can call them yet. Adds two tables, `mcp_servers` and `mcp_states`, and alters none.
+- **Use a remote MCP server through OpenPassword.** Connections gains **Remote MCP servers**: the owner signs in once to a Streamable HTTP server that uses OAuth, and OpenPassword keeps the tokens sealed and renews them. The owner allows agent access on a connected computer chosen tools, each with a daily cap and, by default for tools that do not only read, approval of every call with its exact arguments. `openpassword mcp` offers the allowed tools as `server__tool`; the agent never holds the server's token. A tool that changes stops working until it is allowed again, and a call with an unknown outcome is not sent again. New routes `GET /v1/mcp/tools` and `POST /v1/mcp/calls`. Adds four tables, `mcp_servers`, `mcp_states`, `mcp_grants` and `mcp_calls`, and alters none.
 
 ## 0.5.10 · 2026-12-23
 

@@ -1,5 +1,6 @@
-// Remote MCP servers the owner connects: discovery, OAuth sign-in, token custody and a snapshot of the tools each one
-// offers. Nothing here lets an agent call a tool. The tables are its own, so an earlier release opens the vault as before.
+// Remote MCP servers the owner connects: discovery, OAuth sign-in, token custody, a snapshot of the tools each one
+// offers, and calls to the tools the owner has given an agent access. The tables are its own, so an earlier release
+// opens the vault as before.
 import type { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
@@ -18,6 +19,9 @@ type Deps = {
   event: (tenant: string, action: string, subject: string) => void
   tx: <T>(fn: () => T) => T
   version: string
+  // The agent's proof: the access token, its computer and its issuer, all still good.
+  grant: (r: FastifyRequest) => Record<string, any>
+  paused: (tenant: string) => boolean
 }
 type Secret = {
   client_id: string
@@ -28,12 +32,26 @@ type Secret = {
   refresh_token?: string
   expires?: number
 }
-export type Tool = { name: string; description: string; digest: string; read_only: boolean }
+export type Tool = {
+  name: string
+  description: string
+  digest: string
+  read_only: boolean
+  input_schema: unknown
+}
 
 const PROTOCOL = '2025-06-18'
 const ANSWER_MAX = 1048576
 const TOOLS_MAX = 200
 const PAGES_MAX = 20
+// A tool answer may hold an image; the tool list may not be that large.
+const RESULT_MAX = 8 * 1048576
+// A call is checked against a tool list no older than this.
+const SNAPSHOT_AGE = 600000
+// An approval not used within this long, and a request nobody decided, are over.
+const APPROVED_FOR = 3600000
+const PENDING_FOR = 86400000
+const PENDING_MAX = 20
 
 const fail = (status: number, message: string): never => {
   throw new Refusal(status, message)
@@ -53,7 +71,7 @@ function secureUrl(value: string, what: string) {
   return url
 }
 
-async function text(res: Response) {
+async function text(res: Response, max = ANSWER_MAX) {
   const reader = res.body?.getReader(),
     chunks: Buffer[] = []
   let size = 0
@@ -62,17 +80,17 @@ async function text(res: Response) {
       const part = await reader.read()
       if (part.done) break
       size += part.value.length
-      if (size > ANSWER_MAX) {
+      if (size > max) {
         await reader.cancel()
-        fail(422, 'The server answered with more than 1 MiB')
+        fail(422, 'The server answered with too much')
       }
       chunks.push(Buffer.from(part.value))
     }
   return Buffer.concat(chunks).toString('utf8')
 }
-async function json(res: Response, what: string): Promise<any> {
+async function json(res: Response, what: string, max?: number): Promise<any> {
   try {
-    return JSON.parse(await text(res))
+    return JSON.parse(await text(res, max))
   } catch (error) {
     if (error instanceof Refusal) throw error
     return fail(422, what + ' was not readable')
@@ -80,9 +98,9 @@ async function json(res: Response, what: string): Promise<any> {
 }
 
 // One JSON-RPC answer, from a JSON body or from the event stream a Streamable HTTP server may use instead.
-async function answer(res: Response, id: number) {
+async function answer(res: Response, id: number, max = ANSWER_MAX) {
   if (!res.headers.get('content-type')?.startsWith('text/event-stream'))
-    return json(res, 'The MCP answer')
+    return json(res, 'The MCP answer', max)
   const reader = res.body?.getReader()
   const decoder = new TextDecoder()
   let line = '',
@@ -95,9 +113,9 @@ async function answer(res: Response, id: number) {
       const part = await reader.read()
       if (part.done) break
       size += part.value.length
-      if (size > ANSWER_MAX) {
+      if (size > max) {
         await reader.cancel()
-        fail(422, 'The server answered with more than 1 MiB')
+        fail(422, 'The server answered with too much')
       }
       for (const c of decoder.decode(part.value, { stream: true })) {
         const paired = afterCr && c === '\n'
@@ -130,9 +148,13 @@ async function answer(res: Response, id: number) {
 }
 
 export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
-  const { origin, outbound, session, seal, open, event, tx } = deps
+  const { origin, outbound, session, seal, open, event, tx, grant, paused } = deps
   db.exec(`CREATE TABLE IF NOT EXISTS mcp_servers(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,label TEXT NOT NULL,url TEXT NOT NULL,secret TEXT NOT NULL,tools TEXT NOT NULL,listed INTEGER,created INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS mcp_states(id TEXT PRIMARY KEY,session TEXT NOT NULL,tenant TEXT NOT NULL,expires INTEGER NOT NULL,envelope TEXT NOT NULL)`)
+    CREATE TABLE IF NOT EXISTS mcp_states(id TEXT PRIMARY KEY,session TEXT NOT NULL,tenant TEXT NOT NULL,expires INTEGER NOT NULL,envelope TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mcp_grants(grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,digest TEXT NOT NULL,ask INTEGER NOT NULL,daily_cap INTEGER NOT NULL,PRIMARY KEY(grant_id,server,tool));
+    CREATE TABLE IF NOT EXISTS mcp_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,arguments TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,UNIQUE(grant_id,idem))`)
+  // A call that was on its way when the broker stopped has no known outcome.
+  db.exec("UPDATE mcp_calls SET state='unknown' WHERE state='sending'")
   const callback = origin + '/api/oauth/mcp/callback'
   const clientDocument = origin + '/api/oauth/mcp/client.json'
 
@@ -146,11 +168,11 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       | Record<string, any>
       | undefined) ?? fail(404, 'Remote MCP server unavailable')
 
-  const send = async (url: URL, init: RequestInit) => {
+  const send = async (url: URL, init: RequestInit, wait = 15000) => {
     const res = await outbound(url, {
       ...init,
       redirect: 'manual',
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(wait),
     })
     if (res.status >= 300 && res.status < 400) {
       await res.body?.cancel()
@@ -331,14 +353,15 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     },
   }
 
-  async function listTools(endpoint: URL, access: string): Promise<Tool[] | 'unauthorized'> {
+  // An initialized session with the server, or that it refused the access token.
+  async function connect(endpoint: URL, access: string) {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
       Authorization: 'Bearer ' + access,
     }
-    const post = (body: object) =>
-      send(endpoint, { method: 'POST', headers: { ...headers }, body: JSON.stringify(body) })
+    const post = (body: object, wait?: number) =>
+      send(endpoint, { method: 'POST', headers: { ...headers }, body: JSON.stringify(body) }, wait)
     const call = async (body: { id: number }) => {
       const res = await post(body)
       if (res.status === 401) {
@@ -363,6 +386,13 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       .parse(started.result.protocolVersion)
     const noted = await post({ jsonrpc: '2.0', method: 'notifications/initialized' })
     await noted.body?.cancel()
+    return { post, call }
+  }
+
+  async function listTools(endpoint: URL, access: string): Promise<Tool[] | 'unauthorized'> {
+    const opened = await connect(endpoint, access)
+    if (opened === 'unauthorized') return opened
+    const { call } = opened
     const tools = new Map<string, Tool>()
     let cursor: string | undefined
     for (let page = 0; page < PAGES_MAX; page++) {
@@ -405,6 +435,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
             }),
           ),
           read_only: t.annotations?.readOnlyHint === true,
+          input_schema: t.inputSchema ?? { type: 'object' },
         })
         if (tools.size > TOOLS_MAX) fail(422, 'The MCP server lists more than ' + TOOLS_MAX + ' tools')
       }
@@ -433,14 +464,299 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     return tools
   }
 
+  const day = () => new Date().setUTCHours(0, 0, 0, 0)
+  const used = (grantId: string, server: string, tool: string) =>
+    Number(
+      db
+        .prepare('SELECT count(*) AS n FROM mcp_calls WHERE grant_id=? AND server=? AND tool=? AND sent>=?')
+        .get(grantId, server, tool, day())!.n,
+    )
+  const toolsOf = (row: Record<string, any>) => JSON.parse(String(row.tools)) as Tool[]
+  function expire() {
+    const t = Date.now()
+    db.prepare("UPDATE mcp_calls SET state='expired' WHERE state='pending' AND created<=?").run(t - PENDING_FOR)
+    db.prepare("UPDATE mcp_calls SET state='expired' WHERE state='approved' AND decided<=?").run(t - APPROVED_FOR)
+  }
+  // The agent access may be used from an enrolled computer only: a copied token alone calls nothing.
+  function agent(r: FastifyRequest) {
+    const g = grant(r)
+    if (
+      !db
+        .prepare(
+          'SELECT 1 FROM host_grants hg JOIN cli_hosts h ON h.id=hg.host WHERE hg.grant_id=? AND h.revoked=0',
+        )
+        .get(g.id)
+    )
+      fail(403, 'Remote MCP tools need agent access bound to a connected computer')
+    if (paused(g.tenant)) fail(403, 'Access is paused')
+    return g
+  }
+  // What the owner gave, if the tool the server offers now is still the one that was given.
+  function granted(g: Record<string, any>, server: string, tool: string) {
+    const row = mine(g.tenant, server)
+    const given =
+      (db
+        .prepare('SELECT * FROM mcp_grants WHERE grant_id=? AND server=? AND tool=?')
+        .get(g.id, server, tool) as Record<string, any> | undefined) ??
+      fail(403, 'This tool is not granted to this agent access')
+    const current = toolsOf(row).find((t) => t.name === tool)
+    if (current?.digest !== given.digest)
+      fail(409, 'The tool has changed since the owner allowed it: the owner has to allow it again')
+    return { row, given }
+  }
+
+  api.get('/v1/mcp/tools', async (r) => {
+    const g = agent(r)
+    const given = db
+      .prepare(
+        'SELECT m.*,s.label,s.tools FROM mcp_grants m JOIN mcp_servers s ON s.id=m.server WHERE m.grant_id=? AND s.tenant=? ORDER BY s.label,m.server,m.tool',
+      )
+      .all(g.id, g.tenant) as Record<string, any>[]
+    return given.flatMap((m) => {
+      const tool = toolsOf(m).find((t) => t.name === m.tool && t.digest === m.digest)
+      return tool
+        ? [
+            {
+              server_id: String(m.server),
+              server: String(m.label),
+              name: tool.name,
+              description: tool.description,
+              input_schema: tool.input_schema,
+              ask: !!m.ask,
+              remaining_today: Math.max(0, Number(m.daily_cap) - used(g.id, String(m.server), tool.name)),
+            },
+          ]
+        : []
+    })
+  })
+
+  // A session ready for one call, on a tool list recent enough, with an access token the server takes.
+  async function ready(row: Record<string, any>) {
+    const id = String(row.id)
+    if (!row.listed || Number(row.listed) <= Date.now() - SNAPSHOT_AGE) await snapshot(id)
+    const fresh = db.prepare('SELECT url,secret FROM mcp_servers WHERE id=?').get(id)
+    if (!fresh) fail(404, 'Remote MCP server unavailable')
+    const endpoint = secureUrl(String(fresh!.url), 'The server'),
+      held: Secret = open(String(fresh!.secret), id),
+      stale = !!held.expires && held.expires <= Date.now() + 60000
+    let access = stale ? await refresh(id) : held.access_token
+    let opened = await connect(endpoint, access)
+    if (opened === 'unauthorized' && !stale) opened = await connect(endpoint, (access = await refresh(id)))
+    if (opened === 'unauthorized') return fail(409, 'The server refused the sign-in')
+    return { ...opened, access }
+  }
+
+  // Sends the call once. Whatever cannot be told for certain is 'unknown', and is not sent again.
+  async function perform(
+    session: Awaited<ReturnType<typeof ready>>,
+    tool: string,
+    args: unknown,
+  ): Promise<{ state: 'confirmed' | 'failed' | 'unknown'; result?: unknown }> {
+    try {
+      const res = await session.post(
+        { jsonrpc: '2.0', id: 100, method: 'tools/call', params: { name: tool, arguments: args } },
+        180000,
+      )
+      if (!res.ok) {
+        await res.body?.cancel()
+        // The server refused the request itself. A timeout or a server failure may have come after the work.
+        return { state: res.status >= 400 && res.status < 500 && res.status !== 408 ? 'failed' : 'unknown' }
+      }
+      const message = await answer(res, 100, RESULT_MAX)
+      if (message?.id !== 100) return { state: 'unknown' }
+      if (message.error) return { state: 'failed' }
+      const b = z
+        .looseObject({
+          content: z.array(z.unknown()),
+          structuredContent: z.unknown().optional(),
+          isError: z.boolean().optional(),
+        })
+        .parse(message.result)
+      const result = {
+        content: b.content,
+        ...(b.structuredContent === undefined ? {} : { structuredContent: b.structuredContent }),
+        ...(b.isError ? { isError: true } : {}),
+      }
+      // A server that repeats the token back does not get it to the agent.
+      if (JSON.stringify(result).includes(session.access)) return { state: b.isError ? 'failed' : 'confirmed' }
+      return { state: b.isError ? 'failed' : 'confirmed', result }
+    } catch {
+      return { state: 'unknown' }
+    }
+  }
+
+  api.post('/v1/mcp/calls', async (r, reply) => {
+    const g = agent(r),
+      b = z
+        .object({
+          server_id: z.string().min(1).max(100),
+          tool: z.string().min(1).max(128),
+          arguments: z.record(z.string(), z.unknown()),
+          idempotency_key: z.string().min(1).max(200),
+        })
+        .strict()
+        .parse(r.body)
+    expire()
+    const { row, given } = granted(g, b.server_id, b.tool)
+    const hash = hashed(canonical([b.server_id, b.tool, given.digest, b.arguments]))
+    const find = () =>
+      db.prepare('SELECT * FROM mcp_calls WHERE grant_id=? AND idem=?').get(g.id, b.idempotency_key) as
+        | Record<string, any>
+        | undefined
+    let call = find()
+    if (call && call.hash !== hash) fail(409, 'This key was used for another request')
+    if (!call) {
+      const waiting = db
+        .prepare("SELECT count(*) AS n FROM mcp_calls WHERE grant_id=? AND state='pending'")
+        .get(g.id)!.n
+      if (given.ask && Number(waiting) >= PENDING_MAX) fail(429, 'Too many calls wait for the owner')
+      const id = 'mcpcall_' + randomUUID()
+      tx(() => {
+        db.prepare('INSERT INTO mcp_calls VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL)').run(
+          id,
+          g.tenant,
+          g.id,
+          b.server_id,
+          b.tool,
+          b.idempotency_key,
+          hash,
+          seal(b.arguments, id),
+          given.ask ? 'pending' : 'new',
+          Date.now(),
+        )
+        if (given.ask) event(g.tenant, 'Remote MCP call asked for', id)
+      })
+      call = find()!
+    }
+    const done = (state: string) => ({ call_id: String(call!.id), state })
+    // 'new' is a call that needs no approval and has not been sent.
+    const sendable = () => call!.state === 'approved' || (call!.state === 'new' && !given.ask)
+    if (call.state === 'pending') return reply.code(202).send(done('pending'))
+    // Asking is now required of a call recorded before it was.
+    if (call.state === 'new' && given.ask) {
+      db.prepare("UPDATE mcp_calls SET state='pending' WHERE id=? AND state='new'").run(String(call.id))
+      return reply.code(202).send(done('pending'))
+    }
+    if (!sendable()) return done(String(call.state))
+    const capped = () => {
+      if (used(g.id, b.server_id, b.tool) >= Number(given.daily_cap))
+        fail(429, 'The daily cap for this tool is used up')
+    }
+    capped()
+    const session = await ready(row)
+    // Both waits above took time: everything that allowed the call is read again, then it is claimed.
+    const again = agent(r)
+    const current = granted(again, b.server_id, b.tool).given
+    if (current.digest !== given.digest || (current.ask && call.state !== 'approved'))
+      fail(409, 'The permission changed: ask again')
+    const claimed = tx(() => {
+      capped()
+      return !!db
+        .prepare("UPDATE mcp_calls SET state='sending',sent=? WHERE id=? AND state=?")
+        .run(Date.now(), String(call!.id), String(call!.state)).changes
+    })
+    if (!claimed) return done(String(find()!.state))
+    const outcome = await perform(session, b.tool, b.arguments)
+    tx(() => {
+      db.prepare('UPDATE mcp_calls SET state=? WHERE id=?').run(outcome.state, String(call!.id))
+      event(g.tenant, 'Remote MCP call ' + outcome.state, String(call!.id))
+    })
+    return { ...done(outcome.state), ...(outcome.result ? { result: outcome.result } : {}) }
+  })
+
+  api.post('/admin/mcp/:id/grants', async (r) => {
+    const s = owner(r),
+      row = mine(s.tenant, target(r)),
+      b = z
+        .object({
+          grant_id: z.string().min(1).max(100),
+          tools: z
+            .array(
+              z
+                .object({
+                  name: z.string().min(1).max(128),
+                  digest: z.string().length(64),
+                  ask: z.boolean().optional(),
+                  daily_cap: z.number().int().min(1).max(10000).default(20),
+                })
+                .strict(),
+            )
+            .max(TOOLS_MAX),
+        })
+        .strict()
+        .parse(r.body)
+    if (
+      !db
+        .prepare(
+          'SELECT 1 FROM grants g JOIN host_grants hg ON hg.grant_id=g.id JOIN cli_hosts h ON h.id=hg.host WHERE g.id=? AND g.tenant=? AND g.active=1 AND h.revoked=0',
+        )
+        .get(b.grant_id, s.tenant)
+    )
+      fail(409, 'Choose agent access that is bound to a connected computer')
+    const offered = new Map(toolsOf(row).map((t) => [t.name, t]))
+    tx(() => {
+      db.prepare('DELETE FROM mcp_grants WHERE grant_id=? AND server=?').run(b.grant_id, String(row.id))
+      for (const t of b.tools) {
+        // The owner allows what was on their screen, not what the server offers by now.
+        const tool = offered.get(t.name)
+        if (tool?.digest !== t.digest) fail(409, 'The tool list changed: look at it again')
+        db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?,?,?)').run(
+          b.grant_id,
+          String(row.id),
+          t.name,
+          t.digest,
+          Number(t.ask ?? !tool!.read_only),
+          t.daily_cap,
+        )
+      }
+      event(s.tenant, 'Remote MCP tools allowed', b.grant_id)
+    })
+    return { ok: true }
+  })
+  for (const [verb, state, action] of [
+    ['approve', 'approved', 'Remote MCP call approved'],
+    ['deny', 'denied', 'Remote MCP call denied'],
+  ] as const)
+    api.post('/admin/mcp/calls/:id/' + verb, async (r) => {
+      const s = owner(r),
+        b = z.object({ shown_sha256: z.string().length(64) }).strict().parse(r.body)
+      expire()
+      tx(() => {
+        // The hash covers server, tool, its digest and the exact arguments the owner was shown.
+        if (
+          !db
+            .prepare("UPDATE mcp_calls SET state=?,decided=? WHERE id=? AND tenant=? AND hash=? AND state='pending'")
+            .run(state, Date.now(), target(r), s.tenant, b.shown_sha256).changes
+        )
+          fail(409, 'Approval unavailable')
+        event(s.tenant, action, target(r))
+      })
+      return { ok: true }
+    })
+
   api.get('/oauth/mcp/client.json', async () => ({ client_id: clientDocument, ...metadata() }))
 
   api.get('/admin/mcp', async (r) => {
     const s = owner(r)
+    expire()
     return db
       .prepare('SELECT id,label,url,tools,listed FROM mcp_servers WHERE tenant=? ORDER BY label,id')
       .all(s.tenant)
-      .map((row) => ({ ...row, tools: JSON.parse(String(row.tools)) as Tool[] }))
+      .map((row) => ({
+        ...row,
+        tools: toolsOf(row),
+        grants: db
+          .prepare(
+            'SELECT m.grant_id,m.tool,m.digest,m.ask,m.daily_cap,g.label FROM mcp_grants m JOIN grants g ON g.id=m.grant_id WHERE m.server=? AND g.active=1 ORDER BY g.label,m.tool',
+          )
+          .all(String(row.id)),
+        pending: db
+          .prepare(
+            "SELECT c.id,c.tool,c.hash,c.arguments,c.created,g.label AS agent FROM mcp_calls c JOIN grants g ON g.id=c.grant_id WHERE c.server=? AND c.state='pending' ORDER BY c.created",
+          )
+          .all(String(row.id))
+          .map((c) => ({ ...c, arguments: open(String(c.arguments), String(c.id)) })),
+      }))
   })
 
   api.post('/admin/mcp', async (r) => {
@@ -551,6 +867,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     const s = owner(r),
       row = mine(s.tenant, target(r))
     tx(() => {
+      for (const table of ['mcp_grants', 'mcp_calls'])
+        db.prepare('DELETE FROM ' + table + ' WHERE server=?').run(String(row.id))
       db.prepare('DELETE FROM mcp_servers WHERE id=?').run(String(row.id))
       event(s.tenant, 'Remote MCP server removed', String(row.id))
     })
