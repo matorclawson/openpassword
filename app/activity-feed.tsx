@@ -122,7 +122,8 @@ export function ActivityFeed({
     (e.subject.startsWith('item_') ? 'a deleted item' : e.subject)
   const name = (id: string) => describe(id)?.label ?? id
   const isItem = (e: Event) => e.subject.startsWith('item_')
-  const visible = folded(events)
+  const rows = folded(events)
+  const visible = rows
     .filter((e) =>
       [e.action, words(e.action), e.actor, e.subject, name(e.actor), subjectName(e)]
         .join(' ')
@@ -148,9 +149,9 @@ export function ActivityFeed({
       .slice(0, 8)
       .map(([v]) => v)
   const chips: [keyof typeof filters, string, string[]][] = [
-    ['agent', 'Agent', top(events.map((e) => name(e.actor)))],
-    ['item', 'Item', top(events.filter(isItem).map(subjectName))],
-    ['action', 'Action', top(events.map((e) => e.action))],
+    ['agent', 'Agent', top(rows.map((e) => name(e.actor)))],
+    ['item', 'Item', top(rows.filter(isItem).map(subjectName))],
+    ['action', 'Action', top(rows.map((e) => e.action))],
   ]
   const link = (e: Event) => {
     const d = describe(e.subject)

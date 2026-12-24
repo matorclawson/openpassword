@@ -18,13 +18,13 @@ type Event = {
 
 export function Overview() {
   const { w, revision, describe, depositCard, approvalCard, give, go, error, modal } = useConsole()
-  const [events, setEvents] = useState<Event[]>(),
+  const [events, setEvents] = useState<Event[] | null>(),
     [items, setItems] = useState<number>()
   useEffect(() => {
     let current = true
     request('admin/activity').then(
       (page) => current && setEvents(folded(page.events as Event[]).slice(-5).reverse()),
-      () => current && setEvents([]),
+      () => current && setEvents(null),
     )
     request('admin/items?q=&page=1').then(
       (list) => current && setItems(list.total),
@@ -72,6 +72,7 @@ export function Overview() {
             </time>
           </article>
         ))}
+        {events === null && <p className="overviewQuiet" role="status">Activity is temporarily unavailable.</p>}
         {events && !events.length && <p className="overviewQuiet">Nothing has happened yet.</p>}
       </section>
       <ul className="overviewStatus">
