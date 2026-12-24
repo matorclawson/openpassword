@@ -2,6 +2,7 @@
 // Search and jump: the pages, the vault's items, connected accounts and services, and agents. Everything is scored
 // here in the browser over what the console may already read; no search request leaves it.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { Search as SearchIcon } from 'lucide-react'
 import { request } from './api'
@@ -84,7 +85,12 @@ export function Search({ w }: { w: Workspace }) {
   useEffect(() => {
     const open = () => {
       if (document.querySelector('dialog[open]')) return
-      show(true)
+      // Emptied before it shows, so the first key lands in an empty box.
+      flushSync(() => {
+        show(true)
+        setTyped('')
+        choose(0)
+      })
       dialog.current?.showModal()
       void load()
     }
@@ -121,10 +127,8 @@ export function Search({ w }: { w: Workspace }) {
   }
   return (
     <dialog ref={dialog} className="palette" aria-label="Search" onClose={() => {
-      // Cleared on the way out: a box cleared as it opens can keep the old words under fast typing.
-      show(false)
-      setTyped('')
-      choose(0)
+      // A browser may deliver this after the search was opened again; that opening keeps what it shows.
+      if (!dialog.current?.open) show(false)
     }}>
       <input
         role="combobox"
