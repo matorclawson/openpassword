@@ -1,0 +1,406 @@
+/* ZEO Design System v1, Direction B: the drafting-table surfaces, ink rules and switches, over the console's own
+   layout. The shared family tokens in brand/ stay as generated; this file gives them the suite's values. */
+:root,
+html[data-palette='light'] {
+  --color-background: #efece4;
+  --color-foreground: #141413;
+  --color-card: #f9f8f4;
+  --color-warm-white: #ffffff;
+  --color-popover: #ffffff;
+  --color-muted: #e5e1d6;
+  --color-muted-foreground: #4f4d46;
+  --color-border: #c9c3b4;
+  --color-input: #c9c3b4;
+  --color-primary: #ff4d00;
+  --color-primary-foreground: #ffffff;
+  --color-ring: #ff4d00;
+  --color-secondary: #141413;
+  --color-navy: #141413;
+  --ink-rule: #141413;
+  --switch: 2px 2px 0 #141413;
+  --switch-down: 1px 1px 0 #141413;
+}
+html[data-palette='dark'] {
+  --color-background: #141311;
+  --color-foreground: #f4f1ea;
+  --color-card: #181714;
+  --color-warm-white: #1c1b18;
+  --color-popover: #1c1b18;
+  --color-muted: #24221e;
+  --color-muted-foreground: #b0aaa0;
+  --color-border: #2f2c26;
+  --color-input: #4a463e;
+  --color-secondary: #f4f1ea;
+  --color-navy: #f4f1ea;
+  --ink-rule: #4a463e;
+  --switch: 2px 2px 0 #000000;
+  --switch-down: 1px 1px 0 #000000;
+}
+:root {
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+  --font-sans: 'Instrument Sans', 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: 'Spline Sans Mono', 'JetBrains Mono', ui-monospace, monospace;
+  --radius-lg: 4px;
+  --radius-md: 4px;
+  --radius-sm: 3px;
+  --control: 32px;
+}
+/* Links and toggles are ink: the one marker colour is kept for the primary action and what is switched on. */
+html[data-palette] {
+  --focus: var(--color-foreground);
+}
+body {
+  font-family: var(--font-sans);
+}
+h1,
+h2,
+h3,
+.brand,
+button,
+.button {
+  font-family: var(--font-display);
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+}
+input,
+select,
+textarea {
+  font-family: var(--font-sans);
+}
+time,
+code,
+kbd,
+.crumbs,
+.pill,
+.modelPlate,
+.version {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--color-primary);
+}
+
+/* Corners are drawn with a ruler. */
+button,
+.button,
+input,
+select,
+textarea,
+.pill,
+nav a,
+.shell :is(.org, .signout),
+.segmented,
+.segmented button,
+.picks button,
+.saveError .quietPill,
+.also label.chip,
+.tag {
+  border-radius: 3px;
+}
+article,
+section.card,
+section.updates.card,
+section.privateHome,
+.serviceCard,
+.panel,
+.statTile,
+dialog,
+.choice label,
+.templateCard,
+dl.arguments,
+.search {
+  border-radius: 4px;
+}
+
+/* Sheets have an ink edge. */
+.panel,
+.serviceCard,
+section.updates.card,
+section.privateHome,
+.statTile,
+.teamJourney,
+.authentication article {
+  border: 1.5px solid var(--ink-rule);
+  background: var(--surface);
+  box-shadow: none;
+}
+dialog {
+  border: 1.5px solid var(--ink-rule);
+}
+input:not([type='checkbox'], [type='radio'], [type='hidden']),
+select,
+textarea,
+.search {
+  border: 1.5px solid var(--ink-rule);
+}
+.search input,
+.appearance select,
+.palette input,
+.org select {
+  border: 0 !important;
+}
+
+/* Switches: what can be pressed stands off the sheet, and goes down when pressed. */
+.primary,
+button.danger,
+.picks button,
+.saveError .quietPill,
+.headActions > button,
+.appearance,
+.desk .heading button,
+.desk .listHeader button,
+.formFoot button,
+.saveBar button,
+.desk .actions button,
+.agentRow > button {
+  border: 1.5px solid var(--ink-rule);
+  box-shadow: var(--switch);
+}
+.primary:active,
+button.danger:active,
+.picks button:active,
+.headActions > button:active,
+.desk .actions button:active,
+.agentRow > button:active {
+  transform: translate(1px, 1px);
+  box-shadow: var(--switch-down);
+}
+button:disabled {
+  box-shadow: none;
+}
+.primary,
+.desk .primary,
+dialog .primary {
+  background: var(--color-primary);
+  color: #fff;
+}
+.primary:hover,
+.desk .primary:hover,
+dialog .primary:hover {
+  background: #e64500;
+}
+
+/* The instrument rail. */
+.shell {
+  grid-template-columns: 216px minmax(0, 1fr);
+}
+.shell aside {
+  --ink: #f4f1ea;
+  --quiet: #9e998e;
+  --line: #2e2c28;
+  --surface: #2b2925;
+  --color-muted: #2b2925;
+  --color-foreground: #f4f1ea;
+  background: #1b1a18;
+  color: #f4f1ea;
+  border-color: #141413;
+  padding: 16px 12px;
+}
+html[data-palette='dark'] .shell aside {
+  background: #0f0e0c;
+}
+.shell .brand {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+}
+.shell .brand span {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  background: var(--color-primary);
+  color: #fff;
+}
+.modelPlate {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--quiet);
+}
+.shell .org {
+  margin: 14px 0;
+}
+.shell aside nav a[aria-current] {
+  background: #2b2925;
+  color: #f4f1ea;
+  box-shadow: inset 3px 0 var(--color-primary);
+}
+.shell aside nav a {
+  min-height: 34px;
+  padding-block: 7px;
+}
+.shell aside nav b {
+  background: var(--color-primary);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 6px;
+  font: 600 11px/18px var(--font-mono);
+}
+.shell aside button {
+  color: var(--ink);
+}
+.shell aside .mobileNavToggle {
+  background: transparent;
+  border-color: var(--line);
+}
+
+/* The topbar: one height for every control. */
+.desk > header {
+  min-height: 48px;
+  padding-block: 7px;
+  border-bottom: 1.5px solid var(--ink-rule);
+}
+.headActions > button,
+.appearance {
+  height: var(--control);
+  min-height: var(--control);
+  background: var(--surface);
+  border-radius: 3px;
+}
+.appearance {
+  padding-inline: 8px;
+}
+.appearance select {
+  min-height: 0;
+  height: 26px;
+}
+.headActions > button:not(.searchTrigger) {
+  width: var(--control);
+  padding: 0;
+  justify-content: center;
+}
+.headActions > .searchTrigger {
+  justify-content: flex-start;
+  width: 260px;
+  padding: 0 8px;
+  gap: 8px;
+  font: 13px var(--font-sans);
+  color: var(--quiet);
+}
+.searchTrigger span {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.searchTrigger kbd {
+  font-size: 11px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.desk .spaceTabs a[aria-current] {
+  border-bottom-color: var(--color-primary);
+}
+
+/* Metadata reads as an instrument's labels. */
+.desk .toolbar h2,
+.serviceHead + section h2,
+.listHeader h1 {
+  letter-spacing: -0.02em;
+}
+.drawer h2,
+dialog form .formGroup {
+  letter-spacing: 0.02em;
+}
+
+/* Search and jump. */
+dialog.palette {
+  width: min(560px, calc(100vw - 24px));
+  margin: 10vh auto auto;
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 rgb(0 0 0 / 0.35);
+}
+.palette input {
+  width: 100%;
+  padding: 14px 16px;
+  border-bottom: 1.5px solid var(--ink-rule) !important;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+}
+.palette input:focus-visible {
+  outline: none;
+}
+.palette ul {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.palette li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.palette li > span {
+  flex: 1;
+  min-width: 0;
+}
+.palette li :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette li code {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--quiet);
+}
+.palette li[aria-selected='true'] {
+  background: var(--color-muted);
+  box-shadow: inset 3px 0 var(--color-primary);
+}
+.palette p {
+  margin: 0;
+  padding: 12px 16px;
+}
+
+@media (max-width: 800px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell aside {
+    padding: 8px 12px;
+  }
+  .shell .modelPlate {
+    display: none;
+  }
+  :root {
+    --control: 36px;
+  }
+  .headActions > .searchTrigger {
+    width: var(--control);
+    justify-content: center;
+    padding: 0;
+  }
+  .searchTrigger :is(span, kbd) {
+    display: none;
+  }
+  .desk > header {
+    border-bottom: 0;
+    min-height: 0;
+  }
+  .desk > header .headActions > button,
+  .desk > header .appearance {
+    border-color: var(--ink-rule);
+    background: var(--surface);
+    min-height: var(--control);
+  }
+}

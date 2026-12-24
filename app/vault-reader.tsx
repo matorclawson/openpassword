@@ -219,20 +219,6 @@ export function VaultReader({
       active = false
     }
   }, [q, page, category, revision, attempt, request])
-  useEffect(() => {
-    const shortcut = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        e.preventDefault()
-        // On a narrow screen an open item hides the list and its search: go back to the list, then focus the search.
-        if (id && narrow()) {
-          history.pushState(null, '', '/vault')
-          setTimeout(() => search.current?.focus(), 80)
-        } else search.current?.focus()
-      }
-    }
-    window.addEventListener('keydown', shortcut)
-    return () => window.removeEventListener('keydown', shortcut)
-  }, [id])
   // The row that opened the item gets focus back when the list returns on a narrow screen, and the row of the chosen item is
   // kept in view in the scrolling list.
   useEffect(() => {
@@ -315,7 +301,7 @@ export function VaultReader({
                   ×
                 </button>
               ) : (
-                <kbd>Ctrl / ⌘ K</kbd>
+                <kbd>/</kbd>
               )}
             </label>
             <span aria-live="polite">

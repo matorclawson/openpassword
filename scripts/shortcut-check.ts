@@ -15,12 +15,19 @@ export async function checkShortcuts(page: Page, origin: string) {
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'hidden' })
 
-  // A page with no search of its own opens the vault's.
+  // A page with no search of its own opens search-and-jump, which finds a page by a mistyped name and goes there.
   await page.keyboard.press('/')
-  await page.waitForURL(origin + '/vault')
-  await page.waitForFunction(
-    () => document.activeElement?.getAttribute('aria-label') === 'Search vault items',
-  )
+  const palette = page.getByRole('dialog', { name: 'Search' })
+  await palette.waitFor()
+  await page.keyboard.type('secrity')
+  await palette.getByRole('option', { name: /Security/ }).waitFor()
+  await page.keyboard.press('Escape')
+  await palette.waitFor({ state: 'hidden' })
+  await page.keyboard.press('Control+k')
+  await palette.waitFor()
+  await page.keyboard.type('privat')
+  await page.keyboard.press('Enter')
+  await page.waitForURL(origin + '/vault/private')
 
   // Esc asks before it throws away typed input, and keeps the dialog when the answer is no.
   await page.goto(origin + '/settings/people')

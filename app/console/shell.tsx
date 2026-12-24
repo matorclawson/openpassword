@@ -27,6 +27,7 @@ import { Brand } from './parts'
 import { ConsoleDialog } from './dialog'
 import { approvalCards } from '../screens/approval-cards'
 import { Crumbs } from './crumbs'
+import { openSearch, Search, SearchTrigger } from './search'
 import { Keys } from './keys'
 import { paths, spaces, tabs, type Tab } from './nav'
 import { readsOf } from './words'
@@ -258,14 +259,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       B(false)
     }
   }
-  // Where a page has no search of its own, the shortcut opens the vault's.
-  const toSearch = useCallback(() => {
-    router.push('/vault')
-    setTimeout(
-      () => document.querySelector<HTMLInputElement>('[aria-label="Search vault items"]')?.focus(),
-      400,
-    )
-  }, [router])
   // A provider sign-in comes back to the front page; go on to the page it was started from.
   useEffect(() => {
     if (!w) return
@@ -570,6 +563,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       <FingerprintOffer key={w.tenant} request={request} done={() => void load()} />
       <aside data-navigation={navigation ? 'open' : 'closed'}>
         <Brand home />
+        <p className="modelPlate">ZEO-OP // VAULT</p>
         <button
           className="mobileNavToggle"
           aria-expanded={navigation}
@@ -653,6 +647,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         <header>
           <Crumbs tab={tab} pathname={pathname} />
           <div className="headActions">
+            <SearchTrigger />
             <Appearance />
             <button
               aria-label="Refresh workspace"
@@ -693,7 +688,8 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <ConsoleContext.Provider value={screen}>{children}</ConsoleContext.Provider>
         </div>
       </main>
-      <Keys search={toSearch} />
+      <Keys search={openSearch} />
+      <Search w={w} />
       <ConsoleDialog
         {...{ w, dialog, modal, selected, grantId, tokens, checked, asked, sourceItem, active }}
         {...{ busy, error, close, submit, M, S, G, C, AQ, setSourceItem }}

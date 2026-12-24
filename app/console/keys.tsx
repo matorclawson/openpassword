@@ -17,12 +17,10 @@ export function Keys({ search }: { search: () => void }) {
       if (!command && e.key !== '/' && e.key !== '?') return
       const typing = (e.target as HTMLElement).closest?.('input, textarea, select')
       if (document.querySelector('dialog[open]') || (!command && typing)) return
-      // The vault focuses its own search for Cmd/Ctrl+K.
-      if (command && location.pathname.startsWith('/vault') && location.pathname !== '/vault/private')
-        return
       e.preventDefault()
+      // Cmd/Ctrl+K searches everything from anywhere; / stays with the page's own box when it has one.
       if (e.key === '?') sheet.current?.showModal()
-      else if (searchBox()) searchBox()!.focus()
+      else if (!command && searchBox()) searchBox()!.focus()
       else search()
     }
     window.addEventListener('keydown', key)
@@ -40,11 +38,11 @@ export function Keys({ search }: { search: () => void }) {
         <dt>
           <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>
         </dt>
-        <dd>Search this page, or the vault</dd>
+        <dd>Search and jump to a page, item or agent</dd>
         <dt>
           <kbd>/</kbd>
         </dt>
-        <dd>Search</dd>
+        <dd>Search this page, or everything</dd>
         <dt>
           <kbd>Esc</kbd>
         </dt>
