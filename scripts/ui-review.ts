@@ -235,6 +235,11 @@ try {
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
         ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: 'Selected only' }).click() }],
+        ['pairing-device', '/device'],
+        ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
+        ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
+        // Opened without the signed-in session, last so the number follows the screens above.
+        ['sign-in', '/'],
       ]
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {
@@ -246,15 +251,18 @@ try {
             if (!screen) continue
             const [name, path, act] = screen
             const file = String(n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
-            await page.goto(origin + path)
-            await page.locator('main h1:visible, main h2:visible').first().waitFor()
+            const signedOut = name === 'sign-in'
+            const shown = signedOut ? await (await browser.newContext({ viewport: { width, height }, colorScheme: scheme })).newPage() : page
+            await shown.goto(origin + path)
+            await shown.locator(signedOut ? 'h1:visible, h2:visible' : 'main h1:visible, main h2:visible').first().waitFor()
             await delay(700)
-            await act?.(page)
-            await page.evaluate(() => document.fonts.ready)
+            await act?.(shown)
+            await shown.evaluate(() => document.fonts.ready)
             await delay(500)
-            const over = await page.locator('dialog[open]').count()
-            await page.screenshot({ path: join(out, file), fullPage: !over, animations: 'disabled' })
-            console.log(file, await page.evaluate(() => document.documentElement.scrollHeight))
+            const over = await shown.locator('dialog[open]').count()
+            await shown.screenshot({ path: join(out, file), fullPage: !over, animations: 'disabled' })
+            console.log(file, await shown.evaluate(() => document.documentElement.scrollHeight))
+            if (signedOut) await shown.context().close()
           }
         }
     } finally {
