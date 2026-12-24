@@ -290,10 +290,10 @@ function computer(b: Awaited<ReturnType<typeof broker>>) {
   db.prepare('INSERT INTO cli_hosts(id,tenant,label,expires,pub,revoked) VALUES(?,?,?,0,?,0)').run(
     'host-1',
     'default',
-    'seat',
+    'laptop',
     publicKey.export({ format: 'jwk' }).x!,
   )
-  db.prepare("INSERT INTO grants VALUES('grant-1','default','seat','con_x','[]',?,?,NULL,?,1)").run(
+  db.prepare("INSERT INTO grants VALUES('grant-1','default','agent','con_x','[]',?,?,NULL,?,1)").run(
     Date.now() + 86400000,
     createHash('sha256').update(access).digest('hex'),
     Date.now() + 86400000,
