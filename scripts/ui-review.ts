@@ -210,7 +210,7 @@ try {
         ['agent-access', '/agents'],
         ['give-access', '/agents', async (p) => { await p.getByRole('button', { name: 'Give access' }).first().click() }],
         ['connections', '/connections'],
-        ['mcp-allow-tools', '/connections', async (p) => { await p.getByText('Allow tools').click(); await p.getByLabel('Agent access').last().selectOption({ label: 'studio-rigging' }) }],
+        ['mcp-allow-tools', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click() }],
         ['add-connection', '/connections', async (p) => { await p.getByRole('button', { name: 'Add connection' }).first().click() }],
         ['integrations', '/integrations'],
         ['usage', '/activity/usage'],
@@ -219,6 +219,7 @@ try {
         ['settings-workspace', '/settings'],
         ['settings-updates', '/settings/updates'],
         ['settings-team', '/settings/team'],
+        ['service-item', '/vault/mcp_fixture'],
       ]
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {
