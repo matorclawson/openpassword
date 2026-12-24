@@ -142,6 +142,7 @@ export function VaultReader({
     page === 1 && (category === '' || category === 'connected_service')
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
       : []
+  const shownCount = connected.length + (category === 'connected_service' ? 0 : (list?.total ?? 0))
   const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
     let active = true
@@ -276,10 +277,7 @@ export function VaultReader({
               )}
             </label>
             <span aria-live="polite">
-              {list &&
-                (category === 'connected_service' ? connected.length : list.total + connected.length).toLocaleString() +
-                  ' ' +
-                  (list.total + connected.length === 1 ? 'item' : 'items')}
+              {list && shownCount.toLocaleString() + ' ' + (shownCount === 1 ? 'item' : 'items')}
             </span>
           </div>
           {services.error && <p role="alert">{services.error}</p>}

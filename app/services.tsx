@@ -21,6 +21,8 @@ type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
 export const isService = (id: string) => id.startsWith('mcp_')
 const hostOf = (url: string) => new URL(url).host
+// A day's calls: a whole number the server accepts.
+const calls = (typed: string) => Math.max(1, Math.min(10000, Math.trunc(Number(typed)) || 1))
 const count = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
 
 export function useServices(request: Request, enabled: boolean, revision: number) {
@@ -168,16 +170,20 @@ export function ServiceDetail({
       <section>
         <h2>Who can use it</h2>
         <div className="serviceCard people">
-          {given.map((a) => (
-            <button type="button" key={a.id} onClick={() => D(a.id)}>
-              <span>
-                <strong>{a.label}</strong>
-                <small>{a.host ?? 'No connected computer'}</small>
-              </span>
-              <span className="pill">{summary(a.tools)}</span>
-              <ChevronRight size={16} />
-            </button>
-          ))}
+          {given.map((a) => {
+            // The server changes tools only for access a connected computer holds; other rows are for reading.
+            const open = agents.some((x) => x.id === a.id)
+            return (
+              <button type="button" key={a.id} disabled={!open} onClick={() => D(a.id)}>
+                <span>
+                  <strong>{a.label}</strong>
+                  <small>{a.host ?? 'Not connected: it cannot call these tools'}</small>
+                </span>
+                <span className="pill">{summary(a.tools)}</span>
+                {open && <ChevronRight size={16} />}
+              </button>
+            )
+          })}
           {!given.length && <p>No agent can use it yet.</p>}
         </div>
         {!agents.length ? (
@@ -270,6 +276,8 @@ function ToolText({ tool, open }: { tool: Tool; open?: React.ReactNode }) {
 }
 
 type Choice = { on: boolean; ask?: boolean; cap?: number }
+// Each tool as it was worded when the owner looked: that is what is sent, so a tool that has changed since is refused.
+const seenOf = (service: Service) => Object.fromEntries(service.tools.map((t) => [t.name, t.digest]))
 type Draft = { every: boolean; cap: number; tools: Record<string, Choice> }
 
 function draftOf(service: Service, agent: string): Draft {
@@ -313,6 +321,7 @@ function AccessDrawer({
 }) {
   const [agent, A] = useState(first),
     [draft, F] = useState(() => draftOf(service, first)),
+    [seen, V] = useState(() => seenOf(service)),
     [also, O] = useState<string[]>([]),
     [filter, Q] = useState(''),
     [busy, B] = useState(false),
@@ -336,7 +345,7 @@ function AccessDrawer({
     E('')
     const tools = chosen.map((t) => ({
       name: t.name,
-      digest: t.digest,
+      digest: seen[t.name] ?? t.digest,
       ask: draft.tools[t.name].ask ?? (draft.every || !t.read_only),
       daily_cap: draft.tools[t.name].cap ?? draft.cap,
     }))
@@ -385,6 +394,7 @@ function AccessDrawer({
               if (!discard()) return
               A(e.target.value)
               F(draftOf(service, e.target.value))
+              V(seenOf(service))
               O([])
               E('')
             }}
@@ -423,7 +433,7 @@ function AccessDrawer({
               min={1}
               max={10000}
               value={draft.cap}
-              onChange={(e) => F({ ...draft, cap: Math.max(1, Math.min(10000, Number(e.target.value) || 1)) })}
+              onChange={(e) => F({ ...draft, cap: calls(e.target.value) })}
             />
           </label>
         </div>
@@ -464,7 +474,7 @@ function AccessDrawer({
                           placeholder={String(draft.cap)}
                           value={draft.tools[t.name]?.cap ?? ''}
                           onChange={(e) =>
-                            set(t.name, { cap: e.target.value ? Math.max(1, Math.min(10000, Number(e.target.value))) : undefined })
+                            set(t.name, { cap: e.target.value ? calls(e.target.value) : undefined })
                           }
                         />
                       </label>
