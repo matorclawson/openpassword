@@ -51,6 +51,8 @@ export function Section({
       {error && !modal && error}
       {above}
       <section className="panel">
+        {/* A one-subject settings page names itself once, in its own heading. */}
+        {tab !== 'Security' && tab !== 'Applications' && (
         <div className="toolbar">
           <h2>
             {(
@@ -58,8 +60,6 @@ export function Section({
                 'Agent access': 'Agent access',
                 Approvals: 'Review queue',
                 Workspace: 'Workspace settings',
-                Security: 'Pause switches',
-                Applications: 'Identity applications',
                 Consumption: 'Usage report',
               } as Partial<Record<typeof tab, string>>
             )[tab] ?? 'Recent events'}
@@ -78,6 +78,7 @@ export function Section({
             </label>
           )}
         </div>
+        )}
         {children}
       </section>
       {below}

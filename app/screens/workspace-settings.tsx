@@ -85,7 +85,7 @@ export function WorkspaceSettings({
       )}
       {section === 'security' && (
         <section className="authentication">
-          <h2>Safety</h2>
+          <h2>Pause switches</h2>
           <article>
             <ShieldCheck />
             <div className="grow">
