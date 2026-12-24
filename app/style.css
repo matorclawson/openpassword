@@ -3454,3 +3454,34 @@ dialog:not(.drawer) .formFoot {
   font-size: 14px;
   padding: 8px 14px;
 }
+/* A list with nothing in it has nothing to search. A search that finds nothing keeps its box. */
+.panel:has(> .authentication):not(:has(article)):has(.searchOnly input:placeholder-shown) > .searchOnly {
+  display: none;
+}
+.agentRow small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+}
+@media (max-width: 600px) {
+  /* A tool's name, then what it does on two lines. */
+  .drawer .toolText {
+    flex-wrap: wrap;
+    align-content: center;
+    height: auto;
+    min-height: 52px;
+    padding-block: 6px;
+    row-gap: 2px;
+  }
+  .drawer .toolText small {
+    flex: 1 0 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    order: 2;
+  }
+  .drawer .toolText > svg {
+    margin-left: auto;
+  }
+}
