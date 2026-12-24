@@ -2790,3 +2790,12 @@ dialog.drawer {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.serviceCard .agentLinks {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* The card's section already says who can use it. */
+.serviceCard .agentLinks > strong {
+  display: none;
+}

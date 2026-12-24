@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these; links the CLI prints are unchanged. Usage is now under Activity.
-- **Provider accounts are listed in the vault.** Each opens like an item, with who can use it, **Add agent**, and its label, access, rotate and revoke actions.
+- **Provider accounts are listed in the vault.** Add one from **+ New item**. Each opens like an item, with who can use it, **Add agent**, and its label, access, rotate and revoke actions.
 - **Connected services live in the vault.** A remote MCP server is now added with **+ New item**, listed beside your other items, and opened like one: who can use it, and one drawer for adding an agent, with **All read-only**, **Select all** and **Clear**, one line per tool, and a Save button that stays in view. It says what was saved, asks before dropping unsaved changes, and no longer saves an empty choice that looked like a selection. The **Remote MCP servers** panel on Connections is gone. No data or route changes.
 - **A public health check at `/health`.** The console answers `GET /health` without sign-in with `{"ok": true, "version": "…"}`, or 503 with `ok: false` when its broker does not answer or is not serving. Before this the address answered 404 on a console's public origin; `/api/health` keeps its fuller record.
 

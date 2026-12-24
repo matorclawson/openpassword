@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import {
   Banknote,
+  Layers,
   CreditCard,
   Database,
   FileText,
@@ -33,7 +34,16 @@ const icons: Record<string, LucideIcon> = {
 
 // The New item dialog's body: first a gallery of templates, then the form for the one chosen. The form's inputs are read
 // by `itemBody` (app/item-templates.ts) when the dialog is saved, so everything here is a named input.
-export function NewItem({ preset, owner }: { preset?: string; owner?: boolean }) {
+export function NewItem({
+  preset,
+  owner,
+  account,
+}: {
+  preset?: string
+  owner?: boolean
+  // A provider account has its own form; choosing it here hands over to that one.
+  account?: () => void
+}) {
   const [chosen, setChosen] = useState<Template | undefined>(
     templates.find((t) => t.category === preset),
   )
@@ -68,6 +78,13 @@ export function NewItem({ preset, owner }: { preset?: string; owner?: boolean })
             <Plug size={22} aria-hidden="true" />
             <strong>Connected service</strong>
             <small>Sign in to an MCP server, such as Recraft</small>
+          </button>
+        )}
+        {account && (
+          <button type="button" className="templateCard" onClick={account}>
+            <Layers size={22} aria-hidden="true" />
+            <strong>Provider account</strong>
+            <small>A key or sign-in agents use without seeing it, such as GitHub or OpenAI</small>
           </button>
         )}
         {templates.map((t) => {
