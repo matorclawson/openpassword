@@ -7,7 +7,14 @@ import { useConsole } from '../console/context'
 import { grantState } from '../console/grants'
 import { Waiting, waitingCount } from './waiting'
 
-type Event = { id: number; action: string; actor: string; at: number }
+type Event = {
+  id: number
+  action: string
+  actor: string
+  subject: string
+  at: number
+  subject_title?: string | null
+}
 
 export function Overview() {
   const { w, revision, describe, depositCard, approvalCard, give, go, error, modal } = useConsole()
@@ -53,7 +60,12 @@ export function Overview() {
           <article className="feedRow" key={e.id}>
             <div className="grow">
               <strong>{words(e.action)}</strong>
-              <small>{describe(e.actor)?.label ?? e.actor}</small>
+              <small>
+                {describe(e.actor)?.label ?? e.actor}
+                {/* A call's own id says nothing to a person. */}
+                {!e.subject.startsWith('exec_') &&
+                  ' · ' + (describe(e.subject)?.label ?? e.subject_title ?? e.subject)}
+              </small>
             </div>
             <time dateTime={new Date(e.at).toISOString()}>
               {new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')} UTC
