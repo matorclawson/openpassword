@@ -246,6 +246,14 @@ html[data-palette='dark'] .shell aside {
 .shell .org {
   margin: 14px 0;
 }
+.shell aside nav::before {
+  content: 'MODULES';
+  padding: 0 12px 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--quiet);
+}
 .shell aside nav a[aria-current] {
   background: #2b2925;
   color: #f4f1ea;
@@ -398,7 +406,8 @@ dialog.palette {
   .shell aside {
     padding: 8px 12px;
   }
-  .shell .modelPlate {
+  .shell .modelPlate,
+  .shell aside nav::before {
     display: none;
   }
   :root {
@@ -578,6 +587,10 @@ html[data-palette='dark'] .identity {
 /* The sign-in picture is cut from the same dark stock as the rail, and its button reads as every primary does. */
 .login .loginArt {
   background: #1b1a18;
+}
+html[data-palette='dark'] .login .loginArt {
+  background: #11100e;
+  border-right: 1.5px solid #efece4;
 }
 .login .primary,
 .loginForm .primary,
