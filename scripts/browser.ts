@@ -578,6 +578,7 @@ try {
       await applicationRow.getByRole('button', { name: 'Hide details' }).click()
       assert.equal(await fields.count(), 0)
       // One click, no name and no password.
+      await p.goto(origin + '/settings')
       await p.getByRole('button', { name: 'Set up a passkey' }).click()
       await p.getByRole('button', { name: /^Remove passkey on / }).waitFor()
       await captureBoth(p, 'how-you-sign-in')
