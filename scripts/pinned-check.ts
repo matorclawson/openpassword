@@ -25,7 +25,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
   await page
     .getByRole('status')
     .filter({ hasText: 'This workspace takes no pairing codes' })
-    .getByRole('link', { name: 'Workspace → Computers' })
+    .getByRole('link', { name: 'Settings → Computers' })
     .waitFor()
   await captureBoth(page, 'device-needs-computer', false)
   // Hold the feed's first page until the request is made, so no later event announces it.

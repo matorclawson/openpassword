@@ -75,10 +75,12 @@ export function approvalCards({
         }}
       >
         <div className="grow">
-          <strong>{describeAction(a.op)}</strong>
-          <small>
-            {agent} → {w.connections.find((c) => c.id === a.conn)?.label} · {a.op}
-          </small>
+          {/* Who asks, where it goes and what it does come first; the exact arguments follow. */}
+          <strong>
+            {agent ?? 'An agent'} → {w.connections.find((c) => c.id === a.conn)?.label ?? a.conn}
+          </strong>
+          <p>{describeAction(a.op)}</p>
+          <small>{a.op}</small>
           <ApprovalPreview operation={a.op} value={a.preview} />
           <div className="actions">
             {denying === a.id ? (

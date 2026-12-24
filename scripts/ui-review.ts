@@ -227,6 +227,8 @@ try {
         ['new-account-save', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click(); await p.locator('dialog[open]').evaluate((d) => d.scrollTo(0, d.scrollHeight)) }],
         ['settings-security', '/settings/security'],
         ['settings-applications', '/settings/applications'],
+        ['settings-people', '/settings/people'],
+        ['settings-computers', '/settings/computers'],
       ]
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {

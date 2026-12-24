@@ -53,7 +53,7 @@ export function HostRequestPage({
             <h2>{view?.label} is connected.</h2>
             <p>
               The terminal says “Computer connected”. It is listed under{' '}
-              <a href="/settings">Workspace → Computers</a>.
+              <a href="/settings/computers">Settings → Computers</a>.
             </p>
           </div>
         </section>

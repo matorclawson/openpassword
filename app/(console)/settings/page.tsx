@@ -6,7 +6,7 @@ import { Section } from '../../ui/section'
 export default function Page() {
   const { w, revision, load, show, work, includes } = useConsole()
   return (
-    <Section>
+    <Section searchable={false}>
       <WorkspaceSettings key={w.tenant} {...{ w, revision, load, show, work, includes }} />
     </Section>
   )

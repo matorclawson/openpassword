@@ -244,7 +244,7 @@ test('a bare pairing code is refused, with the next step, where no workspace tak
   try {
     const refused = await ask(managed)
     assert.equal(refused.statusCode, 409)
-    assert.match(refused.body, /Workspace → Computers.*openpassword pair/)
+    assert.match(refused.body, /Settings → Computers.*openpassword pair/)
   } finally {
     await managed.close()
   }

@@ -56,7 +56,7 @@ export async function checkWorkspace(page: Page) {
   await open(false)
   const sections = page.getByRole('navigation', { name: 'Settings sections' })
   for (const [section, button, name] of [
-    ['General', 'Add member', 'add-member'],
+    ['People', 'Add member', 'add-member'],
     ['Applications', 'Register app', 'register-app'],
   ]) {
     await sections.getByRole('link', { name: section, exact: true }).click()

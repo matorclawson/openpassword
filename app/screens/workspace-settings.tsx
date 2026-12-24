@@ -1,4 +1,4 @@
-// Settings: the signed-in person, people, computers, sign-in, safety, model spending and identity applications.
+// Settings: the signed-in person and sign-in, people, computers, safety, model spending and identity applications.
 import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { ApplicationDetails } from '../application-details'
@@ -24,7 +24,7 @@ export function WorkspaceSettings({
   show: (modal: string, id?: string) => void
   work: (f: () => Promise<void>) => Promise<void>
   includes: (...values: string[]) => boolean
-  section?: 'general' | 'security' | 'applications'
+  section?: 'general' | 'people' | 'computers' | 'security' | 'applications'
 }) {
   const [applicationDetail, setApplicationDetail] = useState<{ tenant: string; id: string } | null>(null)
   return (
@@ -32,38 +32,6 @@ export function WorkspaceSettings({
       {section === 'general' && (
         <>
           <Profile request={request} />
-          {w.role === 'owner' && (
-            <section className="authentication">
-              <h2>People</h2>
-              <p>
-                Viewers can see what exists and the history. Editors can open shared
-                passwords and give agents access.
-              </p>
-              {btn('Add member', () => show('member'))}
-              {w.members
-                .filter((m) => includes(m.label, m.role))
-                .map((m) => (
-                  <article key={m.id}>
-                    <div className="grow">
-                      <strong>{m.label}</strong>
-                      <small>{m.role}</small>
-                    </div>
-                    {m.active ? <RevokeButton id={m.id} label={m.label} show={show} /> : 'Revoked'}
-                  </article>
-                ))}
-            </section>
-          )}
-          {w.role === 'owner' && (
-            <HostDirectory
-              key={w.tenant}
-              hosts={w.hosts}
-              managed={w.managed_hosts}
-              version={w.version}
-              packaged={w.packaged}
-              request={request}
-              reload={load}
-            />
-          )}
           {w.role === 'owner' && <Authentication request={request} />}
           {w.billing.length > 0 && (
             <section className="authentication">
@@ -83,6 +51,44 @@ export function WorkspaceSettings({
           )}
         </>
       )}
+      {section === 'people' &&
+        (w.role === 'owner' ? (
+          <section className="authentication">
+            <h2>People</h2>
+            <p>
+              Viewers can see what exists and the history. Editors can open shared
+              passwords and give agents access.
+            </p>
+            {btn('Add member', () => show('member'))}
+            {w.members
+              .filter((m) => includes(m.label, m.role))
+              .map((m) => (
+                <article key={m.id}>
+                  <div className="grow">
+                    <strong>{m.label}</strong>
+                    <small>{m.role}</small>
+                  </div>
+                  {m.active ? <RevokeButton id={m.id} label={m.label} show={show} /> : 'Revoked'}
+                </article>
+              ))}
+          </section>
+        ) : (
+          <p>Only the owner manages members.</p>
+        ))}
+      {section === 'computers' &&
+        (w.role === 'owner' ? (
+          <HostDirectory
+            key={w.tenant}
+            hosts={w.hosts}
+            managed={w.managed_hosts}
+            version={w.version}
+            packaged={w.packaged}
+            request={request}
+            reload={load}
+          />
+        ) : (
+          <p>Only the owner manages computers.</p>
+        ))}
       {section === 'security' && (
         <section className="authentication">
           <h2>Pause switches</h2>

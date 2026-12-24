@@ -453,7 +453,7 @@ async function main() {
     if (process.stdin.isTTY)
       process.stderr.write(
         cmd === 'host'
-          ? 'Connection code from Workspace → Computers (hidden), or press Enter to ask the owner to approve: '
+          ? 'Connection code from Settings → Computers (hidden), or press Enter to ask the owner to approve: '
           : 'Agent enrollment token (hidden): ',
       )
     const input = createInterface({

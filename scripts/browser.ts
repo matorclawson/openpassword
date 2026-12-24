@@ -442,6 +442,7 @@ try {
       await offer.getByRole('button', { name: 'Set up a passkey' }).waitFor()
       await captureBoth(p, 'fingerprint-offer', false)
       await offer.getByRole('button', { name: 'Not now' }).click()
+      await p.goto(origin + '/settings/computers')
       await p.getByLabel('Computer name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
       // The connection code's own panel: the page around it also shows the sign-in callback addresses in copy boxes.
@@ -615,6 +616,7 @@ try {
           403,
         )
       }
+      await p.goto(origin + '/settings/computers')
       await p.getByLabel('Computer name').fill('Passkey approved host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
       await p.getByRole('button', { name: 'Hide code' }).waitFor()

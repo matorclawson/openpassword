@@ -178,7 +178,7 @@ export function hosts(
       if (count(' AND source=?', network(r.ip)) >= perSource || count('') >= allWaiting)
         throw new Refusal(
           429,
-          'Too many computers are waiting for approval. Try again in a few minutes, or connect this one with a connection code from Workspace → Computers',
+          'Too many computers are waiting for approval. Try again in a few minutes, or connect this one with a connection code from Settings → Computers',
         )
       db.prepare(
         'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires) VALUES(?,?,?,?,?,?,?,?)',

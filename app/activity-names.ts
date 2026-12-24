@@ -34,8 +34,8 @@ export function describeActivityId(
   return (
     named(w.connections, (c) => c.label, '/vault/' + id) ??
     named(w.grants, (g) => g.label, '/agents') ??
-    named(w.hosts, (h) => h.label, '/settings') ??
-    named(w.members, (m) => m.label, '/settings') ??
+    named(w.hosts, (h) => h.label, '/settings/computers') ??
+    named(w.members, (m) => m.label, '/settings/people') ??
     named(w.apps, (a) => a.label, '/settings/applications') ??
     // A waiting request is shown pinned on Activity itself, so its row points at that card.
     named(w.requests, (r) => r.label + ' (waiting)', '#' + requestAnchor(id)) ??

@@ -45,7 +45,7 @@ export function AgentAccessNotices({
       {pathname === '/device' && w.managed_hosts && (
         <p role="status">
           This workspace takes no pairing codes: agents ask through a connected computer.
-          Connect the agent’s computer under <a href="/settings">Workspace → Computers</a>,
+          Connect the agent’s computer under <a href="/settings/computers">Settings → Computers</a>,
           then run <code>openpassword pair</code> there; its request shows on{' '}
           <a href="/activity">Activity</a>.
         </p>

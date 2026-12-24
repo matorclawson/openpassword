@@ -50,7 +50,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       ? 'Vault items'
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
         (hostRequest
-          ? 'Workspace'
+          ? 'Computers'
           : pathname === '/device' || bundle
             ? 'Agent access'
             : pathname.startsWith('/approvals/') || deposit
@@ -659,7 +659,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           const space = spaces.find((x) => x.pages.includes(tab))
           const pages =
             space?.pages.filter(
-              (t) => !['Team overview', 'Updates', 'Applications'].includes(t) || w.role === 'owner',
+              (t) => !['Team overview', 'People', 'Computers', 'Updates', 'Applications'].includes(t) || w.role === 'owner',
             ) ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>

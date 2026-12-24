@@ -51,7 +51,7 @@ const file = (origin: string) => join(home, hash(origin) + '.json')
 export async function enroll(origin: string, ticket: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   if (!/^[a-f0-9-]{36}\.[\w-]{43}$/.test(ticket))
-    throw Error('That is not a connection code. Copy it from Workspace → Computers.')
+    throw Error('That is not a connection code. Copy it from Settings → Computers.')
   const id = ticket.slice(0, 36),
     path = file(origin)
   // Persist the complete identity before redemption, including for a lost HTTP response.
@@ -74,7 +74,7 @@ export async function enroll(origin: string, ticket: string) {
     throw Error(
       'This computer is already connected to ' +
         origin +
-        ' as another computer. Remove that one under Workspace → Computers, delete ' +
+        ' as another computer. Remove that one under Settings → Computers, delete ' +
         path +
         ', then run this again with a new code.',
     )
@@ -175,7 +175,7 @@ export async function requestConnection(origin: string, label: string, wait = de
     throw Error(
       'This computer is already connected to ' +
         origin +
-        '. To connect it again, remove it under Workspace → Computers, delete ' +
+        '. To connect it again, remove it under Settings → Computers, delete ' +
         path +
         ', then run this again.',
     )
