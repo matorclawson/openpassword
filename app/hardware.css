@@ -11,9 +11,9 @@ html[data-palette='light'] {
   --color-muted-foreground: #4f4d46;
   --color-border: #c9c3b4;
   --color-input: #c9c3b4;
-  --color-primary: #ff4d00;
+  --color-primary: #ea4b00;
   --color-primary-foreground: #ffffff;
-  --color-ring: #ff4d00;
+  --color-ring: #ea4b00;
   --color-secondary: #141413;
   --color-navy: #141413;
   --ink-rule: #141413;
@@ -21,20 +21,22 @@ html[data-palette='light'] {
   --switch-down: 1px 1px 0 #141413;
 }
 html[data-palette='dark'] {
-  --color-background: #141311;
-  --color-foreground: #f4f1ea;
-  --color-card: #181714;
-  --color-warm-white: #1c1b18;
-  --color-popover: #1c1b18;
-  --color-muted: #24221e;
-  --color-muted-foreground: #b0aaa0;
-  --color-border: #2f2c26;
-  --color-input: #4a463e;
-  --color-secondary: #f4f1ea;
-  --color-navy: #f4f1ea;
-  --ink-rule: #4a463e;
-  --switch: 2px 2px 0 #000000;
-  --switch-down: 1px 1px 0 #000000;
+  --color-background: #181715;
+  --color-foreground: #f7f4ec;
+  --color-card: #1f1e1b;
+  --color-warm-white: #1f1e1b;
+  --color-popover: #1f1e1b;
+  --color-muted: #131210;
+  --color-muted-foreground: #c7c1b4;
+  --color-border: #3a3731;
+  --color-input: #efece4;
+  --color-primary: #ff5c1a;
+  --color-ring: #ff5c1a;
+  --color-secondary: #f7f4ec;
+  --color-navy: #f7f4ec;
+  --ink-rule: #efece4;
+  --switch: 2.5px 2.5px 0 #efece4;
+  --switch-down: 1px 1px 0 #efece4;
 }
 :root {
   --font-display: 'Space Grotesk', system-ui, sans-serif;
@@ -172,7 +174,7 @@ button.danger:active,
   box-shadow: var(--switch-down);
 }
 /* The plain buttons of a page or a dialog are switches too; rows, tabs and text actions are not. */
-.desk .canvas button:not([class], .serviceCard.people button, .itemMenu button, .teamHome button),
+.desk .canvas button:not([class], .serviceCard.people button, .itemMenu button, .teamHome button, .segmented button),
 dialog button:not([class], [aria-label^='Close'], .templateGallery button),
 .desk a.button {
   border: 1.5px solid var(--ink-rule);
@@ -197,7 +199,7 @@ dialog .primary {
 .primary:hover,
 .desk .primary:hover,
 dialog .primary:hover {
-  background: #e64500;
+  background: color-mix(in srgb, var(--color-primary) 90%, #000);
 }
 
 /* The instrument rail. */
@@ -217,7 +219,10 @@ dialog .primary:hover {
   padding: 16px 12px;
 }
 html[data-palette='dark'] .shell aside {
-  background: #0f0e0c;
+  --line: #35322c;
+  --surface: #292723;
+  background: #11100e;
+  border-right: 1.5px solid #efece4;
 }
 .shell .brand {
   font-size: 17px;
@@ -455,4 +460,72 @@ dialog.palette {
 .vaultPane :is(.recordActions button, .recordHeader button, .copyReference),
 html .desk select {
   border: 1.5px solid var(--ink-rule);
+}
+
+/* Dark mode is the light one printed in chalk: sheets cast the same offset. */
+html[data-palette='dark'] :is(.panel, .serviceCard, section.updates.card, section.privateHome, .statTile, .teamJourney, dialog:not(.drawer)) {
+  box-shadow: var(--switch);
+}
+
+/* Who is signed in. */
+.identity {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1.5px solid var(--line);
+  border-radius: 4px;
+}
+html[data-palette='dark'] .identity {
+  border-color: #efece4;
+  box-shadow: 2.5px 2.5px 0 #efece4;
+}
+.monogram {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--color-primary);
+  border-radius: 3px;
+  font: 600 11px var(--font-mono);
+}
+.who {
+  flex: 1;
+  min-width: 0;
+}
+.who :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.who small {
+  color: var(--quiet);
+  font: 11px var(--font-mono);
+}
+.shell aside .identity .signout {
+  margin: 0;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+  color: var(--quiet);
+}
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-bottom: 24px;
+}
+@media (max-width: 800px) {
+  .shell aside[data-navigation='closed'] .identity {
+    display: none;
+  }
+  .shell aside[data-navigation='open'] .identity {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin-top: 8px;
+  }
 }

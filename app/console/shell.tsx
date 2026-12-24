@@ -17,7 +17,6 @@ import {
   Menu,
   Download,
   LockKeyhole,
-  LogOut,
   X,
   RefreshCw,
 } from 'lucide-react'
@@ -27,6 +26,7 @@ import { Brand } from './parts'
 import { ConsoleDialog } from './dialog'
 import { approvalCards } from '../screens/approval-cards'
 import { Crumbs } from './crumbs'
+import { Identity } from './identity'
 import { openSearch, Search, SearchTrigger } from './search'
 import { Keys } from './keys'
 import { paths, spaces, tabs, type Tab } from './nav'
@@ -617,19 +617,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             )
           })}
         </nav>
-        <div className="version">
-          OpenPassword <code>v{w.version}</code>
-        </div>
-        <a className="sourceLink" href="/v1/openapi.json">
-          HTTP API reference
-        </a>
-        <a className="sourceLink" href="/openpassword-source.tar.gz" download>
-          Download source
-        </a>
-        <button
-          className="signout"
-          onClick={() =>
-            work(async () => {
+        <Identity
+          role={w.role}
+          tenant={w.tenant}
+          lock={() =>
+              work(async () => {
               await request('admin/logout', {})
               sessionStorage.removeItem(laterKey)
               try {
@@ -639,9 +631,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               close()
             })
           }
-        >
-          <LogOut size={16} /> Lock workspace
-        </button>
+        />
       </aside>
       <main className="desk" data-section={tab}>
         <header>
@@ -666,7 +656,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           const space = spaces.find((x) => x.pages.includes(tab))
           const pages =
             space?.pages.filter(
-              (t) => !['Team', 'People', 'Computers', 'Updates', 'Applications'].includes(t) || w.role === 'owner',
+              (t) => !['Team', 'People', 'Computers', 'Applications'].includes(t) || w.role === 'owner',
             ) ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>

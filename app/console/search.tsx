@@ -41,7 +41,7 @@ export function score(typed: string, text: string): number | null {
   return null
 }
 
-const ownerPages: Tab[] = ['Team', 'People', 'Computers', 'Updates', 'Applications']
+const ownerPages: Tab[] = ['Team', 'People', 'Computers', 'Applications']
 const pageNames: Partial<Record<Tab, string>> = { 'Agent access': 'Agents & Access', Workspace: 'General' }
 
 function pages(owner: boolean): Entry[] {

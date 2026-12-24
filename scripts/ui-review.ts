@@ -232,7 +232,7 @@ try {
         ['approvals', '/approvals'],
         ['activity', '/activity'],
         ['settings-workspace', '/settings'],
-        ['settings-updates', '/settings/updates'],
+        ['settings-about', '/settings/about'],
         ['settings-team', '/settings/team'],
         ['service-item', '/vault/mcp_fixture'],
         ['new-account', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click() }],

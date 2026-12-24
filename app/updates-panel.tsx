@@ -118,7 +118,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     <>
       <div className="heading">
         <div>
-          <h1>Updates</h1>
+          <h2>Updates</h2>
           <p>The version this workspace runs and the latest release.</p>
         </div>
         <button type="button" onClick={() => void read(true)}>

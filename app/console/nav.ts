@@ -1,5 +1,5 @@
 // The pages, the five spaces they sit in, and each page's address.
-import { Activity, Building2, Download, House, KeyRound, LockKeyhole, Monitor, ShieldCheck, Users } from 'lucide-react'
+import { Activity, Building2, House, Info, KeyRound, LockKeyhole, Monitor, ShieldCheck, Users } from 'lucide-react'
 export const tabs = [
   ['Overview', House],
   ['Team', Building2],
@@ -14,7 +14,7 @@ export const tabs = [
   ['Computers', Monitor],
   ['Security', ShieldCheck],
   ['Applications', Building2],
-  ['Updates', Download],
+  ['About', Info],
 ] as const
 export type Tab = (typeof tabs)[number][0]
 // The sidebar has five spaces. A space with several pages shows them as tabs above its content; every page keeps its address.
@@ -28,12 +28,12 @@ export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
     pages: ['Agent access'],
   },
   { name: 'Activity', home: 'Activity', pages: ['Activity', 'Usage'] },
-  { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'People', 'Computers', 'Security', 'Applications', 'Updates', 'Team'] },
+  { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'People', 'Computers', 'Security', 'Applications', 'Team', 'About'] },
 ]
 export const paths: Record<Tab, string> = {
   Overview: '/',
   'Team': '/settings/team',
-  Updates: '/settings/updates',
+  About: '/settings/about',
   'Agent access': '/agents',
   Approvals: '/approvals',
   Usage: '/activity/usage',

@@ -87,7 +87,7 @@ export function Overview() {
           <a href="/agents">{count(agents, 'active agent access').replace('accesss', 'accesses')}</a>
         </li>
         <li>
-          <a href={w.role === 'owner' ? '/settings/updates' : '/settings'}>
+          <a href={'/settings/about'}>
             OpenPassword v{w.version}
           </a>
         </li>
