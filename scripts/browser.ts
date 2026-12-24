@@ -109,7 +109,7 @@ try {
       assert.equal(new URL(p.url()).pathname, '/activity')
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
-        await p.goto(origin + '/team')
+        await p.goto(origin + '/settings/team')
         await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
         return companyDemo(p, browser, origin)
       }
@@ -219,7 +219,7 @@ try {
       const revoked = p.locator('article').filter({ hasText: 'Access revoked' }).first()
       const named = revoked.getByRole('link', { name: 'Remote Codex', exact: true })
       await named.waitFor()
-      assert.equal(await named.getAttribute('href'), '/grants')
+      assert.equal(await named.getAttribute('href'), '/agents')
       assert.equal(await revoked.getByText(token.device_id).count(), 0)
       await p.reload()
       await p.locator('article strong').getByText('Access revoked', { exact: true }).waitFor()
@@ -265,7 +265,7 @@ try {
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname + new URL(p.url()).search, '/?from=browser-check')
       await p.setViewportSize({ width: 1280, height: 900 })
-      await p.goto(origin + '/private-vault')
+      await p.goto(origin + '/vault/private')
       let recovery: string
       const legacy = process.env.OPENPASSWORD_TEST_LEGACY === '1'
       if (legacy) {
@@ -332,7 +332,7 @@ try {
         data: { token: (await member.json()).token },
       })
       const memberCookies = await p.context().cookies()
-      await p.goto(origin + '/private-vault')
+      await p.goto(origin + '/vault/private')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
       const janeKey = await copyableAfter(p, 'Save this private vault key')
       // A value converted to the copy box, captured in both color schemes.
@@ -435,7 +435,7 @@ try {
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()
-      await p.goto(origin + '/workspace')
+      await p.goto(origin + '/settings')
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
       const offer = p.getByRole('dialog', { name: 'Passkey' })
       await offer.getByRole('button', { name: 'Set up a passkey' }).waitFor()

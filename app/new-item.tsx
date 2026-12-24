@@ -56,7 +56,7 @@ export function NewItem({ preset }: { preset?: string }) {
           )
         })}
         <p className="note">
-          A credential only you can unlock goes in <a href="/private-vault">your private vault</a>.
+          A credential only you can unlock goes in <a href="/vault/private">your private vault</a>.
         </p>
       </div>
     )
@@ -139,7 +139,7 @@ export function NewItem({ preset }: { preset?: string }) {
       </label>
       <div className="vaultPill" role="group" aria-label="Which vault">
         <span aria-current="true">Shared</span>
-        <a href="/private-vault">Private</a>
+        <a href="/vault/private">Private</a>
       </div>
     </>
   )

@@ -207,7 +207,7 @@ export function VaultReader({
         </div>
         <div className="vaultFilter" role="group" aria-label="Which vault">
           <span aria-current="true">Shared</span>
-          <a href="/private-vault">Private</a>
+          <a href="/vault/private">Private</a>
           <select
             aria-label="Category"
             value={category}

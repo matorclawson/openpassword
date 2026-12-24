@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these; links the CLI prints are unchanged. Usage is now under Activity.
 - **A public health check at `/health`.** The console answers `GET /health` without sign-in with `{"ok": true, "version": "…"}`, or 503 with `ok: false` when its broker does not answer or is not serving. Before this the address answered 404 on a console's public origin; `/api/health` keeps its fuller record.
 
 ## 0.5.11 · 2026-12-24

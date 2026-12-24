@@ -136,23 +136,23 @@ const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
   {
     name: 'Agents & Access',
     home: 'Agent access',
-    pages: ['Agent access', 'Connections', 'Integrations', 'Consumption'],
+    pages: ['Agent access', 'Connections', 'Integrations'],
   },
-  { name: 'Activity', home: 'Activity', pages: ['Activity'] },
+  { name: 'Activity', home: 'Activity', pages: ['Activity', 'Consumption'] },
   { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Updates', 'Team overview'] },
 ]
 const paths: Record<Tab, string> = {
-  'Team overview': '/team',
-  Updates: '/updates',
+  'Team overview': '/settings/team',
+  Updates: '/settings/updates',
   Connections: '/connections',
   Integrations: '/integrations',
-  'Agent access': '/agent-access',
+  'Agent access': '/agents',
   Approvals: '/approvals',
-  Consumption: '/consumption',
+  Consumption: '/activity/usage',
   Activity: '/activity',
   'Vault items': '/vault',
-  'Private vault': '/private-vault',
-  Workspace: '/workspace',
+  'Private vault': '/vault/private',
+  Workspace: '/settings',
 }
 const stamp = (n: number) => new Date(n).toLocaleString()
 // These may be allowed a number of unsent drafts a day without asking.
@@ -320,8 +320,8 @@ export default function Page() {
     : ''
   const tab =
     pathname === '/' ||
-    pathname.startsWith('/vault/') ||
-    (pathname === '/team' && w && w.role !== 'owner')
+    (pathname.startsWith('/vault/') && pathname !== '/vault/private') ||
+    (pathname === '/settings/team' && w && w.role !== 'owner')
       ? 'Vault items'
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
         (hostRequest
@@ -390,7 +390,7 @@ export default function Page() {
         if (e.status !== 401) E(e.message)
       })
     if (new URLSearchParams(location.search).has('signin')) {
-      history.replaceState(null, '', '/workspace' + location.search)
+      history.replaceState(null, '', '/settings' + location.search)
       if (location.search.includes('signin=failed'))
         E('Social sign-in failed. Check the callback URL and try linking again.')
     }
@@ -923,7 +923,7 @@ export default function Page() {
           <ul>
             {grants.map((g) => (
               <li key={g.id}>
-                <a href={'/agent-access#' + g.id}>{g.label}</a>
+                <a href={'/agents#' + g.id}>{g.label}</a>
                 <small>
                   {grantState(g)} · expires {stamp(g.expires)}
                 </small>
@@ -1230,7 +1230,7 @@ export default function Page() {
               {pathname === '/device' && w.managed_hosts && (
                 <p role="status">
                   This workspace takes no pairing codes: agents ask through a connected computer.
-                  Connect the agent’s computer under <a href="/workspace">Workspace → Computers</a>,
+                  Connect the agent’s computer under <a href="/settings">Workspace → Computers</a>,
                   then run <code>openpassword pair</code> there; its request shows on{' '}
                   <a href="/activity">Activity</a>.
                 </p>
@@ -1322,7 +1322,7 @@ export default function Page() {
                             {c.vault_item ? (
                               <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
                             ) : c.private_source ? (
-                              <a href="/private-vault">Copy delegated from your private vault</a>
+                              <a href="/vault/private">Copy delegated from your private vault</a>
                             ) : (
                               <span>Stored on this provider connection</span>
                             )}
@@ -1414,7 +1414,7 @@ export default function Page() {
                                     {c.vault_item ? (
                                       <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
                                     ) : c.private_source ? (
-                                      <a href="/private-vault">
+                                      <a href="/vault/private">
                                         Copy delegated from your private vault
                                       </a>
                                     ) : (
@@ -1812,7 +1812,7 @@ export default function Page() {
                       {issued.model && ' · ' + issued.model}
                     </span>
                     <span>Agent access expires {stamp(issued.expires)}</span>
-                    <a href={'/agent-access#' + issued.id} onClick={close}>
+                    <a href={'/agents#' + issued.id} onClick={close}>
                       View or revoke this agent access
                     </a>
                   </section>

@@ -132,7 +132,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await page.getByRole('button', { name: first, exact: true }).click()
     await page.getByRole('button', { name: 'Choose workspace, current ' + first }).waitFor()
     // Off the Activity page the badge still follows: a new request is counted without a reload.
-    await page.goto(origin + '/workspace')
+    await page.goto(origin + '/settings')
     const later = /Approve request (\S+) at /.exec(await ask('Pinned writer', 'pinned-writer'))
     assert.ok(later, 'the second agent is told where to get access')
     await badge.filter({ hasText: '1' }).waitFor({ timeout: 5000 })
@@ -312,7 +312,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         .getByRole('link', { name: 'Add a passkey' })
         .waitFor()
     await captureBoth(page, 'deposit-passkey-reason', false)
-    await page.goto(origin + '/workspace')
+    await page.goto(origin + '/settings')
     const expire = (request: string) => {
       const db = new DatabaseSync(join(home, 'vault.sqlite'))
       try {
@@ -340,7 +340,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       if (workspace.test(response.url())) reads++
     }
     page.on('response', count)
-    await page.goto(origin + '/workspace')
+    await page.goto(origin + '/settings')
     // The page's own read, then the one made when its feed connects: only the request's refresh is left to fail.
     while (reads < 2) await page.waitForResponse(workspace)
     page.off('response', count)
@@ -382,7 +382,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await page.unroute(workspace)
     // What already waits when a hidden page loads is not news; what arrives afterwards is.
     await page.evaluate("sessionStorage.setItem('pinned-notify', 'granted')")
-    await page.goto(origin + '/workspace')
+    await page.goto(origin + '/settings')
     await page.waitForFunction("/^\\([1-9]/.test(document.title)")
     assert.equal(await page.evaluate('window.notified.length'), 0)
     await ask('Pinned notifier', 'pinned-notifier')

@@ -129,7 +129,7 @@ export function DepositPage({
             {passkeys === 0 && !view.host_removed && (
               <p role="status" id="deposit-needs-passkey">
                 Adding a key needs your passkey, and this account has none yet.{' '}
-                <a href="/workspace">Add a passkey</a> under Sign-in options, then come back to this
+                <a href="/settings">Add a passkey</a> under Sign-in options, then come back to this
                 page.
               </p>
             )}

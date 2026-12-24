@@ -4,7 +4,7 @@ One name for each thing, used everywhere a person reads it: every screen, URL, C
 
 | Name | Meaning |
 | --- | --- |
-| Agent access | What one agent may do: which connection, which operations, for how long and under which limits. You give it, approve it and revoke it on the Agent access page (`/agent-access`). |
+| Agent access | What one agent may do: which connection, which operations, for how long and under which limits. You give it, approve it and revoke it on the Agent access page (`/agents`). |
 | Connection | A provider account that OpenPassword holds the key or login for. Agents use it through agent access and never see the key. |
 | Computer | A machine connected to the workspace (`openpassword host connect`). Agents on it ask for their own agent access through it. |
 | Approval | The owner's yes or no to something an agent asked for, confirmed with a passkey where it matters. |
