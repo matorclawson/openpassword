@@ -27,8 +27,14 @@ export async function checkShortcuts(page: Page, origin: string) {
   await palette.waitFor()
   await page.keyboard.type('private vault')
   await palette
+  await palette
     .getByRole('option', { name: /Private vault/, selected: true })
     .waitFor()
+    .catch(async (error) => {
+      console.log('search showed: ' + JSON.stringify(await palette.innerText()))
+      console.log('typed: ' + (await palette.getByRole('combobox').inputValue()))
+      throw error
+    })
   await page.keyboard.press('Enter')
   await page.waitForURL(origin + '/vault/private')
 
