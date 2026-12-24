@@ -15,6 +15,8 @@ export function score(typed: string, text: string): number | null {
   const q = typed.trim().toLowerCase(),
     t = text.toLowerCase()
   if (!q) return 0
+  // The whole name outranks a longer one that starts the same way.
+  if (t === q) return 2000
   const at = t.indexOf(q)
   if (at >= 0) return 1000 - at + (at === 0 || /[\s\-_./]/.test(t[at - 1]) ? 500 : 0)
   const inOrder = (needle: string) => {
