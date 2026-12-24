@@ -2397,6 +2397,7 @@ a.brand {
   display: grid;
   gap: 4px;
   align-content: start;
+  justify-content: start;
   justify-items: start;
   padding: 14px;
   text-align: left;
@@ -2465,7 +2466,7 @@ a.brand {
 }
 /* Choosing a type is not saving: the dialog's Save button waits for a type's form. */
 dialog:has(.templateGallery) button.primary[type='submit'],
-dialog:has(.templateGallery) form > button.primary:last-of-type {
+dialog:has(.templateGallery) .formFoot > button.primary {
   display: none;
 }
 
@@ -2914,4 +2915,17 @@ button.itemRef {
   .vaultList {
     border-right: 0;
   }
+}
+
+.versions {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 12px 0;
+}
+.versions dt {
+  font-weight: 600;
+}
+.versions dd {
+  margin: 0;
 }
