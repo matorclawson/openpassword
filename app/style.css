@@ -3409,3 +3409,34 @@ dialog:not(.drawer) .formFoot {
     display: none;
   }
 }
+
+/* Beside the chosen item the list is the column itself, not a card inside one. */
+.vaultSplit .directory {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* A lone field and its button share a row. */
+.canvas .authentication > form:has(> label:only-of-type) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.canvas .authentication > form:has(> label:only-of-type) > label {
+  flex: 1 1 240px;
+  margin: 0;
+}
+.teamHome button.primary {
+  font-size: inherit;
+  padding: 8px 14px;
+}
+.statValue {
+  color: var(--ink);
+}
+.desk .canvas hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}

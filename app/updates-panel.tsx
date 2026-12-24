@@ -115,95 +115,100 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   }
   const last = check.last
   return (
-    <section className="updates card" aria-label="Updates">
-      <div className="cardTitle">
-        <h2>Updates</h2>
+    <>
+      <div className="heading">
+        <div>
+          <h1>Updates</h1>
+          <p>The version this workspace runs and the latest release.</p>
+        </div>
         <button type="button" onClick={() => void read(true)}>
           Check again
         </button>
       </div>
-      {problem && <p role="alert">{problem}</p>}
-      {check.problem && <p role="status">{check.problem}</p>}
-      <dl className="versions">
-        <dt>Running</dt>
-        <dd>{check.running ? 'v' + check.running : 'unknown'}</dd>
-        <dt>Latest</dt>
-        <dd>
-          {latest ? 'v' + latest.version : 'not known'}
-          {latest && latest.published ? (
-            <small> · published {latest.published.slice(0, 10)}</small>
-          ) : null}
-        </dd>
-      </dl>
-      {!check.updatable && (
-        <p>This installation cannot be upgraded from here: it is not a packaged Linux install.</p>
-      )}
-      {latest && !check.newer && <p>You are on the latest release.</p>}
-      {latest && check.newer && (
-        <>
-          <p>
-            <span className={latest.signed ? 'pill ok' : 'pill warn'}>
-              {latest.signed ? 'Signed' : 'No signature'}
-            </span>{' '}
-            <a href={latest.url} target="_blank" rel="noreferrer noopener">
-              Release page
-            </a>
-          </p>
-          <details open>
-            <summary>What is in v{latest.version}</summary>
-            <pre className="notes">{latest.notes || 'No notes were published.'}</pre>
-          </details>
-          {!latest.installable && (
-            <p role="status">
-              The release notes do not give the archive digest and commit, so it cannot be installed
-              from here.
+      <section className="updates card" aria-label="Updates">
+        {problem && <p role="alert">{problem}</p>}
+        {check.problem && <p role="status">{check.problem}</p>}
+        <dl className="versions">
+          <dt>Running</dt>
+          <dd>{check.running ? 'v' + check.running : 'unknown'}</dd>
+          <dt>Latest</dt>
+          <dd>
+            {latest ? 'v' + latest.version : 'not known'}
+            {latest && latest.published ? (
+              <small> · published {latest.published.slice(0, 10)}</small>
+            ) : null}
+          </dd>
+        </dl>
+        {!check.updatable && (
+          <p>This installation cannot be upgraded from here: it is not a packaged Linux install.</p>
+        )}
+        {latest && !check.newer && <p>You are on the latest release.</p>}
+        {latest && check.newer && (
+          <>
+            <p>
+              <span className={latest.signed ? 'pill ok' : 'pill warn'}>
+                {latest.signed ? 'Signed' : 'No signature'}
+              </span>{' '}
+              <a href={latest.url} target="_blank" rel="noreferrer noopener">
+                Release page
+              </a>
             </p>
-          )}
-          {check.updatable && latest.installable && !check.busy && pending === null && (
-            <div className="actions">
-              {confirming ? (
-                <>
-                  <button className="primary" disabled={asking} onClick={() => void upgrade()}>
-                    Yes, upgrade to v{latest.version}
+            <details open>
+              <summary>What is in v{latest.version}</summary>
+              <pre className="notes">{latest.notes || 'No notes were published.'}</pre>
+            </details>
+            {!latest.installable && (
+              <p role="status">
+                The release notes do not give the archive digest and commit, so it cannot be installed
+                from here.
+              </p>
+            )}
+            {check.updatable && latest.installable && !check.busy && pending === null && (
+              <div className="actions">
+                {confirming ? (
+                  <>
+                    <button className="primary" disabled={asking} onClick={() => void upgrade()}>
+                      Yes, upgrade to v{latest.version}
+                    </button>
+                    <button type="button" className="quietLink" onClick={() => setConfirmed('')}>
+                      Not now
+                    </button>
+                  </>
+                ) : (
+                  <button className="primary" onClick={() => setConfirmed(releaseKey(latest))}>
+                    Upgrade to v{latest.version}
                   </button>
-                  <button type="button" className="quietLink" onClick={() => setConfirmed('')}>
-                    Not now
-                  </button>
-                </>
-              ) : (
-                <button className="primary" onClick={() => setConfirmed(releaseKey(latest))}>
-                  Upgrade to v{latest.version}
-                </button>
-              )}
-            </div>
-          )}
-          {confirming && (
-            <small>
-              The console restarts and is unavailable for a moment. If the new release fails its
-              checks, the old one is put back.
-            </small>
-          )}
-        </>
-      )}
-      {(check.busy || pending !== null) && (
-        <p role="status">
-          An upgrade is waiting or running. This page looks again every few seconds.
-        </p>
-      )}
-      <h3>Last upgrade</h3>
-      {last ? (
-        <p>
-          {states[last.state] ?? last.state}
-          {last.version ? ' · v' + last.version : ''}
-          {last.from ? ' from v' + last.from : ''}
-          {last.signed === false ? ' · unsigned' : ''}
-          {last.code ? ' · ' + (reasons[last.code] ?? last.code) : ''}
-          {last.at ? ' · ' + last.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
-          {last.state === 'failed' && last.message ? <small> · {last.message}</small> : null}
-        </p>
-      ) : (
-        <p>None yet.</p>
-      )}
-    </section>
+                )}
+              </div>
+            )}
+            {confirming && (
+              <small>
+                The console restarts and is unavailable for a moment. If the new release fails its
+                checks, the old one is put back.
+              </small>
+            )}
+          </>
+        )}
+        {(check.busy || pending !== null) && (
+          <p role="status">
+            An upgrade is waiting or running. This page looks again every few seconds.
+          </p>
+        )}
+        <h3>Last upgrade</h3>
+        {last ? (
+          <p>
+            {states[last.state] ?? last.state}
+            {last.version ? ' · v' + last.version : ''}
+            {last.from ? ' from v' + last.from : ''}
+            {last.signed === false ? ' · unsigned' : ''}
+            {last.code ? ' · ' + (reasons[last.code] ?? last.code) : ''}
+            {last.at ? ' · ' + last.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
+            {last.state === 'failed' && last.message ? <small> · {last.message}</small> : null}
+          </p>
+        ) : (
+          <p>None yet.</p>
+        )}
+      </section>
+    </>
   )
 }
