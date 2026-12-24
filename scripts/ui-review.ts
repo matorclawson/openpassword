@@ -258,7 +258,10 @@ try {
           )
           await p.getByRole('button', { name: 'Add agent' }).click()
           await p.getByRole('button', { name: 'All read-only' }).click()
+          const policy = p.getByRole('button', { name: /^Policy/ })
+          if (await policy.isVisible()) await policy.click()
           await p.locator('.also label').first().click()
+          if (await policy.isVisible()) await policy.click()
           await p.getByRole('button', { name: 'Save access' }).click()
           await p.locator('dialog[open] [role=alert]').waitFor()
         }],

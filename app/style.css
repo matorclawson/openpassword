@@ -3018,18 +3018,22 @@ dialog .formFoot > p {
 }
 .picks {
   display: inline-flex;
-  gap: 2px;
+  gap: 6px;
 }
 .picks.start {
   margin-bottom: 4px;
 }
-.picks button {
-  border: 0;
-  background: none;
-  padding: 5px 8px;
+.picks button,
+.saveError .quietPill {
+  min-height: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
   white-space: nowrap;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .signinMore {
   display: grid;
@@ -3294,7 +3298,6 @@ details[open] > summary:not(.itemMenu summary, .actions summary)::after {
 }
 
 /* Text actions read as actions by colour and weight, without underlines. */
-.picks button,
 .desk .quietLink,
 .activityBar .waitingLine,
 .activityBar button {
@@ -3638,9 +3641,6 @@ dialog form > .formGroup:first-child {
   }
 }
 
-.controlBar .picks button:first-child {
-  padding-left: 0;
-}
 .findBar {
   display: flex;
   align-items: center;
@@ -3674,4 +3674,26 @@ article.agentRow details {
 }
 .service .actions button {
   white-space: nowrap;
+}
+
+.policy {
+  display: grid;
+  gap: 12px;
+}
+.policyToggle {
+  display: none;
+}
+@media (max-width: 640px) {
+  .drawer .policyToggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 13px;
+  }
+  .policy[data-open='false'] {
+    display: none;
+  }
 }

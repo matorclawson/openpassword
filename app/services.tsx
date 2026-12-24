@@ -328,7 +328,8 @@ function AccessDrawer({
     [filter, Q] = useState(''),
     [only, S] = useState(false),
     [busy, B] = useState(false),
-    [error, E] = useState('')
+    [error, E] = useState(''),
+    [more, M] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     dialog.current?.showModal()
@@ -474,26 +475,56 @@ function AccessDrawer({
             >Clear</button>
           </div>
         </div>
-        <div className="defaults">
-          <label>
-            Ask me
-            <select value={draft.every ? 'every' : 'changes'} onChange={(e) => F({ ...draft, every: e.target.value === 'every' })}>
-              <option value="changes">Before changes</option>
-              <option value="every">Every time</option>
-            </select>
-          </label>
-          <label>
-            Calls a day, each tool
-            <input
-              type="number"
-              min={1}
-              max={10000}
-              value={draft.cap}
-              onChange={(e) => F({ ...draft, cap: calls(e.target.value) })}
-            />
-          </label>
+        {/* On a phone these fold into one line, so the tools have the room. */}
+        <button type="button" className="policyToggle" aria-expanded={more} onClick={() => M(!more)}>
+          <span>
+            {agents.length > 1 ? 'Policy & other agents' : 'Policy'}: {draft.every ? 'Every time' : 'Before changes'} ·{' '}
+            {draft.cap}/day{also.length > 0 && ' · +' + count(also.length, 'agent')}
+          </span>
+          {more ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        </button>
+        <div className="policy" data-open={more}>
+          <div className="defaults">
+            <label>
+              Ask me
+              <select value={draft.every ? 'every' : 'changes'} onChange={(e) => F({ ...draft, every: e.target.value === 'every' })}>
+                <option value="changes">Before changes</option>
+                <option value="every">Every time</option>
+              </select>
+            </label>
+            <label>
+              Calls a day, each tool
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                value={draft.cap}
+                onChange={(e) => F({ ...draft, cap: calls(e.target.value) })}
+              />
+            </label>
+          </div>
+          <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
+          {agents.length > 1 && (
+            <div className="also">
+              <span>Same for</span>
+              {agents
+                .filter((a) => a.id !== agent)
+                .map((a) => (
+                  <label key={a.id} className="chip">
+                    <input
+                      type="checkbox"
+                      checked={also.includes(a.id)}
+                      disabled={completed.includes(a.id)}
+                      onChange={(e) => O(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}
+                    />
+                    {a.label}
+                    {completed.includes(a.id) ? ' (saved)' : service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
+                  </label>
+                ))}
+            </div>
+          )}
+          {!!completed.length && <small>Changes here apply to agents whose access has not been saved yet.</small>}
         </div>
-        <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
         <div className="findBar">
           <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
           <div className="segmented" role="group" aria-label="Tools shown">
@@ -568,7 +599,7 @@ function AccessDrawer({
           <p role="alert">{error}</p>
           <button
             type="button"
-            className="quietLink"
+            className="quietPill"
             disabled={busy}
             onClick={async () => {
               B(true)
@@ -587,32 +618,12 @@ function AccessDrawer({
           </button>
           </div>
         )}
-        {!!completed.length && <small>Changes here apply to agents whose access has not been saved yet.</small>}
         {additionalUnavailable && (
           <div>
             <p role="status">An additional agent is no longer available.</p>
             <button type="button" onClick={() => O(also.filter((id) => eligible.has(id)))}>
               Remove unavailable agents from this change
             </button>
-          </div>
-        )}
-        {agents.length > 1 && (
-          <div className="also">
-            <span>Same for</span>
-            {agents
-              .filter((a) => a.id !== agent)
-              .map((a) => (
-                <label key={a.id} className="chip">
-                  <input
-                    type="checkbox"
-                    checked={also.includes(a.id)}
-                    disabled={completed.includes(a.id)}
-                    onChange={(e) => O(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}
-                  />
-                  {a.label}
-                  {completed.includes(a.id) ? ' (saved)' : service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
-                </label>
-              ))}
           </div>
         )}
         <div className="saveBar">
