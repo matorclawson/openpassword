@@ -3699,6 +3699,7 @@ article.agentRow details {
 }
 
 .drawer .drawerBody .also label.chip {
-  flex-direction: row;
+  display: flex;
+  align-items: center;
   min-height: 32px;
 }
