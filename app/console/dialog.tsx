@@ -401,7 +401,7 @@ export function ConsoleDialog({
             </p>
           )}
           {modal === 'deleteItem' && <p>Delete this vault item from the workspace?</p>}
-          {modal === 'item' && <NewItem key={selected} preset={selected || undefined} />}
+          {modal === 'item' && <NewItem key={selected} preset={selected || undefined} owner={w.role === 'owner'} />}
           {modal === 'app' && (
             <>
               <label>

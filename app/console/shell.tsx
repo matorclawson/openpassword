@@ -334,6 +334,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           return
         }
       }
+      if (modal === 'item' && form.get('category') === 'connected_service') {
+        const a = await request('admin/mcp', { label: f.label, url: f.url })
+        location.assign(a.url)
+        return
+      }
       if (modal === 'item') {
         const template = templates.find((t) => t.category === form.get('category'))
         if (!template) throw Error('Choose what kind of item this is')

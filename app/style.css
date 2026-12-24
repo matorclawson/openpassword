@@ -2539,3 +2539,203 @@ dialog:has(.templateGallery) form > button.primary:last-of-type {
 
 .quickGrant { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .quickGrant small { flex-basis: 100%; }
+
+/* Connected services: a vault item, who can use it, and the drawer that sets it. */
+.serviceMark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--color-muted);
+}
+.serviceHead {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin: 8px 0;
+}
+.serviceHead h1 {
+  margin: 0;
+}
+.service section {
+  margin-top: 22px;
+}
+.service h2 {
+  font-size: 0.95rem;
+}
+.serviceCard {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.serviceCard pre {
+  max-height: 200px;
+  overflow: auto;
+}
+.serviceCard.people {
+  gap: 0;
+  padding: 0;
+}
+.serviceCard.people p {
+  padding: 0 14px;
+}
+.people > button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.people > button + button {
+  border-top: 1px solid var(--line);
+}
+.people > button > span:first-child {
+  display: grid;
+  flex: 1;
+  min-width: 140px;
+}
+.savedNote {
+  padding: 10px 14px;
+  border: 1px solid var(--focus);
+  border-radius: 10px;
+}
+dialog.drawer {
+  margin: 0 0 0 auto;
+  padding: 0;
+  width: min(540px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  overflow: hidden;
+}
+dialog.drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.drawer > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.drawer h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.drawerBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.drawer > footer {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.presets,
+.also {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.also label.chip {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 0.85em;
+}
+.also input,
+.toolList li > input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.defaults {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.defaults label {
+  margin: 0;
+}
+.saveBar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.saveBar span {
+  flex: 1;
+  font-size: 0.9em;
+}
+ul.toolList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.toolList li {
+  display: flex;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.toolList li > input {
+  margin-top: 13px;
+}
+.toolList li > div {
+  flex: 1;
+  min-width: 0;
+}
+.serviceCard .toolList li {
+  display: block;
+}
+.toolText {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.toolText code {
+  white-space: nowrap;
+}
+.toolText small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--quiet);
+}
+.toolMore p {
+  margin: 0 0 8px;
+  font-size: 0.85em;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,513 @@
+'use client'
+// Connected services (remote MCP servers) as vault items: a row in the vault list, a page that says who can use it, and
+// one drawer that says which tools an agent may call.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ChevronDown, ChevronRight, Plug, Plus, X } from 'lucide-react'
+
+type Tool = { name: string; description: string; digest: string; read_only: boolean }
+type Given = { grant_id: string; label: string; tool: string; digest: string; ask: number; daily_cap: number }
+type Pending = { id: string; agent: string; tool: string; hash: string; arguments: unknown }
+export type Service = {
+  id: string
+  label: string
+  url: string
+  listed: number | null
+  tools: Tool[]
+  grants: Given[]
+  pending: Pending[]
+}
+export type Agent = { id: string; label: string; host?: string }
+type Request = (path: string, body?: unknown, method?: string) => Promise<any>
+
+export const isService = (id: string) => id.startsWith('mcp_')
+const hostOf = (url: string) => new URL(url).host
+const count = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
+
+export function useServices(request: Request, enabled: boolean, revision: number) {
+  const [servers, S] = useState<Service[]>(),
+    [error, E] = useState('')
+  const load = useCallback(async () => {
+    if (!enabled) return
+    try {
+      S(await request('admin/mcp'))
+      E('')
+    } catch (e) {
+      E((e as Error).message)
+    }
+  }, [enabled, request])
+  useEffect(() => {
+    void load()
+  }, [load, revision])
+  return { servers: enabled ? servers : [], error, load }
+}
+
+export function ServiceRow({ service, current }: { service: Service; current: boolean }) {
+  const agents = new Set(service.grants.map((g) => g.grant_id)).size
+  return (
+    <div className="vaultRowWrap">
+      <a
+        id={'row-' + service.id}
+        className="vaultRow"
+        aria-current={current ? 'page' : undefined}
+        href={'/vault/' + service.id}
+        onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+          e.preventDefault()
+          history.pushState(null, '', e.currentTarget.href)
+        }}
+      >
+        <span className="serviceMark" aria-hidden="true">
+          <Plug size={19} />
+        </span>
+        <span className="rowText">
+          <strong>{service.label}</strong>
+          <small>Connected service · {agents ? count(agents, 'agent') : 'no agents yet'}</small>
+        </span>
+        {service.pending.length > 0 && <span className="pill warn">{service.pending.length} waiting</span>}
+      </a>
+    </div>
+  )
+}
+
+function summary(tools: Given[]) {
+  const asks = tools.filter((t) => t.ask).length
+  return (
+    count(tools.length, 'tool') +
+    (asks === 0 ? ' · never asks you' : asks === tools.length ? ' · always asks you' : ' · asks you for ' + asks)
+  )
+}
+
+export function ServiceDetail({
+  service,
+  agents,
+  request,
+  reload,
+}: {
+  service: Service
+  agents: Agent[]
+  request: Request
+  reload: () => Promise<void>
+}) {
+  const [drawer, D] = useState<string | null>(null),
+    [saved, V] = useState(''),
+    [error, E] = useState(''),
+    [busy, B] = useState(false)
+  async function work(f: () => Promise<unknown>) {
+    B(true)
+    E('')
+    try {
+      await f()
+      await reload()
+    } catch (e) {
+      E((e as Error).message)
+    } finally {
+      B(false)
+    }
+  }
+  const given = [...new Set(service.grants.map((g) => g.grant_id))].map((id) => ({
+    id,
+    label: service.grants.find((g) => g.grant_id === id)!.label,
+    host: agents.find((a) => a.id === id)?.host,
+    tools: service.grants.filter((g) => g.grant_id === id),
+  }))
+  return (
+    <div className="vaultContent reader service">
+      <a
+        className="backlink"
+        href="/vault"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey) return
+          e.preventDefault()
+          history.pushState(null, '', '/vault')
+        }}
+      >
+        <ArrowLeft size={16} /> Back to vault
+      </a>
+      <header className="serviceHead">
+        <span className="serviceMark" aria-hidden="true">
+          <Plug size={22} />
+        </span>
+        <div>
+          <h1>{service.label}</h1>
+          <small>Signed in · {hostOf(service.url)}</small>
+        </div>
+      </header>
+      {saved && (
+        <p className="savedNote" role="status">
+          {saved}
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {service.pending.length > 0 && (
+        <section>
+          <h2>Waiting for you</h2>
+          {service.pending.map((c) => (
+            <div className="serviceCard" key={c.id}>
+              <strong>
+                {c.agent} asks to call <code>{c.tool}</code>
+              </strong>
+              <pre>{JSON.stringify(c.arguments, null, 2)}</pre>
+              <div className="actions">
+                {(['approve', 'deny'] as const).map((verb) => (
+                  <button
+                    key={verb}
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void work(() => request('admin/mcp/calls/' + c.id + '/' + verb, { shown_sha256: c.hash }))
+                    }
+                  >
+                    {verb === 'approve' ? 'Approve' : 'Deny'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+      <section>
+        <h2>Who can use it</h2>
+        <div className="serviceCard people">
+          {given.map((a) => (
+            <button type="button" key={a.id} onClick={() => D(a.id)}>
+              <span>
+                <strong>{a.label}</strong>
+                <small>{a.host ?? 'No connected computer'}</small>
+              </span>
+              <span className="pill">{summary(a.tools)}</span>
+              <ChevronRight size={16} />
+            </button>
+          ))}
+          {!given.length && <p>No agent can use it yet.</p>}
+        </div>
+        {!agents.length ? (
+          <p>
+            An agent can be added once it has <a href="/agent-access">access from a connected computer</a>.
+          </p>
+        ) : (
+          !!service.tools.length && (
+            <button type="button" className="primary" onClick={() => D('')}>
+              <Plus size={16} /> Add agent
+            </button>
+          )
+        )}
+      </section>
+      <section>
+        <h2>About</h2>
+        <div className="serviceCard">
+          {service.listed ? (
+            <details>
+              <summary>{count(service.tools.length, 'tool')}</summary>
+              <ul className="toolList">
+                {service.tools.map((t) => (
+                  <li key={t.name}>
+                    <ToolText tool={t} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : (
+            <p>The tool list has not been read.</p>
+          )}
+          <small>{service.url}</small>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => void work(() => request('admin/mcp/' + service.id + '/tools', {}))}>
+              Read tools again
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (!confirm('Remove ' + service.label + ' and its sign-in?')) return
+                void work(async () => {
+                  await request('admin/mcp/' + service.id, undefined, 'DELETE')
+                  history.pushState(null, '', '/vault')
+                })
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      </section>
+      {drawer !== null && (
+        <AccessDrawer
+          service={service}
+          agents={agents}
+          first={drawer || agents.find((a) => !given.some((g) => g.id === a.id))?.id || agents[0].id}
+          request={request}
+          close={() => D(null)}
+          done={async (text) => {
+            D(null)
+            V(text)
+            await reload()
+          }}
+          reload={reload}
+        />
+      )}
+    </div>
+  )
+}
+
+// One line; the server's full wording only when asked for.
+function ToolText({ tool, open }: { tool: Tool; open?: React.ReactNode }) {
+  const [more, M] = useState(false)
+  return (
+    <>
+      <button type="button" className="toolText" aria-expanded={more} onClick={() => M(!more)}>
+        <code>{tool.name}</code>
+        <small>{tool.description}</small>
+        {more ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+      </button>
+      {more && (
+        <div className="toolMore">
+          <p>{tool.description}</p>
+          {open}
+        </div>
+      )}
+    </>
+  )
+}
+
+type Choice = { on: boolean; ask?: boolean; cap?: number }
+type Draft = { every: boolean; cap: number; tools: Record<string, Choice> }
+
+function draftOf(service: Service, agent: string): Draft {
+  const mine = service.grants.filter((g) => g.grant_id === agent)
+  const caps = mine.map((g) => g.daily_cap)
+  const cap = [...caps].sort((a, b) => caps.filter((c) => c === b).length - caps.filter((c) => c === a).length)[0] ?? 20
+  const every = mine.length > 0 && mine.every((g) => g.ask)
+  return {
+    every,
+    cap,
+    tools: Object.fromEntries(
+      service.tools.map((t) => {
+        const g = mine.find((g) => g.tool === t.name && g.digest === t.digest)
+        if (!g) return [t.name, { on: false }]
+        const ask = !!g.ask
+        return [
+          t.name,
+          { on: true, ask: ask === (every || !t.read_only) ? undefined : ask, cap: g.daily_cap === cap ? undefined : g.daily_cap },
+        ]
+      }),
+    ),
+  }
+}
+
+function AccessDrawer({
+  service,
+  agents,
+  first,
+  request,
+  close,
+  done,
+  reload,
+}: {
+  service: Service
+  agents: Agent[]
+  first: string
+  request: Request
+  close: () => void
+  done: (text: string) => Promise<void>
+  reload: () => Promise<void>
+}) {
+  const [agent, A] = useState(first),
+    [draft, F] = useState(() => draftOf(service, first)),
+    [also, O] = useState<string[]>([]),
+    [filter, Q] = useState(''),
+    [busy, B] = useState(false),
+    [error, E] = useState('')
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+  const saved = JSON.stringify(draftOf(service, agent))
+  const dirty = JSON.stringify(draft) !== saved || also.length > 0
+  const chosen = service.tools.filter((t) => draft.tools[t.name]?.on)
+  const had = service.grants.some((g) => g.grant_id === agent)
+  const name = (id: string) => agents.find((a) => a.id === id)?.label ?? id
+  const discard = () => !dirty || confirm('Discard the changes you have not saved?')
+  const set = (tool: string, change: Partial<Choice>) =>
+    F({ ...draft, tools: { ...draft.tools, [tool]: { ...draft.tools[tool], ...change } } })
+  const choose = (on: (t: Tool) => boolean) =>
+    F({ ...draft, tools: Object.fromEntries(service.tools.map((t) => [t.name, { ...draft.tools[t.name], on: on(t) }])) })
+  async function save() {
+    B(true)
+    E('')
+    const tools = chosen.map((t) => ({
+      name: t.name,
+      digest: t.digest,
+      ask: draft.tools[t.name].ask ?? (draft.every || !t.read_only),
+      daily_cap: draft.tools[t.name].cap ?? draft.cap,
+    }))
+    const targets = [agent, ...also],
+      kept: string[] = []
+    try {
+      for (const id of targets) {
+        await request('admin/mcp/' + service.id + '/grants', { grant_id: id, tools })
+        kept.push(name(id))
+      }
+      await done(
+        tools.length
+          ? 'Saved. ' + kept.join(', ') + ' can use ' + count(tools.length, 'tool') + ' of ' + service.label + '.'
+          : 'Saved. ' + kept.join(', ') + ' can no longer use ' + service.label + '.',
+      )
+    } catch (e) {
+      E((kept.length ? 'Saved for ' + kept.join(', ') + ' only. ' : 'Nothing was saved. ') + (e as Error).message)
+      await reload()
+    } finally {
+      B(false)
+    }
+  }
+  const shown = service.tools.filter((t) => (t.name + ' ' + t.description).toLowerCase().includes(filter.toLowerCase()))
+  return (
+    <dialog
+      ref={dialog}
+      className="drawer"
+      aria-label={'Agent access to ' + service.label}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (discard()) close()
+      }}
+    >
+      <header>
+        <h2>Agent access to {service.label}</h2>
+        <button type="button" aria-label="Close" onClick={() => discard() && close()}>
+          <X size={18} />
+        </button>
+      </header>
+      <div className="drawerBody">
+        <label>
+          Agent
+          <select
+            value={agent}
+            onChange={(e) => {
+              if (!discard()) return
+              A(e.target.value)
+              F(draftOf(service, e.target.value))
+              O([])
+              E('')
+            }}
+          >
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+                {a.host ? ' · ' + a.host : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="presets" role="group" aria-label="Quick choices">
+          <button type="button" onClick={() => choose((t) => t.read_only)}>
+            All read-only
+          </button>
+          <button type="button" onClick={() => choose(() => true)}>
+            Select all
+          </button>
+          <button type="button" onClick={() => choose(() => false)}>
+            Clear
+          </button>
+        </div>
+        <div className="defaults">
+          <label>
+            Ask me
+            <select value={draft.every ? 'every' : 'changes'} onChange={(e) => F({ ...draft, every: e.target.value === 'every' })}>
+              <option value="changes">Before changes</option>
+              <option value="every">Every time</option>
+            </select>
+          </label>
+          <label>
+            Calls a day, each tool
+            <input
+              type="number"
+              min={1}
+              max={10000}
+              value={draft.cap}
+              onChange={(e) => F({ ...draft, cap: Math.max(1, Math.min(10000, Number(e.target.value) || 1)) })}
+            />
+          </label>
+        </div>
+        <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
+        <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
+        <ul className="toolList">
+          {shown.map((t) => (
+            <li key={t.name}>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={'Allow ' + t.name}
+                checked={!!draft.tools[t.name]?.on}
+                onChange={(e) => set(t.name, { on: e.target.checked })}
+              />
+              <div>
+                <ToolText
+                  tool={t}
+                  open={
+                    <div className="defaults">
+                      <label>
+                        Ask me
+                        <select
+                          value={String(draft.tools[t.name]?.ask ?? '')}
+                          onChange={(e) => set(t.name, { ask: e.target.value === '' ? undefined : e.target.value === 'true' })}
+                        >
+                          <option value="">As above</option>
+                          <option value="true">Every time</option>
+                          <option value="false">Never</option>
+                        </select>
+                      </label>
+                      <label>
+                        Calls a day
+                        <input
+                          type="number"
+                          min={1}
+                          max={10000}
+                          placeholder={String(draft.cap)}
+                          value={draft.tools[t.name]?.cap ?? ''}
+                          onChange={(e) =>
+                            set(t.name, { cap: e.target.value ? Math.max(1, Math.min(10000, Number(e.target.value))) : undefined })
+                          }
+                        />
+                      </label>
+                    </div>
+                  }
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <footer>
+        {error && <p role="alert">{error}</p>}
+        {agents.length > 1 && (
+          <div className="also">
+            <span>Same for</span>
+            {agents
+              .filter((a) => a.id !== agent)
+              .map((a) => (
+                <label key={a.id} className="chip">
+                  <input
+                    type="checkbox"
+                    checked={also.includes(a.id)}
+                    onChange={(e) => O(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}
+                  />
+                  {a.label}
+                  {service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
+                </label>
+              ))}
+          </div>
+        )}
+        <div className="saveBar">
+          <span aria-live="polite">
+            {count(chosen.length, 'tool')} selected{dirty ? ' · not saved' : ''}
+          </span>
+          <button type="button" onClick={() => discard() && close()}>
+            Cancel
+          </button>
+          <button type="button" className="primary" disabled={busy || !dirty || (!chosen.length && !had)} onClick={() => void save()}>
+            {chosen.length || !had ? 'Save access' : 'Remove access'}
+          </button>
+        </div>
+      </footer>
+    </dialog>
+  )
+}

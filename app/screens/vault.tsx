@@ -1,7 +1,7 @@
 'use client'
 // The vault's items, and what agents can reach through each.
 import { useConsole } from '../console/context'
-import { AgentLinks } from '../console/grants'
+import { AgentLinks, grantState } from '../console/grants'
 import { request } from '../console/api'
 import { VaultReader } from '../vault-reader'
 
@@ -18,6 +18,7 @@ export function VaultScreen() {
         revision={revision}
         request={request}
         open={show}
+        agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
         relationships={(item) => {
           const linked = w.connections.filter((c) => c.vault_item?.id === item.id)
           return (
