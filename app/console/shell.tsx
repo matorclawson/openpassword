@@ -11,11 +11,10 @@ import { describeActivityId } from '../activity-names'
 import { usePathname, useRouter } from 'next/navigation'
 import { grantSendLimit } from '../send-limit'
 import { sealInput } from '../intake'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Vault,
   Menu,
-  ChevronRight,
   Download,
   LockKeyhole,
   LogOut,
@@ -27,6 +26,8 @@ import { ConsoleContext, type Console } from './context'
 import { Brand } from './parts'
 import { ConsoleDialog } from './dialog'
 import { approvalCards } from '../screens/approval-cards'
+import { Crumbs } from './crumbs'
+import { Keys } from './keys'
 import { paths, spaces, tabs, type Tab } from './nav'
 import { readsOf } from './words'
 import type { Connection, Workspace } from './types'
@@ -152,15 +153,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       }
     }
     window.addEventListener('storage', locked)
-    function key(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k' && search.current) {
-        e.preventDefault()
-        search.current.focus()
-      }
-    }
-    window.addEventListener('keydown', key)
     return () => {
-      window.removeEventListener('keydown', key)
       window.removeEventListener('storage', locked)
     }
   }, [])
@@ -265,6 +258,22 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       B(false)
     }
   }
+  // Where a page has no search of its own, the shortcut opens the vault's.
+  const toSearch = useCallback(() => {
+    router.push('/vault')
+    setTimeout(
+      () => document.querySelector<HTMLInputElement>('[aria-label="Search vault items"]')?.focus(),
+      400,
+    )
+  }, [router])
+  // A provider sign-in comes back to the front page; go on to the page it was started from.
+  useEffect(() => {
+    if (!w) return
+    const to = sessionStorage.getItem('openpassword.destination')
+    sessionStorage.removeItem('openpassword.destination')
+    if (to && /^\/(?!\/)/.test(to) && location.pathname === '/' && !location.search)
+      router.replace(to)
+  }, [!!w])
   function go(t: Tab) {
     router.push(paths[t])
     Q('')
@@ -642,9 +651,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       </aside>
       <main className="desk" data-section={tab}>
         <header>
-          <span>
-            {name} <ChevronRight size={14} /> {tab}
-          </span>
+          <Crumbs tab={tab} pathname={pathname} />
           <div className="headActions">
             <Appearance />
             <button
@@ -686,6 +693,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <ConsoleContext.Provider value={screen}>{children}</ConsoleContext.Provider>
         </div>
       </main>
+      <Keys search={toSearch} />
       <ConsoleDialog
         {...{ w, dialog, modal, selected, grantId, tokens, checked, asked, sourceItem, active }}
         {...{ busy, error, close, submit, M, S, G, C, AQ, setSourceItem }}

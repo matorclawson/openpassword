@@ -116,6 +116,7 @@ export function ConsoleLogin({
   async function continueWith(p: string) {
     try {
       setBusy(true)
+      sessionStorage.setItem('openpassword.destination', location.pathname)
       location.assign((await request('auth/' + p + '/start', { link: false })).url)
     } catch (e) {
       setError((e as Error).message)

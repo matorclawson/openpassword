@@ -1,6 +1,7 @@
 'use client'
 // The one dialog every screen opens: what it asks for follows the `modal` chosen.
 import type { Dispatch, FormEvent, ReactNode, RefObject, SetStateAction } from 'react'
+import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 import { describeAction } from '../action-words'
 import { Choice } from '../choice'
@@ -60,12 +61,21 @@ export function ConsoleDialog({
   AQ: Dispatch<SetStateAction<string>>
   setSourceItem: Dispatch<SetStateAction<SourceItem>>
 }) {
+  const typed = useRef(false)
+  useEffect(() => {
+    typed.current = false
+  }, [modal])
   const selectedConnection = w.connections.find((x) => x.id === grantId)
   const target = modal === 'revoke' ? revokeTarget(w, selected) : undefined
   return (
     <dialog
       ref={dialog}
-      onCancel={close}
+      // Esc asks first when something was typed.
+      onInput={() => (typed.current = true)}
+      onCancel={(e) => {
+        if (typed.current && !confirm('Discard what you typed?')) e.preventDefault()
+        else close()
+      }}
       aria-labelledby="dialog-title"
       // Giving access opens beside the page, as it does for a connected service.
       className={modal === 'grant' ? 'drawer accessDrawer' : undefined}
