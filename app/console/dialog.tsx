@@ -70,8 +70,8 @@ export function ConsoleDialog({
   return (
     <dialog
       ref={dialog}
-      // Esc asks first when something was typed. It is caught as a key, and the question asked afterwards: asking
-      // from inside the dialog's cancel event crashed Chrome in the browser check.
+      // Esc asks first when something was typed. It is caught as a key, because a browser may not let a second Esc
+      // be stopped at the dialog's cancel event.
       onInput={() => (typed.current = true)}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !typed.current) return

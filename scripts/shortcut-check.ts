@@ -27,14 +27,11 @@ export async function checkShortcuts(page: Page, origin: string) {
   await page.getByRole('button', { name: 'Add member' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.locator('input:not([type="hidden"])').first().fill('typed')
-  let asked = ''
-  page.once('dialog', (d) => {
-    asked = d.message()
-    void d.dismiss()
-  })
+  // The question is recorded and answered here: a native confirm() in the gate host's headless Chrome ends the run
+  // with a crash some steps later.
+  await page.evaluate("window.confirm = (m) => ((window.asked = m), false)")
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(200)
-  assert.equal(asked, 'Discard what you typed?')
+  await page.waitForFunction("window.asked === 'Discard what you typed?'")
   assert.equal(await dialog.isVisible(), true)
   await dialog.getByRole('button', { name: 'Close' }).click()
   await dialog.waitFor({ state: 'hidden' })
