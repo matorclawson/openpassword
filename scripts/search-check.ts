@@ -7,7 +7,9 @@ export async function checkSearch(p: Page, origin: string) {
   const rows = (titles: string[], from: number) =>
     titles.map((title, i) => ({ id: 'search-' + (from + i), title, username: '' }))
   const box = p.getByRole('combobox', { name: 'Search pages, vault items and agents' })
-  const selected = p.getByRole('option', { selected: true })
+  // The page's own pickers have options too: only the results count.
+  const results = p.getByRole('listbox', { name: 'Results' })
+  const selected = results.getByRole('option', { selected: true })
   const open = async () => {
     await p.getByRole('button', { name: 'Search', exact: true }).click()
     await box.waitFor()
@@ -24,7 +26,7 @@ export async function checkSearch(p: Page, origin: string) {
   assert.match(await selected.innerText(), /About[\s\S]*Page/)
   release()
   // The item of the same name arrives above the page that was highlighted.
-  await p.getByRole('option').filter({ hasText: 'Item' }).waitFor()
+  await results.getByRole('option').filter({ hasText: 'Item' }).waitFor()
   assert.match(await selected.innerText(), /About[\s\S]*Page/)
   await box.press('Enter')
   await p.waitForURL(origin + '/settings/about')
@@ -40,7 +42,7 @@ export async function checkSearch(p: Page, origin: string) {
   })
   await open()
   await box.fill('Zebra needle')
-  await p.getByRole('option').filter({ hasText: 'Zebra needle' }).waitFor()
+  await results.getByRole('option').filter({ hasText: 'Zebra needle' }).waitFor()
   await box.press('Escape')
   await p.unroute(items)
   await p.goto(origin + '/')
