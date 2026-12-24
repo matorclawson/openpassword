@@ -34,12 +34,12 @@ export function ExpiryField({
     </div>
   )
 }
-// The product's emblem: a pin-tumbler lock, three pins in a cylinder over its keyway.
+// The product's emblem: a key, its bit cut in two steps.
 function Emblem() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="2" />
-      <path d="M8 3.5v7M12 3.5v10M16 3.5v5M8 13v1M12 16v1M16 11v1M3.5 17.5h17" />
+      <circle cx="7" cy="12" r="4" />
+      <path d="M11 12h10M17 12v4M21 12v3" />
     </svg>
   )
 }

@@ -175,7 +175,7 @@ button.danger:active,
 }
 /* The plain buttons of a page or a dialog are switches too; rows, tabs and text actions are not. */
 .desk .canvas button:not([class], .serviceCard.people button, .itemMenu button, .teamHome button, .segmented button),
-dialog button:not([class], [aria-label^='Close'], .templateGallery button),
+dialog button:not([class], [aria-label^='Close'], .templateGallery button, .segmented button),
 .desk a.button {
   border: 1.5px solid var(--ink-rule);
   box-shadow: var(--switch);
