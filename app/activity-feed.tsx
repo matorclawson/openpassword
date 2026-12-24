@@ -1,5 +1,6 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import { describeAction } from './action-words'
 
 type Event = {
   id: number
@@ -60,6 +61,22 @@ export function watchActivity(
   })()
 }
 
+// What happened, as a person says it. An operation is named by what it does; "confirmed" is what usually happens and
+// goes unsaid.
+function words(action: string) {
+  const [op, ...rest] = action.split(' · ')
+  if (!/^[a-z0-9_]+(\.[a-z0-9_]+)+$/.test(op)) return action
+  return [describeAction(op), ...rest.filter((r) => r !== 'confirmed')].join(' · ')
+}
+const day = (at: number) =>
+  new Date(at).toLocaleDateString(undefined, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+
 type Describe = (id: string) => { label: string; href?: string } | undefined
 
 // onNew runs when events arrive after the first page, so the rest of the page can refresh what it shows. describe
@@ -96,9 +113,15 @@ export function ActivityFeed({
     (e.subject.startsWith('item_') ? 'a deleted item' : e.subject)
   const name = (id: string) => describe(id)?.label ?? id
   const isItem = (e: Event) => e.subject.startsWith('item_')
+  // A model request is recorded when it is claimed and again with its outcome: one row says both. A claim that added
+  // something, such as a length limit, stays.
+  const answered = new Set(
+    events.filter((e) => e.action !== 'Model request claimed').map((e) => e.subject),
+  )
   const visible = events
+    .filter((e) => e.action !== 'Model request claimed' || !answered.has(e.subject))
     .filter((e) =>
-      [e.action, e.actor, e.subject, name(e.actor), subjectName(e)]
+      [e.action, words(e.action), e.actor, e.subject, name(e.actor), subjectName(e)]
         .join(' ')
         .toLowerCase()
         .includes(query.toLowerCase()),
@@ -147,7 +170,8 @@ export function ActivityFeed({
       <small className="feedStatus" role="status">
         {status}
       </small>
-      <div className="feedFilters">
+      <details className="feedFilters">
+        <summary>Filter</summary>
         {chips.map(([key, label, values]) =>
           values.length > 1 || filters[key] ? (
             <div key={key} role="group" aria-label={label + ' filter'} className="chipRow">
@@ -163,28 +187,51 @@ export function ActivityFeed({
                     setPage(1)
                   }}
                 >
-                  {v}
+                  {key === 'action' ? words(v) : v}
                 </button>
               ))}
             </div>
           ) : null,
         )}
-      </div>
-      {shown.map((e) => (
-        <article key={e.id}>
-          <div className="grow">
-            <strong>{e.action}</strong>
-            <small>
-              {actorLink(e.actor)} · {link(e)}
-            </small>
-          </div>
-          <time dateTime={new Date(e.at).toISOString()}>
-            {new Date(e.at)
-              .toISOString()
-              .replace('T', ' ')
-              .replace(/\.\d{3}Z$/, ' UTC')}
-          </time>
-        </article>
+      </details>
+      {/* What is filtered on stays in sight with the list closed, and each can be taken off. */}
+      {Object.values(filters).some(Boolean) && (
+        <div className="chipRow activeFilters">
+          {chips.map(([key]) =>
+            filters[key] ? (
+              <button
+                key={key}
+                type="button"
+                className="chip on"
+                aria-label={'Remove filter ' + filters[key]}
+                onClick={() => {
+                  setFilters({ ...filters, [key]: undefined })
+                  setPage(1)
+                }}
+              >
+                {key === 'action' ? words(filters[key]!) : filters[key]} ×
+              </button>
+            ) : null,
+          )}
+        </div>
+      )}
+      {shown.map((e, i) => (
+        <Fragment key={e.id}>
+          {(!i || day(shown[i - 1].at) !== day(e.at)) && <h3 className="feedDay">{day(e.at)}</h3>}
+          <article className="feedRow">
+            <div className="grow">
+              <strong>{words(e.action)}</strong>
+              <small>
+                {actorLink(e.actor)}
+                {/* A call's own id says nothing to a person. */}
+                {!e.subject.startsWith('exec_') && <> · {link(e)}</>}
+              </small>
+            </div>
+            <time dateTime={new Date(e.at).toISOString()} title={new Date(e.at).toISOString()}>
+              {new Date(e.at).toISOString().slice(11, 16)} UTC
+            </time>
+          </article>
+        </Fragment>
       ))}
       {!visible.length && (
         <p>

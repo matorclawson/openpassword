@@ -2843,3 +2843,26 @@ dialog.drawer.accessDrawer[open] {
   height: 16px;
   margin: 2px 0 0;
 }
+/* Activity: a day at a time, one line an event, the filters closed until asked for. */
+.feedFilters > summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+  font-weight: 550;
+}
+details.feedFilters,
+.activeFilters {
+  padding: 8px 18px;
+}
+.feedDay {
+  margin: 0;
+  padding: 16px 18px 6px;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+article.feedRow {
+  padding: 10px 18px;
+}
+article.feedRow time {
+  white-space: nowrap;
+}

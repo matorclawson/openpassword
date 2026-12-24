@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these; links the CLI prints are unchanged. Usage is now under Activity.
+- **Activity reads by day.** Each event is one line in plain words, repeated model-request rows are folded together, and the filters sit behind **Filter**.
 - **One drawer for giving access.** Giving an agent access to a provider account opens beside the page, with **All read-only**, **Select all** and **Clear**, and its button stays in view.
 - **Connections and Integrations are part of the vault.** `/connections` and `/integrations` redirect to `/vault`, sign-in with Google or Notion returns to the account, and what agents can do with a service is shown where you add an account for it.
 - **Provider accounts are listed in the vault.** Add one from **+ New item**. Each opens like an item, with who can use it, **Add agent**, and its label, access, rotate and revoke actions.
