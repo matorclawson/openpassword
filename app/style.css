@@ -2702,7 +2702,9 @@ ul.toolList {
   border-top: 1px solid var(--line);
 }
 .toolList li > input {
-  margin-top: 13px;
+  width: 16px;
+  height: 16px;
+  margin-top: 12px;
 }
 .toolList li > div {
   flex: 1;
@@ -2717,7 +2719,9 @@ ul.toolList {
   gap: 10px;
   width: 100%;
   min-width: 0;
-  padding: 9px 0;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
   border: 0;
   background: none;
   text-align: left;
