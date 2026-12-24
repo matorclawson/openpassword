@@ -41,7 +41,6 @@ const config: NextConfig = {
         source,
         destination: 'http://127.0.0.1:' + (process.env.OPENPASSWORD_PORT || 4141) + source,
       })),
-      ...['/device', '/approvals/:id'].map((source) => ({ source, destination: '/' })),
     ]
   },
   async headers() {

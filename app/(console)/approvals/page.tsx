@@ -1,4 +1,13 @@
-// The console layout draws this address.
+'use client'
+import { useConsole } from '../../console/context'
+import { Approvals } from '../../screens/approvals'
+import { Section } from '../../ui/section'
+
 export default function Page() {
-  return null
+  const { w, linked, given, busy, work, load, includes, depositCard, approvalCard } = useConsole()
+  return (
+    <Section>
+      <Approvals {...{ w, linked, given, busy, work, load, includes, depositCard, approvalCard }} />
+    </Section>
+  )
 }

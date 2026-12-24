@@ -1,59 +1,40 @@
 'use client'
-import { TeamOverview } from '../team-overview'
-import { PrivateVault } from '../private-vault'
 import { itemBody, templates } from '../item-templates'
 import { ConsoleLogin } from '../authentication'
 import { WorkspaceSwitcher } from '../workspace-switcher'
 import { FingerprintOffer, laterKey } from '../fingerprint'
 import { revokeGone, revokeTarget } from '../revoke-target'
-import { BundlePage } from '../bundle-page'
-import { DepositPage } from '../deposit-page'
-import { HostRequestPage } from '../host-request-page'
 import { budgetMicro, rateMicro } from '../money'
-import { ProviderDirectory } from '../provider-directory'
 import { Appearance } from '../appearance'
-import { VaultReader } from '../vault-reader'
 import { watchActivity } from '../activity-feed'
 import { describeActivityId } from '../activity-names'
-import { usePathname } from 'next/navigation'
-import { Consumption } from '../consumption'
-import { RemoteMcp } from '../remote-mcp'
-import { UpdatesPanel } from '../updates-panel'
+import { usePathname, useRouter } from 'next/navigation'
 import { grantSendLimit } from '../send-limit'
 import { sealInput } from '../intake'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Vault,
   Menu,
-  Activity,
-  Search,
-  Plus,
   ChevronRight,
   Download,
   LockKeyhole,
   LogOut,
-  Command,
   X,
   RefreshCw,
 } from 'lucide-react'
 import { request } from './api'
+import { ConsoleContext, type Console } from './context'
 import { Brand } from './parts'
 import { ConsoleDialog } from './dialog'
-import { AgentLinks, grantState } from './grants'
-import { AgentAccessList, AgentAccessNotices } from '../screens/agent-access'
-import { ConnectionList, ConnectionMetrics } from '../screens/connections'
-import { WorkspaceSettings } from '../screens/workspace-settings'
 import { approvalCards } from '../screens/approval-cards'
-import { Approvals } from '../screens/approvals'
-import { ActivityScreen } from '../screens/activity'
 import { paths, spaces, tabs, type Tab } from './nav'
 import { readsOf } from './words'
 import type { Connection, Workspace } from './types'
-import type { Provider } from '../../packages/connectors'
 // The signed-in console: session, workspace data, navigation and the screen for the address. It is mounted by the
 // layout every console route shares.
-export function ConsoleShell() {
+export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  const router = useRouter()
   const [navigation, setNavigation] = useState(false)
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
@@ -111,7 +92,7 @@ export function ConsoleShell() {
       .then((data) => {
         // Activity is the owner's home: what waits for them is pinned there.
         if (data.role === 'owner' && location.pathname === '/' && !location.search)
-          history.replaceState(null, '', '/activity')
+          router.replace('/activity')
         // Back from Google: say which connection this was, then drop the marker from the address.
         const back = new URLSearchParams(location.search),
           joined = back.get('connected') || back.get('reconnected') || back.get('other_account'),
@@ -135,7 +116,7 @@ export function ConsoleShell() {
         if (e.status !== 401) E(e.message)
       })
     if (new URLSearchParams(location.search).has('signin')) {
-      history.replaceState(null, '', '/settings' + location.search)
+      router.replace('/settings' + location.search)
       if (location.search.includes('signin=failed'))
         E('Social sign-in failed. Check the callback URL and try linking again.')
     }
@@ -284,7 +265,7 @@ export function ConsoleShell() {
     }
   }
   function go(t: Tab) {
-    history.pushState(null, '', paths[t])
+    router.push(paths[t])
     Q('')
     E('')
   }
@@ -561,6 +542,19 @@ export function ConsoleShell() {
           : tab === 'Agent access'
             ? (['Give access', () => show('grant')] as const)
             : null
+  const screen: Console = {
+    w, tab, pathname, revision, busy, modal, error, work, load, show, go, q, Q, search, includes, list, active,
+    expired, name, creation, startGrant, setSourceItem, linked, given, depositCard, approvalCard, describe,
+    canNotify: notifying === 'default',
+    notify: () => void Notification.requestPermission().then(NP),
+    give: (id) => {
+      show('grant')
+      AQ(id)
+      GV('')
+      // Reading only, to start: anything that writes stays one tick away and asks each time.
+      C(readsOf(w, active[0]))
+    },
+  }
   return (
     <div className="shell">
       <FingerprintOffer key={w.tenant} request={request} done={() => void load()} />
@@ -688,223 +682,7 @@ export function ConsoleShell() {
         <div className="canvas">
           {/* What was just done (given, approved, revoked, connected), on whichever page it was done. */}
           {given && <p role="status">{given}</p>}
-          {hostRequest ? (
-            <>
-              {error && !modal && error}
-              <HostRequestPage
-                key={w.tenant + '/' + hostRequest}
-                id={hostRequest}
-                busy={busy}
-                request={request}
-                work={work}
-              />
-            </>
-          ) : deposit ? (
-            <>
-              {error && !modal && error}
-              <DepositPage
-                key={w.tenant + '/' + deposit}
-                id={deposit}
-                revision={revision}
-                busy={busy}
-                request={request}
-                work={work}
-                reload={load}
-              />
-            </>
-          ) : bundle ? (
-            <>
-              {error && !modal && error}
-              <BundlePage
-                key={w.tenant + '/' + bundle}
-                id={bundle}
-                revision={revision}
-                providers={w.providers}
-                busy={busy}
-                request={request}
-                work={work}
-                reload={load}
-                addKey={(provider) => show('connection', provider)}
-              />
-            </>
-          ) : tab === 'Updates' ? (
-            <UpdatesPanel key={w.tenant} request={request} owner={w.role === 'owner'} />
-          ) : tab === 'Team overview' ? (
-            <TeamOverview
-              key={w.tenant}
-              name={name || w.tenant}
-              members={w.members}
-              revision={revision}
-              request={request}
-              open={show}
-            />
-          ) : tab === 'Private vault' ? (
-            <PrivateVault key={w.tenant} providers={w.providers} request={request} />
-          ) : tab === 'Vault items' ? (
-            <>
-              {error && !modal && error}
-              <VaultReader
-                key={w.tenant}
-                path={pathname}
-                workspace={name || w.tenant}
-                role={w.role}
-                revision={revision}
-                request={request}
-                open={show}
-                relationships={(item) => {
-                  const linked = w.connections.filter((c) => c.vault_item?.id === item.id)
-                  return (
-                    <div className="accessMap">
-                      <h2>Agent access</h2>
-                      {linked.length ? (
-                        linked.map((c) => (
-                          <div key={c.id}>
-                            <a href={'/connections#' + c.id}>{c.label}</a>
-                            <small>{w.providers[c.provider].name} connection</small>
-                            <AgentLinks w={w} c={c} />
-                          </div>
-                        ))
-                      ) : (
-                        <p>No visible provider connections use this item.</p>
-                      )}
-                      {w.role !== 'viewer' && (
-                        <button
-                          onClick={() => {
-                            show('connection', Object.keys(w.providers)[0])
-                            setSourceItem(item)
-                          }}
-                        >
-                          Use for a provider connection
-                        </button>
-                      )}
-                    </div>
-                  )
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <div className="heading">
-                <div>
-                  <h1>{tab}</h1>
-                  <p>
-                    {
-                      {
-                        Consumption: 'Review API requests, billed units and estimated spend.',
-                        Connections: 'Manage the accounts your people and agents can use.',
-                        Integrations:
-                          'Explore providers and the operations each connection supports.',
-                        'Agent access':
-                          'Let an agent use one service account, only for the actions you pick, until a date.',
-                        Approvals: 'Review the exact request before a provider write.',
-                        'Vault items': 'Store shared passwords and secure notes.',
-                        Workspace:
-                          'Your sign-in, the people and computers here, and the pause switches.',
-                        Activity: 'Inspect recent access decisions and provider activity.',
-                      }[tab]
-                    }
-                  </p>
-                </div>
-                {creation && (
-                  <button
-                    className="primary"
-                    disabled={busy || (tab === 'Agent access' && !active.length)}
-                    onClick={creation[1]}
-                  >
-                    <Plus size={17} />
-                    {creation[0]}
-                  </button>
-                )}
-              </div>
-              {error && !modal && error}
-              {tab === 'Agent access' && (
-                <AgentAccessNotices {...{ w, active, expired, pathname, show }} />
-              )}
-              {tab === 'Connections' && <ConnectionMetrics {...{ w, active }} />}
-              <section className="panel">
-                <div className="toolbar">
-                  <h2>
-                    {tab === 'Connections'
-                      ? 'Credential vault'
-                      : tab === 'Integrations'
-                        ? 'Provider directory'
-                        : tab === 'Agent access'
-                          ? 'Agent access'
-                          : tab === 'Approvals'
-                            ? 'Review queue'
-                            : tab === 'Workspace'
-                              ? 'Workspace settings'
-                              : tab === 'Consumption'
-                                ? 'Usage report'
-                                : 'Recent events'}
-                  </h2>
-                  {tab !== 'Consumption' && (
-                    <label className="search">
-                      <Search size={15} />
-                      <input
-                        ref={search}
-                        aria-label={'Search ' + tab}
-                        value={q}
-                        onChange={(e) => Q(e.target.value)}
-                        placeholder="Search…"
-                      />
-                      <Command size={12} />K
-                    </label>
-                  )}
-                </div>
-                {tab === 'Consumption' && <Consumption key={w.tenant} request={request} />}
-                {tab === 'Connections' && (
-                  <ConnectionList
-                    {...{ w, list, active, q, show, startGrant }}
-                    browse={() => go('Integrations')}
-                  />
-                )}
-                {tab === 'Integrations' && (
-                  <ProviderDirectory
-                    providers={w.providers}
-                    query={q}
-                    open={(id) => show('provider', id)}
-                  />
-                )}
-                {tab === 'Agent access' && (
-                  <AgentAccessList {...{ w, active, includes, show }} />
-                )}
-                {tab === 'Approvals' && (
-                  <Approvals
-                    {...{ w, linked, given, busy, work, load, includes, depositCard, approvalCard }}
-                  />
-                )}
-                {tab === 'Workspace' && (
-                  <WorkspaceSettings
-                    key={w.tenant}
-                    {...{ w, revision, load, show, work, includes }}
-                  />
-                )}
-                {tab === 'Activity' && (
-                  <ActivityScreen
-                    {...{ w, q, describe, load, depositCard, approvalCard }}
-                    canNotify={notifying === 'default'}
-                    notify={() => void Notification.requestPermission().then(NP)}
-                    give={(id) => {
-                      show('grant')
-                      AQ(id)
-                      GV('')
-                      // Reading only, to start: anything that writes stays one tick away and asks each time.
-                      C(readsOf(w, active[0]))
-                    }}
-                    review={() => go('Approvals')}
-                  />
-                )}
-              </section>
-              {tab === 'Connections' && w.role === 'owner' && (
-                <RemoteMcp
-                  key={w.tenant}
-                  request={request}
-                  agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
-                />
-              )}
-            </>
-          )}
+          <ConsoleContext.Provider value={screen}>{children}</ConsoleContext.Provider>
         </div>
       </main>
       <ConsoleDialog

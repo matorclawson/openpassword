@@ -1,4 +1,4 @@
-// The console layout draws this address.
-export default function Page() {
-  return null
-}
+'use client'
+import { VaultScreen } from '../../screens/vault'
+
+export default VaultScreen

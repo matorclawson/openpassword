@@ -1,0 +1,53 @@
+'use client'
+// The vault's items, and what agents can reach through each.
+import { useConsole } from '../console/context'
+import { AgentLinks } from '../console/grants'
+import { request } from '../console/api'
+import { VaultReader } from '../vault-reader'
+
+export function VaultScreen() {
+  const { w, pathname, revision, name, show, setSourceItem, error, modal } = useConsole()
+  return (
+    <>
+      {error && !modal && error}
+      <VaultReader
+        key={w.tenant}
+        path={pathname}
+        workspace={name || w.tenant}
+        role={w.role}
+        revision={revision}
+        request={request}
+        open={show}
+        relationships={(item) => {
+          const linked = w.connections.filter((c) => c.vault_item?.id === item.id)
+          return (
+            <div className="accessMap">
+              <h2>Agent access</h2>
+              {linked.length ? (
+                linked.map((c) => (
+                  <div key={c.id}>
+                    <a href={'/connections#' + c.id}>{c.label}</a>
+                    <small>{w.providers[c.provider].name} connection</small>
+                    <AgentLinks w={w} c={c} />
+                  </div>
+                ))
+              ) : (
+                <p>No visible provider connections use this item.</p>
+              )}
+              {w.role !== 'viewer' && (
+                <button
+                  onClick={() => {
+                    show('connection', Object.keys(w.providers)[0])
+                    setSourceItem(item)
+                  }}
+                >
+                  Use for a provider connection
+                </button>
+              )}
+            </div>
+          )
+        }}
+      />
+    </>
+  )
+}

@@ -19,6 +19,9 @@ test('console links to an agent access entry use its current address', () => {
   for (const f of [
     'app/console/shell.tsx',
     'app/console/dialog.tsx',
+    'app/screens/vault.tsx',
+    'app/(console)/connections/page.tsx',
+    'app/ui/section.tsx',
     'app/console/grants.tsx',
     'app/console/nav.ts',
     'app/screens/agent-access.tsx',

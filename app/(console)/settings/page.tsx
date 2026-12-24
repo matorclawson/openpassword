@@ -1,4 +1,13 @@
-// The console layout draws this address.
+'use client'
+import { useConsole } from '../../console/context'
+import { WorkspaceSettings } from '../../screens/workspace-settings'
+import { Section } from '../../ui/section'
+
 export default function Page() {
-  return null
+  const { w, revision, load, show, work, includes } = useConsole()
+  return (
+    <Section>
+      <WorkspaceSettings key={w.tenant} {...{ w, revision, load, show, work, includes }} />
+    </Section>
+  )
 }

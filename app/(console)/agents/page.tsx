@@ -1,4 +1,13 @@
-// The console layout draws this address.
+'use client'
+import { useConsole } from '../../console/context'
+import { AgentAccessList, AgentAccessNotices } from '../../screens/agent-access'
+import { Section } from '../../ui/section'
+
 export default function Page() {
-  return null
+  const { w, active, expired, pathname, show, includes } = useConsole()
+  return (
+    <Section above={<AgentAccessNotices {...{ w, active, expired, pathname, show }} />}>
+      <AgentAccessList {...{ w, active, includes, show }} />
+    </Section>
+  )
 }
