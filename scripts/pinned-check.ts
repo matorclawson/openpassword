@@ -119,7 +119,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       finished,
       new Promise((_, no) => setTimeout(() => no(Error('pair did not finish')), 15000)),
     ])) as [number]
-    assert.equal(code, 0)
+    assert.equal(code, 0, 'openpassword pair failed: ' + complained.get(paired))
     assert.match(printed.get('pinned-reviewer')!, /Device paired/)
     await captureBoth(page, 'activity-pairing-given', false)
     // What was given belongs to that workspace: another one, chosen on the same page, never shows it.
