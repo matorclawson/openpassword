@@ -1,5 +1,17 @@
 /* ZEO Design System v1, Direction B: the drafting-table surfaces, ink rules and switches, over the console's own
    layout. The shared family tokens in brand/ stay as generated; this file gives them the suite's values. */
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('/fonts/instrument-sans-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Spline Sans Mono';
+  src: url('/fonts/spline-sans-mono-latin.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
 :root,
 html[data-palette='light'] {
   --color-background: #efece4;
