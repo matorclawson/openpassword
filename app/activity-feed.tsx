@@ -77,6 +77,15 @@ const day = (at: number) =>
     timeZone: 'UTC',
   })
 
+// A model request is recorded when it is claimed and again with its outcome: one row says both. A claim that added
+// something, such as a length limit, stays.
+export function folded<T extends { action: string; subject: string }>(events: T[]) {
+  const answered = new Set(
+    events.filter((e) => e.action !== 'Model request claimed').map((e) => e.subject),
+  )
+  return events.filter((e) => e.action !== 'Model request claimed' || !answered.has(e.subject))
+}
+
 type Describe = (id: string) => { label: string; href?: string } | undefined
 
 // onNew runs when events arrive after the first page, so the rest of the page can refresh what it shows. describe
@@ -113,13 +122,7 @@ export function ActivityFeed({
     (e.subject.startsWith('item_') ? 'a deleted item' : e.subject)
   const name = (id: string) => describe(id)?.label ?? id
   const isItem = (e: Event) => e.subject.startsWith('item_')
-  // A model request is recorded when it is claimed and again with its outcome: one row says both. A claim that added
-  // something, such as a length limit, stays.
-  const answered = new Set(
-    events.filter((e) => e.action !== 'Model request claimed').map((e) => e.subject),
-  )
-  const visible = events
-    .filter((e) => e.action !== 'Model request claimed' || !answered.has(e.subject))
+  const visible = folded(events)
     .filter((e) =>
       [e.action, words(e.action), e.actor, e.subject, name(e.actor), subjectName(e)]
         .join(' ')

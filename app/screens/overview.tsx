@@ -1,7 +1,7 @@
 'use client'
 // The first screen: what waits, the last few things that happened, and where things stand.
 import { useEffect, useState } from 'react'
-import { words } from '../activity-feed'
+import { folded, words } from '../activity-feed'
 import { request } from '../console/api'
 import { useConsole } from '../console/context'
 import { grantState } from '../console/grants'
@@ -23,7 +23,7 @@ export function Overview() {
   useEffect(() => {
     let current = true
     request('admin/activity').then(
-      (page) => current && setEvents((page.events as Event[]).slice(-5).reverse()),
+      (page) => current && setEvents(folded(page.events as Event[]).slice(-5).reverse()),
       () => current && setEvents([]),
     )
     request('admin/items?q=&page=1').then(
