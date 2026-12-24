@@ -14,7 +14,7 @@ const w = {
 
 test('names what the workspace holds and links to where it is shown', () => {
   assert.deepEqual(describeActivityId(w, 'con_1'), { label: 'Engineering', href: '/connections' })
-  assert.deepEqual(describeActivityId(w, 'g1'), { label: 'Remote Codex', href: '/grants' })
+  assert.deepEqual(describeActivityId(w, 'g1'), { label: 'Remote Codex', href: '/agents' })
   assert.deepEqual(describeActivityId(w, 'a1'), { label: 'request github.user.get', href: '/approvals/a1' })
   assert.deepEqual(describeActivityId(w, 'v1'), { label: 'Router', href: '/vault/v1' })
   assert.deepEqual(describeActivityId(w, 'owner'), { label: 'Administrator' })
