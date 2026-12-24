@@ -202,7 +202,11 @@ export function ConsoleDialog({
                 required={resourceFields[selected].needed}
                 placeholder={resourceFields[selected].example}
               />
-              <small>Separate several with commas. {resourceFields[selected].help}</small>
+              <small>Separate several with commas.</small>
+              <details>
+                <summary>What this limits</summary>
+                <small>{resourceFields[selected].help}</small>
+              </details>
             </label>
           )}
           {modal === 'connection' &&

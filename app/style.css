@@ -3046,13 +3046,21 @@ dialog .formFoot > p {
   max-width: 34ch;
 }
 @media (max-width: 800px) {
-  .desk header > span {
+  .desk > header > span {
     display: none;
   }
-  .desk header {
+  .desk > header {
     justify-content: flex-end;
     min-height: 0;
-    padding-block: 6px;
+    height: auto;
+    padding-block: 2px;
+    border-bottom: 0;
+  }
+  .desk > header button,
+  .desk > header select {
+    min-height: 32px;
+    border-color: transparent;
+    background: none;
   }
   dialog:not(.drawer) .formFoot > button {
     flex: 1 1 100%;
@@ -3083,7 +3091,7 @@ dl.arguments {
 }
 dl.arguments > div {
   display: grid;
-  grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(3.5rem, max-content) minmax(0, 1fr);
   gap: 12px;
   padding: 2px 0;
 }
@@ -3192,4 +3200,59 @@ button.quietDanger {
 .activityBar .waitingLine {
   font-weight: 600;
   text-decoration: underline;
+}
+
+/* One family for headings and body, everywhere a page names itself. */
+.reader .vaultIntro h1,
+.privateHome h1,
+.login h1 {
+  font-family: inherit;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+.reader .vaultIntro p {
+  font: inherit;
+  color: var(--quiet);
+  margin-top: 4px;
+}
+.reader .recordHeader .vaultTab:not(.keep) {
+  font-family: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--quiet);
+}
+.vaultFilter select {
+  width: 100%;
+  margin-left: 0;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.choiceCard:has(input:checked) {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+.choiceCard input {
+  accent-color: var(--focus);
+}
+.updates .cardTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.updates .cardTitle h2 {
+  margin: 0;
+}
+.desk .teamHome {
+  margin-inline: 0;
+  max-width: none;
+}
+@media (max-width: 800px) {
+  /* The drawer keeps its own heading layout: title first, close at the end. */
+  .drawer > header {
+    justify-content: space-between;
+  }
 }
