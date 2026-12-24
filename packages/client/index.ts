@@ -118,7 +118,7 @@ export class OpenPassword {
       method: body ? 'POST' : 'GET',
       redirect: 'error',
       // Longer than the broker waits for the provider, so that its answer arrives.
-      signal: AbortSignal.timeout(path.startsWith('/v1/operations/gemini.image.') ? 210000 : 90000),
+      signal: AbortSignal.timeout(path.startsWith('/v1/operations/gemini.image.') || path === '/v1/mcp/calls' ? 210000 : 90000),
       headers: {
         ...(await this.hostProof?.(
           this.origin,

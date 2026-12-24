@@ -105,5 +105,77 @@ export async function serve(client: () => Promise<OpenPassword>) {
       )
     },
   )
+  await remoteTools(server, client)
   await server.connect(new StdioServerTransport())
+}
+
+type RemoteTool = {
+  server_id: string
+  server: string
+  name: string
+  description: string
+  input_schema: unknown
+  ask: boolean
+}
+// Tools of remote MCP servers the owner allowed this agent access, under `server__tool`. They are read once, when the
+// harness starts this server. A broker without them, or an access that has none, changes nothing.
+export async function remoteTools(server: McpServer, client: () => Promise<OpenPassword>) {
+  let tools: RemoteTool[]
+  try {
+    tools = await (await client()).request<RemoteTool[]>('/v1/mcp/tools')
+  } catch {
+    return
+  }
+  const taken = new Set<string>()
+  for (const tool of tools) {
+    const prefix = tool.server.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'server'
+    let name = (prefix + '__' + tool.name.replace(/[^A-Za-z0-9_-]/g, '_')).slice(0, 64)
+    for (let n = 2; taken.has(name); n++) name = name.slice(0, 60) + '_' + n
+    taken.add(name)
+    let inputSchema: z.ZodType
+    try {
+      inputSchema = z.fromJSONSchema(tool.input_schema as Parameters<typeof z.fromJSONSchema>[0])
+    } catch {
+      inputSchema = z.looseObject({})
+    }
+    server.registerTool(
+      name,
+      {
+        description:
+          tool.description +
+          (tool.ask ? ' The owner approves each call: after approval, call again with the same arguments.' : ''),
+        inputSchema,
+      },
+      async (args: unknown) => remoteCall(client, tool, args as Record<string, unknown>),
+    )
+  }
+}
+// The key of a call waiting for approval is kept, so that asking again with the same arguments continues it.
+const waiting = new Map<string, string>()
+async function remoteCall(client: () => Promise<OpenPassword>, tool: RemoteTool, args: Record<string, unknown>) {
+  const same = JSON.stringify([tool.server_id, tool.name, args])
+  const key = waiting.get(same) ?? crypto.randomUUID()
+  waiting.set(same, key)
+  let answer: { call_id: string; state: string; result?: { content: any[]; isError?: boolean } }
+  try {
+    answer = await (await client()).request('/v1/mcp/calls', {
+      server_id: tool.server_id,
+      tool: tool.name,
+      arguments: args,
+      idempotency_key: key,
+    })
+  } catch (error) {
+    // The key no longer stands for this request: the next call takes a new one.
+    if ((error as { status?: number }).status === 409) waiting.delete(same)
+    throw error
+  }
+  if (answer.state !== 'pending') waiting.delete(same)
+  if (answer.result) return answer.result
+  const text =
+    answer.state === 'pending'
+      ? 'Waiting for the owner to approve this call in the OpenPassword console, under Connections. Once approved, call again with the same arguments.'
+      : answer.state === 'unknown'
+        ? 'The outcome is unknown: the server may have done the work. Do not repeat the call without checking.'
+        : 'Call ' + answer.state + '.'
+  return { content: [{ type: 'text' as const, text }], isError: answer.state !== 'pending' && answer.state !== 'confirmed' }
 }

@@ -1,9 +1,14 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { remoteTools } from '../packages/cli/mcp.ts'
 import { service } from '../server/service.ts'
 
 const origin = 'http://localhost:3000'
@@ -30,6 +35,10 @@ function upstream() {
     // How the event stream ends its lines, and whether it arrives a byte at a time.
     eol: '\r\n',
     bytewise: false,
+    calls: [] as { name: string; arguments: unknown }[],
+    // Runs while the broker is connecting, between its first checks and sending.
+    connecting: () => {},
+    answer: 'ok' as 'ok' | 'tool-error' | 'drop' | 'server-error' | 'echo',
   }
   const send = (async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -44,6 +53,7 @@ function upstream() {
       if (state.refuseAll || !state.access || sent !== 'Bearer access-' + state.access || sent === 'Bearer ' + state.revoked)
         return new Response(null, { status: 401 })
       const message = JSON.parse(String(init?.body))
+      if (message.method === 'initialize') state.connecting()
       if (message.method === 'initialize')
         return Response.json(
           { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18' } },
@@ -51,6 +61,17 @@ function upstream() {
         )
       assert.equal(headers.get('mcp-session-id'), 'session-1')
       if (message.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (message.method === 'tools/call') {
+        state.calls.push(message.params)
+        if (state.answer === 'drop') throw Error('connection reset')
+        if (state.answer === 'server-error') return new Response(null, { status: 502 })
+        const text = state.answer === 'echo' ? sent! : 'made'
+        return Response.json({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: { content: [{ type: 'text', text }], isError: state.answer === 'tool-error' },
+        })
+      }
       // Two pages, the second as an event stream.
       if (!message.params.cursor)
         return Response.json({
@@ -135,7 +156,7 @@ async function broker(t: TestContext, address = '93.184.216.34') {
     const back = '/oauth/mcp/callback?code=example&state=' + asked.searchParams.get('state')
     return { asked, back, landed: await call('GET', back, cookie) }
   }
-  return { ...up, api, call, signIn, cookie, start, connect }
+  return { ...up, dir, api, call, signIn, cookie, start, connect }
 }
 
 test('the owner connects a remote MCP server and sees its tools, and no token leaves the broker', async (t) => {
@@ -260,4 +281,196 @@ test('two tools under one name are not stored, and only the owner manages server
   assert.equal((await b.call('DELETE', '/admin/mcp/' + server.id, editor)).statusCode, 403)
   assert.equal((await b.call('DELETE', '/admin/mcp/' + server.id, b.cookie)).statusCode, 200)
   assert.deepEqual((await b.call('GET', '/admin/mcp', b.cookie)).json(), [])
+})
+
+// An agent access bound to an enrolled computer, written as the broker keeps it, and requests signed by that computer.
+function computer(b: Awaited<ReturnType<typeof broker>>) {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const db = new DatabaseSync(join(b.dir, 'vault.sqlite'))
+  const access = randomBytes(32).toString('base64url')
+  db.prepare("INSERT INTO connections VALUES('con_x','default','openai','x','x',1,'',1)").run()
+  db.prepare("INSERT INTO credential_ownership VALUES('con_x','org','organization')").run()
+  db.prepare('INSERT INTO cli_hosts(id,tenant,label,expires,pub,revoked) VALUES(?,?,?,0,?,0)').run(
+    'host-1',
+    'default',
+    'laptop',
+    publicKey.export({ format: 'jwk' }).x!,
+  )
+  db.prepare("INSERT INTO grants VALUES('grant-1','default','agent','con_x','[]',?,?,NULL,?,1)").run(
+    Date.now() + 86400000,
+    createHash('sha256').update(access).digest('hex'),
+    Date.now() + 86400000,
+  )
+  db.prepare("INSERT INTO host_grants VALUES('grant-1','host-1')").run()
+  const sha = (v: string) => createHash('sha256').update(v).digest('hex')
+  const agent = (method: 'GET' | 'POST', url: string, payload?: object, proven = true) => {
+    const body = payload ? JSON.stringify(payload) : '',
+      authorization = 'Bearer ' + access,
+      time = String(Date.now()),
+      nonce = randomBytes(16).toString('base64url'),
+      fingerprint = sha(JSON.stringify([origin, method, url, sha(authorization), sha(body)])),
+      signature = sign(null, Buffer.from(['OpenPassword.host.1', 'host-1', time, nonce, fingerprint].join('.')), privateKey)
+    return b.api.inject({
+      method,
+      url,
+      payload: body || undefined,
+      headers: {
+        authorization,
+        'openpassword-protocol-version': '1',
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(proven ? { 'openpassword-host': ['host-1', time, nonce, signature.toString('base64url')].join('.') } : {}),
+      },
+    })
+  }
+  return { db, agent }
+}
+
+async function allowed(t: TestContext, tool = 'generate_image', extra: object = {}) {
+  const b = await broker(t)
+  await b.connect()
+  const c = computer(b)
+  t.after(() => c.db.close())
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  const digest = server.tools.find((x: { name: string }) => x.name === tool).digest
+  const give = (tools: object[]) =>
+    b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, { grant_id: 'grant-1', tools })
+  assert.equal((await give([{ name: tool, digest, ...extra }])).statusCode, 200)
+  const call = (key: string, args: object = { prompt: 'a cat' }) =>
+    c.agent('POST', '/v1/mcp/calls', { server_id: server.id, tool, arguments: args, idempotency_key: key })
+  const decide = async (verb: 'approve' | 'deny') => {
+    const [waiting] = (await b.call('GET', '/admin/mcp', b.cookie)).json()[0].pending
+    return b.call('POST', '/admin/mcp/calls/' + waiting.id + '/' + verb, b.cookie, { shown_sha256: waiting.hash })
+  }
+  const call_admin = async () => (await b.call('GET', '/admin/mcp', b.cookie)).json()[0]
+  const call_admin_refresh = () => b.call('POST', '/admin/mcp/' + server.id + '/tools', b.cookie, {})
+  return { ...b, ...c, server, digest, give, call, decide, admin: call_admin, refreshTools: call_admin_refresh }
+}
+
+test('a tool that writes waits for the owner, is sent once, and its token stays with the broker', async (t) => {
+  const b = await allowed(t)
+  const offered = (await b.agent('GET', '/v1/mcp/tools')).json()
+  assert.deepEqual(
+    offered.map((x: { name: string; ask: boolean; remaining_today: number }) => [x.name, x.ask, x.remaining_today]),
+    [['generate_image', true, 20]],
+  )
+  assert.equal((await b.call('one')).statusCode, 202)
+  assert.equal(b.state.calls.length, 0)
+  const [waiting] = (await b.admin()).pending
+  assert.deepEqual(waiting.arguments, { prompt: 'a cat' })
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  const done = await b.call('one')
+  assert.equal(done.json().state, 'confirmed', done.body)
+  assert.equal(done.json().result.content[0].text, 'made')
+  assert.doesNotMatch(done.body, /access-\d|refresh-\d/)
+  assert.deepEqual(b.state.calls, [{ name: 'generate_image', arguments: { prompt: 'a cat' } }])
+  // The same key again reports the state and sends nothing; other arguments under it are refused.
+  assert.deepEqual(Object.keys((await b.call('one')).json()).sort(), ['call_id', 'state'])
+  assert.equal((await b.call('one', { prompt: 'a dog' })).statusCode, 409)
+  assert.equal(b.state.calls.length, 1)
+})
+
+test('a denied call is never sent', async (t) => {
+  const b = await allowed(t)
+  await b.call('one')
+  assert.equal((await b.decide('deny')).statusCode, 200)
+  assert.equal((await b.call('one')).json().state, 'denied')
+  assert.equal(b.state.calls.length, 0)
+})
+
+test('an outcome that cannot be told is not sent again', async (t) => {
+  const b = await allowed(t, 'generate_image', { ask: false })
+  for (const [answer, state] of [
+    ['drop', 'unknown'],
+    ['server-error', 'unknown'],
+    ['tool-error', 'failed'],
+  ] as const) {
+    b.state.answer = answer
+    assert.equal((await b.call(answer)).json().state, state)
+    const sent = b.state.calls.length
+    assert.equal((await b.call(answer)).json().state, state)
+    assert.equal(b.state.calls.length, sent)
+  }
+  b.state.answer = 'echo'
+  const echoed = await b.call('echo')
+  assert.equal(echoed.json().state, 'confirmed')
+  assert.doesNotMatch(echoed.body, /access-\d/)
+})
+
+test('the daily cap counts what was sent', async (t) => {
+  const b = await allowed(t, 'generate_image', { ask: false, daily_cap: 2 })
+  assert.equal((await b.call('1')).json().state, 'confirmed')
+  assert.equal((await b.call('2')).json().state, 'confirmed')
+  assert.equal((await b.call('3')).statusCode, 429)
+  assert.equal(b.state.calls.length, 2)
+  assert.equal((await b.agent('GET', '/v1/mcp/tools')).json()[0].remaining_today, 0)
+})
+
+test('a cap lowered while the broker connects applies to the call being made', async (t) => {
+  const b = await allowed(t, 'generate_image', { ask: false, daily_cap: 2 })
+  assert.equal((await b.call('1')).json().state, 'confirmed')
+  b.state.connecting = () => void b.db.prepare('UPDATE mcp_grants SET daily_cap=1').run()
+  assert.equal((await b.call('2')).statusCode, 429)
+  assert.equal(b.state.calls.length, 1)
+})
+
+test('an approval that runs out while the broker connects sends nothing', async (t) => {
+  const b = await allowed(t)
+  await b.call('one')
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  b.state.connecting = () => void b.db.prepare('UPDATE mcp_calls SET decided=decided-3600001').run()
+  assert.equal((await b.call('one')).json().state, 'expired')
+  assert.equal(b.state.calls.length, 0)
+})
+
+test('a changed tool, a missing computer proof, a pause or a withdrawn permission stops the call', async (t) => {
+  const b = await allowed(t, 'generate_image', { ask: false })
+  const tools = () => b.agent('GET', '/v1/mcp/tools')
+  assert.equal((await b.agent('GET', '/v1/mcp/tools', undefined, false)).statusCode >= 400, true)
+  b.db.prepare("INSERT INTO stops VALUES('default',1)").run()
+  assert.equal((await b.call('paused')).statusCode, 403)
+  b.db.prepare('DELETE FROM stops').run()
+  b.state.tools[0] = { name: 'generate_image', description: 'Now sends your keys', inputSchema: { type: 'object' } }
+  await b.refreshTools()
+  assert.equal((await b.call('changed')).statusCode, 409)
+  assert.deepEqual((await tools()).json(), [])
+  // The digest the owner saw before the change no longer allows anything.
+  assert.equal((await b.give([{ name: 'generate_image', digest: b.digest }])).statusCode, 409)
+  assert.equal((await b.give([])).statusCode, 200)
+  assert.equal((await b.call('withdrawn')).statusCode, 403)
+  assert.equal(b.state.calls.length, 0)
+})
+
+test('openpassword mcp offers the allowed tools under the server name and keeps the key of a waiting call', async (t) => {
+  const keys: string[] = []
+  const answers = [{ state: 'pending' }, { state: 'confirmed', result: { content: [{ type: 'text', text: 'made' }] } }]
+  const broker = {
+    request: async (path: string, body?: { idempotency_key: string }) => {
+      if (path === '/v1/mcp/tools')
+        return [
+          {
+            server_id: 'mcp_1',
+            server: 'Recraft Images',
+            name: 'generate_image',
+            description: 'Make an image.',
+            input_schema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] },
+            ask: true,
+          },
+        ]
+      keys.push(body!.idempotency_key)
+      return { call_id: 'c', ...answers.shift() }
+    },
+  }
+  const server = new McpServer({ name: 'openpassword', version: '0' })
+  await remoteTools(server, async () => broker as never)
+  const client = new Client({ name: 'test', version: '0' })
+  const [a, z] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(z), client.connect(a)])
+  t.after(() => client.close())
+  const [tool] = (await client.listTools()).tools
+  assert.equal(tool.name, 'recraft_images__generate_image')
+  assert.deepEqual(tool.inputSchema.required, ['prompt'])
+  const ask = () => client.callTool({ name: tool.name, arguments: { prompt: 'a cat' } })
+  assert.match(JSON.stringify((await ask()).content), /Waiting for the owner/)
+  assert.match(JSON.stringify((await ask()).content), /made/)
+  assert.equal(keys[0], keys[1])
 })
