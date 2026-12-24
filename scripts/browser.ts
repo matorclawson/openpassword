@@ -26,6 +26,7 @@ import { service } from '../server/service.ts'
 import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
+import { checkSearch } from './search-check.ts'
 const demo = process.argv.includes('--company')
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-browser-'))
 const probe = createServer()
@@ -108,6 +109,7 @@ try {
       // A new owner lands on the overview.
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname, '/')
+      if (!demo) await checkSearch(p, origin)
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
         await p.goto(origin + '/settings/team')

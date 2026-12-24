@@ -52,6 +52,9 @@ function pages(owner: boolean): Entry[] {
   )
 }
 
+// A result is the same one however the list around it moves.
+const same = (entry: Entry) => entry.kind + ' ' + entry.href
+
 export const openSearch = () => window.dispatchEvent(new Event('openpassword-search'))
 
 export function Search({ w }: { w: Workspace }) {
@@ -59,16 +62,22 @@ export function Search({ w }: { w: Workspace }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [shown, show] = useState(false),
     [typed, setTyped] = useState(''),
-    [chosen, choose] = useState(0),
+    [chosen, choose] = useState<string | null>(null),
     [records, setRecords] = useState<Entry[]>([]),
+    [reading, setReading] = useState(false),
     [failed, setFailed] = useState(false)
+  // Only the latest read may answer: an earlier one can belong to a workspace since left.
+  const latest = useRef(0)
 
   const load = useCallback(async () => {
+    const read = ++latest.current
     setFailed(false)
+    setReading(true)
     const found: Entry[] = []
     try {
-      for (let page = 1; page <= 100; page++) {
+      for (let page = 1; ; page++) {
         const list = await request('admin/items?q=&page=' + page)
+        if (read !== latest.current) return
         for (const item of list.rows)
           found.push({ kind: 'Item', label: item.title, detail: item.username, href: '/vault/' + item.id })
         if (!list.rows.length || page * 30 >= list.total) break
@@ -77,9 +86,11 @@ export function Search({ w }: { w: Workspace }) {
         for (const service of await request('admin/mcp'))
           found.push({ kind: 'Service', label: service.label, detail: new URL(service.url).host, href: '/vault/' + service.id })
     } catch {
-      setFailed(true)
+      if (read === latest.current) setFailed(true)
     }
+    if (read !== latest.current) return
     setRecords(found)
+    setReading(false)
   }, [w.role])
 
   useEffect(() => {
@@ -90,7 +101,7 @@ export function Search({ w }: { w: Workspace }) {
       flushSync(() => {
         show(true)
         setTyped('')
-        choose(0)
+        choose(null)
       })
       dialog.current?.showModal()
       void load()
@@ -99,7 +110,11 @@ export function Search({ w }: { w: Workspace }) {
     return () => window.removeEventListener('openpassword-search', open)
   }, [load])
   // Records of the workspace just left are not offered in the next.
-  useEffect(() => setRecords([]), [w.tenant])
+  useEffect(() => {
+    latest.current++
+    setRecords([])
+    setReading(false)
+  }, [w.tenant])
 
   const all: Entry[] = [
     ...records,
@@ -111,7 +126,7 @@ export function Search({ w }: { w: Workspace }) {
       .map((g) => ({ kind: 'Agent', label: g.label, detail: g.host ?? '', href: '/agents#' + g.id })),
     ...pages(w.role === 'owner'),
   ]
-  const found = all
+  const ranked = all
     .map((entry) => {
       const label = score(typed, entry.label),
         detail = typed ? score(typed, entry.detail) : null
@@ -119,8 +134,13 @@ export function Search({ w }: { w: Workspace }) {
     })
     .filter((x): x is { entry: Entry; rank: number } => x.rank !== null)
     .sort((a, b) => (typed ? b.rank - a.rank : 0))
-    .slice(0, 12)
-  const current = Math.min(chosen, Math.max(0, found.length - 1))
+  // The highlighted result stays highlighted while records arrive, so Enter goes where it showed.
+  const held = ranked.find((x) => same(x.entry) === chosen)
+  const found = ranked.slice(0, 12)
+  if (held && !found.includes(held)) found[found.length - 1] = held
+  if (shown && typed && !held && found.length) choose(same(found[0].entry))
+  // Nothing is highlighted until something is typed or moved to: there is no choice to keep yet.
+  const current = held ? found.indexOf(held) : typed && found.length ? 0 : -1
 
   function go(entry: Entry) {
     dialog.current?.close()
@@ -136,18 +156,22 @@ export function Search({ w }: { w: Workspace }) {
         aria-label="Search pages, vault items and agents"
         aria-expanded="true"
         aria-controls="palette-results"
-        aria-activedescendant={found.length ? 'palette-' + current : undefined}
+        aria-activedescendant={current >= 0 ? 'palette-' + current : undefined}
         placeholder="Search vault, agents, pages"
         autoComplete="off"
         value={typed}
         onChange={(e) => {
           setTyped(e.target.value)
-          choose(0)
+          choose(null)
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
-            if (found.length) choose((current + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length)
+            if (!found.length) return
+            const down = e.key === 'ArrowDown'
+            const next =
+              current < 0 ? (down ? 0 : found.length - 1) : (current + (down ? 1 : found.length - 1)) % found.length
+            choose(same(found[next].entry))
           } else if (e.key === 'Enter' && found[current]) {
             e.preventDefault()
             go(found[current].entry)
@@ -162,7 +186,7 @@ export function Search({ w }: { w: Workspace }) {
             id={'palette-' + i}
             role="option"
             aria-selected={i === current}
-            onMouseMove={() => choose(i)}
+            onMouseMove={() => choose(same(entry))}
             onClick={() => go(entry)}
           >
             <span>
@@ -173,7 +197,11 @@ export function Search({ w }: { w: Workspace }) {
           </li>
         ))}
       </ul>
-      {!found.length && <p role="status">Nothing matches.</p>}
+      {reading ? (
+        <p role="status">Still reading the vault…</p>
+      ) : (
+        !found.length && <p role="status">Nothing matches.</p>
+      )}
       {failed && <p role="alert">Some records could not be read, so this list is incomplete.</p>}
     </dialog>
   )
