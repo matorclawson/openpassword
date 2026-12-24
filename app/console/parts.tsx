@@ -52,3 +52,20 @@ export function Brand({ home = false }: { home?: boolean }) {
     <div className="brand">{mark}</div>
   )
 }
+
+export function actionButton(text: string, fn: () => void) {
+  return (
+    <button type="button" onClick={fn}>
+      {text}
+    </button>
+  )
+}
+// One way to revoke (usability rule 9): the same button on connections, agent access and members, named for what it
+// revokes, then the same confirmation, which says what stops.
+export function RevokeButton({ id, label, show }: { id: string; label: string; show: (modal: string, id?: string) => void }) {
+  return (
+    <button type="button" aria-label={'Revoke access for ' + label} onClick={() => show('revoke', id)}>
+      Revoke access
+    </button>
+  )
+}

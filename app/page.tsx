@@ -1,14 +1,12 @@
 'use client'
 import { TeamOverview } from './team-overview'
-import { ApplicationDetails } from './application-details'
 import { PrivateVault } from './private-vault'
-import { HostDirectory } from './host-directory'
 import { CopyableValue } from './copyable'
 import { Choice } from './choice'
 import { NewItem } from './new-item'
 import { itemBody, templates } from './item-templates'
 import { usePasskey } from './passkeys-client'
-import { Authentication, ConsoleLogin, Profile } from './authentication'
+import { ConsoleLogin } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
 import { describeAction } from './action-words'
@@ -18,7 +16,7 @@ import { DepositPage } from './deposit-page'
 import { HostRequestPage } from './host-request-page'
 import { KeyAccess } from './key-access'
 import type { DepositView } from '../server/deposits'
-import { budgetMicro, dollars, rateMicro } from './money'
+import { budgetMicro, rateMicro } from './money'
 import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
@@ -55,8 +53,9 @@ import {
   X,
   RefreshCw,
 } from 'lucide-react'
-import { request, readApplications } from './console/api'
-import { Brand, ExpiryField } from './console/parts'
+import { request } from './console/api'
+import { Brand, ExpiryField, RevokeButton } from './console/parts'
+import { WorkspaceSettings } from './screens/workspace-settings'
 import { paths, spaces, tabs, type Tab } from './console/nav'
 import { approvalWords, budgetActions, draftActions, googleScopes, readsOnly, stamp } from './console/words'
 import type { Approval, Connection, Grant, Workspace } from './console/types'
@@ -64,9 +63,6 @@ import type { Provider } from '../packages/connectors'
 export default function Page() {
   const pathname = usePathname()
   const [navigation, setNavigation] = useState(false)
-  const [applicationDetail, setApplicationDetail] = useState<{ tenant: string; id: string } | null>(
-    null,
-  )
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const deposit = pathname.startsWith('/deposits/') ? pathname.slice('/deposits/'.length) : ''
@@ -647,13 +643,7 @@ export default function Page() {
   // One way to revoke (usability rule 9): the same button on connections, agent access and members, named for what it
   // revokes, then the same confirmation, which says what stops.
   const revokeButton = (id: string, label: string) => (
-    <button
-      type="button"
-      aria-label={'Revoke access for ' + label}
-      onClick={() => show('revoke', id)}
-    >
-      Revoke access
-    </button>
+    <RevokeButton id={id} label={label} show={show} />
   )
   const target = modal === 'revoke' ? revokeTarget(w, selected) : undefined
   const grantState = (g: Grant) =>
@@ -1258,171 +1248,10 @@ export default function Page() {
                     </div>
                   ))}
                 {tab === 'Workspace' && (
-                  <>
-                    <Profile request={request} />
-                    {w.role === 'owner' && (
-                      <section className="authentication">
-                        <h2>People</h2>
-                        <p>
-                          Viewers can see what exists and the history. Editors can open shared
-                          passwords and give agents access.
-                        </p>
-                        {btn('Add member', () => show('member'))}
-                        {w.members
-                          .filter((m) => includes(m.label, m.role))
-                          .map((m) => (
-                            <article key={m.id}>
-                              <div className="grow">
-                                <strong>{m.label}</strong>
-                                <small>{m.role}</small>
-                              </div>
-                              {m.active ? revokeButton(m.id, m.label) : 'Revoked'}
-                            </article>
-                          ))}
-                      </section>
-                    )}
-                    {w.role === 'owner' && (
-                      <HostDirectory
-                        key={w.tenant}
-                        hosts={w.hosts}
-                        managed={w.managed_hosts}
-                        version={w.version}
-                        packaged={w.packaged}
-                        request={request}
-                        reload={load}
-                      />
-                    )}
-                    {w.role === 'owner' && <Authentication request={request} />}
-                    <section className="authentication">
-                      <h2>Safety</h2>
-                      <article>
-                        <ShieldCheck />
-                        <div className="grow">
-                          <strong>All agent activity</strong>
-                          <small>{w.paused ? 'Paused' : 'Running'} in this workspace</small>
-                        </div>
-                        {w.role === 'owner' &&
-                          btn(w.paused ? 'Resume all agents' : 'Pause all agents', () =>
-                            work(async () => {
-                              await request('admin/dispatch', { paused: !w.paused })
-                              await load()
-                            }),
-                          )}
-                      </article>
-                      {w.role === 'owner' && (
-                        <details>
-                          <summary>Pause one service</summary>
-                          {Object.entries(w.providers).map(([p, v]) => (
-                            <div key={p}>
-                              <article>
-                                <div className="grow">
-                                  <strong>{v.name}</strong>
-                                  <small>
-                                    {w.provider_stops.includes(p) ? 'Paused' : 'Running'}
-                                  </small>
-                                </div>
-                                {btn(w.provider_stops.includes(p) ? 'Resume' : 'Pause', () =>
-                                  work(async () => {
-                                    await request('admin/dispatch/' + p, {
-                                      paused: !w.provider_stops.includes(p),
-                                    })
-                                    await load()
-                                  }),
-                                )}
-                              </article>
-                              <details>
-                                <summary>{v.name}: pause one action</summary>
-                                {v.actions.map((a) => (
-                                  <article key={a.id}>
-                                    <strong className="grow">{a.id}</strong>
-                                    {btn(
-                                      w.operation_stops.includes(a.id) ? 'Resume' : 'Pause',
-                                      () =>
-                                        work(async () => {
-                                          await request('admin/dispatch/' + p + '/' + a.id, {
-                                            paused: !w.operation_stops.includes(a.id),
-                                          })
-                                          await load()
-                                        }),
-                                    )}
-                                  </article>
-                                ))}
-                              </details>
-                            </div>
-                          ))}
-                        </details>
-                      )}
-                    </section>
-                    {w.billing.length > 0 && (
-                      <section className="authentication">
-                        <h2>Model spending</h2>
-                        {w.billing.map((b, i) => (
-                          <article key={i}>
-                            <div className="grow">
-                              <strong>{b.label}</strong>
-                              <small>
-                                {dollars(b.spent)} spent · {dollars(b.held)} reserved ·{' '}
-                                {dollars(b.available)} left
-                              </small>
-                            </div>
-                          </article>
-                        ))}
-                      </section>
-                    )}
-                    {w.role === 'owner' && (
-                      <section className="authentication">
-                        <h2>Identity applications</h2>
-                        <p>Let another app use this workspace to sign people in.</p>
-                        {btn('Register app', () => show('app'))}
-                        {w.apps
-                          .filter((a) => includes(a.label, a.audience))
-                          .map((a) => {
-                            const expanded =
-                              applicationDetail?.tenant === w.tenant &&
-                              applicationDetail.id === a.id
-                            const detailId = 'details-' + a.id
-
-                            return (
-                              <div key={a.id}>
-                                <article>
-                                  <div className="grow">
-                                    <strong>{a.label}</strong>
-                                    <small>{a.audience}</small>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    aria-controls={detailId}
-                                    aria-expanded={expanded}
-                                    onClick={() =>
-                                      setApplicationDetail(
-                                        expanded ? null : { tenant: w.tenant, id: a.id },
-                                      )
-                                    }
-                                  >
-                                    {expanded ? 'Hide details' : 'View details'}
-                                  </button>
-                                  {btn(a.active ? 'Suspend' : 'Activate', () =>
-                                    work(async () => {
-                                      await request('admin/apps/' + a.id, { active: !a.active })
-                                      await load()
-                                    }),
-                                  )}
-                                </article>
-                                <div id={detailId} hidden={!expanded}>
-                                  {expanded && (
-                                    <ApplicationDetails
-                                      key={w.tenant + ':' + a.id + ':' + revision}
-                                      id={a.id}
-                                      read={readApplications}
-                                    />
-                                  )}
-                                </div>
-                              </div>
-                            )
-                          })}
-                      </section>
-                    )}
-                  </>
+                  <WorkspaceSettings
+                    key={w.tenant}
+                    {...{ w, revision, load, show, work, includes }}
+                  />
                 )}
                 {/* Offered with nothing waiting too, so the first arrival can already be announced. */}
                 {tab === 'Activity' && w.role !== 'viewer' && notifying === 'default' && (
