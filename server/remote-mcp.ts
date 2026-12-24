@@ -638,11 +638,11 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       return reply.code(202).send(done('pending'))
     }
     if (!sendable()) return done(String(call.state))
-    const capped = () => {
-      if (used(g.id, b.server_id, b.tool) >= Number(given.daily_cap))
+    const capped = (cap: number) => {
+      if (used(g.id, b.server_id, b.tool) >= cap)
         fail(429, 'The daily cap for this tool is used up')
     }
-    capped()
+    capped(Number(given.daily_cap))
     const session = await ready(row)
     // Both waits above took time: everything that allowed the call is read again, then it is claimed.
     const again = agent(r)
@@ -650,7 +650,9 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     if (current.digest !== given.digest || (current.ask && call.state !== 'approved'))
       fail(409, 'The permission changed: ask again')
     const claimed = tx(() => {
-      capped()
+      // The cap and the age of the approval as they are now: either may have changed while connecting.
+      expire()
+      capped(Number(current.daily_cap))
       return !!db
         .prepare("UPDATE mcp_calls SET state='sending',sent=? WHERE id=? AND state=?")
         .run(Date.now(), String(call!.id), String(call!.state)).changes

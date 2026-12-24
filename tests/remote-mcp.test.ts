@@ -36,6 +36,8 @@ function upstream() {
     eol: '\r\n',
     bytewise: false,
     calls: [] as { name: string; arguments: unknown }[],
+    // Runs while the broker is connecting, between its first checks and sending.
+    connecting: () => {},
     answer: 'ok' as 'ok' | 'tool-error' | 'drop' | 'server-error' | 'echo',
   }
   const send = (async (input: unknown, init?: RequestInit) => {
@@ -51,6 +53,7 @@ function upstream() {
       if (state.refuseAll || !state.access || sent !== 'Bearer access-' + state.access || sent === 'Bearer ' + state.revoked)
         return new Response(null, { status: 401 })
       const message = JSON.parse(String(init?.body))
+      if (message.method === 'initialize') state.connecting()
       if (message.method === 'initialize')
         return Response.json(
           { jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18' } },
@@ -400,6 +403,23 @@ test('the daily cap counts what was sent', async (t) => {
   assert.equal((await b.call('3')).statusCode, 429)
   assert.equal(b.state.calls.length, 2)
   assert.equal((await b.agent('GET', '/v1/mcp/tools')).json()[0].remaining_today, 0)
+})
+
+test('a cap lowered while the broker connects applies to the call being made', async (t) => {
+  const b = await allowed(t, 'generate_image', { ask: false, daily_cap: 2 })
+  assert.equal((await b.call('1')).json().state, 'confirmed')
+  b.state.connecting = () => void b.db.prepare('UPDATE mcp_grants SET daily_cap=1').run()
+  assert.equal((await b.call('2')).statusCode, 429)
+  assert.equal(b.state.calls.length, 1)
+})
+
+test('an approval that runs out while the broker connects sends nothing', async (t) => {
+  const b = await allowed(t)
+  await b.call('one')
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  b.state.connecting = () => void b.db.prepare('UPDATE mcp_calls SET decided=decided-3600001').run()
+  assert.equal((await b.call('one')).json().state, 'expired')
+  assert.equal(b.state.calls.length, 0)
 })
 
 test('a changed tool, a missing computer proof, a pause or a withdrawn permission stops the call', async (t) => {
