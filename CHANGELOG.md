@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.12 · 2026-12-24
+
+- **A redesigned console.** One visual system across the screens, on desktop and phone, light and dark. Forms mark only what is optional, and long ones are grouped into sections. On a phone, the drawer for a connected service folds its policy and other agents into one line.
+- **Breadcrumbs and keyboard shortcuts.** Breadcrumbs follow the address. `Cmd/Ctrl+K` or `/` searches, `?` lists the shortcuts, and `Esc` or a dialog's close button asks before dropping what you typed. Signing in with a provider returns you to the page you started from.
 - **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these. Usage is now under Activity.
 - **Settings in smaller pages.** The pause switches are under **Security** and identity applications under **Applications**; members under **People** and connected computers under **Computers**. **Approve request** is now the primary button, and a waiting write leads with the agent, the destination and the effect.
 - **An Overview screen.** `/` shows what waits for you, the last few events and where things stand; it replaces landing on Activity.
