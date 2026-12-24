@@ -123,7 +123,7 @@ export function ServiceDetail({
       >
         <ArrowLeft size={16} /> Back to vault
       </a>
-      <header className="serviceHead">
+      <div className="serviceHead">
         <span className="serviceMark" aria-hidden="true">
           <Plug size={22} />
         </span>
@@ -131,7 +131,7 @@ export function ServiceDetail({
           <h1>{service.label}</h1>
           <small>Signed in · {hostOf(service.url)}</small>
         </div>
-      </header>
+      </div>
       {saved && (
         <p className="savedNote" role="status">
           {saved}

@@ -2759,3 +2759,9 @@ ul.toolList {
 .drawer input[type='search'] {
   flex-shrink: 0;
 }
+.serviceHead h1 {
+  font-size: 1.5rem;
+}
+dialog.drawer {
+  max-width: 100vw;
+}
