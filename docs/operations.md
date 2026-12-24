@@ -211,6 +211,8 @@ It changes nothing. It checks that both units are active, that every TCP listene
 
 ## Upgrade a running systemd installation
 
+To check an installation from outside, ask its console for `/health`: it needs no sign-in and answers 200 with `{"ok": true, "version": "…"}`, or 503 with `ok: false` when the broker behind it does not answer or is not serving. It shows that the console and broker are up, not that any provider connection works.
+
 Broker responses carry an `OpenPassword-Release` header: the package version, followed by `+` and the first 12 characters of the commit when the broker runs from an installed release, taken from its `RELEASE.json`. If that file disagrees with the package or either value has an unexpected shape, no header is sent. After an upgrade or rollback, read it from the broker's `/health` to confirm which release is answering. The header is sent without sign-in, so anyone who can reach the broker can read the version.
 
 The release signer supplies the detached CLI signature as described in [SECURITY.md](../SECURITY.md). The Linux gate uses Node v24.19.0, runs the test suite, builds the exact commit with `make package COMMIT=<full-sha>`, then runs `make checksum`. Record the approved **archive digest, commit, version and architecture** independently of the file transfer. Keep the archive in gate custody.
