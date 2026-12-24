@@ -2773,3 +2773,20 @@ dialog.drawer {
   cursor: default;
   opacity: 0.7;
 }
+.service .removeAction {
+  margin-left: auto;
+  color: color-mix(in srgb, #c8483d 75%, var(--ink));
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0 0 10px;
+}
+.facts dt {
+  color: var(--quiet);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

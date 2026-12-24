@@ -4,6 +4,8 @@ import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
 import { templates, revealedSecrets } from './item-templates'
 import { ItemAccess } from './item-access'
+import { isAccount } from './accounts'
+import type { Connection } from './console/types'
 import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
 import {
   ArrowLeft,
@@ -42,6 +44,10 @@ type Props = {
   relationships: (item: Item) => React.ReactNode
   // Agent access that a connected computer holds: who can be given a connected service's tools.
   agents: Agent[]
+  // Provider accounts are listed with the items and opened like them.
+  accounts: Connection[]
+  accountRow: (c: Connection, current: boolean) => React.ReactNode
+  accountPage: (c: Connection) => React.ReactNode
   path: string
   workspace: string
   role: string
@@ -126,6 +132,9 @@ export function VaultReader({
   open,
   relationships,
   agents,
+  accounts,
+  accountRow,
+  accountPage,
 }: Props) {
   const [, , id, section] = path.split('/')
   const [category, setCategory] = useState(''),
@@ -142,11 +151,22 @@ export function VaultReader({
     page === 1 && (category === '' || category === 'connected_service')
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
       : []
-  const shownCount = connected.length + (category === 'connected_service' ? 0 : (list?.total ?? 0))
+  // Services and provider accounts are not stored items, so their categories ask the item list for nothing.
+  const apart = category === 'connected_service' || category === 'provider_account'
+  const shownCount = connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
+  const listed =
+    page === 1 && (category === '' || category === 'provider_account')
+      ? accounts.filter((c) => (c.label + ' ' + c.identity).toLowerCase().includes(q.toLowerCase()))
+      : []
+  const account = id && isAccount(id) ? accounts.find((c) => c.id === id) : undefined
   const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
     let active = true
     E('')
+    if (category === 'connected_service' || category === 'provider_account') {
+      L({ rows: [], page: 1, total: 0 })
+      return
+    }
     const timer = setTimeout(
       () => {
         request(
@@ -235,6 +255,7 @@ export function VaultReader({
               </option>
             ))}
             <option value="password">Password</option>
+            <option value="provider_account">Provider account</option>
             {role === 'owner' && <option value="connected_service">Connected service</option>}
           </select>
         </div>
@@ -284,13 +305,16 @@ export function VaultReader({
           {connected.map((s) => (
             <ServiceRow key={s.id} service={s} current={s.id === id} />
           ))}
+          {listed.map((c) => (
+            <div key={c.id}>{accountRow(c, c.id === id)}</div>
+          ))}
           {error ? (
             <Notice message={error} retry={() => A(attempt + 1)} />
           ) : !list ? (
             <p className="vaultNotice" role="status">
               Loading items…
             </p>
-          ) : category === 'connected_service' ? null : !list.total && !connected.length ? (
+          ) : apart ? null : !list.total && !connected.length && !listed.length ? (
             <div className="vaultNotice">
               <img width="72" src="/brand/mator-searching.webp" alt="" />
               <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
@@ -380,7 +404,13 @@ export function VaultReader({
         </section>
       </div>
       <div className="vaultPane">
-        {id && isService(id) ? (
+        {id && isAccount(id) ? (
+          account ? (
+            <div key={id}>{accountPage(account)}</div>
+          ) : (
+            <p role="status">This account is not here.</p>
+          )
+        ) : id && isService(id) ? (
           service ? (
             <ServiceDetail key={id} service={service} agents={agents} request={request} reload={services.load} />
           ) : (

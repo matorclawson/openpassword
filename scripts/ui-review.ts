@@ -220,6 +220,7 @@ try {
         ['settings-updates', '/settings/updates'],
         ['settings-team', '/settings/team'],
         ['service-item', '/vault/mcp_fixture'],
+        ['account-item', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click() }],
       ]
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {

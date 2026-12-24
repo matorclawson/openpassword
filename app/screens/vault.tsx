@@ -1,12 +1,13 @@
 'use client'
 // The vault's items, and what agents can reach through each.
+import { AccountDetail, AccountRow } from '../accounts'
 import { useConsole } from '../console/context'
 import { AgentLinks, grantState } from '../console/grants'
 import { request } from '../console/api'
 import { VaultReader } from '../vault-reader'
 
 export function VaultScreen() {
-  const { w, pathname, revision, name, show, setSourceItem, error, modal } = useConsole()
+  const { w, pathname, revision, name, show, startGrant, setSourceItem, error, modal } = useConsole()
   return (
     <>
       {error && !modal && error}
@@ -19,6 +20,9 @@ export function VaultScreen() {
         request={request}
         open={show}
         agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
+        accounts={w.connections}
+        accountRow={(c, current) => <AccountRow w={w} c={c} current={current} />}
+        accountPage={(c) => <AccountDetail w={w} c={c} show={show} give={startGrant} />}
         relationships={(item) => {
           const linked = w.connections.filter((c) => c.vault_item?.id === item.id)
           return (
@@ -27,7 +31,7 @@ export function VaultScreen() {
               {linked.length ? (
                 linked.map((c) => (
                   <div key={c.id}>
-                    <a href={'/connections#' + c.id}>{c.label}</a>
+                    <a href={'/vault/' + c.id}>{c.label}</a>
                     <small>{w.providers[c.provider].name} connection</small>
                     <AgentLinks w={w} c={c} />
                   </div>

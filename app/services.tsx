@@ -222,6 +222,7 @@ export function ServiceDetail({
             </button>
             <button
               type="button"
+              className="removeAction"
               disabled={busy}
               onClick={() => {
                 if (!confirm('Remove ' + service.label + ' and its sign-in?')) return
