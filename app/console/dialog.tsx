@@ -70,12 +70,15 @@ export function ConsoleDialog({
   return (
     <dialog
       ref={dialog}
-      // Esc asks first when something was typed.
+      // Esc asks first when something was typed. It is caught as a key, and the question asked afterwards: asking
+      // from inside the dialog's cancel event crashed Chrome in the browser check.
       onInput={() => (typed.current = true)}
-      onCancel={(e) => {
-        if (typed.current && !confirm('Discard what you typed?')) e.preventDefault()
-        else close()
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !typed.current) return
+        e.preventDefault()
+        setTimeout(() => confirm('Discard what you typed?') && close())
       }}
+      onCancel={close}
       aria-labelledby="dialog-title"
       // Giving access opens beside the page, as it does for a connected service.
       className={modal === 'grant' ? 'drawer accessDrawer' : undefined}
