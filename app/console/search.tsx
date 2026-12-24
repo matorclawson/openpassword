@@ -54,7 +54,8 @@ export const openSearch = () => window.dispatchEvent(new Event('openpassword-sea
 export function Search({ w }: { w: Workspace }) {
   const router = useRouter()
   const dialog = useRef<HTMLDialogElement>(null)
-  const [typed, setTyped] = useState(''),
+  const [shown, show] = useState(false),
+    [typed, setTyped] = useState(''),
     [chosen, choose] = useState(0),
     [records, setRecords] = useState<Entry[]>([]),
     [failed, setFailed] = useState(false)
@@ -83,6 +84,7 @@ export function Search({ w }: { w: Workspace }) {
       if (document.querySelector('dialog[open]')) return
       setTyped('')
       choose(0)
+      show(true)
       dialog.current?.showModal()
       void load()
     }
@@ -118,7 +120,7 @@ export function Search({ w }: { w: Workspace }) {
     router.push(entry.href)
   }
   return (
-    <dialog ref={dialog} className="palette" aria-label="Search">
+    <dialog ref={dialog} className="palette" aria-label="Search" onClose={() => show(false)}>
       <input
         role="combobox"
         aria-label="Search pages, vault items and agents"
@@ -143,7 +145,8 @@ export function Search({ w }: { w: Workspace }) {
         }}
       />
       <ul id="palette-results" role="listbox" aria-label="Results">
-        {found.map(({ entry }, i) => (
+        {/* Nothing sits in the page while the search is closed. */}
+        {shown && found.map(({ entry }, i) => (
           <li
             key={entry.kind + entry.href + entry.label}
             id={'palette-' + i}
