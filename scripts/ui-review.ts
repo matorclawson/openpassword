@@ -248,7 +248,7 @@ try {
           let asked = 0
           await p.unroute('**/api/admin/mcp/mcp_fixture/grants')
           await p.route('**/api/admin/mcp/mcp_fixture/grants', (route) =>
-            route.fulfill(asked++ ? { status: 409, json: { error: 'The tool list changed. Read it again.' } } : { json: {} }),
+            route.fulfill(asked++ ? { status: 409, json: { detail: 'The tool list changed. Read it again.' } } : { json: {} }),
           )
           await p.getByRole('button', { name: 'Add agent' }).click()
           await p.getByRole('button', { name: 'All read-only' }).click()
