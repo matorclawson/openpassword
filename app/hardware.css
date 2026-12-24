@@ -102,7 +102,6 @@ nav a,
 .tag {
   border-radius: 3px;
 }
-article,
 section.card,
 section.updates.card,
 section.privateHome,
@@ -135,10 +134,12 @@ dialog {
 input:not([type='checkbox'], [type='radio'], [type='hidden']),
 select,
 textarea,
-.search {
+.search,
+.desk .find {
   border: 1.5px solid var(--ink-rule);
 }
 .search input,
+.find input,
 .appearance select,
 .palette input,
 .org select {
@@ -170,8 +171,22 @@ button.danger:active,
   transform: translate(1px, 1px);
   box-shadow: var(--switch-down);
 }
+/* The plain buttons of a page or a dialog are switches too; rows, tabs and text actions are not. */
+.desk .canvas button:not([class], .serviceCard.people button, .itemMenu button, .teamHome button),
+dialog button:not([class], [aria-label^='Close'], .templateGallery button),
+.desk a.button {
+  border: 1.5px solid var(--ink-rule);
+  box-shadow: var(--switch);
+}
 button:disabled {
   box-shadow: none;
+}
+
+/* The chosen item is the sheet pulled out of the stack. */
+.vaultSplit .vaultRow[aria-current='page'] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--ink-rule);
+  border-radius: 3px;
 }
 .primary,
 .desk .primary,
@@ -390,8 +405,35 @@ dialog.palette {
     justify-content: center;
     padding: 0;
   }
-  .searchTrigger :is(span, kbd) {
+  .desk > header .searchTrigger :is(span, kbd) {
     display: none;
+  }
+  /* The product name keeps the row: the theme picker is its icon, with the choices behind it. */
+  .shell .brand {
+    font-size: 15px;
+  }
+  .desk > header .headActions {
+    gap: 6px;
+  }
+  .desk > header .appearance {
+    position: relative;
+    width: var(--control);
+    justify-content: center;
+    padding: 0;
+  }
+  .desk > header .appearance > svg {
+    display: block;
+  }
+  .desk > header .appearance select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+  .desk > header .appearance:focus-within {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 2px;
   }
   .desk > header {
     border-bottom: 0;
