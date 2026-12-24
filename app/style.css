@@ -3668,3 +3668,10 @@ article.agentRow details {
     gap: 6px;
   }
 }
+
+.recordContext .auditLink {
+  margin-bottom: 12px;
+}
+.service .actions button {
+  white-space: nowrap;
+}
