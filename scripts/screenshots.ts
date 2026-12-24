@@ -184,9 +184,9 @@ try {
 
       const screens: [string, string, string][] = [
         ['connections', '/connections', 'Engineering GitHub'],
-        ['grants', '/agent-access', 'Release reviewer'],
+        ['grants', '/agents', 'Release reviewer'],
         ['approvals', '/approvals', 'November product notes'],
-        ['consumption', '/consumption', 'Support assistant'],
+        ['consumption', '/activity/usage', 'Support assistant'],
         ['activity', '/activity', 'Live'],
       ]
       const shoot = async (name: string, path: string, expected: string) => {

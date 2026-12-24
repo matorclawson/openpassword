@@ -401,7 +401,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         }))
         await route.fulfill({ response, json: { ...body, connections } })
       })
-      await page.goto(origin + '/agent-access')
+      await page.goto(origin + '/agents')
       await page.getByRole('status').filter({ hasText: 'Give access is off because' }).waitFor()
       const extend = await page.getByRole('button', { name: /^Extend / }).count()
       assert.equal(extend > 0, manage, 'Extend is offered to a manager only')

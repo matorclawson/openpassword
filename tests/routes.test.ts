@@ -14,3 +14,8 @@ test('every address used before redirects to a page that exists', async () => {
   const block = /const paths: Record<Tab, string> = \{([^}]+)\}/.exec(readFileSync('app/page.tsx', 'utf8'))![1]
   for (const [, path] of block.matchAll(/'(\/[a-z/-]*)'/g)) assert.ok(existsSync('app' + path + '/page.tsx'), path)
 })
+
+test('console links to an agent access entry use its current address', () => {
+  for (const f of ['app/page.tsx', 'app/bundle-page.tsx', 'app/activity-names.ts'])
+    assert.doesNotMatch(readFileSync(f, 'utf8'), /['"`]\/(grants|agent-access)\b/, f)
+})
