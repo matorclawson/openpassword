@@ -446,3 +446,13 @@ dialog.palette {
     min-height: var(--control);
   }
 }
+
+@media (max-width: 800px) {
+  .desk > header {
+    top: 14px;
+  }
+}
+.vaultPane :is(.recordActions button, .recordHeader button, .copyReference),
+html .desk select {
+  border: 1.5px solid var(--ink-rule);
+}
