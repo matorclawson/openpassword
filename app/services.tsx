@@ -365,7 +365,8 @@ function AccessDrawer({
       // The pane is part of the page: opening it does not take the focus.
       const held = document.activeElement as HTMLElement | null
       sheet.show()
-      held?.focus({ preventScroll: true })
+      if (held && held !== document.body) held.focus({ preventScroll: true })
+      else (document.activeElement as HTMLElement | null)?.blur()
     }
     return () => sheet.close()
   }, [])

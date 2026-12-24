@@ -124,8 +124,7 @@ dl.arguments,
 section.updates.card,
 section.privateHome,
 .statTile,
-.teamJourney,
-.authentication article {
+.teamJourney {
   border: 1.5px solid var(--ink-rule);
   background: var(--surface);
   box-shadow: none;
@@ -174,8 +173,8 @@ button.danger:active,
   box-shadow: var(--switch-down);
 }
 /* The plain buttons of a page or a dialog are switches too; rows, tabs and text actions are not. */
-.desk .canvas button:not([class], .serviceCard.people button, .itemMenu button, .teamHome button, .segmented button),
-dialog button:not([class], [aria-label^='Close'], .templateGallery button, .segmented button),
+.desk .canvas button:not([class], [aria-label^='Close'], .serviceCard.people button, .itemMenu button, .teamHome button, .segmented button),
+dialog button:not([class], [aria-label^='Close'], .templateGallery button, .segmented button, [aria-label^='Close']),
 .desk a.button {
   border: 1.5px solid var(--ink-rule);
   box-shadow: var(--switch);
@@ -574,4 +573,14 @@ html[data-palette='dark'] .identity {
 .vaultSplit .directoryTools > span::before {
   content: '// ';
   color: var(--color-primary);
+}
+
+/* The sign-in picture is cut from the same dark stock as the rail, and its button reads as every primary does. */
+.login .loginArt {
+  background: #1b1a18;
+}
+.login .primary,
+.loginForm .primary,
+.loginForm > button.primary {
+  color: #fff;
 }
