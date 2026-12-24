@@ -1,6 +1,7 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
 import { checkWorkspaceSwitch } from './workspace-check.ts'
+import { checkShortcuts } from './shortcut-check.ts'
 import { checkPinnedRequests } from './pinned-check.ts'
 import { checkLoginApproval } from './login-check.ts'
 import {
@@ -150,6 +151,9 @@ try {
       await p.getByText('Engineering', { exact: true }).waitFor()
       // Before any passkey: a second workspace shows nothing of this one, and the switcher follows the owner's order.
       await checkWorkspaceSwitch(p, origin, 'Engineering')
+      const back = p.url()
+      await checkShortcuts(p, origin)
+      await p.goto(back)
       await p.getByRole('link', { name: /^Engineering/ }).click()
       await p.getByRole('button', { name: 'Edit label' }).click()
       const labelForm = p.getByRole('dialog', { name: 'Edit connection label' })

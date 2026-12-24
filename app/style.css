@@ -3575,3 +3575,8 @@ dialog:not(.drawer) .formFoot {
 .desk nav.crumbs a::after {
   content: none;
 }
+.desk nav.crumbs li {
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+}
