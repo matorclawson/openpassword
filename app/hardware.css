@@ -529,3 +529,49 @@ html[data-palette='dark'] .identity {
     margin-top: 8px;
   }
 }
+
+/* The switchboard: the third pane, beside the service. */
+@media (min-width: 1280px) {
+  dialog.drawer.switchboard {
+    position: fixed;
+    inset: 91px 0 0 auto;
+    width: 400px;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-left: 1.5px solid var(--ink-rule);
+    box-shadow: none;
+    background: var(--color-card);
+    color: var(--ink);
+    z-index: 2;
+  }
+  .desk .canvas:has(.switchboard) {
+    max-width: none;
+    margin: 0;
+    padding: 0 400px 0 0;
+  }
+  .desk .canvas:has(.switchboard) .vaultSplit {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .switchboard > header::before {
+    content: 'TOOL SWITCHBOARD';
+    font: 600 10px var(--font-mono);
+    letter-spacing: 0.12em;
+    color: var(--quiet);
+  }
+  .switchboard > header {
+    display: grid;
+    justify-content: start;
+    gap: 2px;
+  }
+  .switchboard h2 {
+    font-size: 1rem;
+  }
+}
+
+/* Etched ticks mark the counted sections. */
+.vaultSplit .directoryTools > span::before {
+  content: '// ';
+  color: var(--color-primary);
+}

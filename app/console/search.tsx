@@ -84,7 +84,8 @@ export function Search({ w }: { w: Workspace }) {
 
   useEffect(() => {
     const open = () => {
-      if (document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog:modal')) return
+      if (document.querySelector('[data-unsaved]') && !confirm('Discard the changes you have not saved?')) return
       // Emptied before it shows, so the first key lands in an empty box.
       flushSync(() => {
         show(true)

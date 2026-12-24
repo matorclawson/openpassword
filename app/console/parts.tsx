@@ -1,6 +1,5 @@
 'use client'
 import { useState } from 'react'
-import { Vault } from 'lucide-react'
 export function ExpiryField({
   label,
   name,
@@ -35,11 +34,20 @@ export function ExpiryField({
     </div>
   )
 }
+// The product's emblem: a pin-tumbler lock, three pins in a cylinder over its keyway.
+function Emblem() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="17" height="17" rx="2" />
+      <path d="M8 3.5v7M12 3.5v10M16 3.5v5M8 13v1M12 16v1M16 11v1M3.5 17.5h17" />
+    </svg>
+  )
+}
 export function Brand({ home = false }: { home?: boolean }) {
   const mark = (
     <>
       <span>
-        <Vault size={26} />
+        <Emblem />
       </span>
       OpenPassword
     </>

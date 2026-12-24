@@ -16,7 +16,7 @@ export function Keys({ search }: { search: () => void }) {
       if (!command && (e.metaKey || e.ctrlKey || e.altKey)) return
       if (!command && e.key !== '/' && e.key !== '?') return
       const typing = (e.target as HTMLElement).closest?.('input, textarea, select')
-      if (document.querySelector('dialog[open]') || (!command && typing)) return
+      if (document.querySelector('dialog:modal') || (!command && typing)) return
       e.preventDefault()
       // Cmd/Ctrl+K searches everything from anywhere; / stays with the page's own box when it has one.
       if (e.key === '?') sheet.current?.showModal()

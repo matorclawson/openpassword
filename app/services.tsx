@@ -19,6 +19,20 @@ export type Service = {
 export type Agent = { id: string; label: string; host?: string }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
+// Room for a third pane: the list, what the service is, and which tools an agent may call.
+const threePanes = '(min-width: 1280px)'
+function useThreePanes() {
+  const [wide, set] = useState(() => matchMedia(threePanes).matches)
+  useEffect(() => {
+    const media = matchMedia(threePanes)
+    const read = () => set(media.matches)
+    read()
+    media.addEventListener('change', read)
+    return () => media.removeEventListener('change', read)
+  }, [])
+  return wide
+}
+
 export const isService = (id: string) => id.startsWith('mcp_')
 const hostOf = (url: string) => new URL(url).host
 // A day's calls: a whole number the server accepts.
@@ -93,7 +107,11 @@ export function ServiceDetail({
   const [drawer, D] = useState<string | null>(null),
     [saved, V] = useState(''),
     [error, E] = useState(''),
-    [busy, B] = useState(false)
+    [busy, B] = useState(false),
+    // Counts saves and cancels, so that the pane starts again from what the service holds now.
+    [round, R] = useState(0)
+  const wide = useThreePanes()
+  const beside = wide && agents.length > 0 && service.tools.length > 0
   async function work(f: () => Promise<unknown>) {
     B(true)
     E('')
@@ -237,17 +255,23 @@ export function ServiceDetail({
           </div>
         </div>
       </section>
-      {drawer !== null && (
+      {(drawer !== null || beside) && (
         <AccessDrawer
+          key={(beside ? 'pane ' : 'sheet ') + (drawer ?? '') + ' ' + round}
+          beside={beside}
           service={service}
           agents={agents}
           first={drawer || agents.find((a) => !given.some((g) => g.id === a.id))?.id || agents[0]?.id || ''}
           request={request}
-          close={() => D(null)}
-          done={async (text) => {
+          close={() => {
             D(null)
+            R((n) => n + 1)
+          }}
+          done={async (text) => {
             V(text)
             await reload()
+            D(null)
+            R((n) => n + 1)
           }}
           reload={reload}
         />
@@ -311,7 +335,9 @@ function AccessDrawer({
   close,
   done,
   reload,
+  beside,
 }: {
+  beside: boolean
   service: Service
   agents: Agent[]
   first: string
@@ -332,7 +358,16 @@ function AccessDrawer({
     [more, M] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    dialog.current?.showModal()
+    const sheet = dialog.current
+    if (!sheet) return
+    if (!beside) sheet.showModal()
+    else {
+      // The pane is part of the page: opening it does not take the focus.
+      const held = document.activeElement as HTMLElement | null
+      sheet.show()
+      held?.focus({ preventScroll: true })
+    }
+    return () => sheet.close()
   }, [])
   const saved = JSON.stringify(draftOf(service, agent))
   const dirty = JSON.stringify(draft) !== saved || also.length > 0
@@ -414,10 +449,30 @@ function AccessDrawer({
       (!only || draft.tools[t.name]?.on) &&
       (t.name + ' ' + t.description).toLowerCase().includes(filter.toLowerCase()),
   )
+  // Beside the page nothing stops a click elsewhere, so unsaved switches are asked about before one leaves them.
+  const unsaved = beside && dirty
+  useEffect(() => {
+    if (!unsaved) return
+    const leave = (e: Event) => {
+      const to = (e.target as HTMLElement).closest('a[href], .serviceCard.people button, .primary, .signout')
+      if (!to || dialog.current?.contains(to)) return
+      if (confirm('Discard the changes you have not saved?')) return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const unload = (e: Event) => e.preventDefault()
+    document.addEventListener('click', leave, true)
+    window.addEventListener('beforeunload', unload)
+    return () => {
+      document.removeEventListener('click', leave, true)
+      window.removeEventListener('beforeunload', unload)
+    }
+  }, [unsaved])
   return (
     <dialog
       ref={dialog}
-      className="drawer"
+      data-unsaved={unsaved || undefined}
+      className={beside ? 'drawer switchboard' : 'drawer'}
       aria-label={'Agent access to ' + service.label}
       onCancel={(e) => {
         e.preventDefault()
@@ -426,9 +481,11 @@ function AccessDrawer({
     >
       <header>
         <h2>Agent access to {service.label}</h2>
-        <button type="button" aria-label="Close" onClick={() => discard() && close()}>
-          <X size={18} />
-        </button>
+        {!beside && (
+          <button type="button" aria-label="Close" onClick={() => discard() && close()}>
+            <X size={18} />
+          </button>
+        )}
       </header>
       <div className="drawerBody">
         <label>
@@ -631,9 +688,11 @@ function AccessDrawer({
             {count(chosen.length, 'tool')} selected
             {dirty ? ' · not saved' + (completed.length ? ' for ' + targets.map(name).join(', ') : '') : ''}
           </span>
-          <button type="button" onClick={() => discard() && close()}>
-            Cancel
-          </button>
+          {(!beside || dirty) && (
+            <button type="button" onClick={() => discard() && close()}>
+              Cancel
+            </button>
+          )}
           <button
             type="button"
             className="primary"
