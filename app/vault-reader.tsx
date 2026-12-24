@@ -46,6 +46,7 @@ type Props = {
   agents: Agent[]
   // Provider accounts are listed with the items and opened like them.
   accounts: Connection[]
+  accountSearchText: (account: Connection) => string
   accountRow: (c: Connection, current: boolean) => React.ReactNode
   accountPage: (c: Connection) => React.ReactNode
   path: string
@@ -133,6 +134,7 @@ export function VaultReader({
   relationships,
   agents,
   accounts,
+  accountSearchText,
   accountRow,
   accountPage,
 }: Props) {
@@ -148,11 +150,11 @@ export function VaultReader({
   const writable = role !== 'viewer'
   const services = useServices(request, role === 'owner', revision)
   const listed =
-    page === 1 && (category === '' || category === 'provider_account')
-      ? accounts.filter((c) => (c.label + ' ' + c.identity).toLowerCase().includes(q.toLowerCase()))
+    category === '' || category === 'provider_account'
+      ? accounts.filter((c) => accountSearchText(c).toLowerCase().includes(q.toLowerCase()))
       : []
   const connected =
-    page === 1 && (category === '' || category === 'connected_service')
+    category === '' || category === 'connected_service'
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
       : []
   // Services and provider accounts are not stored items, so their categories ask the item list for nothing.
@@ -302,10 +304,10 @@ export function VaultReader({
             </span>
           </div>
           {services.error && <p role="alert">{services.error}</p>}
-          {connected.map((s) => (
+          {page === 1 && connected.map((s) => (
             <ServiceRow key={s.id} service={s} current={s.id === id} />
           ))}
-          {listed.map((c) => (
+          {page === 1 && listed.map((c) => (
             <div key={c.id}>{accountRow(c, c.id === id)}</div>
           ))}
           {error ? (

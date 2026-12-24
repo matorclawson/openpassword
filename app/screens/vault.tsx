@@ -21,6 +21,9 @@ export function VaultScreen() {
         open={show}
         agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
         accounts={w.connections}
+        accountSearchText={(c) =>
+          [c.label, c.identity, w.providers[c.provider]?.name, c.vault_item?.title].join(' ')
+        }
         accountRow={(c, current) => <AccountRow w={w} c={c} current={current} />}
         accountPage={(c) => <AccountDetail w={w} c={c} show={show} give={startGrant} />}
         relationships={(item) => {

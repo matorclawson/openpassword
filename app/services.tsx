@@ -241,7 +241,7 @@ export function ServiceDetail({
         <AccessDrawer
           service={service}
           agents={agents}
-          first={drawer || agents.find((a) => !given.some((g) => g.id === a.id))?.id || agents[0].id}
+          first={drawer || agents.find((a) => !given.some((g) => g.id === a.id))?.id || agents[0]?.id || ''}
           request={request}
           close={() => D(null)}
           done={async (text) => {
@@ -324,6 +324,7 @@ function AccessDrawer({
     [draft, F] = useState(() => draftOf(service, first)),
     [seen, V] = useState(() => seenOf(service)),
     [also, O] = useState<string[]>([]),
+    [completed, K] = useState<string[]>([]),
     [filter, Q] = useState(''),
     [busy, B] = useState(false),
     [error, E] = useState('')
@@ -333,41 +334,78 @@ function AccessDrawer({
   }, [])
   const saved = JSON.stringify(draftOf(service, agent))
   const dirty = JSON.stringify(draft) !== saved || also.length > 0
-  const chosen = service.tools.filter((t) => draft.tools[t.name]?.on)
+  const offered = seenOf(service)
+  const changed = Object.keys(draft.tools).filter((tool) => draft.tools[tool].on && seen[tool] !== offered[tool])
+  const chosen = service.tools.filter((t) => draft.tools[t.name]?.on && seen[t.name] === t.digest)
+  const eligible = new Set(agents.map((a) => a.id))
+  const targets = [agent, ...also].filter((id) => !completed.includes(id))
+  const primaryMissing = !eligible.has(agent)
+  const agentUnavailable = targets.includes(agent) && primaryMissing
+  const additionalUnavailable = targets.some((id) => id !== agent && !eligible.has(id))
   const had = service.grants.some((g) => g.grant_id === agent)
   const name = (id: string) => agents.find((a) => a.id === id)?.label ?? id
   const discard = () => !dirty || confirm('Discard the changes you have not saved?')
   const set = (tool: string, change: Partial<Choice>) =>
     F({ ...draft, tools: { ...draft.tools, [tool]: { ...draft.tools[tool], ...change } } })
-  const choose = (on: (t: Tool) => boolean) =>
-    F({ ...draft, tools: Object.fromEntries(service.tools.map((t) => [t.name, { ...draft.tools[t.name], on: on(t) }])) })
+  const selectTool = (tool: Tool, on: boolean) => {
+    if (seen[tool.name] === tool.digest) {
+      set(tool.name, { on })
+      return
+    }
+    F({ ...draft, tools: { ...draft.tools, [tool.name]: { on } } })
+    V({ ...seen, [tool.name]: tool.digest })
+  }
+  const choose = (allow: (t: Tool) => boolean) => {
+    const tools = { ...draft.tools }
+    const digests = { ...seen }
+    for (const tool of service.tools) {
+      const choice = tools[tool.name]
+      const changedDigest = Object.hasOwn(seen, tool.name) && seen[tool.name] !== tool.digest
+      // Bulk choices may clear a changed tool, but only the individual switch accepts its new wording.
+      tools[tool.name] = { ...choice, on: allow(tool) && (!changedDigest || !!choice?.on) }
+      if (!changedDigest) digests[tool.name] = tool.digest
+    }
+    F({ ...draft, tools })
+    V(digests)
+  }
+  const clearChanged = () => {
+    const tools = { ...draft.tools }
+    for (const name of changed) delete tools[name]
+    F({ ...draft, tools })
+  }
   async function save() {
+    if (busy || agentUnavailable || additionalUnavailable || changed.length || !targets.length) return
     B(true)
     E('')
     const tools = chosen.map((t) => ({
       name: t.name,
-      digest: seen[t.name] ?? t.digest,
+      digest: seen[t.name],
       ask: draft.tools[t.name].ask ?? (draft.every || !t.read_only),
       daily_cap: draft.tools[t.name].cap ?? draft.cap,
     }))
-    const targets = [agent, ...also],
-      kept: string[] = []
+    const kept: string[] = []
     try {
       for (const id of targets) {
         await request('admin/mcp/' + service.id + '/grants', { grant_id: id, tools })
-        kept.push(name(id))
+        kept.push(id)
       }
-      await done(
-        tools.length
-          ? 'Saved. ' + kept.join(', ') + ' can use ' + count(tools.length, 'tool') + ' of ' + service.label + '.'
-          : 'Saved. ' + kept.join(', ') + ' can no longer use ' + service.label + '.',
-      )
     } catch (e) {
-      E((kept.length ? 'Saved for ' + kept.join(', ') + ' only. ' : 'Nothing was saved. ') + (e as Error).message)
+      const savedIds = [...completed, ...kept]
+      K(savedIds)
+      E((savedIds.length ? 'Saved for ' + savedIds.map(name).join(', ') + ' only. ' : 'Nothing was saved. ') + (e as Error).message)
       await reload()
+      return
     } finally {
       B(false)
     }
+    const names = kept.map(name).join(', ')
+    await done(
+      completed.length
+        ? 'Saved for ' + names + '. Earlier changes were kept for ' + completed.map(name).join(', ') + '.'
+        : tools.length
+          ? 'Saved. ' + names + ' can use ' + count(tools.length, 'tool') + ' of ' + service.label + '.'
+          : 'Saved. ' + names + ' can no longer use ' + service.label + '.',
+    )
   }
   const shown = service.tools.filter((t) => (t.name + ' ' + t.description).toLowerCase().includes(filter.toLowerCase()))
   return (
@@ -397,9 +435,15 @@ function AccessDrawer({
               F(draftOf(service, e.target.value))
               V(seenOf(service))
               O([])
+              K([])
               E('')
             }}
           >
+            {primaryMissing && (
+              <option value={agent} disabled>
+                Selected agent is unavailable{completed.includes(agent) ? ' (saved)' : ''}
+              </option>
+            )}
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.label}
@@ -408,6 +452,7 @@ function AccessDrawer({
             ))}
           </select>
         </label>
+        {agentUnavailable && <p role="status">Select an available agent to save access.</p>}
         <div className="presets" role="group" aria-label="Quick choices">
           <button type="button" onClick={() => choose((t) => t.read_only)}>
             All read-only
@@ -415,7 +460,12 @@ function AccessDrawer({
           <button type="button" onClick={() => choose(() => true)}>
             Select all
           </button>
-          <button type="button" onClick={() => choose(() => false)}>
+          <button type="button" onClick={() => {
+            F({
+              ...draft,
+              tools: Object.fromEntries(Object.entries(draft.tools).map(([name, choice]) => [name, { ...choice, on: false }])),
+            })
+          }}>
             Clear
           </button>
         </div>
@@ -440,6 +490,12 @@ function AccessDrawer({
         </div>
         <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
         <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
+        {!!changed.length && (
+          <div>
+            <p role="status">Some selected tools changed or are no longer offered. Review and select them again, or clear those selections.</p>
+            <button type="button" onClick={clearChanged}>Clear changed selections</button>
+          </div>
+        )}
         <ul className="toolList">
           {shown.map((t) => (
             <li key={t.name}>
@@ -447,13 +503,13 @@ function AccessDrawer({
                 type="checkbox"
                 role="switch"
                 aria-label={'Allow ' + t.name}
-                checked={!!draft.tools[t.name]?.on}
-                onChange={(e) => set(t.name, { on: e.target.checked })}
+                checked={!!draft.tools[t.name]?.on && seen[t.name] === t.digest}
+                onChange={(e) => selectTool(t, e.target.checked)}
               />
               <div>
                 <ToolText
                   tool={t}
-                  open={
+                  open={seen[t.name] === t.digest && (
                     <div className="defaults">
                       <label>
                         Ask me
@@ -480,7 +536,7 @@ function AccessDrawer({
                         />
                       </label>
                     </div>
-                  }
+                  )}
                 />
               </div>
             </li>
@@ -489,6 +545,15 @@ function AccessDrawer({
       </div>
       <footer>
         {error && <p role="alert">{error}</p>}
+        {!!completed.length && <p>Changes here apply to agents whose access has not been saved yet.</p>}
+        {additionalUnavailable && (
+          <div>
+            <p role="status">An additional agent is no longer available.</p>
+            <button type="button" onClick={() => O(also.filter((id) => eligible.has(id)))}>
+              Remove unavailable agents from this change
+            </button>
+          </div>
+        )}
         {agents.length > 1 && (
           <div className="also">
             <span>Same for</span>
@@ -499,10 +564,11 @@ function AccessDrawer({
                   <input
                     type="checkbox"
                     checked={also.includes(a.id)}
+                    disabled={completed.includes(a.id)}
                     onChange={(e) => O(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}
                   />
                   {a.label}
-                  {service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
+                  {completed.includes(a.id) ? ' (saved)' : service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
                 </label>
               ))}
           </div>
@@ -514,7 +580,12 @@ function AccessDrawer({
           <button type="button" onClick={() => discard() && close()}>
             Cancel
           </button>
-          <button type="button" className="primary" disabled={busy || !dirty || (!chosen.length && !had)} onClick={() => void save()}>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || agentUnavailable || additionalUnavailable || !!changed.length || !targets.length || !dirty || (!chosen.length && !had)}
+            onClick={() => void save()}
+          >
             {chosen.length || !had ? 'Save access' : 'Remove access'}
           </button>
         </div>
