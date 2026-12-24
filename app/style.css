@@ -1722,13 +1722,8 @@ html[data-palette='dark'] .recordMark {
 }
 .recordLayout {
   display: grid;
-  grid-template-columns: minmax(0, 2.25fr) minmax(175px, 1fr);
-  gap: clamp(22px, 3vw, 46px);
-}
-.recordContext {
-  align-self: start;
-  border-left: 1px solid var(--line);
-  padding-left: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
 }
 .recordContext .readerMeta {
   display: grid;
@@ -1772,14 +1767,6 @@ html[data-palette='dark'] .recordMark {
   }
   .directoryCover {
     gap: 14px;
-  }
-  .recordLayout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
-  }
-  .recordContext {
-    border-left: 0;
-    padding-left: 0;
   }
   .recordContext .readerMeta {
     display: flex;
