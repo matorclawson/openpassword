@@ -2268,6 +2268,12 @@ article.linked {
   border-bottom: 2px solid transparent;
   white-space: nowrap;
 }
+@media (max-width: 640px) {
+  .spaceTabs {
+    flex-wrap: wrap;
+    padding-inline: 14px;
+  }
+}
 .spaceTabs a[aria-current='page'] {
   color: var(--ink);
   border-bottom-color: var(--color-secondary, currentColor);

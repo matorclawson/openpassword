@@ -7,10 +7,12 @@ import { useConsole } from '../console/context'
 export function Section({
   above,
   below,
+  searchable = true,
   children,
 }: {
   above?: ReactNode
   below?: ReactNode
+  searchable?: boolean
   children: ReactNode
 }) {
   const { tab, creation, busy, active, error, modal, q, Q, search } = useConsole()
@@ -51,10 +53,10 @@ export function Section({
       {error && !modal && error}
       {above}
       <section className="panel">
-        {/* A one-subject settings page names itself once, in its own heading. */}
-        {tab !== 'Security' && tab !== 'Applications' && (
+        {(searchable || tab === 'Consumption') && (
         <div className="toolbar">
-          <h2>
+          {/* A one-subject settings page names itself once, in its own heading. */}
+          {tab === 'Applications' ? <span /> : <h2>
             {(
               {
                 'Agent access': 'Agent access',
@@ -63,8 +65,8 @@ export function Section({
                 Consumption: 'Usage report',
               } as Partial<Record<typeof tab, string>>
             )[tab] ?? 'Recent events'}
-          </h2>
-          {tab !== 'Consumption' && (
+          </h2>}
+          {searchable && tab !== 'Consumption' && (
             <label className="search">
               <Search size={15} />
               <input

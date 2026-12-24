@@ -148,9 +148,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener('storage', locked)
     function key(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k' && search.current) {
         e.preventDefault()
-        search.current?.focus()
+        search.current.focus()
       }
     }
     window.addEventListener('keydown', key)
