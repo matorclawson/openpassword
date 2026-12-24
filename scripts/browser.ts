@@ -472,7 +472,7 @@ try {
       assert.equal(await ticketArea.locator('pre.setupCommand').innerText(), hostCommands(brokerOrigin, digests))
       // Both digests are shown. This server runs from a checkout, not a packaged release, so no release page is linked
       // (one that does not exist would be a dead link) and the caption says the digests are only this server's claim.
-      const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
+      const version = (await (await p.request.get(origin + '/api/admin/workspace')).json()).version
       assert.equal(await ticketArea.locator('.cliDigest code.installerDigest').innerText(), digests.installer)
       assert.equal(await ticketArea.locator('.cliDigest code.commandDigest').innerText(), digests.cli)
       assert.equal(await ticketArea.getByRole('link', { name: 'v' + version + ' release page' }).count(), 0)
