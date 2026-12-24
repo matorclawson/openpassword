@@ -241,6 +241,8 @@ try {
         // Opened without the signed-in session, last so the number follows the screens above.
         ['sign-in', '/'],
       ]
+      // A page without the signed-in session, kept open for the whole run.
+      const stranger = await (await browser.newContext()).newPage()
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {
           await page.setViewportSize({ width, height })
@@ -252,7 +254,11 @@ try {
             const [name, path, act] = screen
             const file = String(n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
             const signedOut = name === 'sign-in'
-            const shown = signedOut ? await (await browser.newContext({ viewport: { width, height }, colorScheme: scheme })).newPage() : page
+            const shown = signedOut ? stranger : page
+            if (signedOut) {
+              await stranger.setViewportSize({ width, height })
+              await stranger.emulateMedia({ colorScheme: scheme })
+            }
             await shown.goto(origin + path)
             await shown.locator(signedOut ? 'h1:visible, h2:visible' : 'main h1:visible, main h2:visible').first().waitFor()
             await delay(700)
@@ -262,7 +268,6 @@ try {
             const over = await shown.locator('dialog[open]').count()
             await shown.screenshot({ path: join(out, file), fullPage: !over, animations: 'disabled' })
             console.log(file, await shown.evaluate(() => document.documentElement.scrollHeight))
-            if (signedOut) await shown.context().close()
           }
         }
     } finally {
