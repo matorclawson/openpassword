@@ -1,24 +1,17 @@
 'use client'
 import { TeamOverview } from './team-overview'
 import { PrivateVault } from './private-vault'
-import { CopyableValue } from './copyable'
-import { Choice } from './choice'
-import { NewItem } from './new-item'
 import { itemBody, templates } from './item-templates'
-import { usePasskey } from './passkeys-client'
 import { ConsoleLogin } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
-import { describeAction } from './action-words'
 import { revokeGone, revokeTarget } from './revoke-target'
 import { BundlePage } from './bundle-page'
 import { DepositPage } from './deposit-page'
 import { HostRequestPage } from './host-request-page'
 import { budgetMicro, rateMicro } from './money'
-import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
-import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
 import { watchActivity } from './activity-feed'
 import { describeActivityId } from './activity-names'
@@ -26,39 +19,36 @@ import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { RemoteMcp } from './remote-mcp'
 import { UpdatesPanel } from './updates-panel'
-import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
+import { grantSendLimit } from './send-limit'
 import { sealInput } from './intake'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Vault,
   Menu,
-  KeyRound,
-  Blocks,
   Activity,
-  Unplug,
-  ShieldCheck,
-  ArrowUpRight,
   Search,
   Plus,
   ChevronRight,
-  Building2,
   Download,
   LockKeyhole,
   LogOut,
-  Layers,
   Command,
   X,
   RefreshCw,
 } from 'lucide-react'
 import { request } from './console/api'
-import { Brand, ExpiryField, RevokeButton } from './console/parts'
+import { Brand } from './console/parts'
+import { ConsoleDialog } from './console/dialog'
+import { AgentLinks, grantState } from './console/grants'
+import { AgentAccessList, AgentAccessNotices } from './screens/agent-access'
+import { ConnectionList, ConnectionMetrics } from './screens/connections'
 import { WorkspaceSettings } from './screens/workspace-settings'
 import { approvalCards } from './screens/approval-cards'
 import { Approvals } from './screens/approvals'
 import { ActivityScreen } from './screens/activity'
 import { paths, spaces, tabs, type Tab } from './console/nav'
-import { approvalWords, budgetActions, draftActions, googleScopes, readsOnly, stamp } from './console/words'
-import type { Approval, Connection, Grant, Workspace } from './console/types'
+import { readsOf } from './console/words'
+import type { Connection, Workspace } from './console/types'
 import type { Provider } from '../packages/connectors'
 export default function Page() {
   const pathname = usePathname()
@@ -547,11 +537,7 @@ export default function Page() {
     expired = w.connections.filter(
       (c) => c.active && c.access_expires_at && c.access_expires_at <= Date.now(),
     ),
-    name = w.workspaces.find((x) => x.id === w.tenant)?.label,
-    selectedConnection = w.connections.find((x) => x.id === grantId)
-  // What a request from an agent starts with: the operations that only read and so never ask the owner each time.
-  const readsOf = (c?: Connection) =>
-    c ? w.providers[c.provider].actions.filter(readsOnly).map((a) => a.id) : []
+    name = w.workspaces.find((x) => x.id === w.tenant)?.label
   const includes = (...values: string[]) => values.join(' ').toLowerCase().includes(q.toLowerCase())
   const list = w.connections.filter((c) =>
     includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
@@ -559,54 +545,6 @@ export default function Page() {
   const { depositCard, approvalCard } = approvalCards({
     w, linked, scrolled, denying, deny: DN, busy, work, load, said: GV,
   })
-  const btn = (text: string, fn: () => void) => (
-    <button type="button" onClick={fn}>
-      {text}
-    </button>
-  )
-  // One way to revoke (usability rule 9): the same button on connections, agent access and members, named for what it
-  // revokes, then the same confirmation, which says what stops.
-  const revokeButton = (id: string, label: string) => (
-    <RevokeButton id={id} label={label} show={show} />
-  )
-  const target = modal === 'revoke' ? revokeTarget(w, selected) : undefined
-  const grantState = (g: Grant) =>
-    !g.active
-      ? 'Revoked'
-      : g.expires <= Date.now()
-        ? 'Expired'
-        : g.host_revoked
-          ? 'Computer removed'
-          : w.managed_hosts && !g.host
-            ? 'Needs a connected computer'
-            : 'Active'
-  // The colour of a state's pill; the word is always shown too.
-  const grantTone = (g: Grant) => {
-    const state = grantState(g)
-    return state === 'Active' ? 'ok' : state === 'Revoked' || state === 'Expired' ? 'bad' : 'warn'
-  }
-  const agentLinks = (c: Connection) => {
-    const grants = w.grants.filter((g) => g.connection_id === c.id)
-    return (
-      <div className="agentLinks">
-        <strong>Agent access visible to you</strong>
-        {grants.length ? (
-          <ul>
-            {grants.map((g) => (
-              <li key={g.id}>
-                <a href={'/agents#' + g.id}>{g.label}</a>
-                <small>
-                  {grantState(g)} · expires {stamp(g.expires)}
-                </small>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <small>No visible agent access.</small>
-        )}
-      </div>
-    )
-  }
   const startGrant = (c: Connection) => {
     show('grant')
     G(c.id)
@@ -821,7 +759,7 @@ export default function Page() {
                           <div key={c.id}>
                             <a href={'/connections#' + c.id}>{c.label}</a>
                             <small>{w.providers[c.provider].name} connection</small>
-                            {agentLinks(c)}
+                            <AgentLinks w={w} c={c} />
                           </div>
                         ))
                       ) : (
@@ -877,57 +815,10 @@ export default function Page() {
                 )}
               </div>
               {error && !modal && error}
-              {tab === 'Agent access' &&
-                !active.length &&
-                (expired.length ? (
-                  // A service that only ran out is not missing: say so and offer the fix in place.
-                  <div role="status">
-                    {expired.map((c) => (
-                      <p key={c.id}>
-                        Give access is off because {c.label} expired on{' '}
-                        {stamp(c.access_expires_at!)}.{' '}
-                        {c.manage
-                          ? btn('Extend ' + c.label, () => show('sharing', c.id))
-                          : 'Ask whoever manages it to extend it.'}
-                      </p>
-                    ))}
-                  </div>
-                ) : (
-                  <p role="status">
-                    Give access is off until there is a service to share:{' '}
-                    <a href="/connections">add a service account</a>.
-                  </p>
-                ))}
-              {pathname === '/device' && w.managed_hosts && (
-                <p role="status">
-                  This workspace takes no pairing codes: agents ask through a connected computer.
-                  Connect the agent’s computer under <a href="/settings">Workspace → Computers</a>,
-                  then run <code>openpassword pair</code> there; its request shows on{' '}
-                  <a href="/activity">Activity</a>.
-                </p>
+              {tab === 'Agent access' && (
+                <AgentAccessNotices {...{ w, active, expired, pathname, show }} />
               )}
-              {tab === 'Connections' && (
-                <div className="metrics">
-                  {[
-                    [Vault, 'Active connections', active.length],
-                    [
-                      KeyRound,
-                      'Active agent access',
-                      w.grants.filter((x) => grantState(x) === 'Active').length,
-                    ],
-                    [ShieldCheck, 'Awaiting approval', w.approvals.length],
-                  ].map(([I, label, n]) => {
-                    const Icon = I as typeof Vault
-                    return (
-                      <div key={String(label)}>
-                        <Icon size={19} />
-                        <span>{String(label)}</span>
-                        <strong>{String(n)}</strong>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+              {tab === 'Connections' && <ConnectionMetrics {...{ w, active }} />}
               <section className="panel">
                 <div className="toolbar">
                   <h2>
@@ -960,87 +851,12 @@ export default function Page() {
                   )}
                 </div>
                 {tab === 'Consumption' && <Consumption key={w.tenant} request={request} />}
-                {tab === 'Connections' &&
-                  (list.length ? (
-                    list.map((c) => (
-                      <article key={c.id} id={c.id} tabIndex={-1}>
-                        <div className="mark">
-                          <Layers />
-                        </div>
-                        <div className="grow">
-                          <strong>{c.label}</strong>
-                          <small>
-                            {w.providers[c.provider].name} · {c.source}
-                            {c.access_expires_at && ' · Access ends ' + stamp(c.access_expires_at)}
-                            {c.identity && ' · ' + c.identity}
-                            {c.manage &&
-                              ' · ' +
-                                {
-                                  private: 'Only you',
-                                  specific: 'Specific people',
-                                  organization: 'Whole organization',
-                                }[c.visibility]}
-                          </small>
-                          <details
-                            className="connectionAccess"
-                            open={
-                              (typeof window !== 'undefined' && location.hash === '#' + c.id) ||
-                              undefined
-                            }
-                          >
-                            <summary>Credential and agent access</summary>
-                            <small>Credential source</small>
-                            {c.vault_item ? (
-                              <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
-                            ) : c.private_source ? (
-                              <a href="/vault/private">Copy delegated from your private vault</a>
-                            ) : (
-                              <span>Stored on this provider connection</span>
-                            )}
-                            {agentLinks(c)}
-                            {active.some((x) => x.id === c.id) && (
-                              <button onClick={() => startGrant(c)}>Give an agent access</button>
-                            )}
-                          </details>
-                        </div>
-                        <span
-                          className={
-                            'pill ' +
-                            (!c.active || (c.access_expires_at && c.access_expires_at <= Date.now())
-                              ? 'bad'
-                              : 'ok')
-                          }
-                        >
-                          {!c.active
-                            ? 'Revoked'
-                            : c.access_expires_at && c.access_expires_at <= Date.now()
-                              ? 'Expired'
-                              : 'Active'}
-                        </span>
-                        {!!c.active && c.manage && (
-                          <div className="actions">
-                            {btn('Edit label', () => show('label', c.id))}
-                            {btn('Edit access', () => show('sharing', c.id))}
-                            {c.provider === 'google_workspace'
-                              ? btn('Reconnect', () => show('reconnect', c.id))
-                              : btn('Rotate', () => show('rotate', c.id))}
-                            {revokeButton(c.id, c.label)}
-                          </div>
-                        )}
-                      </article>
-                    ))
-                  ) : (
-                    <div className="empty">
-                      <Vault />
-                      <h3>{q ? 'No matching connections' : 'Your vault is ready'}</h3>
-                      <p>
-                        {q
-                          ? 'Try a provider or account name.'
-                          : 'Add a provider account, then give an agent access to the operations it needs.'}
-                      </p>
-                      {!q && btn('Browse integrations', () => go('Integrations'))}
-                    </div>
-                  ))}
+                {tab === 'Connections' && (
+                  <ConnectionList
+                    {...{ w, list, active, q, show, startGrant }}
+                    browse={() => go('Integrations')}
+                  />
+                )}
                 {tab === 'Integrations' && (
                   <ProviderDirectory
                     providers={w.providers}
@@ -1048,87 +864,9 @@ export default function Page() {
                     open={(id) => show('provider', id)}
                   />
                 )}
-                {tab === 'Agent access' &&
-                  (w.grants.length ? (
-                    w.grants
-                      .filter((g) => {
-                        const connection = w.connections.find((c) => c.id === g.connection_id)
-                        return includes(
-                          g.label,
-                          g.id,
-                          g.model || '',
-                          g.ops,
-                          connection?.label || '',
-                          connection?.vault_item?.title || '',
-                        )
-                      })
-                      .map((g) => (
-                        <article key={g.id} id={g.id} tabIndex={-1}>
-                          <KeyRound />
-                          <div className="grow">
-                            <strong>{g.label}</strong>
-                            <small>
-                              {g.host || 'Not tied to a computer'} ·{' '}
-                              <span className={'pill ' + grantTone(g)}>{grantState(g)}</span> ·
-                              Expires {stamp(g.expires)}
-                            </small>
-                            {(() => {
-                              const c = w.connections.find((c) => c.id === g.connection_id)
-                              return c ? (
-                                <div className="grantPath">
-                                  <span>
-                                    Provider connection{' '}
-                                    <a href={'/connections#' + c.id}>{c.label}</a>
-                                  </span>
-                                  <span>
-                                    Credential source{' '}
-                                    {c.vault_item ? (
-                                      <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
-                                    ) : c.private_source ? (
-                                      <a href="/vault/private">
-                                        Copy delegated from your private vault
-                                      </a>
-                                    ) : (
-                                      'Stored on connection'
-                                    )}
-                                  </span>
-                                </div>
-                              ) : (
-                                <small>Connection unavailable</small>
-                              )
-                            })()}
-                            <small>
-                              Can: {JSON.parse(g.ops).map(describeAction).join(', ')}
-                              {g.model && ' · Model ' + g.model}
-                              {!!g.add_missing_limit &&
-                                ' · A request with no length limit gets the agent access limit'}
-                            </small>
-                            {g.connected_at && (
-                              <small>Client connected {stamp(g.connected_at)}</small>
-                            )}
-                            <details>
-                              <summary>Details</summary>
-                              <small>
-                                Actions · {JSON.parse(g.ops).join(', ')}
-                                <br />
-                                Access ID · <code>{g.id}</code>
-                              </small>
-                            </details>
-                          </div>
-                          {g.active && g.expires > Date.now() ? revokeButton(g.id, g.label) : null}
-                        </article>
-                      ))
-                  ) : (
-                    <div className="empty">
-                      <KeyRound />
-                      <h3>No agent has access yet</h3>
-                      <p>
-                        {active.length
-                          ? 'Choose Give access to connect your first agent.'
-                          : 'Add a service account first.'}
-                      </p>
-                    </div>
-                  ))}
+                {tab === 'Agent access' && (
+                  <AgentAccessList {...{ w, active, includes, show }} />
+                )}
                 {tab === 'Approvals' && (
                   <Approvals
                     {...{ w, linked, given, busy, work, load, includes, depositCard, approvalCard }}
@@ -1150,7 +888,7 @@ export default function Page() {
                       AQ(id)
                       GV('')
                       // Reading only, to start: anything that writes stays one tick away and asks each time.
-                      C(readsOf(active[0]))
+                      C(readsOf(w, active[0]))
                     }}
                     review={() => go('Approvals')}
                   />
@@ -1160,705 +898,17 @@ export default function Page() {
                 <RemoteMcp
                   key={w.tenant}
                   request={request}
-                  agents={w.grants.filter((g) => grantState(g) === 'Active' && g.host)}
+                  agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
                 />
               )}
             </>
           )}
         </div>
       </main>
-      <dialog ref={dialog} onCancel={close} aria-labelledby="dialog-title">
-        <div className="dialogHead">
-          <h2 id="dialog-title">
-            {
-              (
-                {
-                  item: 'New item',
-                  deleteItem: 'Delete vault item',
-                  app: 'Register identity application',
-                  member: tokens ? 'Member access token' : 'Add workspace member',
-                  oauth:
-                    selected === 'notion'
-                      ? 'Connect Notion with OAuth'
-                      : 'Connect Google with OAuth',
-                  connection: 'Add a service account',
-                  provider: w.providers[selected]?.name,
-                  label: 'Edit connection label',
-                  sharing: 'Edit access',
-                  rotate: 'Rotate credential',
-                  reconnect: 'Reconnect with Google',
-                  revoke: 'Revoke access',
-                  grant: tokens ? 'Agent credentials' : 'Give an agent access',
-                  workspace: 'New workspace',
-                } as Record<string, string>
-              )[modal]
-            }
-          </h2>
-          <button aria-label="Close dialog" onClick={close}>
-            <X size={18} />
-          </button>
-        </div>
-        {modal === 'provider' ? (
-          <>
-            <p>{w.providers[selected]?.group}</p>
-            <ul>
-              {w.providers[selected]?.actions.map((a) => (
-                <li key={a.id}>
-                  <code>{a.id}</code>
-                  <small>{a.method === 'GET' ? 'Read' : 'Approval required'}</small>
-                </li>
-              ))}
-            </ul>
-            {
-              <button className="primary" onClick={() => M('connection')}>
-                Connect account <ArrowUpRight size={16} />
-              </button>
-            }
-          </>
-        ) : tokens ? (
-          <>
-            {modal === 'grant' &&
-              (() => {
-                const issued = w.grants.find((g) => g.id === selected)
-                if (!issued) return null
-                const connection = w.connections.find((c) => c.id === issued.connection_id)
-                return (
-                  <section className="itemPicker">
-                    <strong>
-                      {issued.label} can use {connection?.label || 'the provider connection'}
-                    </strong>
-                    <span>
-                      {JSON.parse(issued.ops).join(', ')}
-                      {issued.model && ' · ' + issued.model}
-                    </span>
-                    <span>Agent access expires {stamp(issued.expires)}</span>
-                    <a href={'/agents#' + issued.id} onClick={close}>
-                      View or revoke this agent access
-                    </a>
-                  </section>
-                )
-              })()}
-            <p>
-              {modal === 'member'
-                ? 'Send the sign-in address and token through a private channel. The token gives workspace access until you revoke the member.'
-                : modal === 'app'
-                  ? 'Copy the action-check credential now and provide it to the registered application.'
-                  : modal === 'grant' && !tokens.startsWith('{')
-                    ? 'On the client machine, set OPENPASSWORD_BROKER to this server, run openpassword connect and paste this single-use token. It expires within 10 minutes.'
-                    : 'Copy these credentials now. The access token expires in 15 minutes or when the agent access ends.'}
-            </p>
-            {modal === 'grant' && !tokens.startsWith('{') && (
-              <>
-                <a href="/openpassword-cli.cjs" download="openpassword">
-                  Download CLI (Node.js 24+)
-                </a>
-                <CopyableValue
-                  value={`export OPENPASSWORD_BROKER=${location.origin}\nopenpassword connect`}
-                  what="commands"
-                  multiline
-                />
-              </>
-            )}
-            {modal === 'member' ? (
-              <>
-                <p>Member sign-in address</p>
-                <CopyableValue value={location.origin + '/?member=1'} what="address" />
-                <p>Member access token</p>
-                <CopyableValue value={tokens} what="member token" masked="Member access token" />
-              </>
-            ) : (
-              <CopyableValue value={tokens} what="credentials" multiline />
-            )}
-          </>
-        ) : (
-          <form onSubmit={submit}>
-            {modal === 'connection' && (
-              <>
-                <label>
-                  Service (Required)
-                  <select value={selected} onChange={(e) => S(e.target.value)}>
-                    {Object.entries(w.providers).map(([id, p]) => (
-                      <option key={id} value={id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Account name (Required)
-                  <input name="label" required placeholder="Editorial account" />
-                  <small>Your own name for it.</small>
-                </label>
-                <label>
-                  Account email or ID (Required)
-                  <input name="external_identity" required placeholder="team@example.com" />
-                  <small>Whose account this key or password belongs to.</small>
-                </label>
-              </>
-            )}
-            {modal === 'connection' && resourceFields[selected] && (
-              <label key={selected}>
-                {resourceFields[selected].label} (
-                {resourceFields[selected].needed ? 'Required' : 'Optional'})
-                <input
-                  name="resources"
-                  required={resourceFields[selected].needed}
-                  placeholder={resourceFields[selected].example}
-                />
-                <small>Separate several with commas. {resourceFields[selected].help}</small>
-              </label>
-            )}
-            {modal === 'connection' &&
-              !sourceItem &&
-              selected === 'google_workspace' &&
-              btn('Sign in with Google instead', () => M('oauth'))}
-            {modal === 'connection' &&
-              !sourceItem &&
-              selected === 'notion' &&
-              btn('Authorize with Notion', () => M('oauth'))}
-            {modal === 'oauth' && (
-              <>
-                <p>Register this redirect URI in your OAuth client settings.</p>
-                <CopyableValue
-                  value={`${location.origin}/api/oauth/${selected === 'notion' ? 'notion' : 'google'}/callback`}
-                  what="address"
-                />
-                <label>
-                  Account name (Required)
-                  <input name="label" required />
-                </label>
-                <label>
-                  Client ID (Required)
-                  <input name="client_id" required />
-                </label>
-                <label>
-                  Client secret (Required)
-                  <input name="client_secret" type="password" required />
-                </label>
-                {selected !== 'notion' && (
-                  <>
-                    <label>
-                      Gmail label IDs it may read (Optional)
-                      <input name="resources" />
-                    </label>
-                    <label>
-                      What Google should allow (Required)
-                      <select name="scope">
-                        {googleScopes.map((v) => (
-                          <option key={v} value={'https://www.googleapis.com/auth/' + v}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
-                )}
-              </>
-            )}
-            {['connection', 'oauth'].includes(modal) && (
-              <Choice
-                name="ownership"
-                legend="Who owns it (Required)"
-                defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
-                options={[
-                  { value: 'personal', label: 'Me', hint: 'Private until shared' },
-                  ...(w.role === 'owner'
-                    ? [
-                        {
-                          value: 'organization',
-                          label: 'Organization',
-                          hint: 'Everyone in this workspace',
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            )}
-            {['connection', 'oauth'].includes(modal) && (
-              <ExpiryField label="Expires" name="expires_at" />
-            )}
-            {modal === 'label' && (
-              <label>
-                Connection label (Required)
-                <input
-                  name="label"
-                  defaultValue={
-                    w.connections.find((connection) => connection.id === selected)?.label
-                  }
-                  required
-                  onInput={(event) => {
-                    const input = event.currentTarget
-                    input.setCustomValidity(
-                      [...input.value.trim()].length > 200 ? 'Use at most 200 characters.' : '',
-                    )
-                  }}
-                />
-              </label>
-            )}
-            {modal === 'sharing' &&
-              (() => {
-                const c = w.connections.find((x) => x.id === selected)!
-                return (
-                  <>
-                    <label>
-                      Account name (Required)
-                      <input name="label" defaultValue={c.label} required />
-                    </label>
-                    <Choice
-                      name="visibility"
-                      legend="Who can use it (Required)"
-                      defaultValue={c.visibility}
-                      options={[
-                        ...(c.source !== 'Organization'
-                          ? [
-                              { value: 'private', label: 'Only me' },
-                              { value: 'specific', label: 'Specific people' },
-                            ]
-                          : []),
-                        { value: 'organization', label: 'Whole organization' },
-                      ]}
-                    />
-                    <ExpiryField
-                      label="Credential expiry"
-                      name="expires_at"
-                      initial={c.expires_at}
-                    />
-                    <ExpiryField
-                      label="Whole-organization sharing expiry"
-                      name="organization_expires_at"
-                      initial={c.organization_expires_at}
-                    />
-                    {c.source !== 'Organization' && (
-                      <fieldset>
-                        <legend>
-                          People with access when “Specific people” is selected (Optional)
-                        </legend>
-                        {w.directory.map((m) => (
-                          <div key={m.id}>
-                            <label>
-                              <input
-                                type="checkbox"
-                                name="recipients"
-                                value={m.id}
-                                defaultChecked={c.recipients.includes(m.id)}
-                              />
-                              {m.label}
-                            </label>
-                            <ExpiryField
-                              label={m.label + ' sharing expiry'}
-                              name={'expires/' + m.id}
-                              initial={c.recipient_expiries[m.id]}
-                            />
-                          </div>
-                        ))}
-                      </fieldset>
-                    )}
-                  </>
-                )
-              })()}
-            {['connection', 'rotate'].includes(modal) && w.role !== 'viewer' && (
-              <ItemPicker request={request} selected={sourceItem} select={setSourceItem} />
-            )}
-            {modal === 'rotate' && (
-              <p>Existing agent access will use the replacement credential.</p>
-            )}
-            {modal === 'reconnect' && (
-              <>
-                <p>
-                  Sign in to Google again as{' '}
-                  {w.connections.find((c) => c.id === selected)?.identity}. The connection and every
-                  agent access on it stay as they are; only its Google sign-in is renewed.
-                </p>
-                <label>
-                  What Google should allow
-                  <select name="scope" defaultValue="">
-                    <option value="">The same as before</option>
-                    {googleScopes.map((v) => (
-                      <option key={v} value={'https://www.googleapis.com/auth/' + v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  <small>Choose one only if Google should allow something else this time.</small>
-                </label>
-              </>
-            )}
-            {['connection', 'rotate'].includes(modal) && !sourceItem && (
-              <label>
-                {selected === 'supabase_data'
-                  ? 'Project and key, as JSON (Required)'
-                  : selected === 'twilio'
-                    ? 'Account SID and auth token, as SID:token (Required)'
-                    : 'Key or password from the service (Required)'}
-                <input type="password" autoComplete="new-password" name="secret" required />
-              </label>
-            )}
-            {modal === 'revoke' && (
-              <p>
-                {target ? (
-                  <>
-                    Revoke access for <strong>{target.label}</strong>? {target.effect}
-                  </>
-                ) : (
-                  revokeGone
-                )}
-              </p>
-            )}
-            {modal === 'deleteItem' && <p>Delete this vault item from the workspace?</p>}
-            {modal === 'item' && <NewItem key={selected} preset={selected || undefined} />}
-            {modal === 'app' && (
-              <>
-                <label>
-                  App name (Required)
-                  <input name="label" required />
-                </label>
-                <label>
-                  Return address, https (Required)
-                  <input name="callback" type="url" required />
-                  <small>Where the app receives the sign-in.</small>
-                </label>
-                <label>
-                  App ID or domain (Required)
-                  <input name="audience" required placeholder="app.example.com" />
-                  <small>The name the app expects to be called.</small>
-                </label>
-                <label>
-                  Valid for, in days (Required)
-                  <input name="days" type="number" min="1" max="365" defaultValue="30" required />
-                </label>
-              </>
-            )}
-            {modal === 'app' && (
-              <fieldset>
-                <legend>Let the app act for you (Optional)</legend>
-                {[
-                  ['conversation.read', 'Read conversations'],
-                  ['conversation.write', 'Write in conversations'],
-                  ['attention.write', 'Ask for your attention'],
-                ].map(([c, words]) => (
-                  <label key={c}>
-                    <input type="checkbox" name="classes" value={c} />
-                    {words} (Optional)
-                  </label>
-                ))}
-                <label>
-                  <input type="checkbox" name="member_write_allowed" />
-                  Let editors approve actions that write (Optional)
-                </label>
-              </fieldset>
-            )}
-            {modal === 'member' && (
-              <>
-                <label>
-                  Member name (Required)
-                  <input name="label" required />
-                </label>
-                <Choice
-                  name="role"
-                  legend="Role (Required)"
-                  defaultValue="viewer"
-                  options={[
-                    {
-                      value: 'viewer',
-                      label: 'Viewer',
-                      hint: 'Can see what exists and the history',
-                    },
-                    {
-                      value: 'editor',
-                      label: 'Editor',
-                      hint: 'Can open shared passwords and give access',
-                    },
-                  ]}
-                />
-              </>
-            )}
-            {modal === 'workspace' && (
-              <label>
-                Workspace name (Required)
-                <input name="label" required />
-              </label>
-            )}
-            {modal === 'grant' && (
-              <>
-                <label>
-                  Agent name (Required)
-                  <input
-                    name="label"
-                    required
-                    placeholder="Newsletter assistant"
-                    defaultValue={w.requests.find((r) => r.id === asked)?.label}
-                  />
-                  <small>
-                    {asked
-                      ? 'The name the agent gave; change it if you like.'
-                      : 'Your own name for it.'}
-                  </small>
-                </label>
-                <label>
-                  Service account (Required)
-                  <select
-                    value={grantId}
-                    onChange={(e) => {
-                      G(e.target.value)
-                      C(asked ? readsOf(w.connections.find((c) => c.id === e.target.value)) : [])
-                    }}
-                  >
-                    {active.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label} · {c.source}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <fieldset>
-                  <legend>What it may do (Required: pick at least one)</legend>
-                  <p>
-                    The agent acts through OpenPassword and never receives the service’s password or
-                    key.
-                  </p>
-                  {selectedConnection &&
-                    w.providers[selectedConnection.provider].actions.map((a) => (
-                      <label className="check" key={a.id}>
-                        <input
-                          type="checkbox"
-                          value={a.id}
-                          checked={checked.includes(a.id)}
-                          onChange={(e) =>
-                            C(
-                              e.target.checked
-                                ? [...checked, a.id]
-                                : checked.filter((x) => x !== a.id),
-                            )
-                          }
-                        />
-                        <span>
-                          {describeAction(a.id)}
-                          <small>
-                            {approvalWords(a, w.role === 'owner')}
-                            {a.id}
-                          </small>
-                        </span>
-                      </label>
-                    ))}
-                </fieldset>
-                {w.role === 'owner' && checked.some((op) => draftActions.includes(op)) && (
-                  <label>
-                    Unsent drafts it may make each day without asking (Optional)
-                    <input name="draft_limit" type="number" min="1" max="100" />
-                    <small>
-                      Up to this many a day (UTC) are made without asking you; a HubSpot change that
-                      names an audience still asks. Leave empty to be asked every time.
-                    </small>
-                  </label>
-                )}
-                {checked.some((op) => whatsappSendActions.includes(op)) && (
-                  <label>
-                    Twilio messages it may send each day (
-                    {checked.includes(templateSendAction) ? 'Required' : 'Optional'})
-                    <input
-                      name="send_limit"
-                      type="number"
-                      min={checked.includes(templateSendAction) ? 1 : 0}
-                      max="1000"
-                      required={checked.includes(templateSendAction)}
-                    />
-                    <small>
-                      Template and free-form sends count together, per day (UTC), whoever they are
-                      from or to, and you still approve each one.{' '}
-                      {checked.includes(templateSendAction)
-                        ? 'Template messages are never sent without this limit.'
-                        : 'Leave empty for no daily limit.'}
-                    </small>
-                  </label>
-                )}
-                {w.role === 'owner' && checked.some((op) => budgetActions.includes(op)) && (
-                  <label>
-                    Calls it may make without asking, until this access ends (Optional)
-                    <input name="call_budget" type="number" min="1" max="1000" />
-                    <small>
-                      Up to this many image calls or key reveals are made without asking you. Leave
-                      empty to be asked every time.
-                    </small>
-                  </label>
-                )}
-                <label>
-                  How long, in hours (Required)
-                  <input type="number" min="1" max="720" defaultValue="24" name="hours" required />
-                </label>
-                <div>
-                  {[
-                    ['1 day', 24],
-                    ['7 days', 168],
-                    ['30 days', 720],
-                  ].map(([words, hours]) => (
-                    <button
-                      key={words}
-                      type="button"
-                      onClick={(e) => {
-                        const field = e.currentTarget.form?.elements.namedItem(
-                          'hours',
-                        ) as HTMLInputElement
-                        field.value = String(hours)
-                      }}
-                    >
-                      {words}
-                    </button>
-                  ))}
-                </div>
-                {selectedConnection?.access_expires_at && (
-                  <small>
-                    Access ends no later than {stamp(selectedConnection.access_expires_at)}.
-                  </small>
-                )}
-                {!!selectedConnection &&
-                  checked.includes(selectedConnection.provider + '.chat') && (
-                    <fieldset>
-                      <legend>Use a model without asking each time (Optional)</legend>
-                      <label>
-                        Model (Optional)
-                        <input name="model" placeholder="The provider’s model name" />
-                        <small>Leave empty to be asked before each request.</small>
-                      </label>
-                      <label>
-                        Most requests (Required with a model)
-                        <input name="calls" type="number" min="1" max="10000" defaultValue="10" />
-                      </label>
-                      <label>
-                        Longest reply, in tokens (Required with a model)
-                        <input
-                          name="max_tokens"
-                          type="number"
-                          min="1"
-                          max="32768"
-                          defaultValue="1024"
-                        />
-                      </label>
-                      <label className="check">
-                        <input type="checkbox" name="add_missing_limit" />
-                        <span>
-                          If a request sets no length limit, use the agent access limit (Optional)
-                        </span>
-                      </label>
-                      <details>
-                        <summary>Spending limit (Optional)</summary>
-                        <label>
-                          Limit, US$, up to 1,000,000 (Required for a spending limit)
-                          <input name="budget" inputMode="decimal" placeholder="5.00" />
-                        </label>
-                        <label>
-                          Input price, US$ per million tokens, 0 to 1,000 (Required for a spending
-                          limit)
-                          <input name="input_rate" inputMode="decimal" />
-                        </label>
-                        <label>
-                          Output price, US$ per million tokens, 0 to 1,000 (Required for a spending
-                          limit, except embeddings)
-                          <input name="output_rate" inputMode="decimal" />
-                        </label>
-                        <label>
-                          <input type="checkbox" name="input_only" />
-                          Embeddings model with no output price (Optional)
-                        </label>
-                        <label>
-                          Web address of the price list (Required for a spending limit)
-                          <input name="price_source" type="url" />
-                        </label>
-                        <label>
-                          Date you read the price (Required for a spending limit)
-                          <input name="price_date" type="date" />
-                        </label>
-                      </details>
-                    </fieldset>
-                  )}
-                {w.managed_hosts ? (
-                  <label>
-                    Which agent request (Required)
-                    <select
-                      name="host_request"
-                      required
-                      defaultValue={asked}
-                      onChange={(e) => {
-                        // A name filled in from a request follows the request chosen; one the owner typed stays.
-                        if (!asked || !e.target.value) return
-                        const name = e.target.form!.elements.namedItem('label') as HTMLInputElement
-                        const labelOf = (id: string) => w.requests.find((r) => r.id === id)?.label
-                        if (name.value === labelOf(asked))
-                          name.value = labelOf(e.target.value) ?? ''
-                        AQ(e.target.value)
-                      }}
-                    >
-                      <option value="">Choose a waiting request</option>
-                      {w.requests.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.label} on {r.host} · {r.id}
-                        </option>
-                      ))}
-                    </select>
-                    <small>
-                      {w.requests.length
-                        ? 'The request the agent made from its computer.'
-                        : 'No agent is waiting. On the agent’s computer run openpassword pair; its request appears here and on Activity.'}
-                    </small>
-                  </label>
-                ) : (
-                  <>
-                    <Choice
-                      name="delivery"
-                      legend="How the agent receives it (Required)"
-                      defaultValue="enroll"
-                      options={[
-                        {
-                          value: 'enroll',
-                          label: 'A one-time code',
-                          hint: 'For the command-line client',
-                        },
-                        { value: 'api', label: 'API access tokens' },
-                      ]}
-                    />
-                    <label>
-                      Pairing code the agent showed (Optional)
-                      <input name="user_code" />
-                    </label>
-                  </>
-                )}
-              </>
-            )}
-            {error}
-            {modal === 'grant' && !checked.length && (
-              <p id="grant-blocked">
-                <small>Tick at least one thing it may do above to give access.</small>
-              </p>
-            )}
-            <button
-              className="primary"
-              disabled={
-                busy || (modal === 'grant' && !checked.length) || (modal === 'revoke' && !target)
-              }
-              aria-describedby={modal === 'grant' && !checked.length ? 'grant-blocked' : undefined}
-            >
-              {
-                (
-                  {
-                    item: 'Save item',
-                    deleteItem: 'Delete item',
-                    app: 'Register application',
-                    member: 'Create member token',
-                    oauth: selected === 'notion' ? 'Continue to Notion' : 'Continue to Google',
-                    connection: 'Save connection',
-                    label: 'Save label',
-                    sharing: 'Save changes',
-                    rotate: 'Rotate credential',
-                    reconnect: 'Continue to Google',
-                    grant: 'Give access',
-                    revoke: 'Revoke access',
-                    workspace: 'Create workspace',
-                  } as Record<string, string>
-                )[modal]
-              }
-            </button>
-          </form>
-        )}
-      </dialog>
+      <ConsoleDialog
+        {...{ w, dialog, modal, selected, grantId, tokens, checked, asked, sourceItem, active }}
+        {...{ busy, error, close, submit, M, S, G, C, AQ, setSourceItem }}
+      />
     </div>
   )
 }

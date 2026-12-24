@@ -1,3 +1,4 @@
+import type { Connection, Workspace } from './types'
 // How operations are put to a person.
 export const stamp = (n: number) => new Date(n).toLocaleString()
 // These may be allowed a number of unsent drafts a day without asking.
@@ -34,3 +35,7 @@ export function approvalWords(a: { id: string; method: string }, owner: boolean)
     return 'Asks you before each one, unless you allow unsent drafts below · '
   return 'Asks you before each one · '
 }
+
+// What a request from an agent starts with: the operations that only read and so never ask the owner each time.
+export const readsOf = (w: Workspace, c?: Connection) =>
+  c ? w.providers[c.provider].actions.filter(readsOnly).map((a) => a.id) : []
