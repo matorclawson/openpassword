@@ -234,8 +234,6 @@ try {
   }
   writeFileSync(join(out, 'contrast.json'), JSON.stringify(contrast, null, 2))
   for (const [path, heading] of [
-    ['integrations', 'Integrations'],
-    ['connections', 'Connections'],
     ['agent-access', 'Agent access'],
     ['consumption', 'Consumption'],
     ['activity', 'Activity'],

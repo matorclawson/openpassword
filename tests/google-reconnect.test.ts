@@ -60,7 +60,7 @@ test('Reconnect keeps the Google connection and its agent access, and refuses an
   const workspace = async () => (await api.inject({ url: '/admin/workspace', headers: h })).json()
   const c = (await workspace()).connections[0].id
   assert.equal(first.statusCode, 302)
-  assert.equal(first.headers.location, 'http://localhost:3000/connections?connected=' + c)
+  assert.equal(first.headers.location, 'http://localhost:3000/vault/' + c + '?connected=' + c)
   const grant = (
     await post(
       '/admin/grants',
@@ -91,7 +91,7 @@ test('Reconnect keeps the Google connection and its agent access, and refuses an
   assert.match(new URL(again.url).searchParams.get('scope')!, /calendar\.events/)
   const reconnected = await back(again)
   assert.equal(reconnected.statusCode, 302)
-  assert.equal(reconnected.headers.location, 'http://localhost:3000/connections?reconnected=' + c)
+  assert.equal(reconnected.headers.location, 'http://localhost:3000/vault/' + c + '?reconnected=' + c)
   const after = await workspace()
   assert.deepEqual(
     after.connections.map((x: { id: string }) => x.id),
@@ -111,7 +111,7 @@ test('Reconnect keeps the Google connection and its agent access, and refuses an
   assert.equal(wrong.statusCode, 302)
   assert.equal(
     wrong.headers.location,
-    'http://localhost:3000/connections?other_account=' +
+    'http://localhost:3000/vault/' + c + '?other_account=' +
       c +
       '&signed_in_as=' +
       encodeURIComponent('someone-else@example.com'),

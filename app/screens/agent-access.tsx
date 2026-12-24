@@ -39,7 +39,7 @@ export function AgentAccessNotices({
         ) : (
           <p role="status">
             Give access is off until there is a service to share:{' '}
-            <a href="/connections">add a service account</a>.
+            <a href="/vault">add a provider account</a>.
           </p>
         ))}
       {pathname === '/device' && w.managed_hosts && (
@@ -94,7 +94,7 @@ export function AgentAccessList({
                 <div className="grantPath">
                   <span>
                     Provider connection{' '}
-                    <a href={'/connections#' + c.id}>{c.label}</a>
+                    <a href={'/vault/' + c.id}>{c.label}</a>
                   </span>
                   <span>
                     Credential source{' '}

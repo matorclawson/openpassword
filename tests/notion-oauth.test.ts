@@ -53,7 +53,7 @@ test('Notion authorization binds callback to provider and rotating credentials t
   // Back on Connections, naming the new connection, so the page can say it is connected.
   assert.match(
     String(landed.headers.location),
-    new RegExp('/connections\\?connected=' + w.connections[0].id + '$'),
+    new RegExp('/vault/' + w.connections[0].id + '\\?connected=' + w.connections[0].id + '$'),
   )
   assert.equal(w.connections[0].identity, 'workspace')
   for (let i = 0; i < 2; i++)

@@ -56,7 +56,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             ? 'Agent access'
             : pathname.startsWith('/approvals/') || deposit
               ? 'Approvals'
-              : 'Connections'))
+              : 'Vault items'))
   const [busy, B] = useState(false),
     [err, E] = useState(''),
     [q, Q] = useState(''),
@@ -527,9 +527,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     ),
     name = w.workspaces.find((x) => x.id === w.tenant)?.label
   const includes = (...values: string[]) => values.join(' ').toLowerCase().includes(q.toLowerCase())
-  const list = w.connections.filter((c) =>
-    includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
-  )
   const { depositCard, approvalCard } = approvalCards({
     w, linked, scrolled, denying, deny: DN, busy, work, load, said: GV,
   })
@@ -542,13 +539,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       ? null
       : tab === 'Vault items'
         ? (['Add item', () => show('item')] as const)
-        : tab === 'Connections'
-          ? (['Add connection', () => show('connection', Object.keys(w.providers)[0])] as const)
           : tab === 'Agent access'
             ? (['Give access', () => show('grant')] as const)
             : null
   const screen: Console = {
-    w, tab, pathname, revision, busy, modal, error, work, load, show, go, q, Q, search, includes, list, active,
+    w, tab, pathname, revision, busy, modal, error, work, load, show, go, q, Q, search, includes, active,
     expired, name, creation, startGrant, setSourceItem, linked, given, depositCard, approvalCard, describe,
     canNotify: notifying === 'default',
     notify: () => void Notification.requestPermission().then(NP),

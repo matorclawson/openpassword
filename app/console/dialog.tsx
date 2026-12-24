@@ -1,7 +1,7 @@
 'use client'
 // The one dialog every screen opens: what it asks for follows the `modal` chosen.
 import type { Dispatch, FormEvent, ReactNode, RefObject, SetStateAction } from 'react'
-import { ArrowUpRight, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { describeAction } from '../action-words'
 import { Choice } from '../choice'
 import { CopyableValue } from '../copyable'
@@ -94,24 +94,7 @@ export function ConsoleDialog({
           <X size={18} />
         </button>
       </div>
-      {modal === 'provider' ? (
-        <>
-          <p>{w.providers[selected]?.group}</p>
-          <ul>
-            {w.providers[selected]?.actions.map((a) => (
-              <li key={a.id}>
-                <code>{a.id}</code>
-                <small>{a.method === 'GET' ? 'Read' : 'Approval required'}</small>
-              </li>
-            ))}
-          </ul>
-          {
-            <button className="primary" onClick={() => M('connection')}>
-              Connect account <ArrowUpRight size={16} />
-            </button>
-          }
-        </>
-      ) : tokens ? (
+      {tokens ? (
         <>
           {modal === 'grant' &&
             (() => {
@@ -180,6 +163,18 @@ export function ConsoleDialog({
                   ))}
                 </select>
               </label>
+              {w.providers[selected] && (
+                <details key={'actions-' + selected}>
+                  <summary>What agents can do with it</summary>
+                  <ul>
+                    {w.providers[selected].actions.map((a) => (
+                      <li key={a.id}>
+                        {describeAction(a.id)} <small>{a.id}</small>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               <label>
                 Account name (Required)
                 <input name="label" required placeholder="Editorial account" />

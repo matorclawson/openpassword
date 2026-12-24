@@ -1,11 +1,9 @@
 // The pages, the five spaces they sit in, and each page's address.
-import { Activity, Blocks, Building2, Download, KeyRound, LockKeyhole, ShieldCheck, Vault } from 'lucide-react'
+import { Activity, Building2, Download, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react'
 export const tabs = [
   ['Team overview', Building2],
   ['Vault items', LockKeyhole],
   ['Private vault', LockKeyhole],
-  ['Connections', Vault],
-  ['Integrations', Blocks],
   ['Agent access', KeyRound],
   ['Approvals', ShieldCheck],
   ['Consumption', Activity],
@@ -21,7 +19,7 @@ export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
   {
     name: 'Agents & Access',
     home: 'Agent access',
-    pages: ['Agent access', 'Connections', 'Integrations'],
+    pages: ['Agent access'],
   },
   { name: 'Activity', home: 'Activity', pages: ['Activity', 'Consumption'] },
   { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Updates', 'Team overview'] },
@@ -29,8 +27,6 @@ export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
 export const paths: Record<Tab, string> = {
   'Team overview': '/settings/team',
   Updates: '/settings/updates',
-  Connections: '/connections',
-  Integrations: '/integrations',
   'Agent access': '/agents',
   Approvals: '/approvals',
   Consumption: '/activity/usage',

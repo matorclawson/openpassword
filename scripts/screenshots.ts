@@ -183,7 +183,7 @@ try {
       await populate(page)
 
       const screens: [string, string, string][] = [
-        ['connections', '/connections', 'Engineering GitHub'],
+        ['connections', '/vault', 'Engineering GitHub'],
         ['grants', '/agents', 'Release reviewer'],
         ['approvals', '/approvals', 'November product notes'],
         ['consumption', '/activity/usage', 'Support assistant'],

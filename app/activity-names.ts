@@ -32,7 +32,7 @@ export function describeActivityId(
     return x && { label: label(x), href }
   }
   return (
-    named(w.connections, (c) => c.label, '/connections') ??
+    named(w.connections, (c) => c.label, '/vault/' + id) ??
     named(w.grants, (g) => g.label, '/agents') ??
     named(w.hosts, (h) => h.label, '/settings') ??
     named(w.members, (m) => m.label, '/settings') ??

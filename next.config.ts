@@ -17,6 +17,8 @@ const config: NextConfig = {
       '/team': '/settings/team',
       '/updates': '/settings/updates',
       '/private-vault': '/vault/private',
+      '/connections': '/vault',
+      '/integrations': '/vault',
     }).map(([source, destination]) => ({ source, destination, permanent: true }))
   },
   async rewrites() {

@@ -21,7 +21,6 @@ export type Console = {
   Q: (q: string) => void
   search: RefObject<HTMLInputElement | null>
   includes: (...values: string[]) => boolean
-  list: Connection[]
   active: Connection[]
   expired: Connection[]
   name: string | undefined

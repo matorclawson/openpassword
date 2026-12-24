@@ -180,7 +180,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     })
     // The return from a provider sign-in (here faked by its address) lands on Connections with a confirmation, and
     // the marker leaves the address bar.
-    await page.goto(origin + '/connections?connected=' + encodeURIComponent(posts))
+    await page.goto(origin + '/vault/' + posts + '?connected=' + encodeURIComponent(posts))
     await page
       .getByRole('status')
       .filter({ hasText: 'Pinned posts (pinned-example) is connected.' })

@@ -201,7 +201,8 @@ try {
       await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
       await populate(page)
 
-      const screens: [string, string, ((p: Page) => Promise<void>)?][] = [
+      // null keeps the number of a screen that is gone.
+      const screens: ([string, string, ((p: Page) => Promise<void>)?] | null)[] = [
         ['home', '/'],
         ['vault', '/vault'],
         ['vault-item', '/vault', async (p) => { await p.locator('.vaultRow').first().click() }],
@@ -209,10 +210,10 @@ try {
         ['private-vault', '/vault/private'],
         ['agent-access', '/agents'],
         ['give-access', '/agents', async (p) => { await p.getByRole('button', { name: 'Give access' }).first().click() }],
-        ['connections', '/connections'],
+        null,
         ['mcp-allow-tools', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click() }],
-        ['add-connection', '/connections', async (p) => { await p.getByRole('button', { name: 'Add connection' }).first().click() }],
-        ['integrations', '/integrations'],
+        null,
+        null,
         ['usage', '/activity/usage'],
         ['approvals', '/approvals'],
         ['activity', '/activity'],
@@ -228,8 +229,11 @@ try {
           await page.setViewportSize({ width, height })
           await page.emulateMedia({ colorScheme: scheme })
           let n = 0
-          for (const [name, path, act] of screens) {
-            const file = String(++n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
+          for (const screen of screens) {
+            n++
+            if (!screen) continue
+            const [name, path, act] = screen
+            const file = String(n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
             await page.goto(origin + path)
             await page.locator('main h1:visible, main h2:visible').first().waitFor()
             await delay(700)

@@ -110,7 +110,7 @@ async function check(scope: Locator, name: string, command: boolean) {
 }
 
 // The forms behind the buttons on a page, each opened, checked and closed again.
-export async function checkDialog(page: Page, button: string, name: string) {
+export async function checkDialog(page: Page, button: string | RegExp, name: string) {
   await page.getByRole('button', { name: button, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.locator('details').evaluateAll((all) => {

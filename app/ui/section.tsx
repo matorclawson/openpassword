@@ -24,8 +24,6 @@ export function Section({
               (
                 {
                   Consumption: 'Review API requests, billed units and estimated spend.',
-                  Connections: 'Manage the accounts your people and agents can use.',
-                  Integrations: 'Explore providers and the operations each connection supports.',
                   'Agent access':
                     'Let an agent use one service account, only for the actions you pick, until a date.',
                   Approvals: 'Review the exact request before a provider write.',
@@ -55,8 +53,6 @@ export function Section({
           <h2>
             {(
               {
-                Connections: 'Credential vault',
-                Integrations: 'Provider directory',
                 'Agent access': 'Agent access',
                 Approvals: 'Review queue',
                 Workspace: 'Workspace settings',
