@@ -63,7 +63,13 @@ export function ConsoleDialog({
   const selectedConnection = w.connections.find((x) => x.id === grantId)
   const target = modal === 'revoke' ? revokeTarget(w, selected) : undefined
   return (
-    <dialog ref={dialog} onCancel={close} aria-labelledby="dialog-title">
+    <dialog
+      ref={dialog}
+      onCancel={close}
+      aria-labelledby="dialog-title"
+      // Giving access opens beside the page, as it does for a connected service.
+      className={modal === 'grant' ? 'drawer accessDrawer' : undefined}
+    >
       <div className="dialogHead">
         <h2 id="dialog-title">
           {
@@ -517,6 +523,22 @@ export function ConsoleDialog({
                   The agent acts through OpenPassword and never receives the service’s password or
                   key.
                 </p>
+                {selectedConnection && (
+                  <div className="presets">
+                    <button type="button" onClick={() => C(readsOf(w, selectedConnection))}>
+                      All read-only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => C(w.providers[selectedConnection.provider].actions.map((a) => a.id))}
+                    >
+                      Select all
+                    </button>
+                    <button type="button" onClick={() => C([])}>
+                      Clear
+                    </button>
+                  </div>
+                )}
                 {selectedConnection &&
                   w.providers[selectedConnection.provider].actions.map((a) => (
                     <label className="check" key={a.id}>
@@ -724,39 +746,41 @@ export function ConsoleDialog({
               )}
             </>
           )}
-          {error}
-          {modal === 'grant' && !checked.length && (
-            <p id="grant-blocked">
-              <small>Tick at least one thing it may do above to give access.</small>
-            </p>
-          )}
-          <button
-            className="primary"
-            disabled={
-              busy || (modal === 'grant' && !checked.length) || (modal === 'revoke' && !target)
-            }
-            aria-describedby={modal === 'grant' && !checked.length ? 'grant-blocked' : undefined}
-          >
-            {
-              (
-                {
-                  item: 'Save item',
-                  deleteItem: 'Delete item',
-                  app: 'Register application',
-                  member: 'Create member token',
-                  oauth: selected === 'notion' ? 'Continue to Notion' : 'Continue to Google',
-                  connection: 'Save connection',
-                  label: 'Save label',
-                  sharing: 'Save changes',
-                  rotate: 'Rotate credential',
-                  reconnect: 'Continue to Google',
-                  grant: 'Give access',
-                  revoke: 'Revoke access',
-                  workspace: 'Create workspace',
-                } as Record<string, string>
-              )[modal]
-            }
-          </button>
+          <div className="formFoot">
+            {error}
+            {modal === 'grant' && !checked.length && (
+              <p id="grant-blocked">
+                <small>Tick at least one thing it may do above to give access.</small>
+              </p>
+            )}
+            <button
+              className="primary"
+              disabled={
+                busy || (modal === 'grant' && !checked.length) || (modal === 'revoke' && !target)
+              }
+              aria-describedby={modal === 'grant' && !checked.length ? 'grant-blocked' : undefined}
+            >
+              {
+                (
+                  {
+                    item: 'Save item',
+                    deleteItem: 'Delete item',
+                    app: 'Register application',
+                    member: 'Create member token',
+                    oauth: selected === 'notion' ? 'Continue to Notion' : 'Continue to Google',
+                    connection: 'Save connection',
+                    label: 'Save label',
+                    sharing: 'Save changes',
+                    rotate: 'Rotate credential',
+                    reconnect: 'Continue to Google',
+                    grant: 'Give access',
+                    revoke: 'Revoke access',
+                    workspace: 'Create workspace',
+                  } as Record<string, string>
+                )[modal]
+              }
+            </button>
+          </div>
         </form>
       )}
     </dialog>

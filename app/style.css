@@ -2799,3 +2799,47 @@ dialog.drawer {
 .serviceCard .agentLinks > strong {
   display: none;
 }
+/* Giving access: the same drawer as a connected service's, scrolling between a fixed title and fixed actions. */
+dialog.drawer.accessDrawer {
+  overflow: auto;
+  padding: 0 18px;
+}
+dialog.drawer.accessDrawer[open] {
+  display: block;
+}
+.accessDrawer .dialogHead,
+.accessDrawer .formFoot {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface);
+}
+.accessDrawer .dialogHead {
+  top: 0;
+  margin: 0 0 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.accessDrawer .formFoot {
+  bottom: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.accessDrawer .formFoot p {
+  margin: 0 0 8px;
+}
+.accessDrawer fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.accessDrawer form .check {
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.accessDrawer .check input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+}
