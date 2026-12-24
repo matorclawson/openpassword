@@ -3256,3 +3256,125 @@ button.quietDanger {
     justify-content: space-between;
   }
 }
+
+/* Design bar: one set of controls on every screen. */
+
+/* A dropdown and a disclosure draw the same thin chevron, not the system's arrow or triangle. */
+select {
+  appearance: none;
+  padding-right: 30px !important;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--quiet) 50%),
+    linear-gradient(135deg, var(--quiet) 50%, transparent 50%) !important;
+  background-position:
+    right 15px center,
+    right 10px center !important;
+  background-size: 5px 5px !important;
+  background-repeat: no-repeat !important;
+}
+summary:not(.itemMenu summary, .actions summary) {
+  list-style: none;
+}
+summary:not(.itemMenu summary, .actions summary)::-webkit-details-marker {
+  display: none;
+}
+summary:not(.itemMenu summary, .actions summary)::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 9px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  vertical-align: 2px;
+  transform: rotate(-45deg);
+}
+details[open] > summary:not(.itemMenu summary, .actions summary)::after {
+  transform: rotate(45deg);
+}
+
+/* Text actions read as actions by colour and weight, without underlines. */
+.picks button,
+.desk .quietLink,
+.activityBar .waitingLine,
+.activityBar button {
+  text-decoration: none;
+  color: var(--focus);
+  font-weight: 600;
+}
+
+/* The pages of a space are underlined tabs, not a second sidebar. */
+.desk .spaceTabs a,
+.desk .spaceTabs a[aria-current='page'] {
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.desk .spaceTabs a[aria-current='page'] {
+  border-bottom-color: var(--focus);
+}
+
+/* The item types: compact rows, so the whole choice is in view. */
+.templateGallery {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.templateCard {
+  grid-template-columns: 20px minmax(0, 1fr);
+  justify-items: stretch;
+  column-gap: 10px;
+  row-gap: 1px;
+  padding: 9px 12px;
+}
+.templateCard svg {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+
+/* A date and its shortcut sit on one line. */
+div:has(> label > input[type='datetime-local']) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+div:has(> label > input[type='datetime-local']) > label {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+@media (max-width: 800px) {
+  /* One header row: theme and refresh sit beside the menu button. */
+  .shell {
+    position: relative;
+  }
+  .desk > header {
+    position: absolute;
+    top: 18px;
+    right: 66px;
+    padding: 0;
+    gap: 0;
+  }
+  .shell aside .mobileNavToggle {
+    width: 40px;
+    justify-content: center;
+    gap: 0;
+    font-size: 0;
+  }
+  /* A tab cut off at the edge fades, so it reads as more to scroll to. */
+  .desk .spaceTabs {
+    mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  }
+  .vaultList .listHeader,
+  .vaultSplit .vaultFilter {
+    padding-inline: 14px;
+  }
+  /* The sign-in mark is too small here to read as a picture. */
+  .loginArt .plate {
+    display: none;
+  }
+}
