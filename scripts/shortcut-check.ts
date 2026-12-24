@@ -36,7 +36,6 @@ export async function checkShortcuts(page: Page, origin: string) {
   await page.waitForTimeout(200)
   assert.equal(asked, 'Discard what you typed?')
   assert.equal(await dialog.isVisible(), true)
-  page.once('dialog', (d) => void d.accept())
   await dialog.getByRole('button', { name: 'Close' }).click()
   await dialog.waitFor({ state: 'hidden' })
   await page.goto(origin + '/settings/security')
