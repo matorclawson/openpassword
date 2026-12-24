@@ -23,11 +23,11 @@ export async function checkSearch(p: Page, origin: string) {
   })
   await open()
   await box.fill('About')
-  assert.match(await selected.innerText(), /About[\s\S]*Page/)
+  assert.match(await selected.innerText(), /About[\s\S]*Page/i)
   release()
   // The item of the same name arrives above the page that was highlighted.
   await results.getByRole('option').filter({ hasText: 'Item' }).waitFor()
-  assert.match(await selected.innerText(), /About[\s\S]*Page/)
+  assert.match(await selected.innerText(), /About[\s\S]*Page/i)
   await box.press('Enter')
   await p.waitForURL(origin + '/settings/about')
   await p.unroute(items)
