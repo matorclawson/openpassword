@@ -2871,7 +2871,8 @@ dialog:not(.drawer) .formFoot {
   position: sticky;
   bottom: -24px;
   z-index: 1;
-  margin-bottom: -24px;
-  padding: 10px 0 24px;
+  /* A little wider than the form, so a focused card's outline does not show at its sides. */
+  margin: 0 -4px -24px;
+  padding: 10px 4px 24px;
   background: var(--surface, #fff);
 }

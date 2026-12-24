@@ -44,13 +44,16 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
   const agents: ReturnType<typeof spawn>[] = []
   // Everything each agent printed, by profile; read to the end so a later line never meets a closed pipe.
   const printed = new Map<string, string>()
+  // What each agent wrote to stderr, to say why when one fails.
+  const complained = new Map<object, string>()
   // An agent on the enrolled computer asks for access; returns its first line, what it was told.
   const ask = async (name: string, profile: string) => {
     const agent = spawn(process.execPath, ['public/openpassword-cli.cjs', 'pair', name], {
       env: { ...env, OPENPASSWORD_AGENT: profile },
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
     agents.push(agent)
+    agent.stderr!.on('data', (chunk) => complained.set(agent, (complained.get(agent) ?? '') + chunk))
     printed.set(profile, '')
     return new Promise<string>((resolve, reject) => {
       const fail = (why: string) => {
