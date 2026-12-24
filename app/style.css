@@ -3378,3 +3378,34 @@ div:has(> label > input[type='datetime-local']) > label {
     display: none;
   }
 }
+
+/* The chooser has nothing to save, so it has no foot to cover its last row; other feet show their edge. */
+dialog:has(.templateGallery) .formFoot {
+  display: none;
+}
+dialog:not(.drawer) .formFoot {
+  border-top: 1px solid var(--line);
+}
+.loginForm button:not([type='submit']),
+.signinMore button,
+.teamHome a:not([class]) {
+  text-decoration: none;
+  color: var(--focus);
+  font-weight: 600;
+}
+@media (max-width: 800px) {
+  .shell aside button.mobileNavToggle {
+    width: 44px;
+    min-width: 0;
+    padding: 0;
+    margin-left: auto;
+  }
+  .desk > header {
+    right: 62px;
+    background: none;
+    border: 0;
+  }
+  .desk > header .appearance > svg {
+    display: none;
+  }
+}
