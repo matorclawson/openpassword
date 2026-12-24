@@ -16,6 +16,7 @@ export function WorkspaceSettings({
   show,
   work,
   includes,
+  section = 'general',
 }: {
   w: Workspace
   revision: number
@@ -23,121 +24,129 @@ export function WorkspaceSettings({
   show: (modal: string, id?: string) => void
   work: (f: () => Promise<void>) => Promise<void>
   includes: (...values: string[]) => boolean
+  section?: 'general' | 'security' | 'applications'
 }) {
   const [applicationDetail, setApplicationDetail] = useState<{ tenant: string; id: string } | null>(null)
   return (
     <>
-      <Profile request={request} />
-      {w.role === 'owner' && (
-        <section className="authentication">
-          <h2>People</h2>
-          <p>
-            Viewers can see what exists and the history. Editors can open shared
-            passwords and give agents access.
-          </p>
-          {btn('Add member', () => show('member'))}
-          {w.members
-            .filter((m) => includes(m.label, m.role))
-            .map((m) => (
-              <article key={m.id}>
-                <div className="grow">
-                  <strong>{m.label}</strong>
-                  <small>{m.role}</small>
-                </div>
-                {m.active ? <RevokeButton id={m.id} label={m.label} show={show} /> : 'Revoked'}
-              </article>
-            ))}
-        </section>
-      )}
-      {w.role === 'owner' && (
-        <HostDirectory
-          key={w.tenant}
-          hosts={w.hosts}
-          managed={w.managed_hosts}
-          version={w.version}
-          packaged={w.packaged}
-          request={request}
-          reload={load}
-        />
-      )}
-      {w.role === 'owner' && <Authentication request={request} />}
-      <section className="authentication">
-        <h2>Safety</h2>
-        <article>
-          <ShieldCheck />
-          <div className="grow">
-            <strong>All agent activity</strong>
-            <small>{w.paused ? 'Paused' : 'Running'} in this workspace</small>
-          </div>
-          {w.role === 'owner' &&
-            btn(w.paused ? 'Resume all agents' : 'Pause all agents', () =>
-              work(async () => {
-                await request('admin/dispatch', { paused: !w.paused })
-                await load()
-              }),
-            )}
-        </article>
-        {w.role === 'owner' && (
-          <details>
-            <summary>Pause one service</summary>
-            {Object.entries(w.providers).map(([p, v]) => (
-              <div key={p}>
-                <article>
+      {section === 'general' && (
+        <>
+          <Profile request={request} />
+          {w.role === 'owner' && (
+            <section className="authentication">
+              <h2>People</h2>
+              <p>
+                Viewers can see what exists and the history. Editors can open shared
+                passwords and give agents access.
+              </p>
+              {btn('Add member', () => show('member'))}
+              {w.members
+                .filter((m) => includes(m.label, m.role))
+                .map((m) => (
+                  <article key={m.id}>
+                    <div className="grow">
+                      <strong>{m.label}</strong>
+                      <small>{m.role}</small>
+                    </div>
+                    {m.active ? <RevokeButton id={m.id} label={m.label} show={show} /> : 'Revoked'}
+                  </article>
+                ))}
+            </section>
+          )}
+          {w.role === 'owner' && (
+            <HostDirectory
+              key={w.tenant}
+              hosts={w.hosts}
+              managed={w.managed_hosts}
+              version={w.version}
+              packaged={w.packaged}
+              request={request}
+              reload={load}
+            />
+          )}
+          {w.role === 'owner' && <Authentication request={request} />}
+          {w.billing.length > 0 && (
+            <section className="authentication">
+              <h2>Model spending</h2>
+              {w.billing.map((b, i) => (
+                <article key={i}>
                   <div className="grow">
-                    <strong>{v.name}</strong>
+                    <strong>{b.label}</strong>
                     <small>
-                      {w.provider_stops.includes(p) ? 'Paused' : 'Running'}
+                      {dollars(b.spent)} spent · {dollars(b.held)} reserved ·{' '}
+                      {dollars(b.available)} left
                     </small>
                   </div>
-                  {btn(w.provider_stops.includes(p) ? 'Resume' : 'Pause', () =>
-                    work(async () => {
-                      await request('admin/dispatch/' + p, {
-                        paused: !w.provider_stops.includes(p),
-                      })
-                      await load()
-                    }),
-                  )}
                 </article>
-                <details>
-                  <summary>{v.name}: pause one action</summary>
-                  {v.actions.map((a) => (
-                    <article key={a.id}>
-                      <strong className="grow">{a.id}</strong>
-                      {btn(
-                        w.operation_stops.includes(a.id) ? 'Resume' : 'Pause',
-                        () =>
-                          work(async () => {
-                            await request('admin/dispatch/' + p + '/' + a.id, {
-                              paused: !w.operation_stops.includes(a.id),
-                            })
-                            await load()
-                          }),
-                      )}
-                    </article>
-                  ))}
-                </details>
-              </div>
-            ))}
-          </details>
-        )}
-      </section>
-      {w.billing.length > 0 && (
+              ))}
+            </section>
+          )}
+        </>
+      )}
+      {section === 'security' && (
         <section className="authentication">
-          <h2>Model spending</h2>
-          {w.billing.map((b, i) => (
-            <article key={i}>
-              <div className="grow">
-                <strong>{b.label}</strong>
-                <small>
-                  {dollars(b.spent)} spent · {dollars(b.held)} reserved ·{' '}
-                  {dollars(b.available)} left
-                </small>
-              </div>
-            </article>
-          ))}
+          <h2>Safety</h2>
+          <article>
+            <ShieldCheck />
+            <div className="grow">
+              <strong>All agent activity</strong>
+              <small>{w.paused ? 'Paused' : 'Running'} in this workspace</small>
+            </div>
+            {w.role === 'owner' &&
+              btn(w.paused ? 'Resume all agents' : 'Pause all agents', () =>
+                work(async () => {
+                  await request('admin/dispatch', { paused: !w.paused })
+                  await load()
+                }),
+              )}
+          </article>
+          {w.role === 'owner' && (
+            <details>
+              <summary>Pause one service</summary>
+              {Object.entries(w.providers).map(([p, v]) => (
+                <div key={p}>
+                  <article>
+                    <div className="grow">
+                      <strong>{v.name}</strong>
+                      <small>
+                        {w.provider_stops.includes(p) ? 'Paused' : 'Running'}
+                      </small>
+                    </div>
+                    {btn(w.provider_stops.includes(p) ? 'Resume' : 'Pause', () =>
+                      work(async () => {
+                        await request('admin/dispatch/' + p, {
+                          paused: !w.provider_stops.includes(p),
+                        })
+                        await load()
+                      }),
+                    )}
+                  </article>
+                  <details>
+                    <summary>{v.name}: pause one action</summary>
+                    {v.actions.map((a) => (
+                      <article key={a.id}>
+                        <strong className="grow">{a.id}</strong>
+                        {btn(
+                          w.operation_stops.includes(a.id) ? 'Resume' : 'Pause',
+                          () =>
+                            work(async () => {
+                              await request('admin/dispatch/' + p + '/' + a.id, {
+                                paused: !w.operation_stops.includes(a.id),
+                              })
+                              await load()
+                            }),
+                        )}
+                      </article>
+                    ))}
+                  </details>
+                </div>
+              ))}
+            </details>
+          )}
         </section>
       )}
-      {w.role === 'owner' && (
+      {section === 'applications' &&
+        (w.role === 'owner' ? (
         <section className="authentication">
           <h2>Identity applications</h2>
           <p>Let another app use this workspace to sign people in.</p>
@@ -189,7 +198,9 @@ export function WorkspaceSettings({
               )
             })}
         </section>
-      )}
+        ) : (
+          <p>Only the owner manages applications.</p>
+        ))}
     </>
   )
 }

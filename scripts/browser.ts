@@ -563,8 +563,8 @@ try {
         data: { active: true },
       })
       assert.equal(activated.status(), 200)
-      await p.reload()
-      const appList = p.getByRole('heading', { name: 'Identity applications' }).locator('..')
+      await p.goto(origin + '/settings/applications')
+      const appList = p.getByRole('heading', { name: 'Identity applications' }).last().locator('..')
       const applicationRow = appList.locator('article').filter({ hasText: 'Synthetic application' })
       const details = applicationRow.getByRole('button', { name: 'View details' })
       await details.click()

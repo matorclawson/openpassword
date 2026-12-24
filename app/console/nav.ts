@@ -10,6 +10,8 @@ export const tabs = [
   ['Consumption', Activity],
   ['Activity', Activity],
   ['Workspace', Building2],
+  ['Security', ShieldCheck],
+  ['Applications', Building2],
   ['Updates', Download],
 ] as const
 export type Tab = (typeof tabs)[number][0]
@@ -24,7 +26,7 @@ export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
     pages: ['Agent access'],
   },
   { name: 'Activity', home: 'Activity', pages: ['Activity', 'Consumption'] },
-  { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Updates', 'Team overview'] },
+  { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'Security', 'Applications', 'Updates', 'Team overview'] },
 ]
 export const paths: Record<Tab, string> = {
   Overview: '/',
@@ -37,4 +39,6 @@ export const paths: Record<Tab, string> = {
   'Vault items': '/vault',
   'Private vault': '/vault/private',
   Workspace: '/settings',
+  Security: '/settings/security',
+  Applications: '/settings/applications',
 }

@@ -54,16 +54,19 @@ export async function checkWorkspace(page: Page) {
   await check(panel, 'workspace', false)
   await captureBoth(page, 'workspace-opened')
   await open(false)
-  for (const [button, name] of [
-    ['Add member', 'add-member'],
-    ['Register app', 'register-app'],
+  const sections = page.getByRole('navigation', { name: 'Settings sections' })
+  for (const [section, button, name] of [
+    ['General', 'Add member', 'add-member'],
+    ['Applications', 'Register app', 'register-app'],
   ]) {
+    await sections.getByRole('link', { name: section, exact: true }).click()
     await page.getByRole('button', { name: button, exact: true }).click()
     const dialog = page.getByRole('dialog')
     await check(dialog, name, false)
     await captureBoth(page, name)
     await dialog.getByRole('button', { name: 'Close dialog' }).click()
   }
+  await sections.getByRole('link', { name: 'General', exact: true }).click()
 }
 
 // The grant bundle page with its folded parts opened: fields marked, no commands, and on a phone the wide table scrolls

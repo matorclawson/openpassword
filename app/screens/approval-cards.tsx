@@ -93,7 +93,7 @@ export function approvalCards({
               </>
             ) : (
               <>
-                <button disabled={busy} onClick={() => decide(true)}>
+                <button className="primary" disabled={busy} onClick={() => decide(true)}>
                   Approve request
                 </button>
                 <button disabled={busy} onClick={() => deny(a.id)}>

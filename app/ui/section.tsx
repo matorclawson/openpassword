@@ -28,7 +28,9 @@ export function Section({
                     'Let an agent use one service account, only for the actions you pick, until a date.',
                   Approvals: 'Review the exact request before a provider write.',
                   'Vault items': 'Store shared passwords and secure notes.',
-                  Workspace: 'Your sign-in, the people and computers here, and the pause switches.',
+                  Workspace: 'Your sign-in, and the people and computers here.',
+                  Security: 'Pause every agent, one service or one action.',
+                  Applications: 'Other apps that use this workspace to sign people in.',
                   Activity: 'Inspect recent access decisions and provider activity.',
                 } as Partial<Record<typeof tab, string>>
               )[tab]
@@ -56,6 +58,8 @@ export function Section({
                 'Agent access': 'Agent access',
                 Approvals: 'Review queue',
                 Workspace: 'Workspace settings',
+                Security: 'Pause switches',
+                Applications: 'Identity applications',
                 Consumption: 'Usage report',
               } as Partial<Record<typeof tab, string>>
             )[tab] ?? 'Recent events'}
