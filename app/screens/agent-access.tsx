@@ -47,7 +47,7 @@ export function AgentAccessNotices({
           This workspace takes no pairing codes: agents ask through a connected computer.
           Connect the agent’s computer under <a href="/settings/computers">Settings → Computers</a>,
           then run <code>openpassword pair</code> there; its request shows on{' '}
-          <a href="/activity">Activity</a>.
+          <a href="/approvals">Approvals</a>.
         </p>
       )}
     </>

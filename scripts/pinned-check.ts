@@ -7,9 +7,9 @@ import type { Page } from 'playwright-core'
 import { captureBoth } from './first-run-check.ts'
 
 // `home` holds the identity of a host that is already enrolled at `origin` and the broker's data, and `page` is signed
-// in as its owner. An agent on that computer asks for access while /activity is still connecting its feed: the request
-// appears pinned at the top within five seconds without a reload, the Activity tab counts it, and Give access opens
-// with that request chosen. A second agent asks while another page is open: the Activity badge there counts it within
+// in as its owner. An agent on that computer asks for access while the activity feed is still connecting: the request
+// appears on /approvals within five seconds without a reload, the Approvals tab counts it, and Give access opens
+// with that request chosen. A second agent asks while another page is open: the Approvals badge there counts it within
 // five seconds. A key the computer deposits is listed with them, with its fingerprint and a Review link. A request
 // that expires, with no activity event, leaves the badge and the pinned list. With nothing waiting, a request still
 // reaches the badge when the first refresh for it fails.
@@ -35,7 +35,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await connected
     await route.continue()
   })
-  await page.goto(origin + '/activity')
+  await page.goto(origin + '/approvals')
   await page.getByRole('navigation', { name: 'Workspace navigation' }).waitFor()
   const bridge = spawn(process.execPath, ['public/openpassword-cli.cjs', 'host', 'serve'], {
     env,
@@ -80,13 +80,12 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     const said = await ask('Pinned reviewer', 'pinned-reviewer')
     const id = /Approve request (\S+) at (\S+?):? /.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
-    assert.equal(id[2], origin + '/activity')
+    assert.equal(id[2], origin + '/approvals')
     connect()
-    await page.getByRole('status').filter({ hasText: 'Live' }).waitFor()
-    const pinned = page.locator('section.pinned')
+    const pinned = page.locator('main section.panel')
     await pinned.getByText('Pinned reviewer asks for access').waitFor({ timeout: 5000 })
     await badge.waitFor()
-    await captureBoth(page, 'activity-pinned-request', false)
+    await captureBoth(page, 'approvals-request', false)
     await pinned.getByRole('button', { name: 'Give Pinned reviewer access' }).click()
     assert.equal(
       await page.getByRole('dialog').getByLabel('Which agent request').inputValue(),
@@ -105,7 +104,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
         /Asks you before each one/,
         'only operations that never ask are ticked for you',
       )
-    await captureBoth(page, 'activity-pinned-give-access', false)
+    await captureBoth(page, 'approvals-give-access', false)
     const paired = agents.at(-1)!
     const finished = once(paired, 'exit')
     await dialog.getByRole('button', { name: 'Give access' }).click()
@@ -121,7 +120,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     ])) as [number]
     assert.equal(code, 0, 'openpassword pair failed: ' + complained.get(paired))
     assert.match(printed.get('pinned-reviewer')!, /Device paired/)
-    await captureBoth(page, 'activity-pairing-given', false)
+    await captureBoth(page, 'approvals-pairing-given', false)
     // What was given belongs to that workspace: another one, chosen on the same page, never shows it.
     const switcher = page.getByRole('button', { name: /^Choose workspace/ })
     const first = (await switcher.innerText()).trim()
@@ -189,7 +188,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       .filter({ hasText: 'Pinned posts (pinned-example) is connected.' })
       .waitFor()
     assert.equal(new URL(page.url()).search, '')
-    await page.goto(origin + '/activity')
+    await page.goto(origin + '/approvals')
     const writer = agents.at(-1)!
     const writerPaired = once(writer, 'exit')
     await pinned.getByRole('button', { name: 'Give Pinned writer access' }).click()
@@ -258,12 +257,12 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await page.goto(waiting.approval_url)
     await page.getByRole('status').filter({ hasText: 'That request is not waiting here.' }).waitFor()
     assert.equal(await page.locator('article[aria-current="true"]').count(), 0)
-    // The pinned list on /activity decides a waiting write in place. Approving only records the decision: the post
+    // Approvals decides a waiting write in place. Approving only records the decision: the post
     // goes out when the agent asks again, which this check never does.
     for (const approve of [true, false]) {
       const key = approve ? 'pinned-post-2' : 'pinned-post-3'
       assert.equal(JSON.parse(await write(key)).status, 'approval_required')
-      await page.goto(origin + '/activity')
+      await page.goto(origin + '/approvals')
       const card = pinned.locator('article').filter({ hasText: 'Pinned writer →' })
       await card.getByRole('button', { name: approve ? 'Approve request' : 'Deny' }).click()
       if (!approve) await card.getByRole('button', { name: 'Yes, deny' }).click()
@@ -293,11 +292,11 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       )
       child.stdin!.end('sk-synthetic-pinned-check-only\n')
     })
-    await page.goto(origin + '/activity')
+    await page.goto(origin + '/approvals')
     const deposit = pinned.locator('article').filter({ hasText: 'Pinned models' })
     await deposit.getByText(/^Add a key for .+$/).waitFor()
     await deposit.getByRole('link', { name: 'Review' }).waitFor()
-    await captureBoth(page, 'activity-pinned-deposit', false)
+    await captureBoth(page, 'approvals-deposit', false)
     // The tab's title carries the count of what waits, so it shows from another tab.
     assert.match(await page.title(), /^\([1-9]\d*\) OpenPassword/)
     // Adding a deposited key needs a passkey: the page says so before the click, and never leaves Add connection off
@@ -333,7 +332,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     // The pinned list drops an expired request too.
     const last = /Approve request (\S+) at /.exec(await ask('Pinned leaver', 'pinned-leaver'))
     assert.ok(last, 'the third agent is told where to get access')
-    await page.goto(origin + '/activity')
+    await page.goto(origin + '/approvals')
     await pinned.getByText('Pinned leaver asks for access').waitFor({ timeout: 5000 })
     expire(last[1]!)
     await pinned.getByText('Pinned leaver asks for access').waitFor({ state: 'hidden', timeout: 5000 })
@@ -381,7 +380,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     await page.evaluate("sessionStorage.setItem('pinned-notify', 'default')")
     await page.goto(origin + '/activity')
     await page.getByRole('button', { name: 'Notify me when something new waits' }).waitFor()
-    assert.equal(await page.locator('section.pinned').count(), 0)
+    assert.equal(await page.locator('.waitingLine').count(), 0)
     await page.unroute(workspace)
     // What already waits when a hidden page loads is not news; what arrives afterwards is.
     await page.evaluate("sessionStorage.setItem('pinned-notify', 'granted')")

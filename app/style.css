@@ -2905,3 +2905,8 @@ dialog:not(.drawer) .formFoot {
   padding: 0;
   list-style: none;
 }
+
+.waitingLine a {
+  font-weight: 600;
+  text-decoration: underline;
+}

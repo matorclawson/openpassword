@@ -20,8 +20,8 @@ test('names what the workspace holds and links to where it is shown', () => {
   assert.deepEqual(describeActivityId(w, 'owner'), { label: 'Administrator' })
 })
 
-test('a waiting request links to its own card on Activity', () => {
-  assert.deepEqual(describeActivityId(w, 'p1'), { label: 'Codex (waiting)', href: '#' + requestAnchor('p1') })
+test('a waiting request links to its own card on Approvals', () => {
+  assert.deepEqual(describeActivityId(w, 'p1'), { label: 'Codex (waiting)', href: '/approvals#' + requestAnchor('p1') })
 })
 
 test('an ID the workspace does not hold, such as a decided request, is not named', () => {

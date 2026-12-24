@@ -720,7 +720,7 @@ export function ConsoleDialog({
                   <small>
                     {w.requests.length
                       ? 'The request the agent made from its computer.'
-                      : 'No agent is waiting. On the agent’s computer run openpassword pair; its request appears here and on Activity.'}
+                      : 'No agent is waiting. On the agent’s computer run openpassword pair; its request appears here and on Approvals.'}
                   </small>
                 </label>
               ) : (

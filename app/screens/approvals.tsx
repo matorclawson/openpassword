@@ -3,7 +3,9 @@ import type { ReactNode } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import type { DepositView } from '../../server/deposits'
 import { describeAction } from '../action-words'
+import { requestAnchor } from '../activity-names'
 import { request } from '../console/api'
+import { actionButton as btn } from '../console/parts'
 import type { Approval, Workspace } from '../console/types'
 import { KeyAccess } from '../key-access'
 
@@ -17,6 +19,7 @@ export function Approvals({
   includes,
   depositCard,
   approvalCard,
+  give,
 }: {
   w: Workspace
   linked: string
@@ -27,7 +30,10 @@ export function Approvals({
   includes: (...values: string[]) => boolean
   depositCard: (d: DepositView) => ReactNode
   approvalCard: (a: Approval) => ReactNode
+  give: (request: string) => void
 }) {
+  // Pairing requests wait for the same people as everything else here; a viewer answers none of them.
+  const pairing = w.role === 'viewer' ? [] : w.requests
   return (
     <>
       {linked &&
@@ -42,6 +48,17 @@ export function Approvals({
       {w.role === 'owner' && (
         <KeyAccess busy={busy} request={request} work={work} reload={load} />
       )}
+      {pairing.map((r) => (
+        <article key={r.id} id={requestAnchor(r.id)}>
+          <div className="grow">
+            <strong>{r.label} asks for access</strong>
+            <small>
+              From {r.host} · request {r.id}
+            </small>
+          </div>
+          {btn('Give ' + r.label + ' access', () => give(r.id))}
+        </article>
+      ))}
       {(w.host_requests ?? []).map((h) => (
           <article key={h.id}>
             <div className="grow">
@@ -62,11 +79,11 @@ export function Approvals({
             .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
             .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
             .map(approvalCard)
-        ) : w.key_requests?.length || w.host_requests?.length ? null : (
+        ) : w.key_requests?.length || w.host_requests?.length || pairing.length ? null : (
           <div className="empty">
             <ShieldCheck />
             <h3>No pending requests</h3>
-            <p>Provider writes appear here before execution.</p>
+            <p>Agents asking for access, and writes waiting for your yes, appear here.</p>
           </div>
         ))}
     </>
