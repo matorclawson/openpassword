@@ -88,7 +88,7 @@ export function ItemAccess({
   return (
     <section className="itemAccess" aria-label="Agent access to this item">
       <div className="cardTitle">
-        <h2>Keys for agents</h2>
+        <h3>With the key itself</h3>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}>
           Give access
         </button>
@@ -211,7 +211,7 @@ export function ItemAccess({
           )}
         </form>
       )}
-      {out.length > 0 && <h3>Keys out now</h3>}
+      {out.length > 0 && <h4>Keys out now</h4>}
       {out.map((r) => (
         <article key={r.id}>
           <div className="grow">
@@ -232,7 +232,7 @@ export function ItemAccess({
           </button>
         </article>
       ))}
-      {rules.length > 0 && <h3>Allowed without asking</h3>}
+      {rules.length > 0 && <h4>Allowed without asking</h4>}
       {rules.map((r) => (
         <article key={r.id}>
           <div className="grow">
@@ -280,7 +280,7 @@ export function ItemAccess({
           </button>
         </article>
       )}
-      {recent.length > 0 && <h3>Recent</h3>}
+      {recent.length > 0 && <h4>Recent</h4>}
       {recent.map((r) => (
         <p key={r.id} className="recent">
           {r.agent} · {r.state}

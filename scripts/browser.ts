@@ -110,7 +110,7 @@ try {
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
         await p.goto(origin + '/settings/team')
-        await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
+        await p.getByRole('heading', { name: 'Team', exact: true }).waitFor()
         return companyDemo(p, browser, origin)
       }
       const contract = await p.request.get(origin + '/v1/openapi.json')
@@ -227,7 +227,7 @@ try {
       await p.getByRole('navigation', { name: 'Activity sections' }).getByRole('link', { name: 'Usage', exact: true }).click()
       await p.getByText('No brokered API requests in this period.').waitFor()
       await p.getByLabel('Group by').selectOption('agent')
-      // Back is the page before Consumption in the Activity space; forward returns to Consumption.
+      // Back is the page before Usage in the Activity space; forward returns to Usage.
       await p.goBack()
       await p.getByRole('link', { name: 'Usage', exact: true }).waitFor()
       assert.notEqual(await p.getByRole('link', { name: 'Usage', exact: true }).getAttribute('aria-current'), 'page')

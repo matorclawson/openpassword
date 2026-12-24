@@ -30,7 +30,7 @@ export function VaultScreen() {
           const linked = w.connections.filter((c) => c.vault_item?.id === item.id)
           return (
             <div className="accessMap">
-              <h2>Agent access</h2>
+              <h3>Through a provider account</h3>
               {linked.length ? (
                 linked.map((c) => (
                   <div key={c.id}>

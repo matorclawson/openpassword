@@ -659,14 +659,14 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           const space = spaces.find((x) => x.pages.includes(tab))
           const pages =
             space?.pages.filter(
-              (t) => !['Team overview', 'People', 'Computers', 'Updates', 'Applications'].includes(t) || w.role === 'owner',
+              (t) => !['Team', 'People', 'Computers', 'Updates', 'Applications'].includes(t) || w.role === 'owner',
             ) ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>
               {pages.map((t) => (
                 <a href={paths[t]} key={t} aria-current={t === tab ? 'page' : undefined}>
                   {(
-                    { 'Agent access': 'Agents & Hosts', Consumption: 'Usage', Workspace: 'General' } as Partial<
+                    { 'Agent access': 'Agents & Hosts', Workspace: 'General' } as Partial<
                       Record<Tab, string>
                     >
                   )[t] ?? t}

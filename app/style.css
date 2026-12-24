@@ -2487,7 +2487,7 @@ dialog:has(.templateGallery) form > button.primary:last-of-type {
   display: grid;
   gap: 8px;
 }
-.itemAccess h3 {
+.itemAccess h4 {
   margin: 8px 0 0;
   font-size: 0.95em;
 }
@@ -2909,4 +2909,22 @@ dialog:not(.drawer) .formFoot {
 .waitingLine a {
   font-weight: 600;
   text-decoration: underline;
+}
+
+button.itemRef {
+  justify-self: start;
+  margin: 0 0 14px;
+}
+.whoCanUse > h2 {
+  margin: 0 0 8px;
+}
+.whoCanUse h3 {
+  margin: 12px 0 6px;
+  font-size: 1em;
+}
+@media (max-width: 900px) {
+  /* One pane at a time: there is nothing beside the list to divide it from. */
+  .vaultList {
+    border-right: 0;
+  }
 }

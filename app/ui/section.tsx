@@ -25,7 +25,7 @@ export function Section({
             {
               (
                 {
-                  Consumption: 'Review API requests, billed units and estimated spend.',
+                  Usage: 'Review API requests, billed units and estimated spend.',
                   'Agent access':
                     'Let an agent use one service account, only for the actions you pick, until a date.',
                   Approvals: 'Review the exact request before a provider write.',
@@ -53,7 +53,7 @@ export function Section({
       {error && !modal && error}
       {above}
       <section className="panel">
-        {(searchable || tab === 'Consumption') && (
+        {(searchable || tab === 'Usage') && (
         <div className="toolbar">
           {/* A one-subject settings page names itself once, in its own heading. */}
           {tab === 'Applications' || tab === 'People' ? <span /> : <h2>
@@ -62,11 +62,11 @@ export function Section({
                 'Agent access': 'Agent access',
                 Approvals: 'Review queue',
                 Workspace: 'Workspace settings',
-                Consumption: 'Usage report',
+                Usage: 'Usage report',
               } as Partial<Record<typeof tab, string>>
             )[tab] ?? 'Recent events'}
           </h2>}
-          {searchable && tab !== 'Consumption' && (
+          {searchable && tab !== 'Usage' && (
             <label className="search">
               <Search size={15} />
               <input

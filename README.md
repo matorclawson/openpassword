@@ -48,7 +48,7 @@ make dev
 2. As the same account, in the project root, run `node public/openpassword-cli.cjs setup-code` in a second terminal (no sudo). The ten-minute code is for creating the first administrator.
 3. Enter the code, select **Continue**, choose a username and password, and create your account. First-time setup closes as soon as the administrator exists. Google, GitHub, and Apple sign-in are optional.
 
-The administrator lands on **Team overview**. Choose **Add shared login** to store a team account, add a teammate and check their access record.
+The administrator lands on **Team**. Choose **Add shared login** to store a team account, add a teammate and check their access record.
 
 To connect an application or agent, add a **connection**, a named provider account whose credential OpenPassword stores. A **grant** gives one client permission to use that connection for selected operations and a limited time. Next: [connect a coding agent](docs/walkthroughs.md#connect-an-agent), which on a new installation starts by enrolling the agent's machine, or [route a model request](docs/walkthroughs.md#route-a-model-request).
 
@@ -98,7 +98,7 @@ For a private trial over SSH, on your laptop as your own account (no sudo), forw
 | Ownership | Administrators manage organization credentials. Personal credentials start private. Their owners can rotate them and share access with named people or the whole workspace. |
 | Expiry | Set a deadline for the credential itself, an individual recipient, or organization-wide sharing. A grant ends at the earliest applicable deadline. |
 | Approvals | For a tool call requiring approval, review the operation and arguments in **Approvals**. The client retries with the same request key to obtain the result. |
-| Consumption | Inspect upstream requests by credential or agent grant. Revocation stops future access and preserves the request history. |
+| Usage | Inspect upstream requests by credential or agent grant. Revocation stops future access and preserves the request history. |
 | Human sign-in | Link Google, GitHub, Apple, or a password under **Workspace → How you sign in**. Configure installation-wide sign-in providers under **Workspace → Sign-in options**. |
 
 ## Operate and contribute

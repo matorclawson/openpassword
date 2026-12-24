@@ -99,7 +99,7 @@ claude mcp add --scope user --transport stdio openpassword \
 
 > Use OpenPassword to list my connections and permitted operations. Then use my GitHub connection to tell me my GitHub username.
 
-The agent can discover and invoke the read operation you selected. Open **Consumption** to see the upstream request. To check pairing directly from the terminal, run `openpassword connections`. To end access, revoke the grant in **Agent access**.
+The agent can discover and invoke the read operation you selected. Open **Usage** to see the upstream request. To check pairing directly from the terminal, run `openpassword connections`. To end access, revoke the grant in **Agent access**.
 
 The MCP connection gives the agent tools. The coding client continues to use its own configured model for inference.
 
@@ -146,4 +146,4 @@ print(reply["choices"][0]["message"]["content"])
 
 For an enrolled CLI with a model grant, use `openpassword models` to list its models. Send a prompt with `openpassword chat MODEL MAX_TOKENS REQUEST_KEY < prompt.txt`. Use a unique key for each intended call. MCP exposes the same operations as `models` and `chat`.
 
-A successful call prints the model’s reply. Open **Consumption** to see the model, request, and reported token counts. With pricing configured, you also see estimated spend. Requests without pricing are marked **Unpriced**. For a long-running client, use the grant’s refresh token to renew access; the paired CLI handles renewal automatically.
+A successful call prints the model’s reply. Open **Usage** to see the model, request, and reported token counts. With pricing configured, you also see estimated spend. Requests without pricing are marked **Unpriced**. For a long-running client, use the grant’s refresh token to renew access; the paired CLI handles renewal automatically.

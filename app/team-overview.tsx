@@ -54,7 +54,7 @@ export function TeamOverview({
           <Users size={16} />
           {name}
         </span>
-        <h1>Your team vault</h1>
+        <h1>Team</h1>
         <p>Keep shared logins in one place and see who uses them.</p>
       </div>
       {error ? (

@@ -57,12 +57,22 @@ type Props = {
   open: (modal: string, id?: string) => void
 }
 // A visual bookmark derived solely from the public record ID.
-function CopyReference({ title, id, workspace }: { title: string; id: string; workspace: string }) {
+function CopyReference({
+  title,
+  id,
+  workspace,
+  className = 'copyRef',
+}: {
+  title: string
+  id: string
+  workspace: string
+  className?: string
+}) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  return (
+  const button = (
     <button
       type="button"
-      className="copyRef"
+      className={className}
       aria-label={'Copy reference for ' + title}
       onClick={() => {
         if (!navigator.clipboard?.writeText) return setState('failed')
@@ -75,6 +85,12 @@ function CopyReference({ title, id, workspace }: { title: string; id: string; wo
     >
       {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy reference'}
     </button>
+  )
+  // The list row has no room for the text; the item's own page shows it for copying by hand.
+  return state === 'failed' && className !== 'copyRef' ? (
+    <CopyableValue value={itemReference(title, id, workspace)} what="the item reference" />
+  ) : (
+    button
   )
 }
 const typeOf = (category?: string) => templates.find((t) => t.category === category)
@@ -238,9 +254,7 @@ export function VaultReader({
             </button>
           )}
         </div>
-        <div className="vaultFilter" role="group" aria-label="Which vault">
-          <span aria-current="true">Shared</span>
-          <a href="/vault/private">Private</a>
+        <div className="vaultFilter">
           <select
             aria-label="Category"
             value={category}
@@ -828,10 +842,7 @@ function Detail({
               <p>{workspace}</p>
             </div>
           </div>
-          <CopyableValue
-            value={itemReference(item.title, id, workspace)}
-            what="the item reference"
-          />
+          <CopyReference title={item.title} id={id} workspace={workspace} className="itemRef" />
           {audit ? (
             <section className="readerCard">
               <h2>Activity history</h2>
@@ -956,16 +967,19 @@ function Detail({
                   ) : null}
                 </section>
                 <section className="recordContext">
-                  {relationships(item)}
-                  {owner && (
-                    <ItemAccess
-                      itemId={id}
-                      title={item.title}
-                      category={item.category}
-                      request={request}
-                      changed={() => setReload((n) => n + 1)}
-                    />
-                  )}
+                  <div className="whoCanUse">
+                    <h2>Who can use it</h2>
+                    {relationships(item)}
+                    {owner && (
+                      <ItemAccess
+                        itemId={id}
+                        title={item.title}
+                        category={item.category}
+                        request={request}
+                        changed={() => setReload((n) => n + 1)}
+                      />
+                    )}
+                  </div>
                   <div className="readerMeta">
                     <div>
                       <span>Last changed</span>
