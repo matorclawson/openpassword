@@ -89,6 +89,9 @@ function snapshot(): Snapshot {
 }
 const sha = (f: string) => createHash('sha256').update(fs.readFileSync(f)).digest('hex')
 const manifestName = '.manifest.json'
+// Where the console stages a download for the root updater (server/updates.ts), inside the state directory. It is not
+// vault state: it is left out of the copy, and after a restore the next upgrade request makes it again.
+const spoolName = 'updates'
 type Manifest = {
   dir: { uid: number; gid: number; mode: number }
   files: Record<string, { sha256: string; uid: number; gid: number; mode: number }>
@@ -122,7 +125,9 @@ function fsyncFile(f: string) {
 // bytes, run the integrity check, and save a manifest of what was verified. A missing directory is an error.
 export function snapshotStore(dataDir: string | null, dest: string) {
   ensure(dataDir && fs.existsSync(dataDir), 'The state directory is missing: no vault copy can be taken')
-  const names = fs.readdirSync(dataDir)
+  const names = fs
+    .readdirSync(dataDir)
+    .filter((n) => n !== spoolName || !fs.lstatSync(join(dataDir, n)).isDirectory())
   ensure(names.includes('vault.sqlite'), 'Vault database missing from the state directory')
   ensure(!names.includes(manifestName), 'Unexpected entry in the state directory: ' + manifestName)
   const dst = fs.lstatSync(dataDir)
