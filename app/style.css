@@ -2866,3 +2866,12 @@ article.feedRow {
 article.feedRow time {
   white-space: nowrap;
 }
+/* A tall dialog keeps its action in view; the offset covers the dialog's own padding. */
+dialog:not(.drawer) .formFoot {
+  position: sticky;
+  bottom: -24px;
+  z-index: 1;
+  margin-bottom: -24px;
+  padding: 10px 0 24px;
+  background: var(--surface, #fff);
+}

@@ -205,7 +205,7 @@ try {
       const screens: ([string, string, ((p: Page) => Promise<void>)?] | null)[] = [
         ['home', '/'],
         ['vault', '/vault'],
-        ['vault-item', '/vault', async (p) => { await p.locator('.vaultRow').first().click() }],
+        ['vault-item', '/vault', async (p) => { await p.locator('.vaultRow', { hasText: 'Example mail login' }).click() }],
         ['new-item', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click() }],
         ['private-vault', '/vault/private'],
         ['agent-access', '/agents'],
@@ -240,7 +240,8 @@ try {
             await act?.(page)
             await page.evaluate(() => document.fonts.ready)
             await delay(500)
-            await page.screenshot({ path: join(out, file), fullPage: true, animations: 'disabled' })
+            const over = await page.locator('dialog[open]').count()
+            await page.screenshot({ path: join(out, file), fullPage: !over, animations: 'disabled' })
             console.log(file, await page.evaluate(() => document.documentElement.scrollHeight))
           }
         }
