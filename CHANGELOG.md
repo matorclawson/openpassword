@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these; links the CLI prints are unchanged. Usage is now under Activity.
+- **An Overview screen.** `/` shows what waits for you, the last few events and where things stand; it replaces landing on Activity.
 - **Activity reads by day.** Each event is one line in plain words, repeated model-request rows are folded together, and the filters sit behind **Filter**.
 - **Vault search still finds an account by its service or linked item**, and the item count is the same on every page. A connected service's drawer no longer moves to another agent when one disconnects, and after a partial save it asks you to accept a changed tool again and skips the agents already saved.
 - **One drawer for giving access.** Giving an agent access to a provider account opens beside the page, with **All read-only**, **Select all** and **Clear**, and its button stays in view.

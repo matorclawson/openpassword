@@ -104,9 +104,9 @@ try {
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Create account' }).click()
-      // Activity is the owner's home, so a new owner lands there.
-      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname, '/activity')
+      // A new owner lands on the overview.
+      await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/')
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
         await p.goto(origin + '/settings/team')
@@ -251,15 +251,15 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).click()
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await checkScreen(p, 'sign-in')
-      // A returning owner signing in on / lands on Activity too.
+      // A returning owner signing in on / stays on the overview.
       await p.goto(origin + '/')
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
-      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname, '/activity')
+      await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/')
       // / with a query is left as it is.
       await p.goto(origin + '/?from=browser-check')
       // The redirect, if any, runs before the signed-in page renders.

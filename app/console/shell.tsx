@@ -45,7 +45,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     ? pathname.slice('/computers/approve/'.length)
     : ''
   const tab =
-    pathname === '/' ||
     (pathname.startsWith('/vault/') && pathname !== '/vault/private') ||
     (pathname === '/settings/team' && w && w.role !== 'owner')
       ? 'Vault items'
@@ -90,9 +89,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     load()
       .then((data) => {
-        // Activity is the owner's home: what waits for them is pinned there.
-        if (data.role === 'owner' && location.pathname === '/' && !location.search)
-          router.replace('/activity')
         // Back from Google: say which connection this was, then drop the marker from the address.
         const back = new URLSearchParams(location.search),
           joined = back.get('connected') || back.get('reconnected') || back.get('other_account'),
@@ -126,7 +122,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   // first page, and a request expires without one.
   const signedIn = !!w
   useEffect(() => {
-    if (!signedIn || (pathname !== '/approvals' && pathname !== '/activity')) return
+    if (!signedIn || !['/', '/approvals', '/activity'].includes(pathname)) return
     const timer = setInterval(() => {
       if (!document.hidden) load().catch(() => {})
     }, 3000)
@@ -509,9 +505,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <ConsoleLogin
             request={request}
             done={async (setup) => {
-              const data = await load()
-              // Activity is the owner's home, for a new workspace too: what waits for them is pinned there.
-              if (setup || (data.role === 'owner' && pathname === '/')) go('Activity')
+              await load()
+              // A new workspace starts on its overview.
+              if (setup) go('Overview')
             }}
           />
           {error}

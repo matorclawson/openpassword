@@ -63,7 +63,7 @@ export function watchActivity(
 
 // What happened, as a person says it. An operation is named by what it does; "confirmed" is what usually happens and
 // goes unsaid.
-function words(action: string) {
+export function words(action: string) {
   const [op, ...rest] = action.split(' · ')
   if (!/^[a-z0-9_]+(\.[a-z0-9_]+)+$/.test(op)) return action
   return [describeAction(op), ...rest.filter((r) => r !== 'confirmed')].join(' · ')

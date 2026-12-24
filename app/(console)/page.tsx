@@ -1,4 +1,4 @@
 'use client'
-import { VaultScreen } from '../screens/vault'
+import { Overview } from '../screens/overview'
 
-export default VaultScreen
+export default Overview

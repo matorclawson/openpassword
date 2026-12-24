@@ -2876,3 +2876,15 @@ dialog:not(.drawer) .formFoot {
   padding: 10px 4px 24px;
   background: var(--surface, #fff);
 }
+.overviewQuiet {
+  margin: 0;
+  padding: 16px 18px;
+  color: var(--quiet);
+}
+.overviewStatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  padding: 0;
+  list-style: none;
+}
