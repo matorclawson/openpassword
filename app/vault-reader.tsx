@@ -147,6 +147,10 @@ export function VaultReader({
     opener = useRef('')
   const writable = role !== 'viewer'
   const services = useServices(request, role === 'owner', revision)
+  const listed =
+    page === 1 && (category === '' || category === 'provider_account')
+      ? accounts.filter((c) => (c.label + ' ' + c.identity).toLowerCase().includes(q.toLowerCase()))
+      : []
   const connected =
     page === 1 && (category === '' || category === 'connected_service')
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
@@ -154,10 +158,6 @@ export function VaultReader({
   // Services and provider accounts are not stored items, so their categories ask the item list for nothing.
   const apart = category === 'connected_service' || category === 'provider_account'
   const shownCount = connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
-  const listed =
-    page === 1 && (category === '' || category === 'provider_account')
-      ? accounts.filter((c) => (c.label + ' ' + c.identity).toLowerCase().includes(q.toLowerCase()))
-      : []
   const account = id && isAccount(id) ? accounts.find((c) => c.id === id) : undefined
   const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
