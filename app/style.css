@@ -3386,7 +3386,7 @@ dialog:has(.templateGallery) .formFoot {
 dialog:not(.drawer) .formFoot {
   border-top: 1px solid var(--line);
 }
-.loginForm button:not([type='submit']),
+.loginForm button.quietLink,
 .signinMore button,
 .teamHome a:not([class]) {
   text-decoration: none;
