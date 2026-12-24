@@ -13,7 +13,7 @@ export function ConnectionMetrics({ w, active }: { w: Workspace; active: Connect
         [
           KeyRound,
           'Active agent access',
-          w.grants.filter((x) => grantState(x) === 'Active').length,
+          w.grants.filter((x) => grantState(w, x) === 'Active').length,
         ],
         [ShieldCheck, 'Awaiting approval', w.approvals.length],
       ].map(([I, label, n]) => {
