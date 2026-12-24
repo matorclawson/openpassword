@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these; links the CLI prints are unchanged. Usage is now under Activity.
+- **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these. Usage is now under Activity.
 - **Settings in smaller pages.** The pause switches are under **Security** and identity applications under **Applications**; members under **People** and connected computers under **Computers**. **Approve request** is now the primary button, and a waiting write leads with the agent, the destination and the effect.
 - **An Overview screen.** `/` shows what waits for you, the last few events and where things stand; it replaces landing on Activity.
 - **Agents asking for access are answered on Approvals**, with everything else that waits. Activity starts with the events and links there; `openpassword pair` now prints the `/approvals` address.
