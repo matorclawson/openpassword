@@ -475,11 +475,12 @@ function AccessDrawer({
             >Clear</button>
           </div>
         </div>
+        <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
         {/* On a phone these fold into one line, so the tools have the room. */}
         <button type="button" className="policyToggle" aria-expanded={more} onClick={() => M(!more)}>
           <span>
             {agents.length > 1 ? 'Policy & other agents' : 'Policy'}: {draft.every ? 'Every time' : 'Before changes'} ·{' '}
-            {draft.cap}/day{also.length > 0 && ' · +' + count(also.length, 'agent')}
+            {draft.cap}/tool/day{also.length > 0 && ' · +' + count(also.length, 'agent')}
           </span>
           {more ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
         </button>
@@ -503,7 +504,6 @@ function AccessDrawer({
               />
             </label>
           </div>
-          <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
           {agents.length > 1 && (
             <div className="also">
               <span>Same for</span>
