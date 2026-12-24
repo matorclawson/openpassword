@@ -459,14 +459,6 @@ function AccessDrawer({
         </label>
         {agentUnavailable && <p role="status">Select an available agent to save access.</p>}
         <div className="controlBar">
-          <div className="segmented" role="group" aria-label="Tools shown">
-            <button type="button" aria-pressed={!only} onClick={() => S(false)}>
-              All <span>{service.tools.length}</span>
-            </button>
-            <button type="button" aria-pressed={only} onClick={() => S(true)}>
-              Selected <span>{chosen.length}</span>
-            </button>
-          </div>
           <div className="picks" role="group" aria-label="Quick choices">
             <button type="button" aria-label="All read-only" onClick={() => choose((t) => t.read_only)}>
               Read-only
@@ -502,7 +494,17 @@ function AccessDrawer({
           </label>
         </div>
         <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
-        <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
+        <div className="findBar">
+          <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
+          <div className="segmented" role="group" aria-label="Tools shown">
+            <button type="button" aria-pressed={!only} onClick={() => S(false)}>
+              All <span>{service.tools.length}</span>
+            </button>
+            <button type="button" aria-pressed={only} onClick={() => S(true)}>
+              Selected <span>{chosen.length}</span>
+            </button>
+          </div>
+        </div>
         {!!changed.length && (
           <div>
             <p role="status">Some selected tools changed or are no longer offered. Review and select them again, or clear those selections.</p>
@@ -561,10 +563,12 @@ function AccessDrawer({
         </ul>
       </div>
       <footer>
-        {error && <p role="alert">{error}</p>}
         {error && (
+          <div className="saveError">
+          <p role="alert">{error}</p>
           <button
             type="button"
+            className="quietLink"
             disabled={busy}
             onClick={async () => {
               B(true)
@@ -581,8 +585,9 @@ function AccessDrawer({
           >
             Read tools again
           </button>
+          </div>
         )}
-        {!!completed.length && <p>Changes here apply to agents whose access has not been saved yet.</p>}
+        {!!completed.length && <small>Changes here apply to agents whose access has not been saved yet.</small>}
         {additionalUnavailable && (
           <div>
             <p role="status">An additional agent is no longer available.</p>

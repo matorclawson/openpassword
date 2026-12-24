@@ -2165,7 +2165,7 @@ html[data-palette='dark'] .recordMark {
 /* The approval a link opened (/approvals/<id>) stands out from the rest of the queue. */
 article.linked {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: -2px;
   border-radius: 6px;
 }
 
@@ -3635,5 +3635,36 @@ dialog form > .formGroup:first-child {
   article.agentRow > .grow {
     flex: none;
     width: 100%;
+  }
+}
+
+.controlBar .picks button:first-child {
+  padding-left: 0;
+}
+.findBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.findBar > input {
+  flex: 1;
+  min-width: 0;
+}
+.findBar .segmented {
+  flex-shrink: 0;
+}
+.saveError {
+  display: grid;
+  justify-items: start;
+}
+article.agentRow details {
+  margin-bottom: 0;
+}
+.versions small {
+  display: inline;
+}
+@media (max-width: 800px) {
+  article.agentRow {
+    gap: 6px;
   }
 }
