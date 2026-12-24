@@ -255,7 +255,7 @@ try {
       await p.goto(origin + '/')
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
+      await p.getByLabel('Password', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()

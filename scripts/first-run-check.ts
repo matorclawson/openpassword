@@ -89,7 +89,10 @@ export async function checkBundle(page: Page, name: string) {
 async function check(scope: Locator, name: string, command: boolean) {
   await scope.waitFor()
   const unmarked = await scope
-    .locator('form input:not([readonly]), form select, form textarea')
+    // A sign-in form's own username and password need no mark.
+    .locator(
+      'form input:not([readonly]):not([autocomplete="username"]):not([autocomplete="current-password"]), form select, form textarea',
+    )
     .evaluateAll((fields) =>
       fields
         .filter(

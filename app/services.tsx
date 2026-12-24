@@ -458,24 +458,35 @@ function AccessDrawer({
           </select>
         </label>
         {agentUnavailable && <p role="status">Select an available agent to save access.</p>}
-        <div className="presets" role="group" aria-label="Quick choices">
-          <button type="button" onClick={() => choose((t) => t.read_only)}>
-            All read-only
-          </button>
-          <button type="button" onClick={() => choose(() => true)}>
-            Select all
-          </button>
-          <button type="button" onClick={() => {
-            F({
-              ...draft,
-              tools: Object.fromEntries(Object.entries(draft.tools).map(([name, choice]) => [name, { ...choice, on: false }])),
-            })
-          }}>
-            Clear
-          </button>
-          <button type="button" className="onlySelected" aria-pressed={only} onClick={() => S(!only)}>
-            Selected only
-          </button>
+        <div className="controlBar">
+          <div className="segmented" role="group" aria-label="Tools shown">
+            <button type="button" aria-pressed={!only} onClick={() => S(false)}>
+              All <span>{service.tools.length}</span>
+            </button>
+            <button type="button" aria-pressed={only} onClick={() => S(true)}>
+              Selected <span>{chosen.length}</span>
+            </button>
+          </div>
+          <div className="picks" role="group" aria-label="Quick choices">
+            <button type="button" aria-label="All read-only" onClick={() => choose((t) => t.read_only)}>
+              Read-only
+            </button>
+            <button type="button" aria-label="Select all" onClick={() => choose(() => true)}>
+              All
+            </button>
+            <button
+              type="button"
+              aria-label="Clear"
+              onClick={() => {
+                F({
+                  ...draft,
+                  tools: Object.fromEntries(Object.entries(draft.tools).map(([name, choice]) => [name, { ...choice, on: false }])),
+                })
+              }}
+            >
+              None
+            </button>
+          </div>
         </div>
         <div className="defaults">
           <label>

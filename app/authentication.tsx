@@ -225,11 +225,11 @@ export function ConsoleLogin({
                 {!member && (
                   <>
                     <label>
-                      Username (Required)
+                      Username
                       <input name="username" autoComplete="username" maxLength={80} required />
                     </label>
                     <label>
-                      {setup ? 'Choose a password (Required)' : 'Password (Required)'}
+                      {setup ? 'Choose a password (Required)' : 'Password'}
                       <input
                         type="password"
                         name="password"
@@ -277,14 +277,25 @@ export function ConsoleLogin({
               </button>
             )}
             {!status.setup && (
-              <button
-                onClick={() => {
-                  setMember(!member)
-                  setError('')
-                }}
-              >
-                {member ? 'Administrator sign-in' : 'Use a workspace access token'}
-              </button>
+              <div className="signinMore">
+                <button
+                  type="button"
+                  className="quietLink"
+                  onClick={() => {
+                    setMember(!member)
+                    setError('')
+                  }}
+                >
+                  {member ? 'Administrator sign-in' : 'Use a workspace access token'}
+                </button>
+                <details>
+                  <summary>Forgot your password?</summary>
+                  <p>
+                    Sign in with a passkey or a connected account if you set one up. There is no reset by
+                    email. A workspace member can ask the owner for a new access token.
+                  </p>
+                </details>
+              </div>
             )}
           </>
         )

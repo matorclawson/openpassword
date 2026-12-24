@@ -1,5 +1,6 @@
 'use client'
 import { useState, useEffect } from 'react'
+import { describeAction } from './action-words'
 type Group = {
   id: string
   conn: string
@@ -81,12 +82,13 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
         </select>
       </label>
       <button
+        className="quietLink"
         onClick={() => {
           P(undefined)
           R(refresh + 1)
         }}
       >
-        Refresh usage
+        Refresh
       </button>
       {error && <p role="alert">{error}</p>}
       {report && (
@@ -95,21 +97,23 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
             <p>No brokered API requests in this period.</p>
           ) : (
             <>
+              <div className="statTile">
               <h2>Estimated spend</h2>
-              <p>
+              <p className="statValue">
                 {report.groups.some((g) => g.priced_requests)
                   ? usd(report.groups.reduce((sum, g) => sum + g.priced_micro_usd, 0))
-                  : 'No priced requests'}{' '}
-                · {report.groups.reduce((sum, g) => sum + g.requests - g.priced_requests, 0)}{' '}
-                requests without a settled cost
+                  : 'No priced requests'}
               </p>
+              <small>
+                {report.groups.reduce((sum, g) => sum + g.requests - g.priced_requests, 0)} requests
+                without a settled cost
+              </small>
+              </div>
               <h2>Usage by {group === 'agent' ? 'agent access' : 'credential'}</h2>
               {report.groups.map((g) => (
                 <article key={g.id}>
                   <div className="grow">
-                    <strong>
-                      {g.label} · {g.provider}
-                    </strong>
+                    <strong>{g.label}</strong>
                     <small>
                       {g.requests} upstream requests · {g.requests - g.priced_requests} without a
                       settled cost
@@ -134,11 +138,10 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
                       {e.agent_label} · {e.label}
                     </strong>
                     <small>
-                      {new Date(e.started).toLocaleString()} · {e.operation}
-                      {e.model && ' · ' + e.model}
-                    </small>
-                    <small>
-                      {e.outcome.replaceAll('_', ' ')} {e.status ?? ''}
+                      {describeAction(e.operation)}
+                      {e.model && ' · ' + e.model} · {new Date(e.started).toLocaleString()}
+                      {/* A request that simply worked says nothing more. */}
+                      {(!e.status || e.status >= 300) && ' · ' + e.outcome.replaceAll('_', ' ') + ' ' + (e.status ?? '')}
                     </small>
                     {e.limit_note && <small>{e.limit_note}</small>}
                   </div>

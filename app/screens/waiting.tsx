@@ -1,9 +1,8 @@
 // What waits for this person's answer, wherever it is shown.
-import type { ReactNode } from 'react'
-import type { DepositView } from '../../server/deposits'
+import { ChevronRight } from 'lucide-react'
+import { describeAction } from '../action-words'
 import { requestAnchor } from '../activity-names'
-import { actionButton as btn } from '../console/parts'
-import type { Approval, Workspace } from '../console/types'
+import type { Workspace } from '../console/types'
 
 export const waitingCount = (w: Workspace) =>
   w.role === 'viewer'
@@ -14,56 +13,45 @@ export const waitingCount = (w: Workspace) =>
       (w.key_requests?.length ?? 0) +
       (w.host_requests?.length ?? 0)
 
-export function Waiting({
-  w,
-  depositCard,
-  approvalCard,
-  give,
-  review,
-}: {
-  w: Workspace
-  depositCard: (d: DepositView) => ReactNode
-  approvalCard: (a: Approval) => ReactNode
-  give: (request: string) => void
-  review: () => void
-}) {
+// Overview lists what waits, one line each; each is answered on its own page.
+export function Waiting({ w }: { w: Workspace }) {
   if (!waitingCount(w)) return null
+  const row = (key: string, title: string, detail: string, href: string) => (
+    <a className="waitingRow" key={key} href={href}>
+      <span className="grow">
+        <strong>{title}</strong>
+        <small>{detail}</small>
+      </span>
+      <ChevronRight size={16} aria-hidden="true" />
+    </a>
+  )
   return (
-    <section className="authentication pinned" aria-labelledby="waiting-heading">
-      <h2 id="waiting-heading">Waiting for you</h2>
-      {w.requests.map((r) => (
-        <article key={r.id} id={requestAnchor(r.id)}>
-          <div className="grow">
-            <strong>{r.label} asks for access</strong>
-            <small>
-              From {r.host} · request {r.id}
-            </small>
-          </div>
-          {btn('Give ' + r.label + ' access', () => give(r.id))}
-        </article>
-      ))}
-      {(w.host_requests ?? []).map((h) => (
-        <article key={h.id}>
-          <div className="grow">
-            <strong>{h.label} is asking to connect again</strong>
-            <small>It was removed from this workspace</small>
-          </div>
-          <a className="button" href={'/computers/approve/' + h.id}>
-            Review
-          </a>
-        </article>
-      ))}
-      {(w.deposits ?? []).map(depositCard)}
-      {w.approvals.map(approvalCard)}
-      {(w.key_requests?.length ?? 0) > 0 && (
-        <article>
-          <div className="grow">
-            <strong>Key requests waiting: {w.key_requests?.length}</strong>
-            <small>An agent asks to use a key</small>
-          </div>
-          {btn('Review approvals', review)}
-        </article>
+    <section className="pinned waitingList" aria-labelledby="waiting-heading">
+      <div className="toolbar">
+        <h2 id="waiting-heading">Waiting for you</h2>
+        <a href="/approvals">Review all</a>
+      </div>
+      {w.requests.map((r) =>
+        row(r.id, r.label + ' asks for access', 'From ' + r.host, '/approvals#' + requestAnchor(r.id)),
       )}
+      {(w.host_requests ?? []).map((h) =>
+        row(h.id, h.label + ' is asking to connect again', 'It was removed from this workspace', '/computers/approve/' + h.id),
+      )}
+      {(w.deposits ?? []).map((d) =>
+        row(d.id, 'Add a key for ' + d.provider_name, d.label, '/deposits/' + d.id),
+      )}
+      {w.approvals.map((a) =>
+        row(
+          a.id,
+          (w.grants.find((g) => g.id === a.actor)?.label ?? 'An agent') +
+            ' → ' +
+            (w.connections.find((c) => c.id === a.conn)?.label ?? a.conn),
+          describeAction(a.op),
+          '/approvals/' + a.id,
+        ),
+      )}
+      {(w.key_requests?.length ?? 0) > 0 &&
+        row('keys', 'Key requests waiting: ' + w.key_requests?.length, 'An agent asks to use a key', '/approvals')}
     </section>
   )
 }

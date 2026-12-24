@@ -17,7 +17,7 @@ type Event = {
 }
 
 export function Overview() {
-  const { w, revision, describe, depositCard, approvalCard, give, go, error, modal } = useConsole()
+  const { w, revision, describe, error, modal } = useConsole()
   const [events, setEvents] = useState<Event[] | null>(),
     [items, setItems] = useState<number>()
   useEffect(() => {
@@ -46,7 +46,7 @@ export function Overview() {
       {error && !modal && error}
       <section className="panel">
         {waitingCount(w) ? (
-          <Waiting {...{ w, depositCard, approvalCard, give }} review={() => go('Approvals')} />
+          <Waiting w={w} />
         ) : (
           <p className="overviewQuiet">Nothing is waiting for you.</p>
         )}

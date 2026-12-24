@@ -79,38 +79,19 @@ export function AgentAccessList({
         )
       })
       .map((g) => (
-        <article key={g.id} id={g.id} tabIndex={-1}>
-          <KeyRound />
+        <article key={g.id} id={g.id} tabIndex={-1} className="agentRow">
           <div className="grow">
-            <strong>{g.label}</strong>
-            <small>
-              {g.host || 'Not tied to a computer'} ·{' '}
-              <span className={'pill ' + grantTone(w, g)}>{grantState(w, g)}</span> ·
-              Expires {stamp(g.expires)}
-            </small>
+            <strong>
+              {g.label} <span className={'pill ' + grantTone(w, g)}>{grantState(w, g)}</span>
+            </strong>
             {(() => {
               const c = w.connections.find((c) => c.id === g.connection_id)
-              return c ? (
-                <div className="grantPath">
-                  <span>
-                    Provider connection{' '}
-                    <a href={'/vault/' + c.id}>{c.label}</a>
-                  </span>
-                  <span>
-                    Credential source{' '}
-                    {c.vault_item ? (
-                      <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
-                    ) : c.private_source ? (
-                      <a href="/vault/private">
-                        Copy delegated from your private vault
-                      </a>
-                    ) : (
-                      'Stored on connection'
-                    )}
-                  </span>
-                </div>
-              ) : (
-                <small>Connection unavailable</small>
+              return (
+                <small>
+                  {c ? <a href={'/vault/' + c.id}>{c.label}</a> : 'Connection unavailable'}
+                  {' · '}
+                  {g.host || 'Not tied to a computer'} · until {stamp(g.expires)}
+                </small>
               )
             })()}
             <small>
@@ -119,11 +100,26 @@ export function AgentAccessList({
               {!!g.add_missing_limit &&
                 ' · A request with no length limit gets the agent access limit'}
             </small>
-            {g.connected_at && (
-              <small>Client connected {stamp(g.connected_at)}</small>
-            )}
             <details>
               <summary>Details</summary>
+              {(() => {
+                const c = w.connections.find((c) => c.id === g.connection_id)
+                return (
+                  c && (
+                    <small>
+                      Credential source{' · '}
+                      {c.vault_item ? (
+                        <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
+                      ) : c.private_source ? (
+                        <a href="/vault/private">Copy delegated from your private vault</a>
+                      ) : (
+                        'Stored on connection'
+                      )}
+                    </small>
+                  )
+                )
+              })()}
+              {g.connected_at && <small>Client connected {stamp(g.connected_at)}</small>}
               <small>
                 Actions · {JSON.parse(g.ops).join(', ')}
                 <br />

@@ -15,7 +15,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  FolderKey,
   History,
   KeyRound,
   LockKeyhole,
@@ -83,7 +82,16 @@ function CopyReference({
         setTimeout(() => setState('idle'), 2000)
       }}
     >
-      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy reference'}
+      {/* In the list the row has room for an icon only; the label above still names it. */}
+      {className === 'copyRef' && state === 'idle' ? (
+        <Copy size={15} aria-hidden="true" />
+      ) : state === 'copied' ? (
+        'Copied'
+      ) : state === 'failed' ? (
+        'Copy failed'
+      ) : (
+        'Copy reference'
+      )}
     </button>
   )
   // The list row has no room for the text; the item's own page shows it for copying by hand.
@@ -243,9 +251,6 @@ export function VaultReader({
       <div className="vaultList">
         <div className="listHeader">
           <div>
-            <div className="vaultTab">
-              <FolderKey size={16} /> {workspace}
-            </div>
             <h1>Vault items</h1>
           </div>
           {writable && (

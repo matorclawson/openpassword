@@ -2894,11 +2894,6 @@ dialog:not(.drawer) .formFoot {
   list-style: none;
 }
 
-.waitingLine a {
-  font-weight: 600;
-  text-decoration: underline;
-}
-
 button.itemRef {
   justify-self: start;
   margin: 0 0 14px;
@@ -2928,4 +2923,273 @@ button.itemRef {
 }
 .versions dd {
   margin: 0;
+}
+
+/* Design pass: one type scale, one control height, headings once. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.desk .heading h1 {
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+.desk .heading p {
+  font-family: inherit;
+  font-size: 0.95rem;
+  color: var(--quiet);
+  margin-top: 4px;
+}
+.desk .toolbar.searchOnly {
+  justify-content: flex-end;
+  padding: 10px 16px;
+  background: none;
+}
+.toolbar.searchOnly .search {
+  width: min(320px, 100%);
+}
+.toolbar.searchOnly .search input {
+  width: 100%;
+  flex: 1;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--focus);
+}
+button.danger {
+  color: #fff;
+  background: #a8332a;
+  border-color: transparent;
+}
+button.danger:hover {
+  background: #8c2a22;
+}
+dialog .formFoot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+dialog .formFoot > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.desk .spaceTabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desk .spaceTabs a {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.controlBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.segmented button {
+  border: 0;
+  background: none;
+  padding: 5px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--color-muted);
+  font-weight: 650;
+}
+.segmented span {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.picks {
+  display: inline-flex;
+  gap: 2px;
+}
+.picks.start {
+  margin-bottom: 4px;
+}
+.picks button {
+  border: 0;
+  background: none;
+  padding: 5px 8px;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.signinMore {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.signinMore summary {
+  cursor: pointer;
+  color: var(--quiet);
+}
+.signinMore p {
+  color: var(--quiet);
+  max-width: 34ch;
+}
+@media (max-width: 800px) {
+  .desk header > span {
+    display: none;
+  }
+  .desk header {
+    justify-content: flex-end;
+    min-height: 0;
+    padding-block: 6px;
+  }
+  dialog:not(.drawer) .formFoot > button {
+    flex: 1 1 100%;
+  }
+}
+
+.waitingList .waitingRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+}
+.waitingList .waitingRow:hover {
+  background: var(--color-muted);
+}
+.waitingRow strong,
+.waitingRow small {
+  display: block;
+}
+dl.arguments {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+dl.arguments > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr);
+  gap: 12px;
+  padding: 2px 0;
+}
+dl.arguments dt {
+  color: var(--quiet);
+}
+dl.arguments dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+article.agentRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.agentRow strong .pill {
+  margin-left: 6px;
+  font-weight: 500;
+}
+.agentRow > button {
+  flex-shrink: 0;
+}
+.statTile {
+  padding: 14px 16px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.statTile h2 {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+.statValue {
+  margin: 4px 0;
+  font-size: 1.75rem;
+  font-weight: 650;
+}
+.vaultList button.copyRef {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+.vaultList .listHeader {
+  align-items: center;
+}
+.vaultList .listHeader h1 {
+  font-size: 1.35rem;
+}
+.teamHead h1 {
+  font-size: 1.75rem;
+}
+section.updates.card,
+section.privateHome {
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+article.computerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 0;
+}
+.computerRow > small {
+  flex-basis: 100%;
+}
+button.quietDanger {
+  margin-left: auto;
+  border-color: transparent;
+  background: none;
+  color: color-mix(in srgb, #c8483d 80%, var(--ink));
+}
+@media (max-width: 800px) {
+  /* A form's fields and buttons share one width. */
+  .canvas form input:not([type='checkbox']):not([type='radio']),
+  .canvas form select,
+  .canvas form > button {
+    width: 100%;
+    max-width: none;
+  }
+  .service .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .service .removeAction {
+    margin-left: 0;
+  }
+}
+
+.activityBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.activityBar .waitingLine {
+  font-weight: 600;
+  text-decoration: underline;
 }

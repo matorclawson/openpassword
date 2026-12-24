@@ -69,7 +69,7 @@ export function HostDirectory({
   }
   return (
     <section className="authentication">
-      <h2>Computers</h2>
+      <h2 className="srOnly">Computers</h2>
       <p>
         Connect each computer that runs agents; each agent on it then asks for its own agent access.
         {managed
@@ -169,7 +169,7 @@ export function HostDirectory({
         <p role="status">{joined.label} is connected. Agents on it can now ask for agent access.</p>
       )}
       {hosts.map((h) => (
-        <article key={h.id}>
+        <article key={h.id} className="computerRow">
           <strong>{h.label}</strong>
           {(() => {
             const [text, tone] = h.revoked
@@ -189,6 +189,8 @@ export function HostDirectory({
           ) : null}
           {!h.revoked && (
             <button
+              className="quietDanger"
+              aria-label={'Remove computer ' + h.label}
               disabled={busy}
               onClick={() =>
                 act(async () => {
@@ -197,7 +199,7 @@ export function HostDirectory({
                 })
               }
             >
-              Remove computer {h.label}
+              Remove
             </button>
           )}
         </article>

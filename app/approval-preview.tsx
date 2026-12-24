@@ -262,8 +262,24 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
     )
   }
   const s = object?.snapshot
-  if (s?.schema !== 'approval-snapshot/1' || typeof s.render?.html !== 'string')
-    return <pre>{JSON.stringify(value, null, 2)}</pre>
+  if (s?.schema !== 'approval-snapshot/1' || typeof s.render?.html !== 'string') {
+    const flat =
+      value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : []
+    return flat.length && flat.every(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)) ? (
+      <dl className="arguments">
+        {flat.map(([name, v]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              <bdi>{String(v)}</bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    ) : (
+      <pre>{JSON.stringify(value, null, 2)}</pre>
+    )
+  }
   return (
     <section>
       <p>

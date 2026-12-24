@@ -519,23 +519,21 @@ export function ConsoleDialog({
               </label>
               <fieldset>
                 <legend>What it may do (Required: pick at least one)</legend>
-                <p>
-                  The agent acts through OpenPassword and never receives the service’s password or
-                  key.
-                </p>
+                <p>The agent never receives the password or key.</p>
                 {selectedConnection && (
-                  <div className="presets">
-                    <button type="button" onClick={() => C(readsOf(w, selectedConnection))}>
-                      All read-only
+                  <div className="picks start" role="group" aria-label="Quick choices">
+                    <button type="button" aria-label="All read-only" onClick={() => C(readsOf(w, selectedConnection))}>
+                      Read-only
                     </button>
                     <button
                       type="button"
+                      aria-label="Select all"
                       onClick={() => C(w.providers[selectedConnection.provider].actions.map((a) => a.id))}
                     >
-                      Select all
+                      All
                     </button>
-                    <button type="button" onClick={() => C([])}>
-                      Clear
+                    <button type="button" aria-label="Clear" onClick={() => C([])}>
+                      None
                     </button>
                   </div>
                 )}
@@ -753,8 +751,13 @@ export function ConsoleDialog({
                 <small>Tick at least one thing it may do above to give access.</small>
               </p>
             )}
+            {(modal === 'revoke' || modal === 'deleteItem') && (
+              <button type="button" onClick={close}>
+                Cancel
+              </button>
+            )}
             <button
-              className="primary"
+              className={modal === 'revoke' || modal === 'deleteItem' ? 'danger' : 'primary'}
               disabled={
                 busy || (modal === 'grant' && !checked.length) || (modal === 'revoke' && !target)
               }

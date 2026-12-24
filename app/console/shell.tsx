@@ -80,6 +80,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
   const [revision, R] = useState(0)
+  useEffect(() => {
+    document
+      .querySelector('.spaceTabs a[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [pathname, !!w])
   async function load() {
     const data = await request('admin/workspace?items=paged')
     W(data)

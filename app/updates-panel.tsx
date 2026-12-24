@@ -115,7 +115,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   }
   const last = check.last
   return (
-    <section className="updates" aria-label="Updates">
+    <section className="updates card" aria-label="Updates">
       <div className="cardTitle">
         <h2>Updates</h2>
         <button type="button" onClick={() => void read(true)}>
