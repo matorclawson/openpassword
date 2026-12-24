@@ -96,14 +96,14 @@ try {
       }
       if (!demo) {
         await checkGoogleSetup(p, origin)
-        await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+        await p.getByLabel('Setup code', { exact: true }).waitFor()
         await checkScreen(p, 'first-run-code', true)
       }
-      await p.getByLabel('Setup code (Required)', { exact: true }).fill(await cli('setup-code'))
+      await p.getByLabel('Setup code', { exact: true }).fill(await cli('setup-code'))
       await p.getByRole('button', { name: 'Continue', exact: true }).click()
       if (!demo) await checkScreen(p, 'first-run-account')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
+      await p.getByLabel('Choose a password').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Create account' }).click()
       // A new owner lands on the overview.
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()

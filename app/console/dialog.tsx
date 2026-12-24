@@ -170,10 +170,11 @@ export function ConsoleDialog({
         </>
       ) : (
         <form onSubmit={submit}>
+          {modal === 'connection' && <h3 className="formGroup">Account</h3>}
           {modal === 'connection' && (
             <>
               <label>
-                Service (Required)
+                Service
                 <select value={selected} onChange={(e) => S(e.target.value)}>
                   {Object.entries(w.providers).map(([id, p]) => (
                     <option key={id} value={id}>
@@ -195,12 +196,12 @@ export function ConsoleDialog({
                 </details>
               )}
               <label>
-                Account name (Required)
+                Account name
                 <input name="label" required placeholder="Editorial account" />
                 <small>Your own name for it.</small>
               </label>
               <label>
-                Account email or ID (Required)
+                Account email or ID
                 <input name="external_identity" required placeholder="team@example.com" />
                 <small>Whose account this key or password belongs to.</small>
               </label>
@@ -208,8 +209,8 @@ export function ConsoleDialog({
           )}
           {modal === 'connection' && resourceFields[selected] && (
             <label key={selected}>
-              {resourceFields[selected].label} (
-              {resourceFields[selected].needed ? 'Required' : 'Optional'})
+              {resourceFields[selected].label}
+              {resourceFields[selected].needed ? '' : ' (Optional)'}
               <input
                 name="resources"
                 required={resourceFields[selected].needed}
@@ -238,15 +239,15 @@ export function ConsoleDialog({
                 what="address"
               />
               <label>
-                Account name (Required)
+                Account name
                 <input name="label" required />
               </label>
               <label>
-                Client ID (Required)
+                Client ID
                 <input name="client_id" required />
               </label>
               <label>
-                Client secret (Required)
+                Client secret
                 <input name="client_secret" type="password" required />
               </label>
               {selected !== 'notion' && (
@@ -256,7 +257,7 @@ export function ConsoleDialog({
                     <input name="resources" />
                   </label>
                   <label>
-                    What Google should allow (Required)
+                    What Google should allow
                     <select name="scope">
                       {googleScopes.map((v) => (
                         <option key={v} value={'https://www.googleapis.com/auth/' + v}>
@@ -269,10 +270,11 @@ export function ConsoleDialog({
               )}
             </>
           )}
+          {['connection', 'oauth'].includes(modal) && <h3 className="formGroup">Access</h3>}
           {['connection', 'oauth'].includes(modal) && (
             <Choice
               name="ownership"
-              legend="Who owns it (Required)"
+              legend="Who owns it"
               defaultValue={w.role === 'owner' ? 'organization' : 'personal'}
               options={[
                 { value: 'personal', label: 'Me', hint: 'Private until shared' },
@@ -293,7 +295,7 @@ export function ConsoleDialog({
           )}
           {modal === 'label' && (
             <label>
-              Connection label (Required)
+              Connection label
               <input
                 name="label"
                 defaultValue={
@@ -315,12 +317,12 @@ export function ConsoleDialog({
               return (
                 <>
                   <label>
-                    Account name (Required)
+                    Account name
                     <input name="label" defaultValue={c.label} required />
                   </label>
                   <Choice
                     name="visibility"
-                    legend="Who can use it (Required)"
+                    legend="Who can use it"
                     defaultValue={c.visibility}
                     options={[
                       ...(c.source !== 'Organization'
@@ -370,6 +372,7 @@ export function ConsoleDialog({
                 </>
               )
             })()}
+          {modal === 'connection' && <h3 className="formGroup">Secret</h3>}
           {['connection', 'rotate'].includes(modal) && w.role !== 'viewer' && (
             <ItemPicker request={request} selected={sourceItem} select={setSourceItem} />
           )}
@@ -400,10 +403,10 @@ export function ConsoleDialog({
           {['connection', 'rotate'].includes(modal) && !sourceItem && (
             <label>
               {selected === 'supabase_data'
-                ? 'Project and key, as JSON (Required)'
+                ? 'Project and key, as JSON'
                 : selected === 'twilio'
-                  ? 'Account SID and auth token, as SID:token (Required)'
-                  : 'Key or password from the service (Required)'}
+                  ? 'Account SID and auth token, as SID:token'
+                  : 'Key or password from the service'}
               <input type="password" autoComplete="new-password" name="secret" required />
             </label>
           )}
@@ -433,21 +436,21 @@ export function ConsoleDialog({
           {modal === 'app' && (
             <>
               <label>
-                App name (Required)
+                App name
                 <input name="label" required />
               </label>
               <label>
-                Return address, https (Required)
+                Return address, https
                 <input name="callback" type="url" required />
                 <small>Where the app receives the sign-in.</small>
               </label>
               <label>
-                App ID or domain (Required)
+                App ID or domain
                 <input name="audience" required placeholder="app.example.com" />
                 <small>The name the app expects to be called.</small>
               </label>
               <label>
-                Valid for, in days (Required)
+                Valid for, in days
                 <input name="days" type="number" min="1" max="365" defaultValue="30" required />
               </label>
             </>
@@ -474,12 +477,12 @@ export function ConsoleDialog({
           {modal === 'member' && (
             <>
               <label>
-                Member name (Required)
+                Member name
                 <input name="label" required />
               </label>
               <Choice
                 name="role"
-                legend="Role (Required)"
+                legend="Role"
                 defaultValue="viewer"
                 options={[
                   {
@@ -498,14 +501,15 @@ export function ConsoleDialog({
           )}
           {modal === 'workspace' && (
             <label>
-              Workspace name (Required)
+              Workspace name
               <input name="label" required />
             </label>
           )}
           {modal === 'grant' && (
             <>
+              <h3 className="formGroup">Agent</h3>
               <label>
-                Agent name (Required)
+                Agent name
                 <input
                   name="label"
                   required
@@ -519,7 +523,7 @@ export function ConsoleDialog({
                 </small>
               </label>
               <label>
-                Service account (Required)
+                Service account
                 <select
                   value={grantId}
                   onChange={(e) => {
@@ -534,8 +538,9 @@ export function ConsoleDialog({
                   ))}
                 </select>
               </label>
+              <h3 className="formGroup">Permissions</h3>
               <fieldset>
-                <legend>What it may do (Required: pick at least one)</legend>
+                <legend>What it may do (pick at least one)</legend>
                 <p>The agent never receives the password or key.</p>
                 {selectedConnection && (
                   <div className="picks start" role="group" aria-label="Quick choices">
@@ -592,7 +597,7 @@ export function ConsoleDialog({
               {checked.some((op) => whatsappSendActions.includes(op)) && (
                 <label>
                   Twilio messages it may send each day (
-                  {checked.includes(templateSendAction) ? 'Required' : 'Optional'})
+                  {checked.includes(templateSendAction) ? '' : ' (Optional)'}
                   <input
                     name="send_limit"
                     type="number"
@@ -619,8 +624,9 @@ export function ConsoleDialog({
                   </small>
                 </label>
               )}
+              <h3 className="formGroup">Duration</h3>
               <label>
-                How long, in hours (Required)
+                How long, in hours
                 <input type="number" min="1" max="720" defaultValue="24" name="hours" required />
               </label>
               <div>
@@ -658,11 +664,11 @@ export function ConsoleDialog({
                       <small>Leave empty to be asked before each request.</small>
                     </label>
                     <label>
-                      Most requests (Required with a model)
+                      Most requests (with a model)
                       <input name="calls" type="number" min="1" max="10000" defaultValue="10" />
                     </label>
                     <label>
-                      Longest reply, in tokens (Required with a model)
+                      Longest reply, in tokens (with a model)
                       <input
                         name="max_tokens"
                         type="number"
@@ -680,16 +686,16 @@ export function ConsoleDialog({
                     <details>
                       <summary>Spending limit (Optional)</summary>
                       <label>
-                        Limit, US$, up to 1,000,000 (Required for a spending limit)
+                        Limit, US$, up to 1,000,000 (for a spending limit)
                         <input name="budget" inputMode="decimal" placeholder="5.00" />
                       </label>
                       <label>
-                        Input price, US$ per million tokens, 0 to 1,000 (Required for a spending
+                        Input price, US$ per million tokens, 0 to 1,000 (for a spending
                         limit)
                         <input name="input_rate" inputMode="decimal" />
                       </label>
                       <label>
-                        Output price, US$ per million tokens, 0 to 1,000 (Required for a spending
+                        Output price, US$ per million tokens, 0 to 1,000 (for a spending
                         limit, except embeddings)
                         <input name="output_rate" inputMode="decimal" />
                       </label>
@@ -698,11 +704,11 @@ export function ConsoleDialog({
                         Embeddings model with no output price (Optional)
                       </label>
                       <label>
-                        Web address of the price list (Required for a spending limit)
+                        Web address of the price list (for a spending limit)
                         <input name="price_source" type="url" />
                       </label>
                       <label>
-                        Date you read the price (Required for a spending limit)
+                        Date you read the price (for a spending limit)
                         <input name="price_date" type="date" />
                       </label>
                     </details>
@@ -710,7 +716,7 @@ export function ConsoleDialog({
                 )}
               {w.managed_hosts ? (
                 <label>
-                  Which agent request (Required)
+                  Which agent request
                   <select
                     name="host_request"
                     required
@@ -742,7 +748,7 @@ export function ConsoleDialog({
                 <>
                   <Choice
                     name="delivery"
-                    legend="How the agent receives it (Required)"
+                    legend="How the agent receives it"
                     defaultValue="enroll"
                     options={[
                       {

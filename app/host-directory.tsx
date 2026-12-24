@@ -87,7 +87,7 @@ export function HostDirectory({
         }}
       >
         <label>
-          Computer name (Required)
+          Computer name
           <input name="label" required maxLength={100} placeholder="Office laptop" />
         </label>
         <button disabled={busy}>Create connection code</button>
@@ -290,19 +290,19 @@ function FleetKeys({
         }}
       >
         <label>
-          Name (Required)
+          Name
           <input name="label" required maxLength={100} />
         </label>
         <label>
-          Public key (Required, 43 characters)
+          Public key (43 characters)
           <input name="key" required pattern="\s*[A-Za-z0-9_\-]{43}\s*" />
         </label>
         <label>
-          Computers (Required)
+          Computers
           <input name="computers" type="number" min={1} max={50} defaultValue={5} required />
         </label>
         <label>
-          Days (Required)
+          Days
           <input name="days" type="number" min={1} max={365} defaultValue={90} required />
         </label>
         <button type="submit">Add fleet key</button>

@@ -95,14 +95,17 @@ async function check(scope: Locator, name: string, command: boolean) {
     )
     .evaluateAll((fields) =>
       fields
-        .filter(
-          (field) =>
-            !/\((Required|Optional)[^)]*\)/.test(
-              // A group of choices may say it once, in its heading.
-              ((field as HTMLInputElement).labels?.[0]?.textContent ?? '') +
-                (field.closest('fieldset')?.querySelector('legend')?.textContent ?? ''),
-            ),
-        )
+        .filter((field) => {
+          const input = field as HTMLInputElement
+          // A group of choices may say it once, in its heading.
+          const words =
+            (input.labels?.[0]?.textContent ?? '') +
+            (input.closest('fieldset')?.querySelector('legend')?.textContent ?? '')
+          // Only what may be left out is marked; a required field carries no mark.
+          if (/\(Required/.test(words)) return true
+          if (input.type === 'checkbox' || input.type === 'radio') return false
+          return !input.required && !/\((Optional|with|for)[^)]*\)/.test(words)
+        })
         .map((field) => field.outerHTML),
     )
   assert.deepEqual(unmarked, [], name)
@@ -147,7 +150,7 @@ export async function checkGoogleSetup(page: Page, origin: string) {
   await page.getByText('o•••@e•••.com').waitFor()
   await checkScreen(page, 'first-run-google')
   await page.getByRole('button', { name: 'Other ways to set up' }).click()
-  await page.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+  await page.getByLabel('Setup code', { exact: true }).waitFor()
   await checkScreen(page, 'first-run-google-other', true)
   await page.getByRole('button', { name: 'Back to Google sign-in' }).click()
   await page.getByRole('button', { name: 'Continue with Google' }).waitFor()

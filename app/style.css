@@ -3580,3 +3580,24 @@ dialog:not(.drawer) .formFoot {
   padding: 0;
   border: 0;
 }
+
+/* A long form reads as a few short ones. */
+dialog form .formGroup {
+  margin: 10px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+dialog form > .formGroup:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.overviewStatus li {
+  padding: 0;
+  border: 0;
+}

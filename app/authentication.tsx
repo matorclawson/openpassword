@@ -177,7 +177,7 @@ export function ConsoleLogin({
                 <p>{setupCommands[command].where} Then paste the code it prints.</p>
                 <CopyableValue value={setupCommands[command].text} what="command" />
                 <label>
-                  Setup code (Required)
+                  Setup code
                   <input
                     type="password"
                     autoComplete="off"
@@ -219,7 +219,7 @@ export function ConsoleLogin({
                 )}
                 {member && (
                   <label>
-                    Workspace access token (Required)
+                    Workspace access token
                     <input required type="password" name="token" autoComplete="off" />
                   </label>
                 )}
@@ -230,7 +230,7 @@ export function ConsoleLogin({
                       <input name="username" autoComplete="username" maxLength={80} required />
                     </label>
                     <label>
-                      {setup ? 'Choose a password (Required)' : 'Password'}
+                      {setup ? 'Choose a password' : 'Password'}
                       <input
                         type="password"
                         name="password"
@@ -388,13 +388,13 @@ export function Authentication({ request }: { request: Request }) {
               <CopyableValue value={p.callback} what="address" />
               <p>3. Paste what {labels[p.provider]} gives you.</p>
               <label>
-                {p.provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
+                {p.provider === 'apple' ? 'Services ID' : 'Client ID'}
                 <input name="client" defaultValue={p.client} required />
               </label>
               <label>
                 {p.provider === 'apple'
-                  ? 'Signed client secret, JWT (Required)'
-                  : 'Client secret (Required)'}
+                  ? 'Signed client secret, JWT'
+                  : 'Client secret'}
                 <input type="password" name="secret" autoComplete="new-password" required />
               </label>
               <button disabled={busy}>Save</button>
@@ -475,7 +475,7 @@ function BootstrapSocial({
       }}
     >
       <label>
-        Sign-in provider (Required)
+        Sign-in provider
         <select value={provider} onChange={(e) => P(e.target.value)}>
           {offered.map(([id, name]) => (
             <option key={id} value={id}>
@@ -487,11 +487,11 @@ function BootstrapSocial({
       <p>In the provider’s developer settings, set this as the callback address.</p>
       <CopyableValue value={origin + '/api/auth/' + provider + '/callback'} what="address" />
       <label>
-        {provider === 'apple' ? 'Services ID (Required)' : 'Client ID (Required)'}
+        {provider === 'apple' ? 'Services ID' : 'Client ID'}
         <input name="client" required />
       </label>
       <label>
-        {provider === 'apple' ? 'Signed client secret, JWT (Required)' : 'Client secret (Required)'}
+        {provider === 'apple' ? 'Signed client secret, JWT' : 'Client secret'}
         <input name="secret" type="password" required />
       </label>
       <button>Continue with {labels[provider]}</button>
@@ -590,7 +590,7 @@ export function Profile({ request }: { request: Request }) {
               }}
             >
               <label>
-                New name (Required)
+                New name
                 <input name="label" defaultValue={k.label} required maxLength={80} />
               </label>
               <button disabled={busy}>Save name</button>
@@ -682,12 +682,12 @@ export function Profile({ request }: { request: Request }) {
           }}
         >
           <label>
-            Username (Required)
+            Username
             <input name="username" defaultValue={profile?.username} required />
           </label>
           {profile?.username && (
             <label>
-              Current password (Required)
+              Current password
               <input
                 name="current_password"
                 type="password"
@@ -697,7 +697,7 @@ export function Profile({ request }: { request: Request }) {
             </label>
           )}
           <label>
-            New password, at least 12 characters (Required)
+            New password, at least 12 characters
             <input
               name="password"
               type="password"
