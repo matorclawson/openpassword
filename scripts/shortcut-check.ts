@@ -25,7 +25,8 @@ export async function checkShortcuts(page: Page, origin: string) {
   await palette.waitFor({ state: 'hidden' })
   await page.keyboard.press('Control+k')
   await palette.waitFor()
-  await page.keyboard.type('privat')
+  await page.keyboard.type('private vault')
+  await palette.getByRole('option', { name: /Private vault/, selected: true }).waitFor()
   await page.keyboard.press('Enter')
   await page.waitForURL(origin + '/vault/private')
 
