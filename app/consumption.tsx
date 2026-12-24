@@ -1,5 +1,6 @@
 'use client'
 import { useState, useEffect } from 'react'
+import { stamp } from './console/words'
 import { describeAction } from './action-words'
 type Group = {
   id: string
@@ -139,7 +140,7 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
                     </strong>
                     <small>
                       {describeAction(e.operation)}
-                      {e.model && ' · ' + e.model} · {new Date(e.started).toLocaleString()}
+                      {e.model && ' · ' + e.model} · {stamp(e.started)}
                       {/* A request that simply worked says nothing more. */}
                       {(!e.status || e.status >= 300) && ' · ' + e.outcome.replaceAll('_', ' ') + ' ' + (e.status ?? '')}
                     </small>

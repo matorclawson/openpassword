@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { stamp } from './console/words'
 
 type Application = {
   id: string
@@ -67,7 +68,7 @@ export function ApplicationDetails({
       <div>
         <dt>Expires</dt>
         <dd>
-          <time dateTime={expires.toISOString()}>{expires.toLocaleString()}</time>
+          <time dateTime={expires.toISOString()}>{stamp(expires.getTime())}</time>
         </dd>
       </div>
     </dl>

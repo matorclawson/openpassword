@@ -3604,3 +3604,20 @@ dialog form > .formGroup:first-child {
 .desk ul.overviewStatus {
   margin-top: 14px;
 }
+/* One rule under a card's heading, not two. */
+.waitingList .waitingRow:first-child {
+  border-top: 0;
+}
+@media (min-width: 901px) {
+  /* The two panes take exactly the room under the header and the tabs, so the page itself never scrolls. */
+  .desk .canvas:has(> .vaultSplit) {
+    padding-block: 0;
+  }
+  .desk .vaultSplit {
+    height: calc(100dvh - 102px);
+  }
+  /* The sidebar already names the version. */
+  .overviewStatus li:last-child {
+    display: none;
+  }
+}
