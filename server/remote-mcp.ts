@@ -856,7 +856,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     })
     // The connection stands if the list cannot be read now: it can be read again from the console.
     await snapshot(id).catch(() => r.log.warn('Remote MCP tool list not read'))
-    return reply.redirect(origin + '/connections?mcp=' + encodeURIComponent(id))
+    return reply.redirect(origin + '/vault/' + encodeURIComponent(id))
   })
 
   const target = (r: FastifyRequest) => (r.params as { id: string }).id

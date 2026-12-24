@@ -28,7 +28,6 @@ import { ActivityFeed, watchActivity } from './activity-feed'
 import { describeActivityId, requestAnchor } from './activity-names'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
-import { RemoteMcp } from './remote-mcp'
 import { UpdatesPanel } from './updates-panel'
 import { ApprovalPreview } from './approval-preview'
 import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
@@ -608,6 +607,11 @@ export default function Page() {
           return
         }
       }
+      if (modal === 'item' && form.get('category') === 'connected_service') {
+        const a = await request('admin/mcp', { label: f.label, url: f.url })
+        location.assign(a.url)
+        return
+      }
       if (modal === 'item') {
         const template = templates.find((t) => t.category === form.get('category'))
         if (!template) throw Error('Choose what kind of item this is')
@@ -1140,6 +1144,7 @@ export default function Page() {
                 revision={revision}
                 request={request}
                 open={show}
+                agents={w.grants.filter((g) => grantState(g) === 'Active' && g.host)}
                 relationships={(item) => {
                   const linked = w.connections.filter((c) => c.vault_item?.id === item.id)
                   return (
@@ -1736,13 +1741,6 @@ export default function Page() {
                   />
                 )}
               </section>
-              {tab === 'Connections' && w.role === 'owner' && (
-                <RemoteMcp
-                  key={w.tenant}
-                  request={request}
-                  agents={w.grants.filter((g) => grantState(g) === 'Active' && g.host)}
-                />
-              )}
             </>
           )}
         </div>
@@ -2085,7 +2083,9 @@ export default function Page() {
               </p>
             )}
             {modal === 'deleteItem' && <p>Delete this vault item from the workspace?</p>}
-            {modal === 'item' && <NewItem key={selected} preset={selected || undefined} />}
+            {modal === 'item' && (
+              <NewItem key={selected} preset={selected || undefined} owner={w.role === 'owner'} />
+            )}
             {modal === 'app' && (
               <>
                 <label>

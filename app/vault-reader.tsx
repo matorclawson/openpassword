@@ -4,6 +4,7 @@ import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
 import { templates, revealedSecrets } from './item-templates'
 import { ItemAccess } from './item-access'
+import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
 import {
   ArrowLeft,
   ArrowRight,
@@ -39,6 +40,8 @@ type Audit = { id: number; action: string; at: number }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Props = {
   relationships: (item: Item) => React.ReactNode
+  // Agent access that a connected computer holds: who can be given a connected service's tools.
+  agents: Agent[]
   path: string
   workspace: string
   role: string
@@ -122,6 +125,7 @@ export function VaultReader({
   request,
   open,
   relationships,
+  agents,
 }: Props) {
   const [, , id, section] = path.split('/')
   const [category, setCategory] = useState(''),
@@ -133,6 +137,12 @@ export function VaultReader({
   const search = useRef<HTMLInputElement>(null),
     opener = useRef('')
   const writable = role !== 'viewer'
+  const services = useServices(request, role === 'owner', revision)
+  const connected =
+    page === 1 && (category === '' || category === 'connected_service')
+      ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
+      : []
+  const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
     let active = true
     E('')
@@ -224,6 +234,7 @@ export function VaultReader({
               </option>
             ))}
             <option value="password">Password</option>
+            {role === 'owner' && <option value="connected_service">Connected service</option>}
           </select>
         </div>
         <section className="directory" aria-label="Vault directory">
@@ -265,16 +276,23 @@ export function VaultReader({
               )}
             </label>
             <span aria-live="polite">
-              {list && list.total.toLocaleString() + ' ' + (list.total === 1 ? 'item' : 'items')}
+              {list &&
+                (category === 'connected_service' ? connected.length : list.total + connected.length).toLocaleString() +
+                  ' ' +
+                  (list.total + connected.length === 1 ? 'item' : 'items')}
             </span>
           </div>
+          {services.error && <p role="alert">{services.error}</p>}
+          {connected.map((s) => (
+            <ServiceRow key={s.id} service={s} current={s.id === id} />
+          ))}
           {error ? (
             <Notice message={error} retry={() => A(attempt + 1)} />
           ) : !list ? (
             <p className="vaultNotice" role="status">
               Loading items…
             </p>
-          ) : !list.total ? (
+          ) : category === 'connected_service' ? null : !list.total && !connected.length ? (
             <div className="vaultNotice">
               <img width="72" src="/brand/mator-searching.webp" alt="" />
               <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
@@ -364,7 +382,13 @@ export function VaultReader({
         </section>
       </div>
       <div className="vaultPane">
-        {id ? (
+        {id && isService(id) ? (
+          service ? (
+            <ServiceDetail key={id} service={service} agents={agents} request={request} reload={services.load} />
+          ) : (
+            <p role="status">{services.servers ? 'This service is not here.' : 'Loading…'}</p>
+          )
+        ) : id ? (
           <Detail
             key={id + '/' + section}
             {...{ id, workspace, writable, request, open, relationships }}

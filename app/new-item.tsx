@@ -8,6 +8,7 @@ import {
   KeyRound,
   LogIn,
   NotebookPen,
+  Plug,
   Plus,
   Server,
   Signature,
@@ -32,14 +33,43 @@ const icons: Record<string, LucideIcon> = {
 
 // The New item dialog's body: first a gallery of templates, then the form for the one chosen. The form's inputs are read
 // by `itemBody` (app/item-templates.ts) when the dialog is saved, so everything here is a named input.
-export function NewItem({ preset }: { preset?: string }) {
+export function NewItem({ preset, owner }: { preset?: string; owner?: boolean }) {
   const [chosen, setChosen] = useState<Template | undefined>(
     templates.find((t) => t.category === preset),
   )
-  const [extras, setExtras] = useState<number[]>([])
+  const [extras, setExtras] = useState<number[]>([]),
+    [service, setService] = useState(false)
+  if (service)
+    return (
+      <>
+        <input type="hidden" name="category" value="connected_service" />
+        <div className="templateHead">
+          <strong>Connected service</strong>
+          <button type="button" className="quietLink" onClick={() => setService(false)}>
+            Change type
+          </button>
+        </div>
+        <label>
+          Name
+          <input name="label" required maxLength={200} placeholder="Recraft" autoFocus />
+        </label>
+        <label>
+          MCP server address
+          <input name="url" type="url" required placeholder="https://mcp.example.com/mcp" />
+        </label>
+        <small>Saving opens the service&rsquo;s sign-in page.</small>
+      </>
+    )
   if (!chosen)
     return (
       <div className="templateGallery" role="group" aria-label="Item type">
+        {owner && (
+          <button type="button" className="templateCard" onClick={() => setService(true)}>
+            <Plug size={22} aria-hidden="true" />
+            <strong>Connected service</strong>
+            <small>Sign in to an MCP server, such as Recraft</small>
+          </button>
+        )}
         {templates.map((t) => {
           const Icon = icons[t.category] ?? KeyRound
           return (
