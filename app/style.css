@@ -3485,3 +3485,6 @@ dialog:not(.drawer) .formFoot {
     margin-left: auto;
   }
 }
+.drawer .toolText small {
+  font-weight: 400;
+}
