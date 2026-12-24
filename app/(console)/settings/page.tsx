@@ -1,0 +1,13 @@
+'use client'
+import { useConsole } from '../../console/context'
+import { WorkspaceSettings } from '../../screens/workspace-settings'
+import { Section } from '../../ui/section'
+
+export default function Page() {
+  const { w, revision, load, show, work, includes } = useConsole()
+  return (
+    <Section searchable={false}>
+      <WorkspaceSettings key={w.tenant} {...{ w, revision, load, show, work, includes }} />
+    </Section>
+  )
+}

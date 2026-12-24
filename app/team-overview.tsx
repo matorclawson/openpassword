@@ -8,13 +8,11 @@ type Summary = {
 }
 type Member = { id: string; label: string; active: number; role: string }
 export function TeamOverview({
-  name,
   members,
   revision,
   request,
   open,
 }: {
-  name: string
   members: Member[]
   revision: number
   request: (path: string) => Promise<Summary>
@@ -50,11 +48,7 @@ export function TeamOverview({
   return (
     <section className="teamHome">
       <div className="teamHead">
-        <span className="vaultTab">
-          <Users size={16} />
-          {name}
-        </span>
-        <h1>Your team vault</h1>
+        <h1>Team</h1>
         <p>Keep shared logins in one place and see who uses them.</p>
       </div>
       {error ? (

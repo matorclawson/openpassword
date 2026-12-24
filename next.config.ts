@@ -4,12 +4,23 @@ const config: NextConfig = {
   devIndicators: false,
   // A release sets OPENPASSWORD_BUILD_ID to its commit so two builds of that commit match.
   generateBuildId: () => process.env.OPENPASSWORD_BUILD_ID || null,
-  // The page is called Agent access (GLOSSARY.md); old links to /grants still arrive there. The browser keeps
-  // the #fragment across the redirect, so /grants#<id> opens the same entry.
   // The console forwards /v1 and /api to the broker; an image call is allowed 180 seconds there (default 30).
   experimental: { proxyTimeout: 200000 },
   async redirects() {
-    return [{ source: '/grants', destination: '/agent-access', permanent: true }]
+    // Each page's address is its place in the navigation; the addresses used before still arrive (the browser keeps
+    // the #fragment).
+    return Object.entries({
+      '/grants': '/agents',
+      '/agent-access': '/agents',
+      '/consumption': '/activity/usage',
+      '/workspace': '/settings',
+      '/team': '/settings/team',
+      '/updates': '/settings/about',
+      '/settings/updates': '/settings/about',
+      '/private-vault': '/vault/private',
+      '/connections': '/vault',
+      '/integrations': '/vault',
+    }).map(([source, destination]) => ({ source, destination, permanent: true }))
   },
   async rewrites() {
     return [
@@ -33,7 +44,6 @@ const config: NextConfig = {
         source,
         destination: 'http://127.0.0.1:' + (process.env.OPENPASSWORD_PORT || 4141) + source,
       })),
-      ...['/device', '/approvals/:id'].map((source) => ({ source, destination: '/' })),
     ]
   },
   async headers() {

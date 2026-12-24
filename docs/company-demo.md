@@ -5,10 +5,10 @@ Open with “Jane joins customer support today. How does she get into the suppor
 | Time | Show | Say |
 | --- | --- | --- |
 | 0:00 | Run the setup CLI as the installation operator. In the browser choose where the server runs, paste the short-lived code, and create the administrator. | “The person who controls this installation creates the first administrator. Jane will use her own sign-in.” |
-| 0:30 | On **Team overview**, select **Add shared login**. Save **Support desk** with a synthetic account and password. | “The team now has one shared login. Personal credentials belong in Private vault.” |
+| 0:30 | On **Team**, select **Add shared login**. Save **Support desk** with a synthetic account and password. | “The team now has one shared login. Personal credentials belong in Private vault.” |
 | 1:00 | **Add teammate** → Jane → **Editor**. Hand Jane her member sign-in address and token privately. | “Viewer can see item metadata. Editor can reveal every shared login in this workspace and manage access. This role applies across the workspace.” |
 | 1:30 | In Jane’s separate browser profile, sign in, open **Support desk**, select **Reveal**, then **Hide**. | “Jane signed in as herself. The vault can attribute this access to her.” |
-| 2:00 | Return to the owner’s **Team overview**. Select **Check for access** if necessary, then **View item history**. | “Here is Jane’s access record. It proves a reveal in OpenPassword. The external support desk has its own sign-in history.” |
+| 2:00 | Return to the owner’s **Team**. Select **Check for access** if necessary, then **View item history**. | “Here is Jane’s access record. It proves a reveal in OpenPassword. The external support desk has its own sign-in history.” |
 | 2:30 | In **Workspace access**, revoke Jane. Try **Reveal** again from Jane’s already-open item. | “Her current session is refused. Because she saw this password, we would rotate it at the support desk when offboarding her.” |
 
 Use synthetic values throughout. For a real handoff, treat the member token as a reusable credential and deliver it privately. No provider account, agent host or OAuth client is needed for this demo.

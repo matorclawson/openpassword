@@ -19,7 +19,7 @@ export type ActivityNames = {
   items?: { id: string; title: string }[]
 }
 
-// The ID of a waiting request's card in the pinned "Waiting for you" list on Activity.
+// The ID of a waiting request's card on Approvals and in Overview's "Waiting for you" list.
 export const requestAnchor = (id: string) => 'request-' + id
 
 export function describeActivityId(
@@ -32,13 +32,13 @@ export function describeActivityId(
     return x && { label: label(x), href }
   }
   return (
-    named(w.connections, (c) => c.label, '/connections') ??
-    named(w.grants, (g) => g.label, '/grants') ??
-    named(w.hosts, (h) => h.label, '/workspace') ??
-    named(w.members, (m) => m.label, '/workspace') ??
-    named(w.apps, (a) => a.label, '/workspace') ??
-    // A waiting request is shown pinned on Activity itself, so its row points at that card.
-    named(w.requests, (r) => r.label + ' (waiting)', '#' + requestAnchor(id)) ??
+    named(w.connections, (c) => c.label, '/vault/' + id) ??
+    named(w.grants, (g) => g.label, '/agents') ??
+    named(w.hosts, (h) => h.label, '/settings/computers') ??
+    named(w.members, (m) => m.label, '/settings/people') ??
+    named(w.apps, (a) => a.label, '/settings/applications') ??
+    // A waiting request is answered on Approvals, so its row points at that card.
+    named(w.requests, (r) => r.label + ' (waiting)', '/approvals#' + requestAnchor(id)) ??
     named(w.approvals, (a) => 'request ' + a.op, '/approvals/' + id) ??
     named(w.deposits, (d) => d.label, '/deposits/' + id) ??
     named(w.items, (i) => i.title, '/vault/' + id)

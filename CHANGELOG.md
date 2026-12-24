@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these. Usage is now under Activity.
+- **Settings in smaller pages.** The pause switches are under **Security** and identity applications under **Applications**; members under **People** and connected computers under **Computers**. **Approve request** is now the primary button, and a waiting write leads with the agent, the destination and the effect.
+- **An Overview screen.** `/` shows what waits for you, the last few events and where things stand; it replaces landing on Activity.
+- **Agents asking for access are answered on Approvals**, with everything else that waits. Activity starts with the events and links there; `openpassword pair` now prints the `/approvals` address.
+- **One way into Private, and one place for access.** The Shared and Private pills are gone in favour of the tab; an item says **Who can use it** in one section, and its reference is copied without being printed. **Consumption** is now **Usage** and **Team overview** is **Team**.
+- **New item no longer offers Save before a type is chosen**, its choices line up, and **Updates** sets the running and latest versions side by side with their names.
+- **Activity reads by day.** Each event is one line in plain words, repeated model-request rows are folded together, and the filters sit behind **Filter**.
+- **Vault search still finds an account by its service or linked item**, and the item count is the same on every page. A connected service's drawer no longer moves to another agent when one disconnects, and after a partial save it asks you to accept a changed tool again and skips the agents already saved.
+- **One drawer for giving access.** Giving an agent access to a provider account opens beside the page, with **All read-only**, **Select all** and **Clear**, and its button stays in view. A connected service's drawer can show **Selected only**, and each tool's switch is easier to hit.
+- **Connections and Integrations are part of the vault.** `/connections` and `/integrations` redirect to `/vault`, sign-in with Google or Notion returns to the account, and what agents can do with a service is shown where you add an account for it.
+- **Provider accounts are listed in the vault.** Add one from **+ New item**. Each opens like an item, with who can use it, **Add agent**, and its label, access, rotate and revoke actions.
+- **Connected services live in the vault.** A remote MCP server is now added with **+ New item**, listed beside your other items, and opened like one: who can use it, and one drawer for adding an agent, with **All read-only**, **Select all** and **Clear**, one line per tool, and a Save button that stays in view. It says what was saved, asks before dropping unsaved changes, and no longer saves an empty choice that looked like a selection. The **Remote MCP servers** panel on Connections is gone. No data or route changes.
 - **A public health check at `/health`.** The console answers `GET /health` without sign-in with `{"ok": true, "version": "…"}`, or 503 with `ok: false` when its broker does not answer or is not serving. Before this the address answered 404 on a console's public origin; `/api/health` keeps its fuller record.
 
 ## 0.5.11 · 2026-12-24

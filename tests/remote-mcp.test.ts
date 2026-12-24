@@ -176,7 +176,7 @@ test('the owner connects a remote MCP server and sees its tools, and no token le
   )
   const listed = await b.call('GET', '/admin/mcp', b.cookie)
   const [server] = listed.json()
-  assert.equal(String(landed.headers.location), origin + '/connections?mcp=' + server.id)
+  assert.equal(String(landed.headers.location), origin + '/vault/' + server.id)
   assert.deepEqual(
     server.tools.map((x: { name: string; read_only: boolean }) => [x.name, x.read_only]),
     [

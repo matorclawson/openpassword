@@ -4,6 +4,9 @@ import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
 import { templates, revealedSecrets } from './item-templates'
 import { ItemAccess } from './item-access'
+import { isAccount } from './accounts'
+import type { Connection } from './console/types'
+import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,7 +15,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  FolderKey,
   History,
   KeyRound,
   LockKeyhole,
@@ -39,6 +41,13 @@ type Audit = { id: number; action: string; at: number }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Props = {
   relationships: (item: Item) => React.ReactNode
+  // Agent access that a connected computer holds: who can be given a connected service's tools.
+  agents: Agent[]
+  // Provider accounts are listed with the items and opened like them.
+  accounts: Connection[]
+  accountSearchText: (account: Connection) => string
+  accountRow: (c: Connection, current: boolean) => React.ReactNode
+  accountPage: (c: Connection) => React.ReactNode
   path: string
   workspace: string
   role: string
@@ -47,12 +56,22 @@ type Props = {
   open: (modal: string, id?: string) => void
 }
 // A visual bookmark derived solely from the public record ID.
-function CopyReference({ title, id, workspace }: { title: string; id: string; workspace: string }) {
+function CopyReference({
+  title,
+  id,
+  workspace,
+  className = 'copyRef',
+}: {
+  title: string
+  id: string
+  workspace: string
+  className?: string
+}) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  return (
+  const button = (
     <button
       type="button"
-      className="copyRef"
+      className={className}
       aria-label={'Copy reference for ' + title}
       onClick={() => {
         if (!navigator.clipboard?.writeText) return setState('failed')
@@ -63,8 +82,23 @@ function CopyReference({ title, id, workspace }: { title: string; id: string; wo
         setTimeout(() => setState('idle'), 2000)
       }}
     >
-      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy reference'}
+      {/* In the list the row has room for an icon only; the label above still names it. */}
+      {className === 'copyRef' && state === 'idle' ? (
+        <Copy size={15} aria-hidden="true" />
+      ) : state === 'copied' ? (
+        'Copied'
+      ) : state === 'failed' ? (
+        'Copy failed'
+      ) : (
+        'Copy reference'
+      )}
     </button>
+  )
+  // The list row has no room for the text; the item's own page shows it for copying by hand.
+  return state === 'failed' && className !== 'copyRef' ? (
+    <CopyableValue value={itemReference(title, id, workspace)} what="the item reference" />
+  ) : (
+    button
   )
 }
 const typeOf = (category?: string) => templates.find((t) => t.category === category)
@@ -122,6 +156,11 @@ export function VaultReader({
   request,
   open,
   relationships,
+  agents,
+  accounts,
+  accountSearchText,
+  accountRow,
+  accountPage,
 }: Props) {
   const [, , id, section] = path.split('/')
   const [category, setCategory] = useState(''),
@@ -133,9 +172,27 @@ export function VaultReader({
   const search = useRef<HTMLInputElement>(null),
     opener = useRef('')
   const writable = role !== 'viewer'
+  const services = useServices(request, role === 'owner', revision)
+  const listed =
+    category === '' || category === 'provider_account'
+      ? accounts.filter((c) => accountSearchText(c).toLowerCase().includes(q.toLowerCase()))
+      : []
+  const connected =
+    category === '' || category === 'connected_service'
+      ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
+      : []
+  // Services and provider accounts are not stored items, so their categories ask the item list for nothing.
+  const apart = category === 'connected_service' || category === 'provider_account'
+  const shownCount = connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
+  const account = id && isAccount(id) ? accounts.find((c) => c.id === id) : undefined
+  const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
     let active = true
     E('')
+    if (category === 'connected_service' || category === 'provider_account') {
+      L({ rows: [], page: 1, total: 0 })
+      return
+    }
     const timer = setTimeout(
       () => {
         request(
@@ -162,20 +219,6 @@ export function VaultReader({
       active = false
     }
   }, [q, page, category, revision, attempt, request])
-  useEffect(() => {
-    const shortcut = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        e.preventDefault()
-        // On a narrow screen an open item hides the list and its search: go back to the list, then focus the search.
-        if (id && narrow()) {
-          history.pushState(null, '', '/vault')
-          setTimeout(() => search.current?.focus(), 80)
-        } else search.current?.focus()
-      }
-    }
-    window.addEventListener('keydown', shortcut)
-    return () => window.removeEventListener('keydown', shortcut)
-  }, [id])
   // The row that opened the item gets focus back when the list returns on a narrow screen, and the row of the chosen item is
   // kept in view in the scrolling list.
   useEffect(() => {
@@ -194,9 +237,6 @@ export function VaultReader({
       <div className="vaultList">
         <div className="listHeader">
           <div>
-            <div className="vaultTab">
-              <FolderKey size={16} /> {workspace}
-            </div>
             <h1>Vault items</h1>
           </div>
           {writable && (
@@ -205,9 +245,7 @@ export function VaultReader({
             </button>
           )}
         </div>
-        <div className="vaultFilter" role="group" aria-label="Which vault">
-          <span aria-current="true">Shared</span>
-          <a href="/private-vault">Private</a>
+        <div className="vaultFilter">
           <select
             aria-label="Category"
             value={category}
@@ -224,6 +262,8 @@ export function VaultReader({
               </option>
             ))}
             <option value="password">Password</option>
+            <option value="provider_account">Provider account</option>
+            {role === 'owner' && <option value="connected_service">Connected service</option>}
           </select>
         </div>
         <section className="directory" aria-label="Vault directory">
@@ -261,20 +301,27 @@ export function VaultReader({
                   ×
                 </button>
               ) : (
-                <kbd>Ctrl / ⌘ K</kbd>
+                <kbd>/</kbd>
               )}
             </label>
             <span aria-live="polite">
-              {list && list.total.toLocaleString() + ' ' + (list.total === 1 ? 'item' : 'items')}
+              {list && shownCount.toLocaleString() + ' ' + (shownCount === 1 ? 'item' : 'items')}
             </span>
           </div>
+          {services.error && <p role="alert">{services.error}</p>}
+          {page === 1 && connected.map((s) => (
+            <ServiceRow key={s.id} service={s} current={s.id === id} />
+          ))}
+          {page === 1 && listed.map((c) => (
+            <div key={c.id}>{accountRow(c, c.id === id)}</div>
+          ))}
           {error ? (
             <Notice message={error} retry={() => A(attempt + 1)} />
           ) : !list ? (
             <p className="vaultNotice" role="status">
               Loading items…
             </p>
-          ) : !list.total ? (
+          ) : apart ? null : !list.total && !connected.length && !listed.length ? (
             <div className="vaultNotice">
               <img width="72" src="/brand/mator-searching.webp" alt="" />
               <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
@@ -364,7 +411,19 @@ export function VaultReader({
         </section>
       </div>
       <div className="vaultPane">
-        {id ? (
+        {id && isAccount(id) ? (
+          account ? (
+            <div key={id}>{accountPage(account)}</div>
+          ) : (
+            <p role="status">This account is not here.</p>
+          )
+        ) : id && isService(id) ? (
+          service ? (
+            <ServiceDetail key={id} service={service} agents={agents} request={request} reload={services.load} />
+          ) : (
+            <p role="status">{services.servers ? 'This service is not here.' : 'Loading…'}</p>
+          )
+        ) : id ? (
           <Detail
             key={id + '/' + section}
             {...{ id, workspace, writable, request, open, relationships }}
@@ -774,10 +833,7 @@ function Detail({
               <p>{workspace}</p>
             </div>
           </div>
-          <CopyableValue
-            value={itemReference(item.title, id, workspace)}
-            what="the item reference"
-          />
+          <CopyReference title={item.title} id={id} workspace={workspace} className="itemRef" />
           {audit ? (
             <section className="readerCard">
               <h2>Activity history</h2>
@@ -902,16 +958,19 @@ function Detail({
                   ) : null}
                 </section>
                 <section className="recordContext">
-                  {relationships(item)}
-                  {owner && (
-                    <ItemAccess
-                      itemId={id}
-                      title={item.title}
-                      category={item.category}
-                      request={request}
-                      changed={() => setReload((n) => n + 1)}
-                    />
-                  )}
+                  <div className="whoCanUse">
+                    <h2>Who can use it</h2>
+                    {relationships(item)}
+                    {owner && (
+                      <ItemAccess
+                        itemId={id}
+                        title={item.title}
+                        category={item.category}
+                        request={request}
+                        changed={() => setReload((n) => n + 1)}
+                      />
+                    )}
+                  </div>
                   <div className="readerMeta">
                     <div>
                       <span>Last changed</span>

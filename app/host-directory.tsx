@@ -69,7 +69,7 @@ export function HostDirectory({
   }
   return (
     <section className="authentication">
-      <h2>Computers</h2>
+      <h2 className="srOnly">Computers</h2>
       <p>
         Connect each computer that runs agents; each agent on it then asks for its own agent access.
         {managed
@@ -87,7 +87,7 @@ export function HostDirectory({
         }}
       >
         <label>
-          Computer name (Required)
+          Computer name
           <input name="label" required maxLength={100} placeholder="Office laptop" />
         </label>
         <button disabled={busy}>Create connection code</button>
@@ -169,7 +169,7 @@ export function HostDirectory({
         <p role="status">{joined.label} is connected. Agents on it can now ask for agent access.</p>
       )}
       {hosts.map((h) => (
-        <article key={h.id}>
+        <article key={h.id} className="computerRow">
           <strong>{h.label}</strong>
           {(() => {
             const [text, tone] = h.revoked
@@ -189,6 +189,8 @@ export function HostDirectory({
           ) : null}
           {!h.revoked && (
             <button
+              className="quietDanger"
+              aria-label={'Remove computer ' + h.label}
               disabled={busy}
               onClick={() =>
                 act(async () => {
@@ -197,7 +199,7 @@ export function HostDirectory({
                 })
               }
             >
-              Remove computer {h.label}
+              Remove
             </button>
           )}
         </article>
@@ -288,19 +290,19 @@ function FleetKeys({
         }}
       >
         <label>
-          Name (Required)
+          Name
           <input name="label" required maxLength={100} />
         </label>
         <label>
-          Public key (Required, 43 characters)
+          Public key (43 characters)
           <input name="key" required pattern="\s*[A-Za-z0-9_\-]{43}\s*" />
         </label>
         <label>
-          Computers (Required)
+          Computers
           <input name="computers" type="number" min={1} max={50} defaultValue={5} required />
         </label>
         <label>
-          Days (Required)
+          Days
           <input name="days" type="number" min={1} max={365} defaultValue={90} required />
         </label>
         <button type="submit">Add fleet key</button>

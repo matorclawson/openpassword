@@ -1722,13 +1722,8 @@ html[data-palette='dark'] .recordMark {
 }
 .recordLayout {
   display: grid;
-  grid-template-columns: minmax(0, 2.25fr) minmax(175px, 1fr);
-  gap: clamp(22px, 3vw, 46px);
-}
-.recordContext {
-  align-self: start;
-  border-left: 1px solid var(--line);
-  padding-left: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
 }
 .recordContext .readerMeta {
   display: grid;
@@ -1772,14 +1767,6 @@ html[data-palette='dark'] .recordMark {
   }
   .directoryCover {
     gap: 14px;
-  }
-  .recordLayout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
-  }
-  .recordContext {
-    border-left: 0;
-    padding-left: 0;
   }
   .recordContext .readerMeta {
     display: flex;
@@ -2178,7 +2165,7 @@ html[data-palette='dark'] .recordMark {
 /* The approval a link opened (/approvals/<id>) stands out from the rest of the queue. */
 article.linked {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: -2px;
   border-radius: 6px;
 }
 
@@ -2267,6 +2254,12 @@ article.linked {
   text-decoration: none;
   border-bottom: 2px solid transparent;
   white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .spaceTabs {
+    flex-wrap: wrap;
+    padding-inline: 14px;
+  }
 }
 .spaceTabs a[aria-current='page'] {
   color: var(--ink);
@@ -2404,6 +2397,7 @@ a.brand {
   display: grid;
   gap: 4px;
   align-content: start;
+  justify-content: start;
   justify-items: start;
   padding: 14px;
   text-align: left;
@@ -2472,7 +2466,7 @@ a.brand {
 }
 /* Choosing a type is not saving: the dialog's Save button waits for a type's form. */
 dialog:has(.templateGallery) button.primary[type='submit'],
-dialog:has(.templateGallery) form > button.primary:last-of-type {
+dialog:has(.templateGallery) .formFoot > button.primary {
   display: none;
 }
 
@@ -2481,7 +2475,7 @@ dialog:has(.templateGallery) form > button.primary:last-of-type {
   display: grid;
   gap: 8px;
 }
-.itemAccess h3 {
+.itemAccess h4 {
   margin: 8px 0 0;
   font-size: 0.95em;
 }
@@ -2539,3 +2533,1173 @@ dialog:has(.templateGallery) form > button.primary:last-of-type {
 
 .quickGrant { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .quickGrant small { flex-basis: 100%; }
+
+/* Connected services: a vault item, who can use it, and the drawer that sets it. */
+.serviceMark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--color-muted);
+}
+.serviceHead {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin: 8px 0;
+}
+.serviceHead h1 {
+  margin: 0;
+}
+.service section {
+  margin-top: 22px;
+}
+.service h2 {
+  font-size: 0.95rem;
+}
+.serviceCard {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.serviceCard pre {
+  max-height: 200px;
+  overflow: auto;
+}
+.serviceCard.people {
+  gap: 0;
+  padding: 0;
+}
+.serviceCard.people p {
+  padding: 0 14px;
+}
+.people > button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.people > button + button {
+  border-top: 1px solid var(--line);
+}
+.people > button > span:first-child {
+  display: grid;
+  flex: 1;
+  min-width: 140px;
+}
+.savedNote {
+  padding: 10px 14px;
+  border: 1px solid var(--focus);
+  border-radius: 10px;
+}
+dialog.drawer {
+  margin: 0 0 0 auto;
+  padding: 0;
+  width: min(540px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  overflow: hidden;
+}
+dialog.drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.drawer > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.drawer h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.drawerBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.drawer > footer {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.presets,
+.also {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.also label.chip {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 0.85em;
+}
+.also input,
+.toolSwitch input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.defaults {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.defaults label {
+  margin: 0;
+}
+.saveBar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.saveBar span {
+  flex: 1;
+  font-size: 0.9em;
+}
+ul.toolList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.toolList li {
+  display: flex;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.drawer .drawerBody label.toolSwitch {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
+}
+.toolSwitch input {
+  width: 16px;
+  height: 16px;
+}
+.presets .onlySelected[aria-pressed='true'] {
+  border-color: var(--focus);
+  font-weight: 600;
+}
+.toolList li > div {
+  flex: 1;
+  min-width: 0;
+}
+.serviceCard .toolList li {
+  display: block;
+}
+.toolText {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.toolText code {
+  white-space: nowrap;
+}
+.toolText small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--quiet);
+}
+.toolMore p {
+  margin: 0 0 8px;
+  font-size: 0.85em;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.drawer .drawerBody label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.drawer select,
+.drawer input[type='number'],
+.drawer input[type='search'] {
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.drawer input[type='search'] {
+  flex-shrink: 0;
+}
+.serviceHead h1 {
+  font-size: 1.5rem;
+}
+dialog.drawer {
+  max-width: 100vw;
+}
+.people > button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.service .removeAction {
+  margin-left: auto;
+  color: color-mix(in srgb, #c8483d 75%, var(--ink));
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0 0 10px;
+}
+.facts dt {
+  color: var(--quiet);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.serviceCard .agentLinks {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* The card's section already says who can use it. */
+.serviceCard .agentLinks > strong {
+  display: none;
+}
+/* Giving access: the same drawer as a connected service's, scrolling between a fixed title and fixed actions. */
+dialog.drawer.accessDrawer {
+  overflow: auto;
+  padding: 0 18px;
+}
+dialog.drawer.accessDrawer[open] {
+  display: block;
+}
+.accessDrawer .dialogHead,
+.accessDrawer .formFoot {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface);
+}
+.accessDrawer .dialogHead {
+  top: 0;
+  margin: 0 0 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.accessDrawer .formFoot {
+  bottom: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.accessDrawer .formFoot p {
+  margin: 0 0 8px;
+}
+.accessDrawer fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.accessDrawer form .check {
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.accessDrawer .check input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+}
+/* Activity: a day at a time, one line an event, the filters closed until asked for. */
+.feedFilters > summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+  font-weight: 550;
+}
+details.feedFilters,
+.activeFilters {
+  padding: 8px 18px;
+}
+.feedDay {
+  margin: 0;
+  padding: 16px 18px 6px;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+article.feedRow {
+  padding: 10px 18px;
+}
+article.feedRow time {
+  white-space: nowrap;
+}
+/* A tall dialog keeps its action in view; the offset covers the dialog's own padding. */
+dialog:not(.drawer) .formFoot {
+  position: sticky;
+  bottom: -24px;
+  z-index: 1;
+  /* A little wider than the form, so a focused card's outline does not show at its sides. */
+  margin: 0 -4px -24px;
+  padding: 10px 4px 24px;
+  background: var(--surface, #fff);
+}
+.overviewQuiet {
+  margin: 0;
+  padding: 16px 18px;
+  color: var(--quiet);
+}
+.overviewStatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  padding: 0;
+  list-style: none;
+}
+
+button.itemRef {
+  justify-self: start;
+  margin: 0 0 14px;
+}
+.whoCanUse > h2 {
+  margin: 0 0 8px;
+}
+.whoCanUse h3 {
+  margin: 12px 0 6px;
+  font-size: 1em;
+}
+@media (max-width: 900px) {
+  /* One pane at a time: there is nothing beside the list to divide it from. */
+  .vaultList {
+    border-right: 0;
+  }
+}
+
+.versions {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 12px 0;
+}
+.versions dt {
+  font-weight: 600;
+}
+.versions dd {
+  margin: 0;
+}
+
+/* Design pass: one type scale, one control height, headings once. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.desk .heading h1 {
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+.desk .heading p {
+  font-family: inherit;
+  font-size: 0.95rem;
+  color: var(--quiet);
+  margin-top: 4px;
+}
+.desk .toolbar.searchOnly {
+  justify-content: flex-end;
+  padding: 10px 16px;
+  background: none;
+}
+.toolbar.searchOnly .search {
+  width: min(320px, 100%);
+}
+.toolbar.searchOnly .search input {
+  width: 100%;
+  flex: 1;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--focus);
+}
+button.danger {
+  color: #fff;
+  background: #a8332a;
+  border-color: transparent;
+}
+button.danger:hover {
+  background: #8c2a22;
+}
+dialog .formFoot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+dialog .formFoot > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.desk .spaceTabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desk .spaceTabs a {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.controlBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.segmented button {
+  border: 0;
+  background: none;
+  padding: 5px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--color-muted);
+  font-weight: 650;
+}
+.segmented span {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.picks {
+  display: inline-flex;
+  gap: 6px;
+}
+.picks.start {
+  margin-bottom: 4px;
+}
+.picks button,
+.saveError .quietPill {
+  min-height: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.signinMore {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.signinMore summary {
+  cursor: pointer;
+  color: var(--quiet);
+}
+.signinMore p {
+  color: var(--quiet);
+  max-width: 34ch;
+}
+@media (max-width: 800px) {
+  .desk > header > span {
+    display: none;
+  }
+  .desk > header {
+    justify-content: flex-end;
+    min-height: 0;
+    height: auto;
+    padding-block: 2px;
+    border-bottom: 0;
+  }
+  .desk > header button,
+  .desk > header select {
+    min-height: 32px;
+    border-color: transparent;
+    background: none;
+  }
+  dialog:not(.drawer) .formFoot > button {
+    flex: 1 1 100%;
+  }
+}
+
+.waitingList .waitingRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+}
+.waitingList .waitingRow:hover {
+  background: var(--color-muted);
+}
+.waitingRow strong,
+.waitingRow small {
+  display: block;
+}
+dl.arguments {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+dl.arguments > div {
+  display: grid;
+  grid-template-columns: minmax(3.5rem, max-content) minmax(0, 1fr);
+  gap: 12px;
+  padding: 2px 0;
+}
+dl.arguments dt {
+  color: var(--quiet);
+}
+dl.arguments dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+article.agentRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.agentRow strong .pill {
+  margin-left: 6px;
+  font-weight: 500;
+}
+.agentRow > button {
+  flex-shrink: 0;
+}
+.statTile {
+  padding: 14px 16px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.statTile h2 {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+.statValue {
+  margin: 4px 0;
+  font-size: 1.75rem;
+  font-weight: 650;
+}
+.vaultList button.copyRef {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+.vaultList .listHeader {
+  align-items: center;
+}
+.vaultList .listHeader h1 {
+  font-size: 1.35rem;
+}
+.teamHead h1 {
+  font-size: 1.75rem;
+}
+section.updates.card,
+section.privateHome {
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+article.computerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 0;
+}
+.computerRow > small {
+  flex-basis: 100%;
+}
+button.quietDanger {
+  margin-left: auto;
+  border-color: transparent;
+  background: none;
+  color: color-mix(in srgb, #c8483d 80%, var(--ink));
+}
+@media (max-width: 800px) {
+  /* A form's fields and buttons share one width. */
+  .canvas form input:not([type='checkbox']):not([type='radio']),
+  .canvas form select,
+  .canvas form > button {
+    width: 100%;
+    max-width: none;
+  }
+  .service .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .service .removeAction {
+    margin-left: 0;
+  }
+}
+
+.activityBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.activityBar .waitingLine {
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* One family for headings and body, everywhere a page names itself. */
+.reader .vaultIntro h1,
+.privateHome h1,
+.login h1 {
+  font-family: inherit;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+.reader .vaultIntro p {
+  font: inherit;
+  color: var(--quiet);
+  margin-top: 4px;
+}
+.reader .recordHeader .vaultTab:not(.keep) {
+  font-family: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--quiet);
+}
+.vaultFilter select {
+  width: 100%;
+  margin-left: 0;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.choiceCard:has(input:checked) {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+.choiceCard input {
+  accent-color: var(--focus);
+}
+.updates .cardTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.updates .cardTitle h2 {
+  margin: 0;
+}
+.desk .teamHome {
+  margin-inline: 0;
+  max-width: none;
+}
+@media (max-width: 800px) {
+  /* The drawer keeps its own heading layout: title first, close at the end. */
+  .drawer > header {
+    justify-content: space-between;
+  }
+}
+
+/* Design bar: one set of controls on every screen. */
+
+/* A dropdown and a disclosure draw the same thin chevron, not the system's arrow or triangle. */
+select {
+  appearance: none;
+  padding-right: 30px !important;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--quiet) 50%),
+    linear-gradient(135deg, var(--quiet) 50%, transparent 50%) !important;
+  background-position:
+    right 15px center,
+    right 10px center !important;
+  background-size: 5px 5px !important;
+  background-repeat: no-repeat !important;
+}
+summary:not(.itemMenu summary, .actions summary) {
+  list-style: none;
+}
+summary:not(.itemMenu summary, .actions summary)::-webkit-details-marker {
+  display: none;
+}
+summary:not(.itemMenu summary, .actions summary)::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 9px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  vertical-align: 2px;
+  transform: rotate(-45deg);
+}
+details[open] > summary:not(.itemMenu summary, .actions summary)::after {
+  transform: rotate(45deg);
+}
+
+/* Text actions read as actions by colour and weight, without underlines. */
+.desk .quietLink,
+.activityBar .waitingLine,
+.activityBar button {
+  text-decoration: none;
+  color: var(--focus);
+  font-weight: 600;
+}
+
+/* The pages of a space are underlined tabs, not a second sidebar. */
+.desk .spaceTabs a,
+.desk .spaceTabs a[aria-current='page'] {
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.desk .spaceTabs a[aria-current='page'] {
+  border-bottom-color: var(--focus);
+}
+
+/* The item types: compact rows, so the whole choice is in view. */
+.templateGallery {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.templateCard {
+  grid-template-columns: 20px minmax(0, 1fr);
+  justify-items: stretch;
+  column-gap: 10px;
+  row-gap: 1px;
+  padding: 9px 12px;
+}
+.templateCard svg {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+
+/* A date and its shortcut sit on one line. */
+div:has(> label > input[type='datetime-local']) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+div:has(> label > input[type='datetime-local']) > label {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+@media (max-width: 800px) {
+  /* One header row: theme and refresh sit beside the menu button. */
+  .shell {
+    position: relative;
+  }
+  .desk > header {
+    position: absolute;
+    top: 18px;
+    right: 66px;
+    padding: 0;
+    gap: 0;
+  }
+  .shell aside .mobileNavToggle {
+    width: 40px;
+    justify-content: center;
+    gap: 0;
+    font-size: 0;
+  }
+  /* A tab cut off at the edge fades, so it reads as more to scroll to. */
+  .desk .spaceTabs {
+    mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  }
+  .vaultList .listHeader,
+  .vaultSplit .vaultFilter {
+    padding-inline: 14px;
+  }
+  /* The sign-in mark is too small here to read as a picture. */
+  .loginArt .plate {
+    display: none;
+  }
+}
+
+/* The chooser has nothing to save, so it has no foot to cover its last row; other feet show their edge. */
+dialog:has(.templateGallery) .formFoot {
+  display: none;
+}
+dialog:not(.drawer) .formFoot {
+  border-top: 1px solid var(--line);
+}
+.loginForm button.quietLink,
+.signinMore button,
+.teamHome a:not([class]) {
+  text-decoration: none;
+  color: var(--focus);
+  font-weight: 600;
+}
+@media (max-width: 800px) {
+  .shell aside button.mobileNavToggle {
+    width: 44px;
+    min-width: 0;
+    padding: 0;
+    margin-left: auto;
+  }
+  .desk > header {
+    right: 62px;
+    background: none;
+    border: 0;
+  }
+  .desk > header .appearance > svg {
+    display: none;
+  }
+}
+
+/* Beside the chosen item the list is the column itself, not a card inside one. */
+.vaultSplit .directory {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* A lone field and its button share a row. */
+.canvas .authentication > form:has(> label:only-of-type) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.canvas .authentication > form:has(> label:only-of-type) > label {
+  flex: 1 1 240px;
+  margin: 0;
+}
+.teamHome button.primary {
+  font-size: inherit;
+  padding: 8px 14px;
+}
+.statValue {
+  color: var(--ink);
+}
+.desk .canvas hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+/* Team's heading sits where every other page's does, and its step button matches the other buttons. */
+.desk .teamHead {
+  padding-top: 0;
+}
+.desk .teamHead h1 {
+  margin: 0;
+}
+.desk .teamHead p {
+  margin-top: 4px;
+}
+.desk .teamJourney li button.primary {
+  font-size: 14px;
+  padding: 8px 14px;
+}
+/* A list with nothing in it has nothing to search. A search that finds nothing keeps its box. */
+.panel:has(> .authentication):not(:has(article)):has(.searchOnly input:placeholder-shown) > .searchOnly {
+  display: none;
+}
+.agentRow small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+}
+@media (max-width: 600px) {
+  /* A tool's name, then what it does on two lines. */
+  .drawer .toolText {
+    flex-wrap: wrap;
+    align-content: center;
+    height: auto;
+    min-height: 52px;
+    padding-block: 6px;
+    row-gap: 2px;
+  }
+  .drawer .toolText small {
+    flex: 1 0 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    order: 2;
+  }
+  .drawer .toolText > svg {
+    margin-left: auto;
+  }
+}
+.drawer .toolText small {
+  font-weight: 400;
+}
+
+/* Breadcrumbs: the address, one step at a time, each one a link. */
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.crumbs li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--quiet);
+}
+.desk .crumbs a {
+  padding: 2px 4px;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.desk .crumbs a[aria-current='page'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.shortcuts {
+  width: min(380px, calc(100vw - 32px));
+}
+.shortcuts dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px 18px;
+  margin: 0;
+}
+.shortcuts dd {
+  margin: 0;
+}
+.shortcuts kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+}
+@media (max-width: 800px) {
+  /* The header row holds the controls; a page below a space's front page gets its own slim trail. */
+  .desk > header > .crumbs[data-deep='false'] {
+    display: none;
+  }
+  .desk > header > .crumbs {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 5;
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .desk:has(.crumbs[data-deep='true']) {
+    padding-bottom: 44px;
+  }
+}
+/* The trail is one line of text, not a second navigation block. */
+.desk nav.crumbs {
+  display: block;
+  margin: 0;
+  overflow: visible;
+}
+.desk nav.crumbs a {
+  display: inline;
+  min-height: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+.desk nav.crumbs a::before,
+.desk nav.crumbs a::after {
+  content: none;
+}
+.desk nav.crumbs li {
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+}
+
+/* A long form reads as a few short ones. */
+dialog form .formGroup {
+  margin: 10px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+dialog form > .formGroup:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.overviewStatus li {
+  padding: 0;
+  border: 0;
+}
+.desk ul.overviewStatus {
+  margin-top: 14px;
+}
+/* One rule under a card's heading, not two. */
+.waitingList .waitingRow:first-child {
+  border-top: 0;
+}
+@media (min-width: 901px) {
+  /* The two panes take exactly the room under the header and the tabs, so the page itself never scrolls. */
+  .desk .canvas:has(> .vaultSplit) {
+    padding-block: 0;
+  }
+  .desk .vaultSplit {
+    height: calc(100dvh - 102px);
+  }
+  /* The sidebar already names the version. */
+  .overviewStatus li:last-child {
+    display: none;
+  }
+}
+
+.waitingRow small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* On a phone the row's facts take the width; revoking sits under them. */
+@media (max-width: 800px) {
+  article.agentRow {
+    flex-direction: column;
+  }
+  article.agentRow > .grow {
+    flex: none;
+    width: 100%;
+  }
+}
+
+.findBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.findBar > input {
+  flex: 1;
+  min-width: 0;
+}
+.findBar .segmented {
+  flex-shrink: 0;
+}
+.saveError {
+  display: grid;
+  justify-items: start;
+}
+article.agentRow details {
+  margin-bottom: 0;
+}
+.versions small {
+  display: inline;
+}
+@media (max-width: 800px) {
+  article.agentRow {
+    gap: 6px;
+  }
+}
+
+.recordContext .auditLink {
+  margin-bottom: 12px;
+}
+.service .actions button {
+  white-space: nowrap;
+}
+
+.policy {
+  display: grid;
+  gap: 12px;
+}
+.policyToggle {
+  display: none;
+}
+@media (max-width: 640px) {
+  .drawer .policyToggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 13px;
+  }
+  .policy[data-open='false'] {
+    display: none;
+  }
+}
+
+.drawer .drawerBody .also label.chip {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}

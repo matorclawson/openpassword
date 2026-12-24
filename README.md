@@ -48,7 +48,7 @@ make dev
 2. As the same account, in the project root, run `node public/openpassword-cli.cjs setup-code` in a second terminal (no sudo). The ten-minute code is for creating the first administrator.
 3. Enter the code, select **Continue**, choose a username and password, and create your account. First-time setup closes as soon as the administrator exists. Google, GitHub, and Apple sign-in are optional.
 
-The administrator lands on **Team overview**. Choose **Add shared login** to store a team account, add a teammate and check their access record.
+The administrator lands on **Team**. Choose **Add shared login** to store a team account, add a teammate and check their access record.
 
 To connect an application or agent, add a **connection**, a named provider account whose credential OpenPassword stores. A **grant** gives one client permission to use that connection for selected operations and a limited time. Next: [connect a coding agent](docs/walkthroughs.md#connect-an-agent), which on a new installation starts by enrolling the agent's machine, or [route a model request](docs/walkthroughs.md#route-a-model-request).
 
@@ -78,7 +78,7 @@ To connect an application or agent, add a **connection**, a named provider accou
 
 For a personal password or API key, open **Private vault**, generate and confirm your saved key, choose a separate vault passphrase, and add the item there. **Delegate to gateway** creates a separate provider connection only when you authorize a copy.
 
-Run `openpassword host connect` as the dedicated host service account on the agent machine, and `openpassword pair` as each agent's own account; the [host instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents) say which steps need sudo. For a machine that runs several agents, create a **connection code** under Workspace → Computers, then run `openpassword host connect` on that machine and start its signing bridge. Each agent runs `openpassword pair` through the bridge. Approve each request under Agent access with its own connection, operations and expiry. New workspaces require host approval. Existing standalone workspaces switch when their first host enrolls. Follow the [host installation and agent enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents).
+Run `openpassword host connect` as the dedicated host service account on the agent machine, and `openpassword pair` as each agent's own account; the [host instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents) say which steps need sudo. For a machine that runs several agents, create a **connection code** under Settings → Computers, then run `openpassword host connect` on that machine and start its signing bridge. Each agent runs `openpassword pair` through the bridge. Approve each request under Agent access with its own connection, operations and expiry. New workspaces require host approval. Existing standalone workspaces switch when their first host enrolls. Follow the [host installation and agent enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents).
 
 ## Deploy on a server
 
@@ -87,7 +87,7 @@ The Linux console and broker listen on loopback. Expose the required public API 
 1. **Release operator · gate host · no sudo.** Build and verify one exact commit, its signed CLI and its release digest. Follow the signing and packaging commands in [SECURITY.md](SECURITY.md).
 2. **Deployment operator · production server · sudo required.** Install the verified archive with the one-command updater in [operations](docs/operations.md#upgrade-a-running-systemd-installation).
 3. **First administrator · own workstation · no local sudo.** Run `openpassword setup-code --ssh user@server` with a verified SSH alias. A system service requires remote permission to read the operator credential. A per-user service supports `--user`. Open the private console, enter the short-lived code and create the account. Human onboarding works before any agent exists.
-4. **Host administrator · agent host · service account.** After account creation, create a connection code under Workspace → Computers and follow the [host enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents). Agents request separate grants.
+4. **Host administrator · agent host · service account.** After account creation, create a connection code under Settings → Computers and follow the [host enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents). Agents request separate grants.
 
 For a private trial over SSH, on your laptop as your own account (no sudo), forward the console with `ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@server` and use the local quickstart URLs while the tunnel is open.
 
@@ -98,7 +98,7 @@ For a private trial over SSH, on your laptop as your own account (no sudo), forw
 | Ownership | Administrators manage organization credentials. Personal credentials start private. Their owners can rotate them and share access with named people or the whole workspace. |
 | Expiry | Set a deadline for the credential itself, an individual recipient, or organization-wide sharing. A grant ends at the earliest applicable deadline. |
 | Approvals | For a tool call requiring approval, review the operation and arguments in **Approvals**. The client retries with the same request key to obtain the result. |
-| Consumption | Inspect upstream requests by credential or agent grant. Revocation stops future access and preserves the request history. |
+| Usage | Inspect upstream requests by credential or agent grant. Revocation stops future access and preserves the request history. |
 | Human sign-in | Link Google, GitHub, Apple, or a password under **Workspace → How you sign in**. Configure installation-wide sign-in providers under **Workspace → Sign-in options**. |
 
 ## Operate and contribute

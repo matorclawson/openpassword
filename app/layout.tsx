@@ -1,4 +1,5 @@
 import './style.css'
+import './hardware.css'
 export const metadata = {
   title: 'OpenPassword · Workspace',
   description: 'Manage provider connections and scoped access.',

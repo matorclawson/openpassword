@@ -174,19 +174,19 @@ try {
           (error, stdout) => (error ? no(Error('setup-code failed')) : ok(stdout.trim())),
         ),
       )
-      await page.getByLabel('Setup code (Required)', { exact: true }).fill(code)
+      await page.getByLabel('Setup code', { exact: true }).fill(code)
       await page.getByRole('button', { name: 'Continue', exact: true }).click()
       await page.getByLabel('Username').fill('operator')
-      await page.getByLabel('Choose a password (Required)').fill('screenshot-fixture-only')
+      await page.getByLabel('Choose a password').fill('screenshot-fixture-only')
       await page.getByRole('button', { name: 'Create account' }).click()
-      await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       await populate(page)
 
       const screens: [string, string, string][] = [
-        ['connections', '/connections', 'Engineering GitHub'],
-        ['grants', '/agent-access', 'Release reviewer'],
+        ['connections', '/vault', 'Engineering GitHub'],
+        ['grants', '/agents', 'Release reviewer'],
         ['approvals', '/approvals', 'November product notes'],
-        ['consumption', '/consumption', 'Support assistant'],
+        ['consumption', '/activity/usage', 'Support assistant'],
         ['activity', '/activity', 'Live'],
       ]
       const shoot = async (name: string, path: string, expected: string) => {

@@ -2,12 +2,14 @@
 import { useState } from 'react'
 import {
   Banknote,
+  Layers,
   CreditCard,
   Database,
   FileText,
   KeyRound,
   LogIn,
   NotebookPen,
+  Plug,
   Plus,
   Server,
   Signature,
@@ -32,14 +34,59 @@ const icons: Record<string, LucideIcon> = {
 
 // The New item dialog's body: first a gallery of templates, then the form for the one chosen. The form's inputs are read
 // by `itemBody` (app/item-templates.ts) when the dialog is saved, so everything here is a named input.
-export function NewItem({ preset }: { preset?: string }) {
+export function NewItem({
+  preset,
+  owner,
+  account,
+}: {
+  preset?: string
+  owner?: boolean
+  // A provider account has its own form; choosing it here hands over to that one.
+  account?: () => void
+}) {
   const [chosen, setChosen] = useState<Template | undefined>(
     templates.find((t) => t.category === preset),
   )
-  const [extras, setExtras] = useState<number[]>([])
+  const [extras, setExtras] = useState<number[]>([]),
+    [service, setService] = useState(false)
+  if (service)
+    return (
+      <>
+        <input type="hidden" name="category" value="connected_service" />
+        <div className="templateHead">
+          <strong>Connected service</strong>
+          <button type="button" className="quietLink" onClick={() => setService(false)}>
+            Change type
+          </button>
+        </div>
+        <label>
+          Name
+          <input name="label" required maxLength={200} placeholder="Recraft" autoFocus />
+        </label>
+        <label>
+          MCP server address
+          <input name="url" type="url" required placeholder="https://mcp.example.com/mcp" />
+        </label>
+        <small>Saving opens the service&rsquo;s sign-in page.</small>
+      </>
+    )
   if (!chosen)
     return (
       <div className="templateGallery" role="group" aria-label="Item type">
+        {owner && (
+          <button type="button" className="templateCard" onClick={() => setService(true)}>
+            <Plug size={22} aria-hidden="true" />
+            <strong>Connected service</strong>
+            <small>Sign in to an MCP server, such as Recraft</small>
+          </button>
+        )}
+        {account && (
+          <button type="button" className="templateCard" onClick={account}>
+            <Layers size={22} aria-hidden="true" />
+            <strong>Provider account</strong>
+            <small>A key or sign-in agents use without seeing it, such as GitHub or OpenAI</small>
+          </button>
+        )}
         {templates.map((t) => {
           const Icon = icons[t.category] ?? KeyRound
           return (
@@ -56,7 +103,7 @@ export function NewItem({ preset }: { preset?: string }) {
           )
         })}
         <p className="note">
-          A credential only you can unlock goes in <a href="/private-vault">your private vault</a>.
+          A credential only you can unlock goes in <a href="/vault/private">your private vault</a>.
         </p>
       </div>
     )
@@ -139,7 +186,7 @@ export function NewItem({ preset }: { preset?: string }) {
       </label>
       <div className="vaultPill" role="group" aria-label="Which vault">
         <span aria-current="true">Shared</span>
-        <a href="/private-vault">Private</a>
+        <a href="/vault/private">Private</a>
       </div>
     </>
   )

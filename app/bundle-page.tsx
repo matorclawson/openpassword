@@ -158,7 +158,7 @@ function Lines({ view, providers }: { view: BundleView; providers: Record<string
                   <td>
                     {grant ? (
                       <>
-                        <a href={'/agent-access#' + grant.grant_id}>
+                        <a href={'/agents#' + grant.grant_id}>
                           {grant.active ? 'Active' : 'Ended'}
                         </a>
                         <small>{grant.collected ? 'Collected' : 'Not collected'}</small>
@@ -356,7 +356,7 @@ export function BundlePage({
             {view.providers.map((p) =>
               p.accounts.length ? (
                 <label key={p.id}>
-                  {p.name} service account (Required)
+                  {p.name} service account
                   <select
                     required
                     value={account(p)}

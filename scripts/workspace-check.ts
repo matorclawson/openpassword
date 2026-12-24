@@ -28,7 +28,7 @@ export async function checkWorkspaceSwitch(page: Page, origin: string, connectio
   await trigger.click()
   await page.locator('.spaceMenu').getByRole('button', { name: 'New workspace' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Workspace name (Required)').fill('Second team')
+  await dialog.getByLabel('Workspace name').fill('Second team')
   await dialog.getByRole('button', { name: 'Create workspace' }).click()
   await dialog.waitFor({ state: 'detached' })
   assert.deepEqual((await menuNames()).sort(), [first, 'Second team'].sort())

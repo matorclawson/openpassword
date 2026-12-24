@@ -8,7 +8,7 @@ holds the key.
 
 ## Once per computer and account
 
-The computer is connected under **Workspace → Computers**, and its bridge is running:
+The computer is connected under **Settings → Computers**, and its bridge is running:
 
 ```sh
 export OPENPASSWORD_BROKER=https://vault.example.com
@@ -149,7 +149,7 @@ nothing to watch.
 ## Connecting computers without a click for each
 
 For computers an operations team sets up. Make an Ed25519 key pair where only that team can read the private half, and
-give the owner the public half as 43 base64url characters; the owner adds it once under **Workspace → Computers → Fleet
+give the owner the public half as 43 base64url characters; the owner adds it once under **Settings → Computers → Fleet
 enrollment keys** with a passkey, choosing how many computers it may connect and for how long.
 
 ```sh

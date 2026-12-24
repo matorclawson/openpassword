@@ -1812,7 +1812,7 @@ function createService(
       event(s.tenant, 'Notion workspace connected', c)
     })
     // As for Google: back on Connections, which names the new connection, not on the landing page.
-    return reply.redirect(origin + '/connections?connected=' + encodeURIComponent(c))
+    return reply.redirect(origin + '/vault/' + c + '?connected=' + encodeURIComponent(c))
   })
   const callback = origin + '/api/oauth/google/callback'
   api.post('/admin/oauth/google', async (r) => {
@@ -1924,7 +1924,9 @@ function createService(
       if (existing.identity !== identity.email)
         return reply.redirect(
           origin +
-            '/connections?other_account=' +
+            '/vault/' +
+            existing.id +
+            '?other_account=' +
             encodeURIComponent(existing.id) +
             '&signed_in_as=' +
             encodeURIComponent(identity.email),
@@ -1952,7 +1954,7 @@ function createService(
       )
         fail(409, 'Connection changed')
       event(s.tenant, 'Google account reconnected', existing.id)
-      return reply.redirect(origin + '/connections?reconnected=' + encodeURIComponent(existing.id))
+      return reply.redirect(origin + '/vault/' + existing.id + '?reconnected=' + encodeURIComponent(existing.id))
     }
     const c = 'con_' + randomUUID()
     const bundle = {
@@ -1978,7 +1980,7 @@ function createService(
       event(s.tenant, 'Google account connected', c)
     })
     // Back where the connection now is, with a confirmation, not on the landing page without a word.
-    return reply.redirect(origin + '/connections?connected=' + encodeURIComponent(c))
+    return reply.redirect(origin + '/vault/' + c + '?connected=' + encodeURIComponent(c))
   })
   const refreshes = new Map<string, Promise<string>>()
   // A release signing value is refused when it is read, not only when a connection is linked to it: a link made by an
@@ -2394,7 +2396,7 @@ function createService(
     if (!host && !hostAccess.codesAccepted())
       fail(
         409,
-        'Agents here ask through a connected computer. Connect this computer under Workspace → Computers, set OPENPASSWORD_HOST_SOCKET to its bridge socket, then run openpassword pair again.',
+        'Agents here ask through a connected computer. Connect this computer under Settings → Computers, set OPENPASSWORD_HOST_SOCKET to its bridge socket, then run openpassword pair again.',
       )
     // A request from an enrolled computer waits for its workspace owner, who may not be looking: it lasts a day and is
     // logged in that workspace's activity, as that computer, which wakes an open /activity page. A bare device code

@@ -1,6 +1,7 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
 import { checkWorkspaceSwitch } from './workspace-check.ts'
+import { checkShortcuts } from './shortcut-check.ts'
 import { checkPinnedRequests } from './pinned-check.ts'
 import { checkLoginApproval } from './login-check.ts'
 import {
@@ -25,6 +26,7 @@ import { service } from '../server/service.ts'
 import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
+import { checkSearch } from './search-check.ts'
 const demo = process.argv.includes('--company')
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-browser-'))
 const probe = createServer()
@@ -95,22 +97,23 @@ try {
       }
       if (!demo) {
         await checkGoogleSetup(p, origin)
-        await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+        await p.getByLabel('Setup code', { exact: true }).waitFor()
         await checkScreen(p, 'first-run-code', true)
       }
-      await p.getByLabel('Setup code (Required)', { exact: true }).fill(await cli('setup-code'))
+      await p.getByLabel('Setup code', { exact: true }).fill(await cli('setup-code'))
       await p.getByRole('button', { name: 'Continue', exact: true }).click()
       if (!demo) await checkScreen(p, 'first-run-account')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
+      await p.getByLabel('Choose a password').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Create account' }).click()
-      // Activity is the owner's home, so a new owner lands there.
-      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname, '/activity')
+      // A new owner lands on the overview.
+      await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/')
+      if (!demo) await checkSearch(p, origin)
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
-        await p.goto(origin + '/team')
-        await p.getByRole('heading', { name: 'Your team vault' }).waitFor()
+        await p.goto(origin + '/settings/team')
+        await p.getByRole('heading', { name: 'Team', exact: true }).waitFor()
         return companyDemo(p, browser, origin)
       }
       const contract = await p.request.get(origin + '/v1/openapi.json')
@@ -134,10 +137,11 @@ try {
           .innerText(),
         origin + '/api/auth/google/callback',
       )
-      await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Agents & Access', exact: true }).click()
-      await p.getByRole('navigation', { name: 'Agents & Access sections' }).getByRole('link', { name: 'Connections', exact: true }).click()
-      await checkDialog(p, 'Add connection', 'add-account')
-      await p.getByRole('button', { name: 'Add connection' }).click()
+      await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Vault', exact: true }).click()
+      await p.getByRole('button', { name: 'New item' }).click()
+      await checkDialog(p, /^Provider account/, 'add-account')
+      await p.getByRole('button', { name: 'New item' }).click()
+      await p.getByRole('button', { name: /^Provider account/ }).click()
       await p.getByRole('dialog').locator('select').first().selectOption('github_read')
       await p.getByRole('radio', { name: /^Me/ }).check()
       await p.getByRole('button', { name: 'In 7 days', exact: true }).click()
@@ -149,13 +153,17 @@ try {
       await p.getByText('Engineering', { exact: true }).waitFor()
       // Before any passkey: a second workspace shows nothing of this one, and the switcher follows the owner's order.
       await checkWorkspaceSwitch(p, origin, 'Engineering')
+      const back = p.url()
+      await checkShortcuts(p, origin)
+      await p.goto(back)
+      await p.getByRole('link', { name: /^Engineering/ }).click()
       await p.getByRole('button', { name: 'Edit label' }).click()
       const labelForm = p.getByRole('dialog', { name: 'Edit connection label' })
       assert.equal(await labelForm.getByLabel('Connection label').inputValue(), 'Engineering')
       await labelForm.getByLabel('Connection label').fill('Engineering reference')
       await captureBoth(p, 'edit-connection-label', false)
       await labelForm.getByRole('button', { name: 'Save label' }).click()
-      await p.getByText('Engineering reference', { exact: true }).waitFor()
+      await p.getByRole('heading', { name: 'Engineering reference', exact: true }).waitFor()
       await p.getByRole('button', { name: 'Edit label' }).click()
       const field = labelForm.getByLabel('Connection label')
       const maxLabel = 'x'.repeat(199) + '😀'
@@ -168,15 +176,14 @@ try {
       assert.equal(await field.inputValue(), maxLabel)
       assert.ok(await field.evaluate((input: HTMLInputElement) => input.validity.valid))
       await labelForm.getByRole('button', { name: 'Save label' }).click()
-      await p.getByText(maxLabel, { exact: true }).waitFor()
+      await p.getByRole('heading', { name: maxLabel, exact: true }).waitFor()
       await p.reload()
-      await p.getByText(maxLabel, { exact: true }).waitFor()
+      await p.getByRole('heading', { name: maxLabel, exact: true }).waitFor()
       await p.getByRole('button', { name: 'Edit access' }).click()
       await p.getByRole('radio', { name: /Whole organization/ }).check()
       await p.getByRole('button', { name: 'Save changes' }).click()
-      await p.getByText(/Owned by you.*Whole organization/).waitFor()
+      await p.locator('.facts').getByText('Whole organization').waitFor()
       await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Agents & Access', exact: true }).click()
-      await p.getByRole('navigation', { name: 'Agents & Access sections' }).getByRole('link', { name: 'Agents & Hosts', exact: true }).click()
       await checkDialog(p, 'Give access', 'give-access')
       await p.getByRole('button', { name: 'Give access' }).click()
       await p.getByLabel('Agent name').fill('Test device')
@@ -219,15 +226,14 @@ try {
       const revoked = p.locator('article').filter({ hasText: 'Access revoked' }).first()
       const named = revoked.getByRole('link', { name: 'Remote Codex', exact: true })
       await named.waitFor()
-      assert.equal(await named.getAttribute('href'), '/grants')
+      assert.equal(await named.getAttribute('href'), '/agents')
       assert.equal(await revoked.getByText(token.device_id).count(), 0)
       await p.reload()
       await p.locator('article strong').getByText('Access revoked', { exact: true }).waitFor()
-      await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Agents & Access', exact: true }).click()
-      await p.getByRole('navigation', { name: 'Agents & Access sections' }).getByRole('link', { name: 'Usage', exact: true }).click()
+      await p.getByRole('navigation', { name: 'Activity sections' }).getByRole('link', { name: 'Usage', exact: true }).click()
       await p.getByText('No brokered API requests in this period.').waitFor()
       await p.getByLabel('Group by').selectOption('agent')
-      // Back is the page before Consumption in the Agents & Access space; forward returns to Consumption.
+      // Back is the page before Usage in the Activity space; forward returns to Usage.
       await p.goBack()
       await p.getByRole('link', { name: 'Usage', exact: true }).waitFor()
       assert.notEqual(await p.getByRole('link', { name: 'Usage', exact: true }).getAttribute('aria-current'), 'page')
@@ -235,11 +241,14 @@ try {
       await p.getByLabel('Group by').waitFor()
       await p.setViewportSize({ width: 390, height: 844 })
       await p.getByRole('button', { name: 'Menu', exact: true }).click()
-      await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Agents & Access', exact: true }).click()
-      await p.getByRole('navigation', { name: 'Agents & Access sections' }).getByRole('link', { name: 'Integrations', exact: true }).click()
-      await p.getByLabel('Search Integrations').fill('Notion')
-      await p.getByRole('button', { name: /Notion/ }).click()
+      await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Vault', exact: true }).click()
+      await p.getByRole('button', { name: 'New item' }).click()
+      await p.getByRole('button', { name: /^Provider account/ }).click()
+      await p.getByRole('dialog').locator('select').first().selectOption('notion')
+      await p.getByText('What agents can do with it').click()
       await p.getByRole('dialog').getByText('notion.pages.get').waitFor()
+      // Choosing a service counts as typing, so closing asks first.
+      await p.evaluate(() => (window.confirm = () => true))
       await p.getByRole('button', { name: 'Close dialog' }).click()
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       const source = await p.request.get(origin + '/openpassword-source.tar.gz')
@@ -250,22 +259,22 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).click()
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await checkScreen(p, 'sign-in')
-      // A returning owner signing in on / lands on Activity too.
+      // A returning owner signing in on / stays on the overview.
       await p.goto(origin + '/')
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
+      await p.getByLabel('Password', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
-      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname, '/activity')
+      await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/')
       // / with a query is left as it is.
       await p.goto(origin + '/?from=browser-check')
       // The redirect, if any, runs before the signed-in page renders.
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname + new URL(p.url()).search, '/?from=browser-check')
       await p.setViewportSize({ width: 1280, height: 900 })
-      await p.goto(origin + '/private-vault')
+      await p.goto(origin + '/vault/private')
       let recovery: string
       const legacy = process.env.OPENPASSWORD_TEST_LEGACY === '1'
       if (legacy) {
@@ -332,7 +341,7 @@ try {
         data: { token: (await member.json()).token },
       })
       const memberCookies = await p.context().cookies()
-      await p.goto(origin + '/private-vault')
+      await p.goto(origin + '/vault/private')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
       const janeKey = await copyableAfter(p, 'Save this private vault key')
       // A value converted to the copy box, captured in both color schemes.
@@ -435,12 +444,13 @@ try {
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()
-      await p.goto(origin + '/workspace')
+      await p.goto(origin + '/settings')
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
       const offer = p.getByRole('dialog', { name: 'Passkey' })
       await offer.getByRole('button', { name: 'Set up a passkey' }).waitFor()
       await captureBoth(p, 'fingerprint-offer', false)
       await offer.getByRole('button', { name: 'Not now' }).click()
+      await p.goto(origin + '/settings/computers')
       await p.getByLabel('Computer name').fill('Synthetic build host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
       // The connection code's own panel: the page around it also shows the sign-in callback addresses in copy boxes.
@@ -464,7 +474,7 @@ try {
       assert.equal(await ticketArea.locator('pre.setupCommand').innerText(), hostCommands(brokerOrigin, digests))
       // Both digests are shown. This server runs from a checkout, not a packaged release, so no release page is linked
       // (one that does not exist would be a dead link) and the caption says the digests are only this server's claim.
-      const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
+      const version = (await (await p.request.get(origin + '/api/admin/workspace')).json()).version
       assert.equal(await ticketArea.locator('.cliDigest code.installerDigest').innerText(), digests.installer)
       assert.equal(await ticketArea.locator('.cliDigest code.commandDigest').innerText(), digests.cli)
       assert.equal(await ticketArea.getByRole('link', { name: 'v' + version + ' release page' }).count(), 0)
@@ -562,8 +572,8 @@ try {
         data: { active: true },
       })
       assert.equal(activated.status(), 200)
-      await p.reload()
-      const appList = p.getByRole('heading', { name: 'Identity applications' }).locator('..')
+      await p.goto(origin + '/settings/applications')
+      const appList = p.getByRole('heading', { name: 'Identity applications' }).last().locator('..')
       const applicationRow = appList.locator('article').filter({ hasText: 'Synthetic application' })
       const details = applicationRow.getByRole('button', { name: 'View details' })
       await details.click()
@@ -577,6 +587,7 @@ try {
       await applicationRow.getByRole('button', { name: 'Hide details' }).click()
       assert.equal(await fields.count(), 0)
       // One click, no name and no password.
+      await p.goto(origin + '/settings')
       await p.getByRole('button', { name: 'Set up a passkey' }).click()
       await p.getByRole('button', { name: /^Remove passkey on / }).waitFor()
       await captureBoth(p, 'how-you-sign-in')
@@ -613,6 +624,7 @@ try {
           403,
         )
       }
+      await p.goto(origin + '/settings/computers')
       await p.getByLabel('Computer name').fill('Passkey approved host')
       await p.getByRole('button', { name: 'Create connection code' }).click()
       await p.getByRole('button', { name: 'Hide code' }).waitFor()

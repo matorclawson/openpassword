@@ -54,16 +54,19 @@ export async function checkWorkspace(page: Page) {
   await check(panel, 'workspace', false)
   await captureBoth(page, 'workspace-opened')
   await open(false)
-  for (const [button, name] of [
-    ['Add member', 'add-member'],
-    ['Register app', 'register-app'],
+  const sections = page.getByRole('navigation', { name: 'Settings sections' })
+  for (const [section, button, name] of [
+    ['People', 'Add member', 'add-member'],
+    ['Applications', 'Register app', 'register-app'],
   ]) {
+    await sections.getByRole('link', { name: section, exact: true }).click()
     await page.getByRole('button', { name: button, exact: true }).click()
     const dialog = page.getByRole('dialog')
     await check(dialog, name, false)
     await captureBoth(page, name)
     await dialog.getByRole('button', { name: 'Close dialog' }).click()
   }
+  await sections.getByRole('link', { name: 'General', exact: true }).click()
 }
 
 // The grant bundle page with its folded parts opened: fields marked, no commands, and on a phone the wide table scrolls
@@ -86,17 +89,23 @@ export async function checkBundle(page: Page, name: string) {
 async function check(scope: Locator, name: string, command: boolean) {
   await scope.waitFor()
   const unmarked = await scope
-    .locator('form input:not([readonly]), form select, form textarea')
+    // A sign-in form's own username and password need no mark.
+    .locator(
+      'form input:not([readonly]):not([autocomplete="username"]):not([autocomplete="current-password"]), form select, form textarea',
+    )
     .evaluateAll((fields) =>
       fields
-        .filter(
-          (field) =>
-            !/\((Required|Optional)[^)]*\)/.test(
-              // A group of choices may say it once, in its heading.
-              ((field as HTMLInputElement).labels?.[0]?.textContent ?? '') +
-                (field.closest('fieldset')?.querySelector('legend')?.textContent ?? ''),
-            ),
-        )
+        .filter((field) => {
+          const input = field as HTMLInputElement
+          // A group of choices may say it once, in its heading.
+          const words =
+            (input.labels?.[0]?.textContent ?? '') +
+            (input.closest('fieldset')?.querySelector('legend')?.textContent ?? '')
+          // Only what may be left out is marked; a required field carries no mark.
+          if (/\(Required/.test(words)) return true
+          if (input.type === 'checkbox' || input.type === 'radio') return false
+          return !input.required && !/\((Optional|with|for)[^)]*\)/.test(words)
+        })
         .map((field) => field.outerHTML),
     )
   assert.deepEqual(unmarked, [], name)
@@ -110,7 +119,7 @@ async function check(scope: Locator, name: string, command: boolean) {
 }
 
 // The forms behind the buttons on a page, each opened, checked and closed again.
-export async function checkDialog(page: Page, button: string, name: string) {
+export async function checkDialog(page: Page, button: string | RegExp, name: string) {
   await page.getByRole('button', { name: button, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.locator('details').evaluateAll((all) => {
@@ -141,7 +150,7 @@ export async function checkGoogleSetup(page: Page, origin: string) {
   await page.getByText('o•••@e•••.com').waitFor()
   await checkScreen(page, 'first-run-google')
   await page.getByRole('button', { name: 'Other ways to set up' }).click()
-  await page.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+  await page.getByLabel('Setup code', { exact: true }).waitFor()
   await checkScreen(page, 'first-run-google-other', true)
   await page.getByRole('button', { name: 'Back to Google sign-in' }).click()
   await page.getByRole('button', { name: 'Continue with Google' }).waitFor()

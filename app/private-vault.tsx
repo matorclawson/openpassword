@@ -122,7 +122,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
     }
   }
   return (
-    <section className="authentication">
+    <section className="authentication privateHome">
       <h1>Private vault</h1>
       {page?.scheme === privateScheme && page.check && (
         <VaultAccess
@@ -386,7 +386,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                   </button>
                   <button onClick={() => M('delegate')}>Delegate to gateway</button>
                   {selected.connections.map((c) => (
-                    <a key={c.id} href={'/connections#' + c.id}>
+                    <a key={c.id} href={'/vault/' + c.id}>
                       {c.label}
                     </a>
                   ))}
