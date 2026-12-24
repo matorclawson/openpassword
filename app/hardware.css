@@ -622,3 +622,40 @@ html[data-palette='dark'] .login .loginArt {
 .loginForm > button.primary {
   color: #fff;
 }
+
+/* Copying a reference is a switch like Reveal and Copy beside it. */
+.desk button.itemRef {
+  border: 1.5px solid var(--ink-rule);
+  box-shadow: var(--switch);
+}
+.desk button.itemRef:active {
+  transform: translate(1px, 1px);
+  box-shadow: var(--switch-down);
+}
+
+/* One marker colour: item plates and the sign-in picture are putty and ink. */
+.desk .recordMark,
+html[data-palette='dark'] .desk .recordMark {
+  color: var(--color-foreground);
+  background: var(--color-muted);
+}
+.login .plate {
+  border-color: #6f6b62;
+  background: repeating-radial-gradient(circle at center, transparent 0 11px, #efece433 12px 13px, transparent 14px 17px);
+}
+.login .plate::before,
+.login .plate::after {
+  border-color: #9e998e;
+}
+.login .spindle {
+  border-color: #9e998e;
+  background: #2b2925;
+  color: #efece4;
+  box-shadow: 0 0 0 12px #1b1a18;
+}
+html[data-palette='dark'] .login .spindle {
+  box-shadow: 0 0 0 12px #11100e;
+}
+.login .loginFoot {
+  color: #c7c1b4;
+}
