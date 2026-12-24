@@ -191,6 +191,9 @@ try {
         deviceScaleFactor: 1,
         colorScheme: 'light',
       })
+      // The pane's leave-page warning is a native prompt, and one in the gate host's headless Chrome crashes it a few
+      // screens later. The pictures move on from unsaved switches, so the warning is stopped here.
+      await page.addInitScript("window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true)")
       await page.goto(origin)
       const code = await new Promise<string>((ok, no) =>
         execFile(
