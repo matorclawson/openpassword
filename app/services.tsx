@@ -326,6 +326,7 @@ function AccessDrawer({
     [also, O] = useState<string[]>([]),
     [completed, K] = useState<string[]>([]),
     [filter, Q] = useState(''),
+    [only, S] = useState(false),
     [busy, B] = useState(false),
     [error, E] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
@@ -407,7 +408,11 @@ function AccessDrawer({
           : 'Saved. ' + names + ' can no longer use ' + service.label + '.',
     )
   }
-  const shown = service.tools.filter((t) => (t.name + ' ' + t.description).toLowerCase().includes(filter.toLowerCase()))
+  const shown = service.tools.filter(
+    (t) =>
+      (!only || draft.tools[t.name]?.on) &&
+      (t.name + ' ' + t.description).toLowerCase().includes(filter.toLowerCase()),
+  )
   return (
     <dialog
       ref={dialog}
@@ -468,6 +473,9 @@ function AccessDrawer({
           }}>
             Clear
           </button>
+          <button type="button" className="onlySelected" aria-pressed={only} onClick={() => S(!only)}>
+            Selected only
+          </button>
         </div>
         <div className="defaults">
           <label>
@@ -496,16 +504,20 @@ function AccessDrawer({
             <button type="button" onClick={clearChanged}>Clear changed selections</button>
           </div>
         )}
+        {!shown.length && <p>{only && !filter ? 'No tools are selected.' : 'No tool matches.'}</p>}
         <ul className="toolList">
           {shown.map((t) => (
             <li key={t.name}>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={'Allow ' + t.name}
-                checked={!!draft.tools[t.name]?.on && seen[t.name] === t.digest}
-                onChange={(e) => selectTool(t, e.target.checked)}
-              />
+              {/* The label makes the whole cell beside the line the switch's target. */}
+              <label className="toolSwitch">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={'Allow ' + t.name}
+                  checked={!!draft.tools[t.name]?.on && seen[t.name] === t.digest}
+                  onChange={(e) => selectTool(t, e.target.checked)}
+                />
+              </label>
               <div>
                 <ToolText
                   tool={t}

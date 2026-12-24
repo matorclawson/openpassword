@@ -2672,7 +2672,7 @@ dialog.drawer[open] {
   font-size: 0.85em;
 }
 .also input,
-.toolList li > input {
+.toolSwitch input {
   width: auto;
   min-height: 0;
   margin: 0;
@@ -2703,14 +2703,25 @@ ul.toolList {
   display: flex;
   justify-content: flex-start;
   align-items: flex-start;
-  gap: 10px;
+  gap: 0;
   padding: 0;
   border-top: 1px solid var(--line);
 }
-.toolList li > input {
+.drawer .drawerBody label.toolSwitch {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
+}
+.toolSwitch input {
   width: 16px;
   height: 16px;
-  margin-top: 12px;
+}
+.presets .onlySelected[aria-pressed='true'] {
+  border-color: var(--focus);
+  font-weight: 600;
 }
 .toolList li > div {
   flex: 1;

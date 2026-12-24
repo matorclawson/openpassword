@@ -70,6 +70,9 @@ async function agent(token: string, path: string, body: object, key?: string) {
   return JSON.parse(text)
 }
 
+// The first write left waiting, for the picture of one approval opened by its link.
+let waitingApproval = ''
+
 async function populate(page: Page) {
   const connect = async (provider: string, label: string, identity: string) =>
     (
@@ -132,6 +135,7 @@ async function populate(page: Page) {
   for (const name of ['November product notes', 'Maintenance window announcement']) {
     const held = await invoke(writer, loops, 'loops.newsletter.create_campaign', { name }, name)
     assert.equal(held.status, 'approval_required')
+    waitingApproval ||= String(held.execution_id)
   }
   await post(page, '/admin/items', { title: 'Example mail login', username: 'studio@example.com', value: 'synthetic', category: 'login' })
   await post(page, '/admin/items', { title: 'Voice API key', username: '', value: 'synthetic', category: 'api_credentials' })
@@ -229,6 +233,8 @@ try {
         ['settings-applications', '/settings/applications'],
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
+        ['approval-detail', '/approvals/' + waitingApproval],
+        ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: 'Selected only' }).click() }],
       ]
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {
