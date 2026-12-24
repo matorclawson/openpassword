@@ -476,7 +476,7 @@ function BootstrapSocial({
     >
       <label>
         Sign-in provider
-        <select value={provider} onChange={(e) => P(e.target.value)}>
+        <select required value={provider} onChange={(e) => P(e.target.value)}>
           {offered.map(([id, name]) => (
             <option key={id} value={id}>
               {name}

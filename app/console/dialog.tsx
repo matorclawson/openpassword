@@ -175,7 +175,7 @@ export function ConsoleDialog({
             <>
               <label>
                 Service
-                <select value={selected} onChange={(e) => S(e.target.value)}>
+                <select required value={selected} onChange={(e) => S(e.target.value)}>
                   {Object.entries(w.providers).map(([id, p]) => (
                     <option key={id} value={id}>
                       {p.name}
@@ -258,7 +258,7 @@ export function ConsoleDialog({
                   </label>
                   <label>
                     What Google should allow
-                    <select name="scope">
+                    <select required name="scope">
                       {googleScopes.map((v) => (
                         <option key={v} value={'https://www.googleapis.com/auth/' + v}>
                           {v}
@@ -387,7 +387,7 @@ export function ConsoleDialog({
                 agent access on it stay as they are; only its Google sign-in is renewed.
               </p>
               <label>
-                What Google should allow
+                What Google should allow (Optional)
                 <select name="scope" defaultValue="">
                   <option value="">The same as before</option>
                   {googleScopes.map((v) => (
@@ -524,7 +524,7 @@ export function ConsoleDialog({
               </label>
               <label>
                 Service account
-                <select
+                <select required
                   value={grantId}
                   onChange={(e) => {
                     G(e.target.value)
