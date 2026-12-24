@@ -26,6 +26,10 @@ function upstream() {
     open: false,
     redirect: false,
     revoked: '',
+    refuseAll: false,
+    // How the event stream ends its lines, and whether it arrives a byte at a time.
+    eol: '\r\n',
+    bytewise: false,
   }
   const send = (async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -37,7 +41,7 @@ function upstream() {
         return new Response(null, { status: 307, headers: { location: 'https://elsewhere.example.com/' } })
       if (state.open) return Response.json({})
       const sent = headers.get('authorization')
-      if (!state.access || sent !== 'Bearer access-' + state.access || sent === 'Bearer ' + state.revoked)
+      if (state.refuseAll || !state.access || sent !== 'Bearer access-' + state.access || sent === 'Bearer ' + state.revoked)
         return new Response(null, { status: 401 })
       const message = JSON.parse(String(init?.body))
       if (message.method === 'initialize')
@@ -54,10 +58,23 @@ function upstream() {
           id: message.id,
           result: { tools: state.tools.slice(0, 1), nextCursor: 'more' },
         })
+      const stream = Buffer.from(
+        [
+          'event: message',
+          'data: ' +
+            JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: state.tools.slice(1) } }),
+          '',
+          '',
+        ].join(state.eol),
+      )
       return new Response(
-        'event: message\r\ndata: ' +
-          JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: state.tools.slice(1) } }) +
-          '\r\n\r\n',
+        new ReadableStream({
+          start(controller) {
+            if (state.bytewise) for (const byte of stream) controller.enqueue(Uint8Array.of(byte))
+            else controller.enqueue(stream)
+            controller.close()
+          },
+        }),
         { headers: { 'content-type': 'text/event-stream' } },
       )
     }
@@ -176,6 +193,31 @@ test('two reads with an expired token share one refresh', async (t) => {
   const again = () => b.call('POST', '/admin/mcp/' + server.id + '/tools', b.cookie, {})
   const [first, second] = await Promise.all([again(), again()])
   assert.deepEqual([first.statusCode, second.statusCode], [200, 200])
+  assert.equal(b.state.refreshes, 1)
+})
+
+test('an event stream may end its lines with CR, LF or CRLF, split anywhere', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  for (const eol of ['\r', '\n', '\r\n'])
+    for (const bytewise of [false, true]) {
+      Object.assign(b.state, { eol, bytewise })
+      const res = await b.call('POST', '/admin/mcp/' + server.id + '/tools', b.cookie, {})
+      assert.equal(res.statusCode, 200, JSON.stringify({ eol, bytewise }) + res.body)
+      assert.equal(res.json().tools.length, 2)
+    }
+})
+
+test('an expired token is renewed once, even when the new one is refused', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3700000 })
+  b.state.refuseAll = true
+  const res = await b.call('POST', '/admin/mcp/' + server.id + '/tools', b.cookie, {})
+  assert.equal(res.statusCode, 409, res.body)
+  assert.match(res.json().detail, /refused the sign-in/)
   assert.equal(b.state.refreshes, 1)
 })
 

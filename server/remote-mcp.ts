@@ -84,9 +84,12 @@ async function answer(res: Response, id: number) {
   if (!res.headers.get('content-type')?.startsWith('text/event-stream'))
     return json(res, 'The MCP answer')
   const reader = res.body?.getReader()
-  let buffer = '',
-    size = 0
   const decoder = new TextDecoder()
+  let line = '',
+    data: string[] = [],
+    // A line ends with CR, LF or CRLF, and a chunk may end between the two.
+    afterCr = false,
+    size = 0
   if (reader)
     for (;;) {
       const part = await reader.read()
@@ -96,22 +99,27 @@ async function answer(res: Response, id: number) {
         await reader.cancel()
         fail(422, 'The server answered with more than 1 MiB')
       }
-      buffer = (buffer + decoder.decode(part.value, { stream: true })).replace(/\r\n/g, '\n')
-      const events = buffer.split('\n\n')
-      buffer = events.pop()!
-      for (const event of events) {
-        const data = event
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).replace(/^ /, ''))
-          .join('\n')
-        if (!data) continue
-        let message: any
-        try {
-          message = JSON.parse(data)
-        } catch {
+      for (const c of decoder.decode(part.value, { stream: true })) {
+        const paired = afterCr && c === '\n'
+        afterCr = c === '\r'
+        if (paired) continue
+        if (c !== '\r' && c !== '\n') {
+          line += c
           continue
         }
+        if (line) {
+          if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+          line = ''
+          continue
+        }
+        // An empty line ends one event.
+        let message: any
+        try {
+          message = JSON.parse(data.join('\n'))
+        } catch {
+          message = undefined
+        }
+        data = []
         if (message?.id === id) {
           await reader.cancel()
           return message
@@ -414,7 +422,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       held: Secret = open(String(row!.secret), id)
     const stale = !!held.expires && held.expires <= Date.now() + 60000
     let tools = await listTools(endpoint, stale ? await refresh(id) : held.access_token)
-    if (tools === 'unauthorized') tools = await listTools(endpoint, await refresh(id))
+    // A token just renewed and still refused is not renewed again.
+    if (tools === 'unauthorized' && !stale) tools = await listTools(endpoint, await refresh(id))
     if (tools === 'unauthorized') return fail(409, 'The server refused the sign-in')
     db.prepare('UPDATE mcp_servers SET tools=?,listed=? WHERE id=?').run(
       JSON.stringify(tools),
