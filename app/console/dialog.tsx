@@ -65,6 +65,11 @@ export function ConsoleDialog({
   useEffect(() => {
     typed.current = false
   }, [modal])
+  // The close button asks what Esc asks, when something was typed.
+  const dismiss = () => {
+    // Issued credentials follow a sent form: nothing typed is left to discard.
+    if (tokens || !typed.current || confirm('Discard what you typed?')) close()
+  }
   const selectedConnection = w.connections.find((x) => x.id === grantId)
   const target = modal === 'revoke' ? revokeTarget(w, selected) : undefined
   return (
@@ -76,7 +81,7 @@ export function ConsoleDialog({
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !typed.current) return
         e.preventDefault()
-        setTimeout(() => confirm('Discard what you typed?') && close())
+        setTimeout(dismiss)
       }}
       onCancel={close}
       aria-labelledby="dialog-title"
@@ -109,7 +114,7 @@ export function ConsoleDialog({
             )[modal]
           }
         </h2>
-        <button aria-label="Close dialog" onClick={close}>
+        <button type="button" aria-label="Close dialog" onClick={dismiss}>
           <X size={18} />
         </button>
       </div>
@@ -547,16 +552,10 @@ export function ConsoleDialog({
                     <button type="button" aria-label="All read-only" onClick={() => C(readsOf(w, selectedConnection))}>
                       Read-only
                     </button>
-                    <button
-                      type="button"
-                      aria-label="Select all"
+                    <button type="button"
                       onClick={() => C(w.providers[selectedConnection.provider].actions.map((a) => a.id))}
-                    >
-                      All
-                    </button>
-                    <button type="button" aria-label="Clear" onClick={() => C([])}>
-                      None
-                    </button>
+                    >Select all</button>
+                    <button type="button" onClick={() => C([])}>Clear</button>
                   </div>
                 )}
                 {selectedConnection &&
@@ -596,7 +595,7 @@ export function ConsoleDialog({
               )}
               {checked.some((op) => whatsappSendActions.includes(op)) && (
                 <label>
-                  Twilio messages it may send each day (
+                  Twilio messages it may send each day
                   {checked.includes(templateSendAction) ? '' : ' (Optional)'}
                   <input
                     name="send_limit"

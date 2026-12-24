@@ -3621,3 +3621,19 @@ dialog form > .formGroup:first-child {
     display: none;
   }
 }
+
+.waitingRow small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* On a phone the row's facts take the width; revoking sits under them. */
+@media (max-width: 800px) {
+  article.agentRow {
+    flex-direction: column;
+  }
+  article.agentRow > .grow {
+    flex: none;
+    width: 100%;
+  }
+}

@@ -245,6 +245,8 @@ try {
       await p.getByRole('dialog').locator('select').first().selectOption('notion')
       await p.getByText('What agents can do with it').click()
       await p.getByRole('dialog').getByText('notion.pages.get').waitFor()
+      // Choosing a service counts as typing, so closing asks first.
+      await p.evaluate(() => (window.confirm = () => true))
       await p.getByRole('button', { name: 'Close dialog' }).click()
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       const source = await p.request.get(origin + '/openpassword-source.tar.gz')

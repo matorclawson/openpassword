@@ -13,6 +13,13 @@ export const waitingCount = (w: Workspace) =>
       (w.key_requests?.length ?? 0) +
       (w.host_requests?.length ?? 0)
 
+// What the request calls its own subject, so two requests for one action can be told apart.
+function named(preview: unknown) {
+  const p = (preview ?? {}) as Record<string, unknown>
+  const value = p.name ?? p.subject ?? p.title
+  return typeof value === 'string' ? value : ''
+}
+
 // Overview lists what waits, one line each; each is answered on its own page.
 export function Waiting({ w }: { w: Workspace }) {
   if (!waitingCount(w)) return null
@@ -46,7 +53,7 @@ export function Waiting({ w }: { w: Workspace }) {
           (w.grants.find((g) => g.id === a.actor)?.label ?? 'An agent') +
             ' → ' +
             (w.connections.find((c) => c.id === a.conn)?.label ?? a.conn),
-          describeAction(a.op),
+          [describeAction(a.op), named(a.preview)].filter(Boolean).join(' · '),
           '/approvals/' + a.id,
         ),
       )}

@@ -21,6 +21,12 @@ mkdirSync(out, { recursive: true })
 
 const stub: typeof fetch = async (input) => {
   const url = new URL(String(input))
+  // The updates page reads the latest release; here it is the one running.
+  if (url.pathname.endsWith('/releases/latest'))
+    return Response.json({
+      tag_name: 'v' + JSON.parse(readFileSync('package.json', 'utf8')).version,
+      published_at: '2026-12-24T00:00:00Z',
+    })
   if (url.hostname === 'api.github.com')
     return Response.json(
       url.pathname === '/user'

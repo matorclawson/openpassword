@@ -36,6 +36,7 @@ export function Crumbs({ tab, pathname }: { tab: Tab; pathname: string }) {
     trail.push([names[tab] ?? tab, paths[tab]])
   if (id) trail.push([name || 'Item', '/vault/' + id])
   if (id && sub === 'history') trail.push(['History', pathname])
+  if (root === 'approvals' && item) trail.push(['Request', pathname])
   return (
     <nav className="crumbs" aria-label="Breadcrumb" data-deep={trail.length > 1}>
       <ol>

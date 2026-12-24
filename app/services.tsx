@@ -471,21 +471,15 @@ function AccessDrawer({
             <button type="button" aria-label="All read-only" onClick={() => choose((t) => t.read_only)}>
               Read-only
             </button>
-            <button type="button" aria-label="Select all" onClick={() => choose(() => true)}>
-              All
-            </button>
-            <button
-              type="button"
-              aria-label="Clear"
+            <button type="button" onClick={() => choose(() => true)}>Select all</button>
+            <button type="button"
               onClick={() => {
                 F({
                   ...draft,
                   tools: Object.fromEntries(Object.entries(draft.tools).map(([name, choice]) => [name, { ...choice, on: false }])),
                 })
               }}
-            >
-              None
-            </button>
+            >Clear</button>
           </div>
         </div>
         <div className="defaults">
@@ -568,6 +562,26 @@ function AccessDrawer({
       </div>
       <footer>
         {error && <p role="alert">{error}</p>}
+        {error && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              B(true)
+              try {
+                await request('admin/mcp/' + service.id + '/tools', {})
+                await reload()
+                E('')
+              } catch (e) {
+                E((e as Error).message)
+              } finally {
+                B(false)
+              }
+            }}
+          >
+            Read tools again
+          </button>
+        )}
         {!!completed.length && <p>Changes here apply to agents whose access has not been saved yet.</p>}
         {additionalUnavailable && (
           <div>
@@ -598,7 +612,8 @@ function AccessDrawer({
         )}
         <div className="saveBar">
           <span aria-live="polite">
-            {count(chosen.length, 'tool')} selected{dirty ? ' · not saved' : ''}
+            {count(chosen.length, 'tool')} selected
+            {dirty ? ' · not saved' + (completed.length ? ' for ' + targets.map(name).join(', ') : '') : ''}
           </span>
           <button type="button" onClick={() => discard() && close()}>
             Cancel

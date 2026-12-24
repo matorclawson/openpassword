@@ -5,6 +5,7 @@ import { folded, words } from '../activity-feed'
 import { request } from '../console/api'
 import { useConsole } from '../console/context'
 import { grantState } from '../console/grants'
+import { stamp } from '../console/words'
 import { Waiting, waitingCount } from './waiting'
 
 type Event = {
@@ -68,7 +69,7 @@ export function Overview() {
               </small>
             </div>
             <time dateTime={new Date(e.at).toISOString()}>
-              {new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')} UTC
+              {stamp(e.at)}
             </time>
           </article>
         ))}
