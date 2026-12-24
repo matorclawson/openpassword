@@ -3556,3 +3556,22 @@ dialog:not(.drawer) .formFoot {
     padding-bottom: 44px;
   }
 }
+/* The trail is one line of text, not a second navigation block. */
+.desk nav.crumbs {
+  display: block;
+  margin: 0;
+  overflow: visible;
+}
+.desk nav.crumbs a {
+  display: inline;
+  min-height: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+.desk nav.crumbs a::before,
+.desk nav.crumbs a::after {
+  content: none;
+}
