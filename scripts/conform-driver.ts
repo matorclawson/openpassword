@@ -409,7 +409,8 @@ async function handle(q: any): Promise<any> {
       },
       ...(q.body === undefined ? {} : { payload: q.body }),
     })
-    const body = r.json()
+    // An answer without a body, such as 204, has no JSON to read.
+    const body = r.body ? r.json() : null
     return {
       status: r.statusCode,
       code: body?.code ?? null,

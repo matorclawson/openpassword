@@ -1,0 +1,229 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "provider": "github_read",
+        "label": "first",
+        "external_identity": "first",
+        "secret": "synthetic"
+      },
+      "save": {
+        "connection": "body.connection_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "provider": "loops",
+        "label": "second",
+        "external_identity": "second",
+        "secret": "synthetic"
+      },
+      "save": {
+        "other": "body.connection_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "body": {
+        "device_name": "legacy agent"
+      },
+      "save": {
+        "device": "body.device_code",
+        "user": "body.user_code"
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/grants",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "legacy agent",
+        "connection_id": "$connection",
+        "operations": [
+          "github.user.get"
+        ],
+        "hours": 1,
+        "user_code": "$user"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token",
+      "expect": {
+        "status": 200
+      },
+      "body": {
+        "device_code": "$device"
+      },
+      "save": {
+        "first": "authorization",
+        "refresh": "body.refresh_token"
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/grants",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "legacy agent",
+        "connection_id": "$other",
+        "operations": [
+          "loops.newsletter.create_campaign"
+        ],
+        "hours": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "expect": {
+        "status": 200
+      },
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "$first"
+      },
+      "counts": {
+        "body.operations": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token/refresh",
+      "expect": {
+        "status": 200
+      },
+      "body": {
+        "refresh_token": "$refresh"
+      },
+      "save": {
+        "next": "body.access_token",
+        "again": "body.refresh_token"
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token/refresh",
+      "expect": {
+        "status": 401
+      },
+      "body": {
+        "refresh_token": "$refresh"
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "expect": {
+        "status": 401
+      },
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "$first"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "expect": {
+        "status": 200
+      },
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "Bearer ${next}"
+      },
+      "counts": {
+        "body.operations": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/revoke",
+      "expect": {
+        "status": 204
+      },
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "Bearer ${next}"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "expect": {
+        "status": 401
+      },
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "Bearer ${next}"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token/refresh",
+      "expect": {
+        "status": 401
+      },
+      "body": {
+        "refresh_token": "$again"
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      }
+    }
+  ]
+}
