@@ -267,6 +267,12 @@ try {
         }],
         // Opened without the signed-in session, last so the number follows the screens above.
         ['sign-in', '/'],
+        // The drawer with its policy line opened, which only a phone folds.
+        ['drawer-policy-open', '/vault/mcp_fixture', async (p) => {
+          await p.getByRole('button', { name: 'Add agent' }).click()
+          const policy = p.getByRole('button', { name: /^Policy/ })
+          if (await policy.isVisible()) await policy.click()
+        }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()

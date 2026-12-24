@@ -3697,3 +3697,8 @@ article.agentRow details {
     display: none;
   }
 }
+
+.drawer .drawerBody .also label.chip {
+  flex-direction: row;
+  min-height: 32px;
+}
