@@ -13,7 +13,11 @@ function useItemName(item: string) {
     set('')
     if (!item) return
     const read = () =>
-      set(document.querySelector('.vaultPane :is(h1, h2)')?.textContent?.trim() ?? '')
+      set(
+        document
+          .querySelector('.vaultPane :is(.recordHeader h1, .serviceHead :is(h1, h2))')
+          ?.textContent?.trim() ?? '',
+      )
     const observer = new MutationObserver(read)
     observer.observe(document.querySelector('.desk')!, { childList: true, subtree: true })
     read()
