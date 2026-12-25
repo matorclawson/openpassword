@@ -52,7 +52,7 @@ try {
     assert.equal(await p.locator('details[open]').count(), 1)
   }
   await p.goto(origin)
-  await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+  await p.getByLabel('Setup code', { exact: true }).waitFor()
   await pair('onboarding')
   const post = async (path: string, data: object) => {
     const r = await p.request.post(origin + '/api/' + path, { data })
@@ -140,7 +140,7 @@ try {
     await primary.evaluate((b) => ((b as HTMLButtonElement).disabled = false))
     await measure('row-title', '.rowText strong')
     await measure('account', '.rowText small')
-    await p.keyboard.press('Control+k')
+    await p.keyboard.press('/')
     await p.keyboard.press('ArrowDown')
     await measure('row-focus', '.vaultRow:focus-visible', true)
     contrast[theme] = samples
@@ -154,7 +154,7 @@ try {
   await p.getByRole('dialog').getByLabel('credential', { exact: true }).waitFor()
   await snap('new-item-form')
   await p.keyboard.press('Escape')
-  await p.keyboard.press('Control+k')
+  await p.keyboard.press('/')
   await p.keyboard.type('missing-filter')
   await p.getByRole('button', { name: 'Clear vault search' }).click()
   assert.equal(await p.getByLabel('Search vault items').inputValue(), '')
@@ -300,8 +300,11 @@ try {
   await p.locator('.vaultRow').nth(3).click()
   await p.locator('.vaultPane h1').waitFor()
   assert.equal(await p.evaluate(() => document.activeElement?.tagName), 'H1', 'focus moves to the opened item')
+  // With the list hidden behind an open item, search-and-jump is the way to another.
   await p.keyboard.press('Control+k')
-  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search vault items')
+  await p.getByRole('dialog', { name: 'Search' }).waitFor()
+  await p.keyboard.press('Escape')
+  await p.getByRole('link', { name: 'Back to vault' }).click()
   await p.locator('.vaultRow').nth(3).click()
   await p.locator('.vaultPane h1').waitFor()
   await p.getByRole('link', { name: 'Back to vault' }).click()

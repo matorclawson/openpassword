@@ -54,7 +54,7 @@ export function WorkspaceSettings({
       {section === 'people' &&
         (w.role === 'owner' ? (
           <section className="authentication">
-            <h2>People</h2>
+            <h2 className="srOnly">People</h2>
             <p>
               Viewers can see what exists and the history. Editors can open shared
               passwords and give agents access.
@@ -91,7 +91,7 @@ export function WorkspaceSettings({
         ))}
       {section === 'security' && (
         <section className="authentication">
-          <h2>Pause switches</h2>
+          <h2 className="srOnly">Pause switches</h2>
           <article>
             <ShieldCheck />
             <div className="grow">
@@ -154,7 +154,7 @@ export function WorkspaceSettings({
       {section === 'applications' &&
         (w.role === 'owner' ? (
         <section className="authentication">
-          <h2>Identity applications</h2>
+          <h2 className="srOnly">Identity applications</h2>
           <p>Let another app use this workspace to sign people in.</p>
           {btn('Register app', () => show('app'))}
           {w.apps

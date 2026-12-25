@@ -1,6 +1,7 @@
 import type { Connection, Workspace } from './types'
 // How operations are put to a person.
-export const stamp = (n: number) => new Date(n).toLocaleString()
+export const stamp = (n: number) =>
+  new Date(n).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 // These may be allowed a number of unsent drafts a day without asking.
 export const draftActions = [
   'loops.newsletter.create_campaign',

@@ -2,18 +2,36 @@
 
 ## Unreleased
 
-- **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/updates` and `/vault/private`. The addresses used before redirect to these. Usage is now under Activity.
+- **Ask for a connected service the way you ask for a key.** A service now has **Copy reference**. An agent that has access runs `openpassword request <reference>`; the request waits in Approvals and on the service's page, where you allow Read-only or Full access, or refuse.
+
+## 0.5.14 · 2026-12-25
+
+- **A restart reads as a restart.** While an upgrade restarts the service, Settings shows **Restarting — reconnecting…** and keeps looking, instead of a `JSON.parse` error. Reads are tried again, and an answer the console cannot read is named in plain words.
+
+## 0.5.13 · 2026-12-24
+
+- **Upgrade from Settings works.** An upgrade started there failed and rolled back with `Unexpected entry in the state directory: updates`: the vault copy taken before the new release starts refused the folder the download is staged in. The copy now leaves that folder out. The fix ships in the new release's own upgrader, so an install on 0.5.11 can take 0.5.13 from Settings with no manual step.
+
+## 0.5.12 · 2026-12-24
+
+- **Search everything.** `Cmd/Ctrl+K` searches pages, vault items, connected services and agents, all in the browser. `/` goes to a list's own search box where there is one.
+- **A tool switchboard.** On a screen 1280px or wider, agent access to a connected service opens as a third pane beside it.
+- **Settings → About.** The version and updates moved here from the sidebar, which now shows who is signed in.
+- **Fonts come from your install.** Instrument Sans and Spline Sans Mono are included with their OFL licences; no font is fetched from elsewhere.
+- **A redesigned console.** One visual system across the screens, on desktop and phone, light and dark. Forms mark only what is optional, and long ones are grouped into sections. On a phone, the drawer for a connected service folds its policy and other agents into one line.
+- **Breadcrumbs and keyboard shortcuts.** Breadcrumbs follow the address. `?` lists the shortcuts, and `Esc` or a dialog's close button asks before dropping what you typed. Signing in with a provider returns you to the page you started from.
+- **Page addresses follow the navigation.** `/agents`, `/activity/usage`, `/settings`, `/settings/team`, `/settings/about` and `/vault/private`. The addresses used before redirect to these. Usage is now under Activity.
 - **Settings in smaller pages.** The pause switches are under **Security** and identity applications under **Applications**; members under **People** and connected computers under **Computers**. **Approve request** is now the primary button, and a waiting write leads with the agent, the destination and the effect.
 - **An Overview screen.** `/` shows what waits for you, the last few events and where things stand; it replaces landing on Activity.
 - **Agents asking for access are answered on Approvals**, with everything else that waits. Activity starts with the events and links there; `openpassword pair` now prints the `/approvals` address.
 - **One way into Private, and one place for access.** The Shared and Private pills are gone in favour of the tab; an item says **Who can use it** in one section, and its reference is copied without being printed. **Consumption** is now **Usage** and **Team overview** is **Team**.
-- **New item no longer offers Save before a type is chosen**, its choices line up, and **Updates** sets the running and latest versions side by side with their names.
+- **New item no longer offers Save before a type is chosen**, its choices line up, and the updates panel sets the running and latest versions side by side with their names.
 - **Activity reads by day.** Each event is one line in plain words, repeated model-request rows are folded together, and the filters sit behind **Filter**.
 - **Vault search still finds an account by its service or linked item**, and the item count is the same on every page. A connected service's drawer no longer moves to another agent when one disconnects, and after a partial save it asks you to accept a changed tool again and skips the agents already saved.
-- **One drawer for giving access.** Giving an agent access to a provider account opens beside the page, with **All read-only**, **Select all** and **Clear**, and its button stays in view. A connected service's drawer can show **Selected only**, and each tool's switch is easier to hit.
+- **One drawer for giving access.** Giving an agent access to a provider account opens beside the page, with **Read-only**, **Select all** and **Clear**, and its button stays in view. A connected service's drawer can show only the **Selected** tools, and each tool's switch is easier to hit.
 - **Connections and Integrations are part of the vault.** `/connections` and `/integrations` redirect to `/vault`, sign-in with Google or Notion returns to the account, and what agents can do with a service is shown where you add an account for it.
 - **Provider accounts are listed in the vault.** Add one from **+ New item**. Each opens like an item, with who can use it, **Add agent**, and its label, access, rotate and revoke actions.
-- **Connected services live in the vault.** A remote MCP server is now added with **+ New item**, listed beside your other items, and opened like one: who can use it, and one drawer for adding an agent, with **All read-only**, **Select all** and **Clear**, one line per tool, and a Save button that stays in view. It says what was saved, asks before dropping unsaved changes, and no longer saves an empty choice that looked like a selection. The **Remote MCP servers** panel on Connections is gone. No data or route changes.
+- **Connected services live in the vault.** A remote MCP server is now added with **+ New item**, listed beside your other items, and opened like one: who can use it, and one drawer for adding an agent, with **Read-only**, **Select all** and **Clear**, one line per tool, and a Save button that stays in view. It says what was saved, asks before dropping unsaved changes, and no longer saves an empty choice that looked like a selection. The **Remote MCP servers** panel on Connections is gone. No data or route changes.
 - **A public health check at `/health`.** The console answers `GET /health` without sign-in with `{"ok": true, "version": "…"}`, or 503 with `ok: false` when its broker does not answer or is not serving. Before this the address answered 404 on a console's public origin; `/api/health` keeps its fuller record.
 
 ## 0.5.11 · 2026-12-24

@@ -53,6 +53,8 @@ const reasons: Record<string, string> = {
 export function UpdatesPanel({ request, owner }: { request: Request; owner: boolean }) {
   const [check, setCheck] = useState<Check>()
   const [problem, setProblem] = useState('')
+  // The last read got no answer from the broker, as during the restart an upgrade makes.
+  const [away, setAway] = useState(false)
   // The release the owner started to confirm, not merely that something is being confirmed.
   const [confirmed, setConfirmed] = useState('')
   const [asking, setAsking] = useState(false)
@@ -68,11 +70,14 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
           if (!newest(started)) return
           setCheck(c)
           setProblem('')
+          setAway(false)
           setPending((acceptedAt) => stillPending(acceptedAt, started))
         },
         // While the service restarts for an upgrade the console cannot answer for a moment.
-        (e: Error) => {
-          if (newest(started)) setProblem(e.message)
+        (e: Error & { away?: boolean }) => {
+          if (!newest(started)) return
+          setProblem(e.message)
+          setAway(!!e.away)
         },
       )
     },
@@ -84,12 +89,19 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   }, [read, owner])
   // While an upgrade waits or runs, look again every few seconds.
   useEffect(() => {
-    if (!owner || !(check?.busy || asking || pending !== null)) return
+    if (!owner || !(check?.busy || asking || pending !== null || away)) return
     const timer = setInterval(() => void read(), 4000)
     return () => clearInterval(timer)
-  }, [owner, check?.busy, asking, pending, read])
+  }, [owner, check?.busy, asking, pending, away, read])
   if (!owner) return <p role="status">Only an owner can see and start upgrades.</p>
-  if (!check) return <p role={problem ? 'alert' : 'status'}>{problem || 'Looking for updates…'}</p>
+  // An upgrade restarts the service: silence then is expected, and is not an alarm.
+  const restarting = away && (asking || pending !== null || !!check?.busy || check?.last?.state === 'installing')
+  const trouble = restarting ? (
+    <p role="status">Restarting — reconnecting…</p>
+  ) : (
+    problem && <p role={away ? 'status' : 'alert'}>{problem}</p>
+  )
+  if (!check) return trouble || <p role="status">Looking for updates…</p>
   const latest = check.latest
   // A refresh that changes the release closes the confirmation: what is confirmed is what was on screen.
   const confirming = !!latest && confirmed === releaseKey(latest)
@@ -97,6 +109,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     if (!latest) return
     setAsking(true)
     setProblem('')
+    setAway(false)
     try {
       // What was shown is named back, so a release published again under the same version is not installed unseen.
       await request('admin/updates/upgrade', {
@@ -115,95 +128,100 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   }
   const last = check.last
   return (
-    <section className="updates" aria-label="Updates">
-      <div className="cardTitle">
-        <h2>Updates</h2>
+    <>
+      <div className="heading">
+        <div>
+          <h2>Updates</h2>
+          <p>The version this workspace runs and the latest release.</p>
+        </div>
         <button type="button" onClick={() => void read(true)}>
           Check again
         </button>
       </div>
-      {problem && <p role="alert">{problem}</p>}
-      {check.problem && <p role="status">{check.problem}</p>}
-      <dl className="versions">
-        <dt>Running</dt>
-        <dd>{check.running ? 'v' + check.running : 'unknown'}</dd>
-        <dt>Latest</dt>
-        <dd>
-          {latest ? 'v' + latest.version : 'not known'}
-          {latest && latest.published ? (
-            <small> · published {latest.published.slice(0, 10)}</small>
-          ) : null}
-        </dd>
-      </dl>
-      {!check.updatable && (
-        <p>This installation cannot be upgraded from here: it is not a packaged Linux install.</p>
-      )}
-      {latest && !check.newer && <p>You are on the latest release.</p>}
-      {latest && check.newer && (
-        <>
-          <p>
-            <span className={latest.signed ? 'pill ok' : 'pill warn'}>
-              {latest.signed ? 'Signed' : 'No signature'}
-            </span>{' '}
-            <a href={latest.url} target="_blank" rel="noreferrer noopener">
-              Release page
-            </a>
-          </p>
-          <details open>
-            <summary>What is in v{latest.version}</summary>
-            <pre className="notes">{latest.notes || 'No notes were published.'}</pre>
-          </details>
-          {!latest.installable && (
-            <p role="status">
-              The release notes do not give the archive digest and commit, so it cannot be installed
-              from here.
+      <section className="updates card" aria-label="Updates">
+        {trouble}
+        {check.problem && <p role="status">{check.problem}</p>}
+        <dl className="versions">
+          <dt>Running</dt>
+          <dd>{check.running ? 'v' + check.running : 'unknown'}</dd>
+          <dt>Latest</dt>
+          <dd>
+            {latest ? 'v' + latest.version : 'not known'}
+            {latest && latest.published ? (
+              <small> · published {latest.published.slice(0, 10)}</small>
+            ) : null}
+          </dd>
+        </dl>
+        {!check.updatable && (
+          <p>This installation cannot be upgraded from here: it is not a packaged Linux install.</p>
+        )}
+        {latest && !check.newer && <p>You are on the latest release.</p>}
+        {latest && check.newer && (
+          <>
+            <p>
+              <span className={latest.signed ? 'pill ok' : 'pill warn'}>
+                {latest.signed ? 'Signed' : 'No signature'}
+              </span>{' '}
+              <a href={latest.url} target="_blank" rel="noreferrer noopener">
+                Release page
+              </a>
             </p>
-          )}
-          {check.updatable && latest.installable && !check.busy && pending === null && (
-            <div className="actions">
-              {confirming ? (
-                <>
-                  <button className="primary" disabled={asking} onClick={() => void upgrade()}>
-                    Yes, upgrade to v{latest.version}
+            <details open>
+              <summary>What is in v{latest.version}</summary>
+              <pre className="notes">{latest.notes || 'No notes were published.'}</pre>
+            </details>
+            {!latest.installable && (
+              <p role="status">
+                The release notes do not give the archive digest and commit, so it cannot be installed
+                from here.
+              </p>
+            )}
+            {check.updatable && latest.installable && !check.busy && pending === null && (
+              <div className="actions">
+                {confirming ? (
+                  <>
+                    <button className="primary" disabled={asking} onClick={() => void upgrade()}>
+                      Yes, upgrade to v{latest.version}
+                    </button>
+                    <button type="button" className="quietLink" onClick={() => setConfirmed('')}>
+                      Not now
+                    </button>
+                  </>
+                ) : (
+                  <button className="primary" onClick={() => setConfirmed(releaseKey(latest))}>
+                    Upgrade to v{latest.version}
                   </button>
-                  <button type="button" className="quietLink" onClick={() => setConfirmed('')}>
-                    Not now
-                  </button>
-                </>
-              ) : (
-                <button className="primary" onClick={() => setConfirmed(releaseKey(latest))}>
-                  Upgrade to v{latest.version}
-                </button>
-              )}
-            </div>
-          )}
-          {confirming && (
-            <small>
-              The console restarts and is unavailable for a moment. If the new release fails its
-              checks, the old one is put back.
-            </small>
-          )}
-        </>
-      )}
-      {(check.busy || pending !== null) && (
-        <p role="status">
-          An upgrade is waiting or running. This page looks again every few seconds.
-        </p>
-      )}
-      <h3>Last upgrade</h3>
-      {last ? (
-        <p>
-          {states[last.state] ?? last.state}
-          {last.version ? ' · v' + last.version : ''}
-          {last.from ? ' from v' + last.from : ''}
-          {last.signed === false ? ' · unsigned' : ''}
-          {last.code ? ' · ' + (reasons[last.code] ?? last.code) : ''}
-          {last.at ? ' · ' + last.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
-          {last.state === 'failed' && last.message ? <small> · {last.message}</small> : null}
-        </p>
-      ) : (
-        <p>None yet.</p>
-      )}
-    </section>
+                )}
+              </div>
+            )}
+            {confirming && (
+              <small>
+                The console restarts and is unavailable for a moment. If the new release fails its
+                checks, the old one is put back.
+              </small>
+            )}
+          </>
+        )}
+        {(check.busy || pending !== null) && (
+          <p role="status">
+            An upgrade is waiting or running. This page looks again every few seconds.
+          </p>
+        )}
+        <h3>Last upgrade</h3>
+        {last ? (
+          <p>
+            {states[last.state] ?? last.state}
+            {last.version ? ' · v' + last.version : ''}
+            {last.from ? ' from v' + last.from : ''}
+            {last.signed === false ? ' · unsigned' : ''}
+            {last.code ? ' · ' + (reasons[last.code] ?? last.code) : ''}
+            {last.at ? ' · ' + last.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
+            {last.state === 'failed' && last.message ? <small> · {last.message}</small> : null}
+          </p>
+        ) : (
+          <p>None yet.</p>
+        )}
+      </section>
+    </>
   )
 }

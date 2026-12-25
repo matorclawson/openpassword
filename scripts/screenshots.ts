@@ -174,10 +174,10 @@ try {
           (error, stdout) => (error ? no(Error('setup-code failed')) : ok(stdout.trim())),
         ),
       )
-      await page.getByLabel('Setup code (Required)', { exact: true }).fill(code)
+      await page.getByLabel('Setup code', { exact: true }).fill(code)
       await page.getByRole('button', { name: 'Continue', exact: true }).click()
       await page.getByLabel('Username').fill('operator')
-      await page.getByLabel('Choose a password (Required)').fill('screenshot-fixture-only')
+      await page.getByLabel('Choose a password').fill('screenshot-fixture-only')
       await page.getByRole('button', { name: 'Create account' }).click()
       await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       await populate(page)

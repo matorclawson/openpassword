@@ -136,7 +136,7 @@ export function updates(options: {
             : 'GitHub answered ' + response.status
       else {
         release = parseRelease(await response.json(), arch)
-        if (!release) problem = 'The latest release is not one this console can install'
+        if (!release) problem = 'GitHub answered, but not with a release this console can read'
       }
     } catch {
       problem =

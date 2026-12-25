@@ -1,6 +1,7 @@
 'use client'
 // Connected services (remote MCP servers) as vault items: a row in the vault list, a page that says who can use it, and
 // one drawer that says which tools an agent may call.
+import { ServiceAsk } from './service-asks'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Plug, Plus, X } from 'lucide-react'
 
@@ -15,9 +16,25 @@ export type Service = {
   tools: Tool[]
   grants: Given[]
   pending: Pending[]
+  asks: Ask[]
 }
+export type Ask = { grant_id: string; agent: string; host: string; created: number }
 export type Agent = { id: string; label: string; host?: string }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
+
+// Room for a third pane: the list, what the service is, and which tools an agent may call.
+const threePanes = '(min-width: 1280px)'
+function useThreePanes() {
+  const [wide, set] = useState(() => matchMedia(threePanes).matches)
+  useEffect(() => {
+    const media = matchMedia(threePanes)
+    const read = () => set(media.matches)
+    read()
+    media.addEventListener('change', read)
+    return () => media.removeEventListener('change', read)
+  }, [])
+  return wide
+}
 
 export const isService = (id: string) => id.startsWith('mcp_')
 const hostOf = (url: string) => new URL(url).host
@@ -25,7 +42,7 @@ const hostOf = (url: string) => new URL(url).host
 const calls = (typed: string) => Math.max(1, Math.min(10000, Math.trunc(Number(typed)) || 1))
 const count = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
 
-export function useServices(request: Request, enabled: boolean, revision: number) {
+export function useServices(request: Request, enabled: boolean, revision: number | string) {
   const [servers, S] = useState<Service[]>(),
     [error, E] = useState('')
   const load = useCallback(async () => {
@@ -65,7 +82,9 @@ export function ServiceRow({ service, current }: { service: Service; current: bo
           <strong>{service.label}</strong>
           <small>Connected service · {agents ? count(agents, 'agent') : 'no agents yet'}</small>
         </span>
-        {service.pending.length > 0 && <span className="pill warn">{service.pending.length} waiting</span>}
+        {service.pending.length + service.asks.length > 0 && (
+          <span className="pill warn">{service.pending.length + service.asks.length} waiting</span>
+        )}
       </a>
     </div>
   )
@@ -84,16 +103,22 @@ export function ServiceDetail({
   agents,
   request,
   reload,
+  actions,
 }: {
   service: Service
   agents: Agent[]
   request: Request
   reload: () => Promise<void>
+  actions?: React.ReactNode
 }) {
   const [drawer, D] = useState<string | null>(null),
     [saved, V] = useState(''),
     [error, E] = useState(''),
-    [busy, B] = useState(false)
+    [busy, B] = useState(false),
+    // Counts saves and cancels, so that the pane starts again from what the service holds now.
+    [round, R] = useState(0)
+  const wide = useThreePanes()
+  const beside = wide && agents.length > 0 && service.tools.length > 0
   async function work(f: () => Promise<unknown>) {
     B(true)
     E('')
@@ -134,15 +159,19 @@ export function ServiceDetail({
           <small>Signed in · {hostOf(service.url)}</small>
         </div>
       </div>
+      {actions}
       {saved && (
         <p className="savedNote" role="status">
           {saved}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {service.pending.length > 0 && (
+      {service.pending.length + service.asks.length > 0 && (
         <section>
           <h2>Waiting for you</h2>
+          {service.asks.map((a) => (
+            <ServiceAsk key={a.grant_id} service={service} ask={a} request={request} done={reload} />
+          ))}
           {service.pending.map((c) => (
             <div className="serviceCard" key={c.id}>
               <strong>
@@ -237,17 +266,23 @@ export function ServiceDetail({
           </div>
         </div>
       </section>
-      {drawer !== null && (
+      {(drawer !== null || beside) && (
         <AccessDrawer
+          key={(beside ? 'pane ' : 'sheet ') + (drawer ?? '') + ' ' + round}
+          beside={beside}
           service={service}
           agents={agents}
           first={drawer || agents.find((a) => !given.some((g) => g.id === a.id))?.id || agents[0]?.id || ''}
           request={request}
-          close={() => D(null)}
-          done={async (text) => {
+          close={() => {
             D(null)
+            R((n) => n + 1)
+          }}
+          done={async (text) => {
             V(text)
             await reload()
+            D(null)
+            R((n) => n + 1)
           }}
           reload={reload}
         />
@@ -311,7 +346,9 @@ function AccessDrawer({
   close,
   done,
   reload,
+  beside,
 }: {
+  beside: boolean
   service: Service
   agents: Agent[]
   first: string
@@ -328,10 +365,21 @@ function AccessDrawer({
     [filter, Q] = useState(''),
     [only, S] = useState(false),
     [busy, B] = useState(false),
-    [error, E] = useState('')
+    [error, E] = useState(''),
+    [more, M] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    dialog.current?.showModal()
+    const sheet = dialog.current
+    if (!sheet) return
+    if (!beside) sheet.showModal()
+    else {
+      // The pane is part of the page: opening it does not take the focus.
+      const held = document.activeElement as HTMLElement | null
+      sheet.show()
+      if (held && held !== document.body) held.focus({ preventScroll: true })
+      else (document.activeElement as HTMLElement | null)?.blur()
+    }
+    return () => sheet.close()
   }, [])
   const saved = JSON.stringify(draftOf(service, agent))
   const dirty = JSON.stringify(draft) !== saved || also.length > 0
@@ -413,10 +461,30 @@ function AccessDrawer({
       (!only || draft.tools[t.name]?.on) &&
       (t.name + ' ' + t.description).toLowerCase().includes(filter.toLowerCase()),
   )
+  // Beside the page nothing stops a click elsewhere, so unsaved switches are asked about before one leaves them.
+  const unsaved = beside && dirty
+  useEffect(() => {
+    if (!unsaved) return
+    const leave = (e: Event) => {
+      const to = (e.target as HTMLElement).closest('a[href], .serviceCard.people button, .primary, .signout')
+      if (!to || dialog.current?.contains(to)) return
+      if (confirm('Discard the changes you have not saved?')) return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const unload = (e: Event) => e.preventDefault()
+    document.addEventListener('click', leave, true)
+    window.addEventListener('beforeunload', unload)
+    return () => {
+      document.removeEventListener('click', leave, true)
+      window.removeEventListener('beforeunload', unload)
+    }
+  }, [unsaved])
   return (
     <dialog
       ref={dialog}
-      className="drawer"
+      data-unsaved={unsaved || undefined}
+      className={beside ? 'drawer switchboard' : 'drawer'}
       aria-label={'Agent access to ' + service.label}
       onCancel={(e) => {
         e.preventDefault()
@@ -425,9 +493,11 @@ function AccessDrawer({
     >
       <header>
         <h2>Agent access to {service.label}</h2>
-        <button type="button" aria-label="Close" onClick={() => discard() && close()}>
-          <X size={18} />
-        </button>
+        {!beside && (
+          <button type="button" aria-label="Close" onClick={() => discard() && close()}>
+            <X size={18} />
+          </button>
+        )}
       </header>
       <div className="drawerBody">
         <label>
@@ -458,46 +528,83 @@ function AccessDrawer({
           </select>
         </label>
         {agentUnavailable && <p role="status">Select an available agent to save access.</p>}
-        <div className="presets" role="group" aria-label="Quick choices">
-          <button type="button" onClick={() => choose((t) => t.read_only)}>
-            All read-only
-          </button>
-          <button type="button" onClick={() => choose(() => true)}>
-            Select all
-          </button>
-          <button type="button" onClick={() => {
-            F({
-              ...draft,
-              tools: Object.fromEntries(Object.entries(draft.tools).map(([name, choice]) => [name, { ...choice, on: false }])),
-            })
-          }}>
-            Clear
-          </button>
-          <button type="button" className="onlySelected" aria-pressed={only} onClick={() => S(!only)}>
-            Selected only
-          </button>
-        </div>
-        <div className="defaults">
-          <label>
-            Ask me
-            <select value={draft.every ? 'every' : 'changes'} onChange={(e) => F({ ...draft, every: e.target.value === 'every' })}>
-              <option value="changes">Before changes</option>
-              <option value="every">Every time</option>
-            </select>
-          </label>
-          <label>
-            Calls a day, each tool
-            <input
-              type="number"
-              min={1}
-              max={10000}
-              value={draft.cap}
-              onChange={(e) => F({ ...draft, cap: calls(e.target.value) })}
-            />
-          </label>
+        <div className="controlBar">
+          <div className="picks" role="group" aria-label="Quick choices">
+            <button type="button" aria-label="All read-only" onClick={() => choose((t) => t.read_only)}>
+              Read-only
+            </button>
+            <button type="button" onClick={() => choose(() => true)}>Select all</button>
+            <button type="button"
+              onClick={() => {
+                F({
+                  ...draft,
+                  tools: Object.fromEntries(Object.entries(draft.tools).map(([name, choice]) => [name, { ...choice, on: false }])),
+                })
+              }}
+            >Clear</button>
+          </div>
         </div>
         <small>&ldquo;Read-only&rdquo; is what {hostOf(service.url)} says about its own tools.</small>
-        <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
+        {/* On a phone these fold into one line, so the tools have the room. */}
+        <button type="button" className="policyToggle" aria-expanded={more} onClick={() => M(!more)}>
+          <span>
+            {agents.length > 1 ? 'Policy & other agents' : 'Policy'}: {draft.every ? 'Every time' : 'Before changes'} ·{' '}
+            {draft.cap}/tool/day{also.length > 0 && ' · +' + count(also.length, 'agent')}
+          </span>
+          {more ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        </button>
+        <div className="policy" data-open={more}>
+          <div className="defaults">
+            <label>
+              Ask me
+              <select value={draft.every ? 'every' : 'changes'} onChange={(e) => F({ ...draft, every: e.target.value === 'every' })}>
+                <option value="changes">Before changes</option>
+                <option value="every">Every time</option>
+              </select>
+            </label>
+            <label>
+              Calls a day, each tool
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                value={draft.cap}
+                onChange={(e) => F({ ...draft, cap: calls(e.target.value) })}
+              />
+            </label>
+          </div>
+          {agents.length > 1 && (
+            <div className="also">
+              <span>Same for</span>
+              {agents
+                .filter((a) => a.id !== agent)
+                .map((a) => (
+                  <label key={a.id} className="chip">
+                    <input
+                      type="checkbox"
+                      checked={also.includes(a.id)}
+                      disabled={completed.includes(a.id)}
+                      onChange={(e) => O(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}
+                    />
+                    {a.label}
+                    {completed.includes(a.id) ? ' (saved)' : service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
+                  </label>
+                ))}
+            </div>
+          )}
+          {!!completed.length && <small>Changes here apply to agents whose access has not been saved yet.</small>}
+        </div>
+        <div className="findBar">
+          <input type="search" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={(e) => Q(e.target.value)} />
+          <div className="segmented" role="group" aria-label="Tools shown">
+            <button type="button" aria-pressed={!only} onClick={() => S(false)}>
+              All <span>{service.tools.length}</span>
+            </button>
+            <button type="button" aria-pressed={only} onClick={() => S(true)}>
+              Selected <span>{chosen.length}</span>
+            </button>
+          </div>
+        </div>
         {!!changed.length && (
           <div>
             <p role="status">Some selected tools changed or are no longer offered. Review and select them again, or clear those selections.</p>
@@ -556,8 +663,30 @@ function AccessDrawer({
         </ul>
       </div>
       <footer>
-        {error && <p role="alert">{error}</p>}
-        {!!completed.length && <p>Changes here apply to agents whose access has not been saved yet.</p>}
+        {error && (
+          <div className="saveError">
+          <p role="alert">{error}</p>
+          <button
+            type="button"
+            className="quietPill"
+            disabled={busy}
+            onClick={async () => {
+              B(true)
+              try {
+                await request('admin/mcp/' + service.id + '/tools', {})
+                await reload()
+                E('')
+              } catch (e) {
+                E((e as Error).message)
+              } finally {
+                B(false)
+              }
+            }}
+          >
+            Read tools again
+          </button>
+          </div>
+        )}
         {additionalUnavailable && (
           <div>
             <p role="status">An additional agent is no longer available.</p>
@@ -566,32 +695,16 @@ function AccessDrawer({
             </button>
           </div>
         )}
-        {agents.length > 1 && (
-          <div className="also">
-            <span>Same for</span>
-            {agents
-              .filter((a) => a.id !== agent)
-              .map((a) => (
-                <label key={a.id} className="chip">
-                  <input
-                    type="checkbox"
-                    checked={also.includes(a.id)}
-                    disabled={completed.includes(a.id)}
-                    onChange={(e) => O(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}
-                  />
-                  {a.label}
-                  {completed.includes(a.id) ? ' (saved)' : service.grants.some((g) => g.grant_id === a.id) ? ' (replaces)' : ''}
-                </label>
-              ))}
-          </div>
-        )}
         <div className="saveBar">
           <span aria-live="polite">
-            {count(chosen.length, 'tool')} selected{dirty ? ' · not saved' : ''}
+            {count(chosen.length, 'tool')} selected
+            {dirty ? ' · not saved' + (completed.length ? ' for ' + targets.map(name).join(', ') : '') : ''}
           </span>
-          <button type="button" onClick={() => discard() && close()}>
-            Cancel
-          </button>
+          {(!beside || dirty) && (
+            <button type="button" onClick={() => discard() && close()}>
+              Cancel
+            </button>
+          )}
           <button
             type="button"
             className="primary"

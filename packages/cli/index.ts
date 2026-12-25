@@ -203,7 +203,7 @@ async function main() {
     return
   }
   if (cmd === 'version' || cmd === '--version' || cmd === '-V') {
-    console.log('OpenPassword CLI 0.5.11 · protocol 1')
+    console.log('OpenPassword CLI 0.5.14 · protocol 1')
     return
   }
   if (cmd === 'setup-code') {
@@ -435,6 +435,27 @@ async function main() {
       'Usage: openpassword bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < line-001.code',
     )
   }
+  // Given a connected service's reference, ask its owner to let this agent access use it, and wait for the answer.
+  if (cmd === 'request') {
+    const id = /\bmcp_[0-9a-f-]{8,}/.exec(args.join(' '))?.[0]
+    if (!id) throw Error('Usage: openpassword request SERVICE_REFERENCE (copied from the service in the console)')
+    let told = false
+    for (const until = Date.now() + 86400000; Date.now() < until; ) {
+      const asked = await agentClient((await tokens()).access_token).request<{ server: string; state: string }>(
+        '/v1/mcp/access-requests',
+        { server_id: id },
+      )
+      if (asked.state === 'allowed') {
+        console.log('Allowed: ' + asked.server + '. Restart your harness to see its tools.')
+        return
+      }
+      if (asked.state === 'refused') throw Error('The owner refused access to ' + asked.server)
+      if (!told) console.log('Waiting for the owner to answer at ' + client.origin + '/approvals')
+      told = true
+      await new Promise((done) => setTimeout(done, 5000))
+    }
+    throw Error('Nobody answered')
+  }
   if (cmd === 'mcp') {
     const { serve } = await import('./mcp.js')
     // Serialize refreshes in this process before acquiring the cross-process SQLite lock.
@@ -576,7 +597,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

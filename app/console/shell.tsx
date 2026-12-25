@@ -11,14 +11,12 @@ import { describeActivityId } from '../activity-names'
 import { usePathname, useRouter } from 'next/navigation'
 import { grantSendLimit } from '../send-limit'
 import { sealInput } from '../intake'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Vault,
   Menu,
-  ChevronRight,
   Download,
   LockKeyhole,
-  LogOut,
   X,
   RefreshCw,
 } from 'lucide-react'
@@ -27,6 +25,10 @@ import { ConsoleContext, type Console } from './context'
 import { Brand } from './parts'
 import { ConsoleDialog } from './dialog'
 import { approvalCards } from '../screens/approval-cards'
+import { Crumbs } from './crumbs'
+import { Identity } from './identity'
+import { openSearch, Search, SearchTrigger } from './search'
+import { Keys } from './keys'
 import { paths, spaces, tabs, type Tab } from './nav'
 import { readsOf } from './words'
 import type { Connection, Workspace } from './types'
@@ -80,6 +82,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
   const [revision, R] = useState(0)
+  useEffect(() => {
+    document
+      .querySelector('.spaceTabs a[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [pathname, !!w])
   async function load() {
     const data = await request('admin/workspace?items=paged')
     W(data)
@@ -147,15 +154,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       }
     }
     window.addEventListener('storage', locked)
-    function key(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k' && search.current) {
-        e.preventDefault()
-        search.current.focus()
-      }
-    }
-    window.addEventListener('keydown', key)
     return () => {
-      window.removeEventListener('keydown', key)
       window.removeEventListener('storage', locked)
     }
   }, [])
@@ -197,6 +196,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         w.approvals.length +
         (w.deposits?.length ?? 0) +
         (w.key_requests?.length ?? 0) +
+        (w.service_requests?.length ?? 0) +
         (w.host_requests?.length ?? 0)
       : null
   // The count last read, for one workspace: nothing is new until that workspace has been read once.
@@ -260,6 +260,14 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       B(false)
     }
   }
+  // A provider sign-in comes back to the front page; go on to the page it was started from.
+  useEffect(() => {
+    if (!w) return
+    const to = sessionStorage.getItem('openpassword.destination')
+    sessionStorage.removeItem('openpassword.destination')
+    if (to && /^\/(?!\/)/.test(to) && location.pathname === '/' && !location.search)
+      router.replace(to)
+  }, [!!w])
   function go(t: Tab) {
     router.push(paths[t])
     Q('')
@@ -556,6 +564,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       <FingerprintOffer key={w.tenant} request={request} done={() => void load()} />
       <aside data-navigation={navigation ? 'open' : 'closed'}>
         <Brand home />
+        <p className="modelPlate">ZEO-OP // VAULT</p>
         <button
           className="mobileNavToggle"
           aria-expanded={navigation}
@@ -586,6 +595,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                   ? w.approvals.length +
                     (w.deposits?.length ?? 0) +
                     (w.key_requests?.length ?? 0) +
+                    (w.service_requests?.length ?? 0) +
                     (w.host_requests?.length ?? 0)
                   : sp.name === 'Activity' && w.role !== 'viewer'
                     ? w.requests.length
@@ -609,19 +619,11 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             )
           })}
         </nav>
-        <div className="version">
-          OpenPassword <code>v{w.version}</code>
-        </div>
-        <a className="sourceLink" href="/v1/openapi.json">
-          HTTP API reference
-        </a>
-        <a className="sourceLink" href="/openpassword-source.tar.gz" download>
-          Download source
-        </a>
-        <button
-          className="signout"
-          onClick={() =>
-            work(async () => {
+        <Identity
+          role={w.role}
+          tenant={w.tenant}
+          lock={() =>
+              work(async () => {
               await request('admin/logout', {})
               sessionStorage.removeItem(laterKey)
               try {
@@ -631,16 +633,13 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               close()
             })
           }
-        >
-          <LogOut size={16} /> Lock workspace
-        </button>
+        />
       </aside>
       <main className="desk" data-section={tab}>
         <header>
-          <span>
-            {name} <ChevronRight size={14} /> {tab}
-          </span>
+          <Crumbs tab={tab} pathname={pathname} />
           <div className="headActions">
+            <SearchTrigger />
             <Appearance />
             <button
               aria-label="Refresh workspace"
@@ -659,7 +658,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           const space = spaces.find((x) => x.pages.includes(tab))
           const pages =
             space?.pages.filter(
-              (t) => !['Team', 'People', 'Computers', 'Updates', 'Applications'].includes(t) || w.role === 'owner',
+              (t) => !['Team', 'People', 'Computers', 'Applications'].includes(t) || w.role === 'owner',
             ) ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>
@@ -681,6 +680,8 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           <ConsoleContext.Provider value={screen}>{children}</ConsoleContext.Provider>
         </div>
       </main>
+      <Keys search={openSearch} />
+      <Search w={w} />
       <ConsoleDialog
         {...{ w, dialog, modal, selected, grantId, tokens, checked, asked, sourceItem, active }}
         {...{ busy, error, close, submit, M, S, G, C, AQ, setSourceItem }}

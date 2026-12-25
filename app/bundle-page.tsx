@@ -356,7 +356,7 @@ export function BundlePage({
             {view.providers.map((p) =>
               p.accounts.length ? (
                 <label key={p.id}>
-                  {p.name} service account (Required)
+                  {p.name} service account
                   <select
                     required
                     value={account(p)}

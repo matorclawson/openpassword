@@ -1,6 +1,7 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
 import { checkWorkspaceSwitch } from './workspace-check.ts'
+import { checkShortcuts } from './shortcut-check.ts'
 import { checkPinnedRequests } from './pinned-check.ts'
 import { checkLoginApproval } from './login-check.ts'
 import {
@@ -25,6 +26,8 @@ import { service } from '../server/service.ts'
 import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
+import { checkSearch } from './search-check.ts'
+import { checkRestart } from './restart-check.ts'
 const demo = process.argv.includes('--company')
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-browser-'))
 const probe = createServer()
@@ -95,18 +98,20 @@ try {
       }
       if (!demo) {
         await checkGoogleSetup(p, origin)
-        await p.getByLabel('Setup code (Required)', { exact: true }).waitFor()
+        await p.getByLabel('Setup code', { exact: true }).waitFor()
         await checkScreen(p, 'first-run-code', true)
       }
-      await p.getByLabel('Setup code (Required)', { exact: true }).fill(await cli('setup-code'))
+      await p.getByLabel('Setup code', { exact: true }).fill(await cli('setup-code'))
       await p.getByRole('button', { name: 'Continue', exact: true }).click()
       if (!demo) await checkScreen(p, 'first-run-account')
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Choose a password (Required)').fill('browser-only-fixture')
+      await p.getByLabel('Choose a password').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Create account' }).click()
       // A new owner lands on the overview.
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname, '/')
+      if (!demo) await checkSearch(p, origin)
+      if (!demo) await checkRestart(p, origin)
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
         await p.goto(origin + '/settings/team')
@@ -150,6 +155,9 @@ try {
       await p.getByText('Engineering', { exact: true }).waitFor()
       // Before any passkey: a second workspace shows nothing of this one, and the switcher follows the owner's order.
       await checkWorkspaceSwitch(p, origin, 'Engineering')
+      const back = p.url()
+      await checkShortcuts(p, origin)
+      await p.goto(back)
       await p.getByRole('link', { name: /^Engineering/ }).click()
       await p.getByRole('button', { name: 'Edit label' }).click()
       const labelForm = p.getByRole('dialog', { name: 'Edit connection label' })
@@ -241,6 +249,8 @@ try {
       await p.getByRole('dialog').locator('select').first().selectOption('notion')
       await p.getByText('What agents can do with it').click()
       await p.getByRole('dialog').getByText('notion.pages.get').waitFor()
+      // Choosing a service counts as typing, so closing asks first.
+      await p.evaluate(() => (window.confirm = () => true))
       await p.getByRole('button', { name: 'Close dialog' }).click()
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       const source = await p.request.get(origin + '/openpassword-source.tar.gz')
@@ -255,7 +265,7 @@ try {
       await p.goto(origin + '/')
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
-      await p.getByLabel('Password (Required)', { exact: true }).fill('browser-only-fixture')
+      await p.getByLabel('Password', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
@@ -466,7 +476,7 @@ try {
       assert.equal(await ticketArea.locator('pre.setupCommand').innerText(), hostCommands(brokerOrigin, digests))
       // Both digests are shown. This server runs from a checkout, not a packaged release, so no release page is linked
       // (one that does not exist would be a dead link) and the caption says the digests are only this server's claim.
-      const version = (await p.locator('.version code').innerText()).replace(/^v/, '')
+      const version = (await (await p.request.get(origin + '/api/admin/workspace')).json()).version
       assert.equal(await ticketArea.locator('.cliDigest code.installerDigest').innerText(), digests.installer)
       assert.equal(await ticketArea.locator('.cliDigest code.commandDigest').innerText(), digests.cli)
       assert.equal(await ticketArea.getByRole('link', { name: 'v' + version + ' release page' }).count(), 0)

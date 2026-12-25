@@ -122,7 +122,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
     }
   }
   return (
-    <section className="authentication">
+    <section className="authentication privateHome">
       <h1>Private vault</h1>
       {page?.scheme === privateScheme && page.check && (
         <VaultAccess

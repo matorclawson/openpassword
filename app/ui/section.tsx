@@ -1,7 +1,7 @@
 'use client'
 // A screen with a heading, its one creating action, and a searchable panel.
 import type { ReactNode } from 'react'
-import { Command, Plus, Search } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { useConsole } from '../console/context'
 
 export function Section({
@@ -20,7 +20,7 @@ export function Section({
     <>
       <div className="heading">
         <div>
-          <h1>{tab}</h1>
+          <h1>{tab === 'Workspace' ? 'General' : tab}</h1>
           <p>
             {
               (
@@ -53,20 +53,8 @@ export function Section({
       {error && !modal && error}
       {above}
       <section className="panel">
-        {(searchable || tab === 'Usage') && (
-        <div className="toolbar">
-          {/* A one-subject settings page names itself once, in its own heading. */}
-          {tab === 'Applications' || tab === 'People' ? <span /> : <h2>
-            {(
-              {
-                'Agent access': 'Agent access',
-                Approvals: 'Review queue',
-                Workspace: 'Workspace settings',
-                Usage: 'Usage report',
-              } as Partial<Record<typeof tab, string>>
-            )[tab] ?? 'Recent events'}
-          </h2>}
-          {searchable && tab !== 'Usage' && (
+        {searchable && tab !== 'Usage' && (
+          <div className="toolbar searchOnly">
             <label className="search">
               <Search size={15} />
               <input
@@ -74,12 +62,11 @@ export function Section({
                 aria-label={'Search ' + tab}
                 value={q}
                 onChange={(e) => Q(e.target.value)}
-                placeholder="Search…"
+                placeholder={'Search ' + tab.toLowerCase()}
               />
-              <Command size={12} />K
+              <kbd>/</kbd>
             </label>
-          )}
-        </div>
+          </div>
         )}
         {children}
       </section>

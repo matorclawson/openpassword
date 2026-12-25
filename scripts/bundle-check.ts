@@ -76,7 +76,7 @@ export async function checkBundles(page: Page, origin: string, home: string) {
     await dialog.getByLabel('Account email or ID').fill('team@example.com')
     await dialog.getByLabel('Key or password from the service').fill('synthetic-browser-only')
     await dialog.getByRole('button', { name: 'Save connection' }).click()
-    await page.getByLabel('OpenAI service account (Required)').waitFor()
+    await page.getByLabel('OpenAI service account').waitFor()
     await checkBundle(page, 'bundle-open')
     await page.getByRole('button', { name: 'Approve all' }).click()
     await page.getByRole('heading', { name: /^Agent access is active on all 2 lines\./ }).waitFor()

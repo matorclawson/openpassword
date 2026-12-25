@@ -5,6 +5,7 @@ import { folded, words } from '../activity-feed'
 import { request } from '../console/api'
 import { useConsole } from '../console/context'
 import { grantState } from '../console/grants'
+import { stamp } from '../console/words'
 import { Waiting, waitingCount } from './waiting'
 
 type Event = {
@@ -17,7 +18,7 @@ type Event = {
 }
 
 export function Overview() {
-  const { w, revision, describe, depositCard, approvalCard, give, go, error, modal } = useConsole()
+  const { w, revision, describe, error, modal } = useConsole()
   const [events, setEvents] = useState<Event[] | null>(),
     [items, setItems] = useState<number>()
   useEffect(() => {
@@ -46,7 +47,7 @@ export function Overview() {
       {error && !modal && error}
       <section className="panel">
         {waitingCount(w) ? (
-          <Waiting {...{ w, depositCard, approvalCard, give }} review={() => go('Approvals')} />
+          <Waiting w={w} />
         ) : (
           <p className="overviewQuiet">Nothing is waiting for you.</p>
         )}
@@ -68,7 +69,7 @@ export function Overview() {
               </small>
             </div>
             <time dateTime={new Date(e.at).toISOString()}>
-              {new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')} UTC
+              {stamp(e.at)}
             </time>
           </article>
         ))}
@@ -86,7 +87,7 @@ export function Overview() {
           <a href="/agents">{count(agents, 'active agent access').replace('accesss', 'accesses')}</a>
         </li>
         <li>
-          <a href={w.role === 'owner' ? '/settings/updates' : '/settings'}>
+          <a href={'/settings/about'}>
             OpenPassword v{w.version}
           </a>
         </li>

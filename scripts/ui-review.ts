@@ -21,6 +21,12 @@ mkdirSync(out, { recursive: true })
 
 const stub: typeof fetch = async (input) => {
   const url = new URL(String(input))
+  // The updates page reads the latest release; here it is the one running.
+  if (url.pathname.endsWith('/releases/latest'))
+    return Response.json({
+      tag_name: 'v' + JSON.parse(readFileSync('package.json', 'utf8')).version,
+      published_at: '2026-12-24T00:00:00Z',
+    })
   if (url.hostname === 'api.github.com')
     return Response.json(
       url.pathname === '/user'
@@ -149,14 +155,17 @@ async function populate(page: Page) {
     await grant('studio-' + n, loops, ['loops.newsletter.create_campaign'])
     seats.push('studio-' + n)
   }
+  // One more agent on the computer, which asks for the connected service below.
+  await grant('studio-sound', loops, ['loops.newsletter.create_campaign'])
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   const tenant = String((db.prepare('SELECT tenant FROM grants LIMIT 1').get() as any).tenant)
   db.prepare('INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub,revoked) VALUES(?,?,?,?,?,?,0)').run('host_fixture', tenant, 'Studio Mac mini', null, 4102444800000, 'fixture')
-  for (const label of seats)
+  for (const label of [...seats, 'studio-sound'])
     db.prepare('INSERT INTO host_grants SELECT id,? FROM grants WHERE label=?').run('host_fixture', label)
   const names = ['generate_image','edit_image','vectorize_image','remove_background','replace_background','crisp_upscale','creative_upscale','create_style','list_styles','get_user','list_models','mix_images','outpaint','inpaint','erase_region','generate_mockup','upscale_video','explore_styles','image_to_prompt','list_jobs','get_job','list_projects','get_project','account_balance']
   const tools = names.map((n, i) => ({ name: n, description: 'Example description of what ' + n.replace(/_/g, ' ') + ' does, as the server words it, with its limits and the formats it accepts.', digest: String(i).padStart(64, '0'), read_only: /^(list|get|account)/.test(n), input_schema: { type: 'object' } }))
   db.prepare('INSERT INTO mcp_servers VALUES(?,?,?,?,?,?,?,?)').run('mcp_fixture', tenant, 'Recraft', 'https://mcp.recraft.ai/mcp', 'unused', JSON.stringify(tools), Date.now(), Date.now())
+  db.prepare("INSERT INTO mcp_asks SELECT id,'mcp_fixture','waiting',? FROM grants WHERE label='studio-sound'").run(Date.now())
   db.close()
 }
 
@@ -185,6 +194,9 @@ try {
         deviceScaleFactor: 1,
         colorScheme: 'light',
       })
+      // The pane's leave-page warning is a native prompt, and one in the gate host's headless Chrome crashes it a few
+      // screens later. The pictures move on from unsaved switches, so the warning is stopped here.
+      await page.addInitScript("window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true)")
       await page.goto(origin)
       const code = await new Promise<string>((ok, no) =>
         execFile(
@@ -201,10 +213,10 @@ try {
           (error, stdout) => (error ? no(Error('setup-code failed')) : ok(stdout.trim())),
         ),
       )
-      await page.getByLabel('Setup code (Required)', { exact: true }).fill(code)
+      await page.getByLabel('Setup code', { exact: true }).fill(code)
       await page.getByRole('button', { name: 'Continue', exact: true }).click()
       await page.getByLabel('Username').fill('operator')
-      await page.getByLabel('Choose a password (Required)').fill('screenshot-fixture-only')
+      await page.getByLabel('Choose a password').fill('screenshot-fixture-only')
       await page.getByRole('button', { name: 'Create account' }).click()
       await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       await populate(page)
@@ -226,7 +238,7 @@ try {
         ['approvals', '/approvals'],
         ['activity', '/activity'],
         ['settings-workspace', '/settings'],
-        ['settings-updates', '/settings/updates'],
+        ['settings-about', '/settings/about'],
         ['settings-team', '/settings/team'],
         ['service-item', '/vault/mcp_fixture'],
         ['new-account', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click() }],
@@ -238,7 +250,7 @@ try {
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
-        ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: 'Selected only' }).click() }],
+        ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: /^Selected/ }).click() }],
         ['pairing-device', '/device'],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
@@ -252,12 +264,21 @@ try {
           )
           await p.getByRole('button', { name: 'Add agent' }).click()
           await p.getByRole('button', { name: 'All read-only' }).click()
+          const policy = p.getByRole('button', { name: /^Policy/ })
+          if (await policy.isVisible()) await policy.click()
           await p.locator('.also label').first().click()
+          if (await policy.isVisible()) await policy.click()
           await p.getByRole('button', { name: 'Save access' }).click()
           await p.locator('dialog[open] [role=alert]').waitFor()
         }],
         // Opened without the signed-in session, last so the number follows the screens above.
         ['sign-in', '/'],
+        // The drawer with its policy line opened, which only a phone folds.
+        ['drawer-policy-open', '/vault/mcp_fixture', async (p) => {
+          await p.getByRole('button', { name: 'Add agent' }).click()
+          const policy = p.getByRole('button', { name: /^Policy/ })
+          if (await policy.isVisible()) await policy.click()
+        }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
