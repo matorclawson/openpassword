@@ -50,7 +50,7 @@ export function ServiceAsk({ service, ask, request, done }: { service: Service; 
         >
           Allow
         </button>
-        <button type="button" disabled={busy} onClick={() => void answer('/asks/' + ask.grant_id + '/refuse', {})}>
+        <button type="button" disabled={busy} onClick={() => void answer('/asks/' + ask.grant_id + '/refuse', { asked: ask.created })}>
           Refuse
         </button>
       </div>

@@ -624,12 +624,14 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   api.post('/admin/mcp/:id/asks/:grant/refuse', async (r) => {
     const s = owner(r),
       row = mine(s.tenant, target(r)),
-      grantId = (r.params as { grant: string }).grant
+      grantId = (r.params as { grant: string }).grant,
+      // The time of the request the owner was shown: a later request is not the one being refused.
+      { asked } = z.object({ asked: z.number().int() }).strict().parse(r.body)
     tx(() => {
       if (
         !db
-          .prepare("UPDATE mcp_asks SET state='refused',created=? WHERE grant_id=? AND server=? AND state='waiting' AND created>?")
-          .run(Date.now(), grantId, String(row.id), Date.now() - PENDING_FOR).changes
+          .prepare("UPDATE mcp_asks SET state='refused',created=? WHERE grant_id=? AND server=? AND state='waiting' AND created=? AND created>?")
+          .run(Date.now(), grantId, String(row.id), asked, Date.now() - PENDING_FOR).changes
       )
         fail(409, 'That request is not waiting')
       event(s.tenant, 'Remote MCP access refused', grantId)
