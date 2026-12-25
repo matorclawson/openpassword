@@ -105,19 +105,6 @@ export async function serve(client: () => Promise<OpenPassword>) {
       )
     },
   )
-  server.registerTool(
-    'request_service',
-    {
-      description:
-        'Ask the owner to let this agent access use a connected service, given its reference. Call again to read the answer; once allowed, the harness has to be restarted to see its tools.',
-      inputSchema: { reference: z.string().min(1).max(2000) },
-    },
-    async ({ reference }) => {
-      const id = /\bmcp_[0-9a-f-]{8,}/.exec(reference)?.[0]
-      if (!id) throw Error('That is not the reference of a connected service')
-      return result(await (await client()).request('/v1/mcp/access-requests', { server_id: id }))
-    },
-  )
   await remoteTools(server, client)
   await server.connect(new StdioServerTransport())
 }
