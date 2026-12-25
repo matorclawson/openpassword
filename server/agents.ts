@@ -137,6 +137,18 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     return { agent_id: agent }
   })
 
+  // Refusing removes the request: the computer's next poll is told it is over.
+  api.post('/admin/agents/refuse', async (r) => {
+    const s = owner(r),
+      b = z.object({ request: z.string().uuid() }).strict().parse(r.body)
+    tx(() => {
+      if (!run('DELETE FROM agent_pairs WHERE id=? AND tenant=? AND agent IS NULL AND expires>?', b.request, s.tenant, Date.now()).changes)
+        fail(409, 'That request is not waiting')
+      event(s.tenant, 'Agent pairing refused', b.request)
+    })
+    return { ok: true }
+  })
+
   api.post('/v1/agents/token', async (r, reply) => {
     const code = z.object({ device_code: z.string().min(1).max(200) }).strict().parse(r.body).device_code,
       attempt = z.string().uuid().optional().parse(r.headers['idempotency-key']),
@@ -226,6 +238,23 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   // One record per agent and target, switched off and never deleted: what was counted and which keys already sent a
   // write stay with it, however often the access is taken away and given again.
   return {
+    // What waits for the owner. One that would sign an agent in again says which, and when it last got a token.
+    waiting(tenant: string) {
+      return (
+        db
+          .prepare(
+            'SELECT p.id,p.label,h.label AS host,p.again,p.expires,(SELECT max(f.access_until) FROM agent_families f WHERE f.agent=p.again) AS used FROM agent_pairs p JOIN cli_hosts h ON h.id=p.host LEFT JOIN agents a ON a.id=p.again WHERE p.tenant=? AND p.agent IS NULL AND p.expires>? AND h.revoked=0 AND (p.again IS NULL OR a.revoked=0) ORDER BY p.expires,p.id',
+          )
+          .all(tenant, Date.now()) as Record<string, any>[]
+      ).map((p) => ({
+        request: String(p.id),
+        agent: String(p.label),
+        host: String(p.host),
+        agent_id: p.again ? String(p.again) : null,
+        last_token_at: p.used ? iso(Number(p.used) - ACCESS_FOR) : null,
+        expires_at: iso(Number(p.expires)),
+      }))
+    },
     serviceGrant(agent: string, server: string) {
       return get("SELECT id,revision FROM agent_grants WHERE agent=? AND kind='service' AND target=? AND active=1", agent, server)
     },

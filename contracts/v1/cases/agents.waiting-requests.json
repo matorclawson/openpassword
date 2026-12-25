@@ -1,0 +1,192 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body.agent_requests": 0
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "renderer"
+      },
+      "save": {
+        "request": "body.pairing_id",
+        "device": "body.device_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200,
+        "body.agent_requests.0.request": "$request",
+        "body.agent_requests.0.agent": "renderer",
+        "body.agent_requests.0.agent_id": null,
+        "body.agent_requests.0.last_token_at": null
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body.agent_requests": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request"
+      },
+      "save": {
+        "agent": "body.agent_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body.agent_requests": 0
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device"
+      },
+      "save": {
+        "access": "body.access_token",
+        "refresh": "body.refresh_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "another name",
+        "agent_id": "$agent"
+      },
+      "save": {
+        "request2": "body.pairing_id",
+        "device2": "body.device_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200,
+        "body.agent_requests.0.agent": "renderer",
+        "body.agent_requests.0.agent_id": "$agent"
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body.agent_requests": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents/refuse",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request2"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body.agent_requests": 0
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 400
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device2"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 409
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request2"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents/refuse",
+      "expect": {
+        "status": 409
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request2"
+      }
+    }
+  ]
+}
