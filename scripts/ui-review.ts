@@ -303,6 +303,25 @@ try {
             console.log(file, await shown.evaluate(() => document.documentElement.scrollHeight))
           }
         }
+      // After a save that only partly worked, a retry sends the agents still in the sheet and no one else.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      const sent: string[] = []
+      await page.unroute('**/api/admin/mcp/mcp_fixture/grants')
+      await page.route('**/api/admin/mcp/mcp_fixture/grants', (route) => {
+        sent.push(route.request().postDataJSON().grant_id)
+        return sent.length === 2 ? route.fulfill({ status: 409, json: { detail: 'Refused once' } }) : route.continue()
+      })
+      await page.goto(origin + '/vault/mcp_fixture')
+      await page.getByRole('button', { name: 'Allow agent' }).click()
+      await page.locator('.agentPicks input').nth(0).check()
+      await page.locator('.agentPicks input').nth(1).check()
+      await page.getByRole('button', { name: 'Allow 2 agents' }).click()
+      await page.locator('dialog[open] [role=alert]').waitFor()
+      await page.getByRole('radio', { name: /Full access/ }).check()
+      await page.getByRole('button', { name: /^Allow \d+ agents?$/ }).click()
+      await page.locator('dialog[open]').waitFor({ state: 'detached' })
+      assert.deepEqual(sent.slice(2), [sent[1]], 'a retry rewrote an agent that was already saved')
+      console.log('A retry after a partial save sent only the agent that was left.')
     } finally {
       await browser.close()
     }
