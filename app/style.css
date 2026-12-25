@@ -4215,22 +4215,7 @@ html[data-zeo-theme='dark'] .identity {
   }
 }
 
-/* The switchboard: the third pane, beside the service. */
 @media (min-width: 1280px) {
-  dialog.drawer.switchboard {
-    position: fixed;
-    inset: 91px 0 0 auto;
-    width: 400px;
-    height: auto;
-    max-height: none;
-    margin: 0;
-    border: 0;
-    border-left: 1.5px solid var(--ink-rule);
-    box-shadow: none;
-    background: var(--zeo-surface);
-    color: var(--ink);
-    z-index: 2;
-  }
   .desk .canvas:has(> .vaultSplit) {
     max-width: none;
     margin: 0;
@@ -4238,20 +4223,6 @@ html[data-zeo-theme='dark'] .identity {
   }
   .desk .canvas .vaultSplit {
     grid-template-columns: 300px minmax(0, 1fr);
-  }
-  .switchboard > header::before {
-    content: 'TOOL SWITCHBOARD';
-    font: 600 12px var(--zeo-font-mono);
-    letter-spacing: 0.12em;
-    color: var(--quiet);
-  }
-  .switchboard > header {
-    display: grid;
-    justify-content: start;
-    gap: 2px;
-  }
-  .switchboard h2 {
-    font-size: 1rem;
   }
 }
 
@@ -4332,3 +4303,25 @@ html[data-zeo-theme='dark'] .login .spindle {
   color: var(--zeo-rail-ink);
   box-shadow: none;
 }
+
+/* Who can use a connected service: one table, one quiet control a row. */
+.accessHead, .sheetActions { display: flex; justify-content: space-between; align-items: center; gap: var(--zeo-space-3); }
+.accessRow { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--zeo-ctrl-h); align-items: center; gap: var(--zeo-space-3); padding: var(--zeo-space-2) 0; }
+.accessRow + .accessRow { border-top: 1px solid var(--zeo-border-hair); }
+.accessRow strong, .accessRow small, .agentPicks small, .levels small { display: block; overflow-wrap: anywhere; }
+.rowMenu { position: relative; }
+.rowMenu summary, .quietRow { display: grid; place-items: center; width: var(--zeo-ctrl-h); height: var(--zeo-ctrl-h); padding: 0; border: 0; background: none; box-shadow: none; color: var(--zeo-ink-3); cursor: pointer; list-style: none; border-radius: var(--zeo-r-sm); }
+.rowMenu summary::-webkit-details-marker { display: none; }
+.rowMenu summary:hover, .quietRow:hover { background: var(--zeo-inset); color: var(--zeo-ink); }
+.rowMenu > div { position: absolute; right: 0; z-index: var(--zeo-z-popover); display: grid; gap: var(--zeo-space-1); min-width: 160px; padding: var(--zeo-space-2); background: var(--zeo-popover); border: var(--zeo-border-card); border-radius: var(--zeo-r-md); box-shadow: var(--zeo-shadow-card); }
+.allowSheet { width: min(520px, calc(100vw - 32px)); padding: var(--zeo-space-5); background: var(--zeo-popover); color: var(--zeo-ink); border: var(--zeo-border-card); border-radius: var(--zeo-r-md); box-shadow: var(--zeo-shadow-modal); }
+.allowSheet[open] { display: grid; gap: var(--zeo-space-4); }
+.allowSheet::backdrop { background: var(--zeo-scrim); }
+.allowSheet input[type='search'] { width: 100%; }
+.agentPicks { max-height: 260px; overflow: auto; border: var(--zeo-border-card); border-radius: var(--zeo-r-md); }
+.agentPicks label, .levels label { display: flex; gap: var(--zeo-space-2); align-items: flex-start; margin: 0; padding: var(--zeo-space-2) var(--zeo-space-3); }
+.agentPicks label + label { border-top: 1px solid var(--zeo-border-hair); }
+.agentPicks input, .levels input { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--zeo-accent); }
+.levels { display: grid; grid-template-columns: 1fr 1fr; gap: var(--zeo-space-3); }
+.levels label { border: var(--zeo-border-card); border-radius: var(--zeo-r-md); }
+.levels label:has(input:checked) { box-shadow: var(--zeo-shadow-card); }
