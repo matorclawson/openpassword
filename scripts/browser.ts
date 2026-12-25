@@ -27,6 +27,7 @@ import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { checkSearch } from './search-check.ts'
+import { checkRestart } from './restart-check.ts'
 const demo = process.argv.includes('--company')
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-browser-'))
 const probe = createServer()
@@ -110,6 +111,7 @@ try {
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname, '/')
       if (!demo) await checkSearch(p, origin)
+      if (!demo) await checkRestart(p, origin)
       if (demo) {
         // The company demo tells the shared-vault story, which starts on the team page.
         await p.goto(origin + '/settings/team')

@@ -166,6 +166,31 @@ async function populate(page: Page) {
   db.close()
 }
 
+// The wide pane is already open, so it has no Add agent button; narrower, the button opens the drawer.
+const addAgent = async (p: Page) => {
+  const button = p.locator('.service').getByRole('button', { name: 'Add agent' })
+  if (await button.count()) await button.click()
+}
+async function checkServicePane(page: Page) {
+  for (const width of [1440, 1280, 1279, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(origin + '/vault/mcp_fixture')
+    await page.locator('.service h1').waitFor()
+    const button = page.locator('.service').getByRole('button', { name: 'Add agent' })
+    const picker = page.locator('dialog[open]').getByLabel('Agent', { exact: true })
+    if (width >= 1280) {
+      await picker.waitFor()
+      assert.equal(await button.count(), 0, 'A button that does nothing at ' + width)
+    } else {
+      assert.equal(await page.locator('dialog[open]').count(), 0)
+      await button.click()
+      await picker.waitFor()
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  console.log('The service page offers no dead button, and every width reaches the switchboard.')
+}
+
 try {
   await broker.listen({ host: '127.0.0.1', port: Number(process.env.OPENPASSWORD_PORT || 4141) })
   const web = spawn(
@@ -217,6 +242,7 @@ try {
       await page.getByRole('button', { name: 'Create account' }).click()
       await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       await populate(page)
+      await checkServicePane(page)
 
       // null keeps the number of a screen that is gone.
       const screens: ([string, string, ((p: Page) => Promise<void>)?] | null)[] = [
@@ -228,7 +254,7 @@ try {
         ['agent-access', '/agents'],
         ['give-access', '/agents', async (p) => { await p.getByRole('button', { name: 'Give access' }).first().click() }],
         null,
-        ['mcp-allow-tools', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click() }],
+        ['mcp-allow-tools', '/vault/mcp_fixture', async (p) => { await addAgent(p); await p.getByRole('button', { name: 'All read-only' }).click() }],
         null,
         null,
         ['usage', '/activity/usage'],
@@ -247,7 +273,7 @@ try {
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
-        ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: /^Selected/ }).click() }],
+        ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await addAgent(p); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: /^Selected/ }).click() }],
         ['pairing-device', '/device'],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
@@ -259,7 +285,7 @@ try {
           await p.route('**/api/admin/mcp/mcp_fixture/grants', (route) =>
             route.fulfill(asked++ ? { status: 409, json: { detail: 'The tool list changed. Read it again.' } } : { json: {} }),
           )
-          await p.getByRole('button', { name: 'Add agent' }).click()
+          await addAgent(p)
           await p.getByRole('button', { name: 'All read-only' }).click()
           const policy = p.getByRole('button', { name: /^Policy/ })
           if (await policy.isVisible()) await policy.click()
@@ -272,7 +298,7 @@ try {
         ['sign-in', '/'],
         // The drawer with its policy line opened, which only a phone folds.
         ['drawer-policy-open', '/vault/mcp_fixture', async (p) => {
-          await p.getByRole('button', { name: 'Add agent' }).click()
+          await addAgent(p)
           const policy = p.getByRole('button', { name: /^Policy/ })
           if (await policy.isVisible()) await policy.click()
         }],

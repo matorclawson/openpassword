@@ -202,13 +202,17 @@ export function ServiceDetail({
               </button>
             )
           })}
-          {!given.length && <p>No agent can use it yet.</p>}
+          {!given.length && (
+            <p>No agent can use it yet.{beside && ' Pick one in the tool switchboard, tick its tools and save.'}</p>
+          )}
         </div>
         {!agents.length ? (
           <p>
             An agent can be added once it has <a href="/agent-access">access from a connected computer</a>.
           </p>
         ) : (
+          // Beside the page the switchboard is already open, with its own agent picker: a button would do nothing.
+          !beside &&
           !!service.tools.length && (
             <button type="button" className="primary" onClick={() => D('')}>
               <Plus size={16} /> Add agent

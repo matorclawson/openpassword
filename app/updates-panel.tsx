@@ -53,6 +53,8 @@ const reasons: Record<string, string> = {
 export function UpdatesPanel({ request, owner }: { request: Request; owner: boolean }) {
   const [check, setCheck] = useState<Check>()
   const [problem, setProblem] = useState('')
+  // The last read got no answer from the broker, as during the restart an upgrade makes.
+  const [away, setAway] = useState(false)
   // The release the owner started to confirm, not merely that something is being confirmed.
   const [confirmed, setConfirmed] = useState('')
   const [asking, setAsking] = useState(false)
@@ -68,11 +70,14 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
           if (!newest(started)) return
           setCheck(c)
           setProblem('')
+          setAway(false)
           setPending((acceptedAt) => stillPending(acceptedAt, started))
         },
         // While the service restarts for an upgrade the console cannot answer for a moment.
-        (e: Error) => {
-          if (newest(started)) setProblem(e.message)
+        (e: Error & { away?: boolean }) => {
+          if (!newest(started)) return
+          setProblem(e.message)
+          setAway(!!e.away)
         },
       )
     },
@@ -84,12 +89,19 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   }, [read, owner])
   // While an upgrade waits or runs, look again every few seconds.
   useEffect(() => {
-    if (!owner || !(check?.busy || asking || pending !== null)) return
+    if (!owner || !(check?.busy || asking || pending !== null || away)) return
     const timer = setInterval(() => void read(), 4000)
     return () => clearInterval(timer)
-  }, [owner, check?.busy, asking, pending, read])
+  }, [owner, check?.busy, asking, pending, away, read])
   if (!owner) return <p role="status">Only an owner can see and start upgrades.</p>
-  if (!check) return <p role={problem ? 'alert' : 'status'}>{problem || 'Looking for updates…'}</p>
+  // An upgrade restarts the service: silence then is expected, and is not an alarm.
+  const restarting = away && (asking || pending !== null || !!check?.busy || check?.last?.state === 'installing')
+  const trouble = restarting ? (
+    <p role="status">Restarting — reconnecting…</p>
+  ) : (
+    problem && <p role={away ? 'status' : 'alert'}>{problem}</p>
+  )
+  if (!check) return trouble || <p role="status">Looking for updates…</p>
   const latest = check.latest
   // A refresh that changes the release closes the confirmation: what is confirmed is what was on screen.
   const confirming = !!latest && confirmed === releaseKey(latest)
@@ -97,6 +109,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     if (!latest) return
     setAsking(true)
     setProblem('')
+    setAway(false)
     try {
       // What was shown is named back, so a release published again under the same version is not installed unseen.
       await request('admin/updates/upgrade', {
@@ -126,7 +139,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
         </button>
       </div>
       <section className="updates card" aria-label="Updates">
-        {problem && <p role="alert">{problem}</p>}
+        {trouble}
         {check.problem && <p role="status">{check.problem}</p>}
         <dl className="versions">
           <dt>Running</dt>
