@@ -2687,6 +2687,7 @@ function createService(
     tx,
     version: releasePackage.version,
     grant,
+    agents: pairedAgents,
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
   })
   const keyAccess = secretAccess(api, db, {

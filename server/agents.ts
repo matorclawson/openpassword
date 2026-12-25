@@ -36,6 +36,7 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     CREATE INDEX IF NOT EXISTS agent_families_access ON agent_families(access);
     CREATE INDEX IF NOT EXISTS agent_families_refresh ON agent_families(refresh);
     CREATE TABLE IF NOT EXISTS agent_retired(refresh TEXT PRIMARY KEY,family TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS agent_grants(id TEXT PRIMARY KEY,agent TEXT NOT NULL,tenant TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,revision INTEGER NOT NULL,active INTEGER NOT NULL,UNIQUE(agent,kind,target));
     CREATE TABLE IF NOT EXISTS agent_receipts(code TEXT NOT NULL,attempt TEXT NOT NULL,family TEXT NOT NULL,expires INTEGER NOT NULL,sealed TEXT NOT NULL,PRIMARY KEY(code,attempt))`)
   const get = (sql: string, ...values: (string | number)[]) =>
     db.prepare(sql).get(...values) as Record<string, any> | undefined
@@ -200,7 +201,35 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     return result ?? fail(401, 'Refresh expired')
   })
 
+  // One record per agent and target, switched off and never deleted: what was counted and which keys already sent a
+  // write stay with it, however often the access is taken away and given again.
   return {
+    serviceGrant(agent: string, server: string) {
+      return get("SELECT id,revision FROM agent_grants WHERE agent=? AND kind='service' AND target=? AND active=1", agent, server)
+    },
+    // Gives or takes away a connected service. Every change raises the revision. The caller holds the transaction.
+    setService(tenant: string, agent: string, server: string, on: boolean) {
+      if (
+        !get(
+          'SELECT 1 FROM agents a JOIN cli_hosts h ON h.id=a.host WHERE a.id=? AND a.tenant=? AND a.revoked=0 AND h.revoked=0',
+          agent,
+          tenant,
+        )
+      )
+        fail(409, 'Choose an agent on a connected computer')
+      run(
+        "INSERT INTO agent_grants VALUES(?,?,?,'service',?,1,?) ON CONFLICT(agent,kind,target) DO UPDATE SET revision=revision+1,active=excluded.active",
+        'agrant_' + randomUUID(),
+        agent,
+        tenant,
+        server,
+        Number(on),
+      )
+      return String(get("SELECT id FROM agent_grants WHERE agent=? AND kind='service' AND target=?", agent, server)!.id)
+    },
+    forgetService(server: string) {
+      run("DELETE FROM agent_grants WHERE kind='service' AND target=?", server)
+    },
     // The agent behind this request's bearer, or null when the bearer is not an agent's.
     authenticate(r: FastifyRequest) {
       const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(r.headers.authorization || '')?.[1]
@@ -215,6 +244,7 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
         tenant: String(a.tenant),
         label: String(a.label),
         host: String(a.host),
+        family: String(f.id),
         accessUntil: Number(f.access_until),
       }
     },

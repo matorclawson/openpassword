@@ -322,7 +322,27 @@ function computer(b: Awaited<ReturnType<typeof broker>>) {
       },
     })
   }
-  return { db, agent }
+  // The computer's proof with a bearer of the caller's own, or with none.
+  const as = (bearer: string, method: 'GET' | 'POST', url: string, payload?: object) => {
+    const body = payload ? JSON.stringify(payload) : '',
+      authorization = bearer ? 'Bearer ' + bearer : '',
+      time = String(Date.now()),
+      nonce = randomBytes(16).toString('base64url'),
+      fingerprint = sha(JSON.stringify([origin, method, url, sha(authorization), sha(body)])),
+      signature = sign(null, Buffer.from(['OpenPassword.host.1', 'host-1', time, nonce, fingerprint].join('.')), privateKey)
+    return b.api.inject({
+      method,
+      url,
+      payload: body || undefined,
+      headers: {
+        ...(authorization ? { authorization } : {}),
+        'openpassword-protocol-version': '1',
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        'openpassword-host': ['host-1', time, nonce, signature.toString('base64url')].join('.'),
+      },
+    })
+  }
+  return { db, agent, as }
 }
 
 async function allowed(t: TestContext, tool = 'generate_image', extra: object = {}) {
@@ -544,4 +564,61 @@ test('an agent asks for a service by its id; it waits until the owner allows or 
   c.db.prepare('UPDATE mcp_grants SET digest=?').run('0'.repeat(64))
   assert.equal((await ask()).json().state, 'waiting')
   assert.equal((await waiting()).length, 1)
+})
+
+test('an agent with no account is given one service, and its waiting calls end with the access they were made under', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const c = computer(b)
+  t.after(() => c.db.close())
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  // The computer's proof with no bearer, or with the agent's own.
+  const as = c.as
+  const asked = (await as('', 'POST', '/v1/agents/authorizations', { device_name: 'renderer' })).json()
+  const { agent_id } = (await b.call('POST', '/admin/agents', b.cookie, { request: asked.pairing_id })).json()
+  const tokens = (await as('', 'POST', '/v1/agents/token', { device_code: asked.device_code })).json()
+  const own = tokens.access_token
+  const give = (tools: { name: string; digest: string }[]) =>
+    b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, {
+      grant_id: agent_id,
+      tools: tools.map(({ name, digest }) => ({ name, digest })),
+    })
+  const call = (key: string, bearer = own) =>
+    as(bearer, 'POST', '/v1/mcp/calls', { server_id: server.id, tool: 'generate_image', arguments: {}, idempotency_key: key })
+  assert.deepEqual((await as(own, 'GET', '/v1/mcp/tools')).json(), [])
+  assert.equal((await call('one')).statusCode, 403)
+
+  assert.equal((await give(server.tools)).statusCode, 200)
+  assert.deepEqual(
+    (await as(own, 'GET', '/v1/mcp/tools')).json().map((x: { name: string }) => x.name),
+    ['generate_image', 'get_user'],
+  )
+  const [listed] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  assert.deepEqual([...new Set(listed.grants.map((g: { grant_id: string }) => g.grant_id))], [agent_id])
+  const approve = async () => {
+    const [waiting] = (await b.call('GET', '/admin/mcp', b.cookie)).json()[0].pending
+    assert.equal(waiting.agent, 'renderer')
+    await b.call('POST', '/admin/mcp/calls/' + waiting.id + '/approve', b.cookie, { shown_sha256: waiting.hash })
+  }
+  assert.equal((await call('one')).json().state, 'pending')
+  await approve()
+  assert.equal((await call('one')).json().state, 'confirmed')
+  assert.equal(b.state.calls.length, 1)
+
+  // Taking the service away and giving it back: what had been sent stays sent, what waited is not run.
+  assert.equal((await call('two')).json().state, 'pending')
+  await approve()
+  assert.equal((await give([])).statusCode, 200)
+  assert.equal((await call('two')).statusCode, 403)
+  assert.equal((await give(server.tools)).statusCode, 200)
+  assert.equal((await call('two')).json().state, 'expired')
+  assert.equal((await call('one')).json().state, 'confirmed')
+  assert.equal(b.state.calls.length, 1)
+
+  // Removed while the broker is connecting: nothing is sent.
+  assert.equal((await call('three')).json().state, 'pending')
+  await approve()
+  b.state.connecting = () => void c.db.prepare('UPDATE agents SET revoked=1').run()
+  assert.equal((await call('three')).statusCode, 401)
+  assert.equal(b.state.calls.length, 1)
 })
