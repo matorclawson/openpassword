@@ -483,7 +483,10 @@ test('an agent asks for a service by its id; it waits until the owner allows or 
   const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
   const ask = (proven = true) => c.agent('POST', '/v1/mcp/access-requests', { server_id: server.id }, proven)
   const waiting = async () => (await b.call('GET', '/admin/workspace', b.cookie)).json().service_requests
-  const refuse = () => b.call('POST', '/admin/mcp/' + server.id + '/asks/grant-1/refuse', b.cookie, {})
+  const refuse = async (asked?: number) =>
+    b.call('POST', '/admin/mcp/' + server.id + '/asks/grant-1/refuse', b.cookie, {
+      asked: asked ?? (await waiting())[0]?.created ?? 0,
+    })
   // A copied token without its computer asks for nothing.
   assert.equal((await ask(false)).statusCode >= 400, true)
   const first = await ask()
@@ -515,6 +518,9 @@ test('an agent asks for a service by its id; it waits until the owner allows or 
   const held = () => c.db.prepare('SELECT count(*) AS n FROM mcp_grants').get()!.n
   // An answer to a request that was refused, or that has run out, gives nothing.
   const [{ created: shown }] = await waiting()
+  // A card drawn for an earlier request refuses nothing.
+  assert.equal((await refuse(shown - 1)).statusCode, 409)
+  assert.equal((await waiting()).length, 1)
   assert.equal((await refuse()).statusCode, 200)
   assert.equal((await allow(shown)).statusCode, 409)
   c.db.prepare('UPDATE mcp_asks SET created=?').run(Date.now() - 86400001)
