@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`/health` names the release.** Beside `status` it now carries `version` (the release tag), `commit` and `released_at` (the time of the tagged commit). A source checkout answers `null` for the last two.
+- **`/health` names the release,** on the console and the broker. Beside `status` it now carries `version` (the release tag), `commit` and `released_at` (the time of the tagged commit). A source checkout answers `null` for the last two.
 
 ## 0.5.14 · 2026-12-25
 
