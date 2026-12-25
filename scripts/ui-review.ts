@@ -245,7 +245,7 @@ try {
         ['service-item', '/vault/mcp_fixture'],
         ['new-account', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click() }],
         ['account-item', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click() }],
-        ['account-give-access', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click(); await p.getByRole('button', { name: 'Add agent' }).click() }],
+        ['account-give-access', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click(); await p.getByRole('button', { name: 'Allow agent' }).click() }],
         ['new-account-save', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click(); await p.locator('dialog[open]').evaluate((d) => d.scrollTo(0, d.scrollHeight)) }],
         ['settings-security', '/settings/security'],
         ['settings-applications', '/settings/applications'],
