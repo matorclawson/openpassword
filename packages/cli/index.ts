@@ -64,22 +64,25 @@ async function tokens(revoke = false) {
     const previous = await identity(async (value) => value, true)
     if (previous && Date.parse(previous.access_expires_at) > Date.now() + 30000) return previous
   }
-  return identity(async (previous, save) => {
-    if (!previous)
-      throw Error(
-        'No agent access is paired for this profile: run openpassword pair. This is separate from connecting the ' +
-          'computer, which openpassword host status reports.',
-      )
-    let current = previous
-    if (Date.parse(current.access_expires_at) <= Date.now() + 30000) {
-      current = await agentClient().refresh(current.refresh_token)
-      save(current)
-    }
-    if (revoke) {
-      await agentClient(current.access_token).request('/v1/device/revoke', {})
-      save(null)
-    }
-    return current
+  const unpaired = () =>
+    Error(
+      'No agent access is paired for this profile: run openpassword pair. This is separate from connecting the ' +
+        'computer, which openpassword host status reports.',
+    )
+  // A refreshed pair is committed on its own: the broker has retired the old one, so nothing later may undo the save.
+  const current = await identity(async (previous, save) => {
+    if (!previous) throw unpaired()
+    if (Date.parse(previous.access_expires_at) > Date.now() + 30000) return previous
+    const next = await agentClient().refresh(previous.refresh_token)
+    save(next)
+    return next
+  })
+  if (!revoke) return current
+  return identity(async (latest, save) => {
+    if (!latest) throw unpaired()
+    await agentClient(latest.access_token).request('/v1/device/revoke', {})
+    save(null)
+    return latest
   })
 }
 // Waits for the owner to decide on the bundle line behind this code, then keeps the grant's tokens for this profile.
