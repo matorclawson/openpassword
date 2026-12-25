@@ -196,6 +196,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         w.approvals.length +
         (w.deposits?.length ?? 0) +
         (w.key_requests?.length ?? 0) +
+        (w.service_requests?.length ?? 0) +
         (w.host_requests?.length ?? 0)
       : null
   // The count last read, for one workspace: nothing is new until that workspace has been read once.
@@ -594,6 +595,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
                   ? w.approvals.length +
                     (w.deposits?.length ?? 0) +
                     (w.key_requests?.length ?? 0) +
+                    (w.service_requests?.length ?? 0) +
                     (w.host_requests?.length ?? 0)
                   : sp.name === 'Activity' && w.role !== 'viewer'
                     ? w.requests.length

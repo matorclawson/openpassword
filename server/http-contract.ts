@@ -279,6 +279,12 @@ export const httpContract = {
         ),
       }),
     },
+    '/v1/mcp/access-requests': {
+      post: endpoint('mcpAccessRequest', 'Ask the owner to let this agent access use a remote MCP service; ask again to read the answer', {
+        body: schema(z.object({ server_id: text }).strict()),
+        result: schema(z.object({ server_id: text, server: text, state: z.enum(['waiting', 'allowed', 'refused']) })),
+      }),
+    },
     '/v1/mcp/calls': {
       post: endpoint('mcpCall', 'Call a remote MCP tool; send the same key again after the owner approves', {
         body: schema(

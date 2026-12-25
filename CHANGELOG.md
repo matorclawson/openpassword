@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+- **Ask for a connected service the way you ask for a key.** A service now has **Copy reference**. An agent that has access runs `openpassword request <reference>` (or the `request_service` tool); the request waits in Approvals and on the service's page, where you allow Read-only or Full access, or refuse.
+
 ## 0.5.14 · 2026-12-25
 
-- **Add agent no longer does nothing on a wide screen.** Where the tool switchboard is already open beside a connected service, the button is gone and the page says to pick the agent there.
 - **A restart reads as a restart.** While an upgrade restarts the service, Settings shows **Restarting — reconnecting…** and keeps looking, instead of a `JSON.parse` error. Reads are tried again, and an answer the console cannot read is named in plain words.
 
 ## 0.5.13 · 2026-12-24

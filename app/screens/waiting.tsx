@@ -11,6 +11,7 @@ export const waitingCount = (w: Workspace) =>
       w.approvals.length +
       (w.deposits?.length ?? 0) +
       (w.key_requests?.length ?? 0) +
+      (w.service_requests?.length ?? 0) +
       (w.host_requests?.length ?? 0)
 
 // What the request calls its own subject, so two requests for one action can be told apart.
@@ -46,6 +47,9 @@ export function Waiting({ w }: { w: Workspace }) {
       )}
       {(w.deposits ?? []).map((d) =>
         row(d.id, 'Add a key for ' + d.provider_name, d.label, '/deposits/' + d.id),
+      )}
+      {(w.service_requests ?? []).map((s) =>
+        row(s.server_id + s.grant_id, s.agent + ' asks to use ' + s.server, 'From ' + s.host, '/approvals'),
       )}
       {w.approvals.map((a) =>
         row(

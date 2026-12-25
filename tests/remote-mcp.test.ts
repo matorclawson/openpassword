@@ -474,3 +474,43 @@ test('openpassword mcp offers the allowed tools under the server name and keeps 
   assert.match(JSON.stringify((await ask()).content), /made/)
   assert.equal(keys[0], keys[1])
 })
+
+test('an agent asks for a service by its id; it waits until the owner allows or refuses', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const c = computer(b)
+  t.after(() => c.db.close())
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  const ask = (proven = true) => c.agent('POST', '/v1/mcp/access-requests', { server_id: server.id }, proven)
+  const waiting = async () => (await b.call('GET', '/admin/workspace', b.cookie)).json().service_requests
+  const refuse = () => b.call('POST', '/admin/mcp/' + server.id + '/asks/grant-1/refuse', b.cookie, {})
+  // A copied token without its computer asks for nothing.
+  assert.equal((await ask(false)).statusCode >= 400, true)
+  const first = await ask()
+  assert.equal(first.statusCode, 202)
+  assert.deepEqual(first.json(), { server_id: server.id, server: 'Images', state: 'waiting' })
+  // Asking again is the same request, and asking gives nothing by itself.
+  await ask()
+  assert.deepEqual(
+    (await waiting()).map((w: Record<string, string>) => [w.server_id, w.grant_id, w.agent, w.host]),
+    [[server.id, 'grant-1', 'agent', 'laptop']],
+  )
+  assert.deepEqual((await c.agent('GET', '/v1/mcp/tools')).json(), [])
+
+  assert.equal((await refuse()).statusCode, 200)
+  assert.equal((await refuse()).statusCode, 409)
+  assert.equal((await ask()).json().state, 'refused')
+  assert.deepEqual(await waiting(), [])
+
+  // A day later it may be asked again; giving tools answers the request.
+  c.db.prepare('UPDATE mcp_asks SET created=?').run(Date.now() - 86400001)
+  assert.equal((await ask()).json().state, 'waiting')
+  const [tool] = server.tools
+  const given = await b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, {
+    grant_id: 'grant-1',
+    tools: [{ name: tool.name, digest: tool.digest }],
+  })
+  assert.equal(given.statusCode, 200)
+  assert.deepEqual(await waiting(), [])
+  assert.equal((await ask()).json().state, 'allowed')
+})
