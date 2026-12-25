@@ -75,7 +75,9 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 An agent is paired from a connected computer and added by the owner before it has any access
 (`POST /v1/agents/authorizations`, `POST /admin/agents`, `POST /v1/agents/token`). Its token answers `whoami`,
 `session`, `capabilities` (no operations) and `revoke`, only with that computer's proof, and is refused wherever a
-grant is needed. A refresh rotates both tokens. A retired refresh token presented again ends the token family it
+grant is needed. The owner may give it a connected service, with no provider account; `GET /v1/mcp/tools` lists what
+was given (nothing before that) and `POST /v1/mcp/calls` uses it. A call still waiting is not run once the access or
+the sign-in that made it has changed. A refresh rotates both tokens. A retired refresh token presented again ends the token family it
 belongs to. The legacy device routes do not know an agent's codes or tokens.
 
 ## Protocol version

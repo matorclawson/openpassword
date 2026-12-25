@@ -179,10 +179,13 @@
       "method": "GET",
       "path": "/v1/mcp/tools",
       "expect": {
-        "status": 401
+        "status": 200
       },
       "as": "requester",
-      "bearer": "Bearer ${access}"
+      "bearer": "Bearer ${access}",
+      "counts": {
+        "body": 0
+      }
     },
     {
       "op": "call",
