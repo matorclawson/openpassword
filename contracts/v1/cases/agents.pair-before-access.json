@@ -1,0 +1,245 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "renderer"
+      },
+      "save": {
+        "request": "body.pairing_id",
+        "device": "body.device_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 403
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      },
+      "body": {
+        "device_name": "no computer"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 428
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token",
+      "expect": {
+        "status": 400
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      },
+      "body": {
+        "device_code": "$device"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request"
+      },
+      "save": {
+        "agent": "body.agent_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 409
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/token",
+      "expect": {
+        "status": 400
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      },
+      "body": {
+        "device_code": "$device"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device"
+      },
+      "save": {
+        "access": "body.access_token",
+        "refresh": "body.refresh_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/session",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 403
+      },
+      "headers": {
+        "openpassword-protocol-version": "1",
+        "authorization": "Bearer ${access}"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/connections",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/mcp/tools",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/activity",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 400
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/revoke",
+      "expect": {
+        "status": 204
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}",
+      "body": {}
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token/refresh",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "refresh_token": "$refresh"
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import { personalVault } from './personal-vault.ts'
 import { sshBroker } from './ssh-broker.ts'
 import { hosts } from './hosts.ts'
 import { connectionMove } from './connection-move.ts'
+import { agents } from './agents.ts'
 import { bundles } from './bundles.ts'
 import { deposits } from './deposits.ts'
 import { secretAccess } from './secret-access.ts'
@@ -737,6 +738,17 @@ function createService(
     actor(g.id)
     return g
   }
+  const pairedAgents = agents(api, db, {
+    origin,
+    computer: hostAccess.identity,
+    session,
+    event,
+    actor,
+    tx,
+    seal,
+    open,
+    limit: countGrant,
+  })
   sshBroker(api, db, {
     session,
     grant,
@@ -781,6 +793,8 @@ function createService(
   }
   api.get('/v1/openapi.json', async () => httpContract)
   api.get('/v1/whoami', async (r) => {
+    const a = pairedAgents.authenticate(r)
+    if (a) return { agent_id: a.id, host_id: a.host, label: a.label, workspace: a.tenant }
     const g = grant(r)
     return {
       device_id: g.id,
@@ -886,11 +900,13 @@ function createService(
         '/v1/secrets/requests',
         '/v1/device/authorizations',
         '/v1/device/token',
+        '/v1/agents/authorizations',
+        '/v1/agents/token',
         '/v1/delegation/check',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =
-        (r.url.startsWith('/v1/device/') || ['/v1/bundles', '/v1/secrets/requests'].includes(r.url.split('?')[0])) &&
+        (/^\/v1\/(device|agents)\//.test(r.url) || ['/v1/bundles', '/v1/secrets/requests'].includes(r.url.split('?')[0])) &&
         r.headers['openpassword-host']
           ? hostAccess.identity(r)
           : null
@@ -1664,6 +1680,8 @@ function createService(
       fail(423, 'Workspace dispatch paused')
   }
   api.get('/v1/session', async (r) => {
+    const a = pairedAgents.authenticate(r)
+    if (a) return { agent_id: a.id, access_expires_at: iso(a.accessUntil) }
     const g = grant(r)
     return {
       device_id: g.id,
@@ -1673,6 +1691,9 @@ function createService(
     }
   })
   api.get('/v1/capabilities', async (r) => {
+    const a = pairedAgents.authenticate(r)
+    // An agent with no access yet may do nothing.
+    if (a) return { agent_id: a.id, label: a.label, operations: [] }
     const g = grant(r),
       c = conn(g.tenant, g.connection_id),
       ops: string[] = JSON.parse(g.ops)
@@ -2810,6 +2831,11 @@ function createService(
     })
   })
   api.post('/v1/device/revoke', async (r, reply) => {
+    const a = pairedAgents.authenticate(r)
+    if (a) {
+      pairedAgents.revoke(a)
+      return reply.code(204).send()
+    }
     const g = grant(r)
     tx(() => {
       run('UPDATE grants SET active=0 WHERE id=?', g.id)

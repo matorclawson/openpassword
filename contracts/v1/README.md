@@ -20,7 +20,7 @@ One JSON object per line in, one per line out, until end of input (which closes 
 | --- | --- | --- |
 | `open` | `dir` | |
 | `sign_in` | | `cookie`: a console owner session, before any administrator exists |
-| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers`, `as` (`requester` or `keeper`: speak with that enrolled host's proof, and the requester's bearer) (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body`. A successful `/v1/device/token` also returns `authorization` with the bearer header value. An invocation awaiting approval returns `approval_path`, the admin approval path for its execution. |
+| `call` | `cookie`, `method`, `path`, `body`, `key`, `headers`, `as` (`requester` or `keeper`: speak with that enrolled host's proof, and the requester's bearer), `bearer` (with `as`: this `Bearer …` value instead) (all but `method` and `path` optional) | `status`, `code`, `replayed`, `release_named` (the `OpenPassword-Release` header is present and is `X.Y.Z`, optionally with `+` and 12 hex digits), `body`. A successful `/v1/device/token` also returns `authorization` with the bearer header value. An invocation awaiting approval returns `approval_path`, the admin approval path for its execution. |
 | `linkedin_reply` | `how` (`created`, `lost`, `bad_receipt` or `wrong_status`) | The synthetic provider serves one reply on the next LinkedIn post attempt. |
 | `linkedin_requests` | | `requests`: JSON bodies sent to the fixture's LinkedIn Posts endpoint, in dispatch order, since this driver started. |
 | `drain` | | the broker now refuses new requests, as before an upgrade |
@@ -69,6 +69,14 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 | `write_in_progress` | 409 | The first attempt is still running. |
 | `write_outcome_unknown` | 409 | The first attempt was interrupted or failed with a server error. It is not run again. |
 | `write_answer_expired` | 409 | The first attempt was answered, with success or refusal, and the answer is no longer kept. |
+
+## Agents
+
+An agent is paired from a connected computer and added by the owner before it has any access
+(`POST /v1/agents/authorizations`, `POST /admin/agents`, `POST /v1/agents/token`). Its token answers `whoami`,
+`session`, `capabilities` (no operations) and `revoke`, only with that computer's proof, and is refused wherever a
+grant is needed. A refresh rotates both tokens. A retired refresh token presented again ends the token family it
+belongs to. The legacy device routes do not know an agent's codes or tokens.
 
 ## Protocol version
 

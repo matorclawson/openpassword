@@ -385,7 +385,8 @@ async function handle(q: any): Promise<any> {
     if (q.as !== undefined) {
       const host = fixture!.hosts[q.as]
       const body = q.body === undefined ? '' : JSON.stringify(q.body),
-        bearer = q.as === 'requester' ? 'Bearer ' + fixture!.bearer : '',
+        // `bearer`, when a case names one, is signed and sent in place of the requester's own.
+        bearer = q.bearer ?? (q.as === 'requester' ? 'Bearer ' + fixture!.bearer : ''),
         time = String(Date.now()),
         nonce = randomBytes(16).toString('base64url')
       const fingerprint = sha(JSON.stringify([origin, q.method, q.path, sha(bearer), sha(body)]))

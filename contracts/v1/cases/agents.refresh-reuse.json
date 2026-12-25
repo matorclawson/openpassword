@@ -1,0 +1,156 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "renderer"
+      },
+      "save": {
+        "request": "body.pairing_id",
+        "device": "body.device_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request"
+      },
+      "save": {
+        "agent": "body.agent_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device"
+      },
+      "save": {
+        "access": "body.access_token",
+        "refresh": "body.refresh_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token/refresh",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "refresh_token": "$refresh"
+      },
+      "save": {
+        "next": "body.access_token",
+        "again": "body.refresh_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "Bearer ${next}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token/refresh",
+      "expect": {
+        "status": 403
+      },
+      "headers": {
+        "openpassword-protocol-version": "1"
+      },
+      "body": {
+        "refresh_token": "$refresh"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "Bearer ${next}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token/refresh",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "refresh_token": "$refresh"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${next}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token/refresh",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "refresh_token": "$again"
+      }
+    }
+  ]
+}
