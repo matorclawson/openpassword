@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`/health` names the release.** Beside `status` it now carries `version` (the release tag), `commit` and `released_at` (the time of the tagged commit). A source checkout answers `null` for the last two.
+
 ## 0.5.14 · 2026-12-25
 
 - **Add agent no longer does nothing on a wide screen.** Where the tool switchboard is already open beside a connected service, the button is gone and the page says to pick the agent there.

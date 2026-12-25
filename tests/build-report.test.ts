@@ -86,6 +86,8 @@ test('/health carries the build, one release header names it, and the op names s
   const health = await app.inject('/health')
   assert.equal(health.statusCode, 200)
   assert.deepEqual(health.json().build, packaged)
+  const { version, commit: running, released_at } = health.json()
+  assert.deepEqual({ version, commit: running, released_at }, { version: 'v9.9.9', commit, released_at: '2025-10-09T08:53:20.000Z' })
   assert.equal(health.json().contract, undefined)
   assert.doesNotMatch(health.body, /secret-path|lockfile|node_binary/)
   // One canonical release identity: the existing header, and no second one.
