@@ -31,7 +31,7 @@ export function ServiceAsk({ service, ask, request, done }: { service: Service; 
       </strong>
       <small>From {ask.host}</small>
       <label>
-        Access
+        Access{' '}
         <select value={full ? 'full' : 'read'} onChange={(e) => F(e.target.value === 'full')}>
           {!!reading.length && <option value="read">Read-only: {reading.length} tools, never asks you</option>}
           <option value="full">Full access: {service.tools.length} tools, asks you before changes</option>
