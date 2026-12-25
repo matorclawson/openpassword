@@ -8,6 +8,8 @@ import { request } from '../console/api'
 import { actionButton as btn } from '../console/parts'
 import type { Approval, Workspace } from '../console/types'
 import { KeyAccess } from '../key-access'
+import { ServiceAsk } from '../service-asks'
+import { useServices } from '../services'
 
 export function Approvals({
   w,
@@ -34,6 +36,9 @@ export function Approvals({
 }) {
   // Pairing requests wait for the same people as everything else here; a viewer answers none of them.
   const pairing = w.role === 'viewer' ? [] : w.requests
+  const asked = w.service_requests ?? []
+  // The services are read for their tools, and again whenever what is asked changes.
+  const services = useServices(request, asked.length > 0, asked.map((a) => a.server_id + a.grant_id).join())
   return (
     <>
       {linked &&
@@ -48,6 +53,23 @@ export function Approvals({
       {w.role === 'owner' && (
         <KeyAccess busy={busy} request={request} work={work} reload={load} />
       )}
+      {asked.map((a) => {
+        const service = services.servers?.find((s) => s.id === a.server_id)
+        return (
+          service && (
+            <ServiceAsk
+              key={a.server_id + a.grant_id}
+              service={service}
+              ask={a}
+              request={request}
+              done={async () => {
+                await load()
+                await services.load()
+              }}
+            />
+          )
+        )
+      })}
       {pairing.map((r) => (
         <article key={r.id} id={requestAnchor(r.id)}>
           <div className="grow">
@@ -79,7 +101,7 @@ export function Approvals({
             .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
             .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
             .map(approvalCard)
-        ) : w.key_requests?.length || w.host_requests?.length || pairing.length ? null : (
+        ) : w.key_requests?.length || w.host_requests?.length || pairing.length || asked.length ? null : (
           <div className="empty">
             <ShieldCheck />
             <h3>No pending requests</h3>

@@ -152,7 +152,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   db.exec(`CREATE TABLE IF NOT EXISTS mcp_servers(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,label TEXT NOT NULL,url TEXT NOT NULL,secret TEXT NOT NULL,tools TEXT NOT NULL,listed INTEGER,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS mcp_states(id TEXT PRIMARY KEY,session TEXT NOT NULL,tenant TEXT NOT NULL,expires INTEGER NOT NULL,envelope TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS mcp_grants(grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,digest TEXT NOT NULL,ask INTEGER NOT NULL,daily_cap INTEGER NOT NULL,PRIMARY KEY(grant_id,server,tool));
-    CREATE TABLE IF NOT EXISTS mcp_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,arguments TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,UNIQUE(grant_id,idem))`)
+    CREATE TABLE IF NOT EXISTS mcp_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,arguments TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,UNIQUE(grant_id,idem));
+    CREATE TABLE IF NOT EXISTS mcp_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(grant_id,server))`)
   // A call that was on its way when the broker stopped has no known outcome.
   db.exec("UPDATE mcp_calls SET state='unknown' WHERE state='sending'")
   const callback = origin + '/api/oauth/mcp/callback'
@@ -585,6 +586,59 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     }
   }
 
+  // An agent that was given the service's reference asks to use it. It learns the service's name and nothing else; the
+  // tools are the owner's to give, on their own page. Asking again is the same request.
+  api.post('/v1/mcp/access-requests', async (r, reply) => {
+    const g = agent(r),
+      b = z.object({ server_id: z.string().min(1).max(100) }).strict().parse(r.body),
+      row = mine(g.tenant, b.server_id),
+      server = String(row.id)
+    const answer = (state: string) => ({ server_id: server, server: String(row.label), state })
+    // Allowed means a call would be taken now: a tool that changed since the owner gave it does not count.
+    const offered = new Set(toolsOf(row).map((t) => t.name + ' ' + t.digest))
+    if (
+      db
+        .prepare('SELECT tool,digest FROM mcp_grants WHERE grant_id=? AND server=?')
+        .all(g.id, server)
+        .some((m) => offered.has(m.tool + ' ' + m.digest))
+    )
+      return answer('allowed')
+    const asked = db.prepare('SELECT state,created FROM mcp_asks WHERE grant_id=? AND server=?').get(g.id, server)
+    // A refusal stands for a day, and so does a request nobody has answered.
+    const live = !!asked && Number(asked.created) > Date.now() - PENDING_FOR
+    if (live && asked!.state === 'refused') return answer('refused')
+    if (!live)
+      tx(() => {
+        db.prepare("INSERT OR REPLACE INTO mcp_asks VALUES(?,?,'waiting',?)").run(g.id, server, Date.now())
+        event(g.tenant, 'Remote MCP access asked for', server)
+      })
+    return reply.code(202).send(answer('waiting'))
+  })
+  // What waits for the owner: requests of agent access that still stands and still sits on a connected computer.
+  const asks = (tenant: string) =>
+    db
+      .prepare(
+        "SELECT a.grant_id,a.server AS server_id,s.label AS server,g.label AS agent,h.label AS host,a.created FROM mcp_asks a JOIN mcp_servers s ON s.id=a.server JOIN grants g ON g.id=a.grant_id JOIN host_grants hg ON hg.grant_id=g.id JOIN cli_hosts h ON h.id=hg.host WHERE s.tenant=? AND g.tenant=s.tenant AND g.active=1 AND g.expires>? AND h.revoked=0 AND a.state='waiting' AND a.created>? ORDER BY a.created,a.grant_id",
+      )
+      .all(tenant, Date.now(), Date.now() - PENDING_FOR)
+  api.post('/admin/mcp/:id/asks/:grant/refuse', async (r) => {
+    const s = owner(r),
+      row = mine(s.tenant, target(r)),
+      grantId = (r.params as { grant: string }).grant,
+      // The time of the request the owner was shown: a later request is not the one being refused.
+      { asked } = z.object({ asked: z.number().int() }).strict().parse(r.body)
+    tx(() => {
+      if (
+        !db
+          .prepare("UPDATE mcp_asks SET state='refused',created=? WHERE grant_id=? AND server=? AND state='waiting' AND created=? AND created>?")
+          .run(Date.now(), grantId, String(row.id), asked, Date.now() - PENDING_FOR).changes
+      )
+        fail(409, 'That request is not waiting')
+      event(s.tenant, 'Remote MCP access refused', grantId)
+    })
+    return { ok: true }
+  })
+
   api.post('/v1/mcp/calls', async (r, reply) => {
     const g = agent(r),
       b = z
@@ -672,6 +726,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       b = z
         .object({
           grant_id: z.string().min(1).max(100),
+          // When the answer is to a request: the time of the request the owner was shown.
+          asked: z.number().int().optional(),
           tools: z
             .array(
               z
@@ -697,6 +753,12 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       fail(409, 'Choose agent access that is bound to a connected computer')
     const offered = new Map(toolsOf(row).map((t) => [t.name, t]))
     tx(() => {
+      // An answer gives nothing once its request is refused, over, already answered or replaced by a later one.
+      if (
+        b.asked !== undefined &&
+        !asks(s.tenant).some((a) => a.grant_id === b.grant_id && a.server_id === row.id && a.created === b.asked)
+      )
+        fail(409, 'That request is not waiting')
       db.prepare('DELETE FROM mcp_grants WHERE grant_id=? AND server=?').run(b.grant_id, String(row.id))
       for (const t of b.tools) {
         // The owner allows what was on their screen, not what the server offers by now.
@@ -711,6 +773,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
           t.daily_cap,
         )
       }
+      db.prepare('DELETE FROM mcp_asks WHERE grant_id=? AND server=?').run(b.grant_id, String(row.id))
       event(s.tenant, 'Remote MCP tools allowed', b.grant_id)
     })
     return { ok: true }
@@ -752,6 +815,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
             'SELECT m.grant_id,m.tool,m.digest,m.ask,m.daily_cap,g.label FROM mcp_grants m JOIN grants g ON g.id=m.grant_id WHERE m.server=? AND g.active=1 ORDER BY g.label,m.tool',
           )
           .all(String(row.id)),
+        asks: asks(s.tenant).filter((a) => a.server_id === row.id),
         pending: db
           .prepare(
             "SELECT c.id,c.tool,c.hash,c.arguments,c.created,g.label AS agent FROM mcp_calls c JOIN grants g ON g.id=c.grant_id WHERE c.server=? AND c.state='pending' ORDER BY c.created",
@@ -869,11 +933,12 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     const s = owner(r),
       row = mine(s.tenant, target(r))
     tx(() => {
-      for (const table of ['mcp_grants', 'mcp_calls'])
+      for (const table of ['mcp_grants', 'mcp_calls', 'mcp_asks'])
         db.prepare('DELETE FROM ' + table + ' WHERE server=?').run(String(row.id))
       db.prepare('DELETE FROM mcp_servers WHERE id=?').run(String(row.id))
       event(s.tenant, 'Remote MCP server removed', String(row.id))
     })
     return { ok: true }
   })
+  return { asks }
 }

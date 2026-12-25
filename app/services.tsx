@@ -1,6 +1,7 @@
 'use client'
 // Connected services (remote MCP servers) as vault items: a row in the vault list, a page that says who can use it, and
 // one drawer that says which tools an agent may call.
+import { ServiceAsk } from './service-asks'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Plug, Plus, X } from 'lucide-react'
 
@@ -15,7 +16,9 @@ export type Service = {
   tools: Tool[]
   grants: Given[]
   pending: Pending[]
+  asks: Ask[]
 }
+export type Ask = { grant_id: string; agent: string; host: string; created: number }
 export type Agent = { id: string; label: string; host?: string }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
@@ -39,7 +42,7 @@ const hostOf = (url: string) => new URL(url).host
 const calls = (typed: string) => Math.max(1, Math.min(10000, Math.trunc(Number(typed)) || 1))
 const count = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
 
-export function useServices(request: Request, enabled: boolean, revision: number) {
+export function useServices(request: Request, enabled: boolean, revision: number | string) {
   const [servers, S] = useState<Service[]>(),
     [error, E] = useState('')
   const load = useCallback(async () => {
@@ -79,7 +82,9 @@ export function ServiceRow({ service, current }: { service: Service; current: bo
           <strong>{service.label}</strong>
           <small>Connected service · {agents ? count(agents, 'agent') : 'no agents yet'}</small>
         </span>
-        {service.pending.length > 0 && <span className="pill warn">{service.pending.length} waiting</span>}
+        {service.pending.length + service.asks.length > 0 && (
+          <span className="pill warn">{service.pending.length + service.asks.length} waiting</span>
+        )}
       </a>
     </div>
   )
@@ -98,11 +103,13 @@ export function ServiceDetail({
   agents,
   request,
   reload,
+  actions,
 }: {
   service: Service
   agents: Agent[]
   request: Request
   reload: () => Promise<void>
+  actions?: React.ReactNode
 }) {
   const [drawer, D] = useState<string | null>(null),
     [saved, V] = useState(''),
@@ -152,15 +159,19 @@ export function ServiceDetail({
           <small>Signed in · {hostOf(service.url)}</small>
         </div>
       </div>
+      {actions}
       {saved && (
         <p className="savedNote" role="status">
           {saved}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {service.pending.length > 0 && (
+      {service.pending.length + service.asks.length > 0 && (
         <section>
           <h2>Waiting for you</h2>
+          {service.asks.map((a) => (
+            <ServiceAsk key={a.grant_id} service={service} ask={a} request={request} done={reload} />
+          ))}
           {service.pending.map((c) => (
             <div className="serviceCard" key={c.id}>
               <strong>

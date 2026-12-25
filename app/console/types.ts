@@ -56,6 +56,8 @@ export type Workspace = {
   approvals: Approval[]
   deposits: DepositView[]
   key_requests?: unknown[]
+  // Agents asking to use a connected service.
+  service_requests?: { grant_id: string; server_id: string; server: string; agent: string; host: string; created: number }[]
   // Computers this workspace removed that ask again, proven by their old key.
   host_requests?: { id: string; label: string; code: string; replaces: string; expires: number }[]
   events: { action: string; subject: string; at: number; actor: string }[]
