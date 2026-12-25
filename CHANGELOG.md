@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/health` names the release,** on the console and the broker. Beside `status` it now carries `version` (the release tag), `commit` and `released_at` (the time of the tagged commit). A source checkout answers `null` for the last two.
 - **Ask for a connected service the way you ask for a key.** A service now has **Copy reference**. An agent that has access runs `openpassword request <reference>`; the request waits in Approvals and on the service's page, where you allow Read-only or Full access, or refuse.
 
 ## 0.5.14 · 2026-12-25

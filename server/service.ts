@@ -1010,6 +1010,11 @@ function createService(
             : 'ok',
     drain_supported: true,
     in_flight: inFlight,
+    // What runs here, by release tag. The time is the tagged commit's, which a reproducible build can carry.
+    version: 'v' + build.version,
+    commit: build.state === 'packaged' ? build.commit : null,
+    released_at:
+      build.state === 'packaged' && build.source_epoch !== null ? new Date(build.source_epoch * 1000).toISOString() : null,
     build,
   }))
   // The connector operations this build knows are shown to the owner only: the surface is not published.
