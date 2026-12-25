@@ -93,7 +93,7 @@ const user = (i: number) =>
   i % 5 === 0 ? '' : i % 7 === 0 ? 'very.long.service.account.name.for.automation+' + i + '@subsidiary.example-organisation.com' : 'seat' + i + '@example.com'
 
 const named = { items: [] as { id: string; title: string }[], accounts: [] as string[], services: [] as { id: string; label: string; tools: number; agents: number }[] }
-const counts = { credentials: 0, providerAccounts: 0, mcpServices: 0, agents: 0, approvalRequests: 0, mcpToolGrants: 0 }
+const counts = { credentials: 0, providerAccounts: 0, mcpServices: 0, agents: 0, approvalRequests: 0, mcpToolGrants: 0, serviceRequests: 0 }
 
 async function populate(page: Page) {
   const providers = ['github_read', 'openai', 'loops']
@@ -154,6 +154,13 @@ async function populate(page: Page) {
       await post(page, '/admin/mcp/' + s.id + '/grants', { grant_id: ids[a], tools: toolsOf(s.tools).slice(0, 8).map((t) => ({ name: t.name, digest: t.digest })) })
       counts.mcpToolGrants++
     }
+  // Three agents asking to use the first service, which nobody has yet.
+  const asking = new DatabaseSync(join(dir, 'vault.sqlite'))
+  for (const [n, id] of ids.slice(30, 33).entries()) {
+    asking.prepare("INSERT INTO mcp_asks VALUES(?,?,'waiting',?)").run(id, named.services[0].id, Date.now() - n)
+    counts.serviceRequests++
+  }
+  asking.close()
   return waiting
 }
 
