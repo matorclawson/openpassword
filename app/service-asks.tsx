@@ -45,7 +45,7 @@ export function ServiceAsk({ service, ask, request, done }: { service: Service; 
           className="primary"
           disabled={busy || !tools.length}
           onClick={() =>
-            void answer('/grants', { grant_id: ask.grant_id, tools: tools.map((t) => ({ name: t.name, digest: t.digest })) })
+            void answer('/grants', { grant_id: ask.grant_id, asked: ask.created, tools: tools.map((t) => ({ name: t.name, digest: t.digest })) })
           }
         >
           Allow

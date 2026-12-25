@@ -18,7 +18,7 @@ export type Service = {
   pending: Pending[]
   asks: Ask[]
 }
-export type Ask = { grant_id: string; agent: string; host: string }
+export type Ask = { grant_id: string; agent: string; host: string; created: number }
 export type Agent = { id: string; label: string; host?: string }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
