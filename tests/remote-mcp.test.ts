@@ -661,3 +661,33 @@ test('a paired agent with nothing yet asks for a service by its id, and learns o
   assert.equal((await waiting()).length, 0)
   assert.equal((await ask()).statusCode, 401)
 })
+
+test('a call approved under one sign-in is not run by the next', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const c = computer(b)
+  t.after(() => c.db.close())
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  const signIn = async (agent_id?: string) => {
+    const asked = (await c.as('', 'POST', '/v1/agents/authorizations', { device_name: 'renderer', ...(agent_id ? { agent_id } : {}) })).json()
+    const approved = (await b.call('POST', '/admin/agents', b.cookie, { request: asked.pairing_id })).json()
+    const issued = (await c.as('', 'POST', '/v1/agents/token', { device_code: asked.device_code })).json()
+    return { id: approved.agent_id as string, token: issued.access_token as string }
+  }
+  const first = await signIn()
+  await b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, {
+    grant_id: first.id,
+    tools: server.tools.map(({ name, digest }: { name: string; digest: string }) => ({ name, digest })),
+  })
+  const call = (token: string) =>
+    c.as(token, 'POST', '/v1/mcp/calls', { server_id: server.id, tool: 'generate_image', arguments: {}, idempotency_key: 'one' })
+  assert.equal((await call(first.token)).json().state, 'pending')
+  const [waiting] = (await b.call('GET', '/admin/mcp', b.cookie)).json()[0].pending
+  await b.call('POST', '/admin/mcp/calls/' + waiting.id + '/approve', b.cookie, { shown_sha256: waiting.hash })
+
+  const later = await signIn(first.id)
+  assert.equal(later.id, first.id)
+  assert.equal((await call(first.token)).statusCode, 401)
+  assert.equal((await call(later.token)).json().state, 'expired')
+  assert.equal(b.state.calls.length, 0)
+})
