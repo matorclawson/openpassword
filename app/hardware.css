@@ -579,12 +579,13 @@ html[data-palette='dark'] .identity {
     color: var(--ink);
     z-index: 2;
   }
-  .desk .canvas:has(.switchboard) {
+  .desk .canvas:has(> .vaultSplit) {
     max-width: none;
     margin: 0;
     padding: 0 400px 0 0;
   }
-  .desk .canvas:has(.switchboard) .vaultSplit {
+  /* Every item keeps the third pane's room, so the list stays put when one has a switchboard. */
+  .desk .canvas .vaultSplit {
     grid-template-columns: 300px minmax(0, 1fr);
   }
   .switchboard > header::before {

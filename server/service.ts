@@ -1411,6 +1411,7 @@ function createService(
       ),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
+      service_requests: s.role === 'owner' ? mcp.asks(t) : [],
       host_requests: s.role === 'owner' ? hostAccess.returning(t) : [],
       version: releasePackage.version,
       // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
@@ -2656,7 +2657,7 @@ function createService(
       return c
     },
   })
-  remoteMcp(api, db, {
+  const mcp = remoteMcp(api, db, {
     origin,
     // Resolved and checked at the moment of sending, like a stored-key call; a test's transport is used after the check.
     outbound: async (url, init) => {

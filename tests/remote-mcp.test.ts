@@ -474,3 +474,74 @@ test('openpassword mcp offers the allowed tools under the server name and keeps 
   assert.match(JSON.stringify((await ask()).content), /made/)
   assert.equal(keys[0], keys[1])
 })
+
+test('an agent asks for a service by its id; it waits until the owner allows or refuses', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const c = computer(b)
+  t.after(() => c.db.close())
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  const ask = (proven = true) => c.agent('POST', '/v1/mcp/access-requests', { server_id: server.id }, proven)
+  const waiting = async () => (await b.call('GET', '/admin/workspace', b.cookie)).json().service_requests
+  const refuse = async (asked?: number) =>
+    b.call('POST', '/admin/mcp/' + server.id + '/asks/grant-1/refuse', b.cookie, {
+      asked: asked ?? (await waiting())[0]?.created ?? 0,
+    })
+  // A copied token without its computer asks for nothing.
+  assert.equal((await ask(false)).statusCode >= 400, true)
+  const first = await ask()
+  assert.equal(first.statusCode, 202)
+  assert.deepEqual(first.json(), { server_id: server.id, server: 'Images', state: 'waiting' })
+  // Asking again is the same request, and asking gives nothing by itself.
+  await ask()
+  assert.deepEqual(
+    (await waiting()).map((w: Record<string, string>) => [w.server_id, w.grant_id, w.agent, w.host]),
+    [[server.id, 'grant-1', 'agent', 'laptop']],
+  )
+  assert.deepEqual((await c.agent('GET', '/v1/mcp/tools')).json(), [])
+
+  assert.equal((await refuse()).statusCode, 200)
+  assert.equal((await refuse()).statusCode, 409)
+  assert.equal((await ask()).json().state, 'refused')
+  assert.deepEqual(await waiting(), [])
+
+  // A day later it may be asked again; giving tools answers the request.
+  c.db.prepare('UPDATE mcp_asks SET created=?').run(Date.now() - 86400001)
+  assert.equal((await ask()).json().state, 'waiting')
+  const [tool] = server.tools
+  const allow = (asked: number) =>
+    b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, {
+      grant_id: 'grant-1',
+      asked,
+      tools: [{ name: tool.name, digest: tool.digest }],
+    })
+  const held = () => c.db.prepare('SELECT count(*) AS n FROM mcp_grants').get()!.n
+  // An answer to a request that was refused, or that has run out, gives nothing.
+  const [{ created: shown }] = await waiting()
+  // A card drawn for an earlier request refuses nothing.
+  assert.equal((await refuse(shown - 1)).statusCode, 409)
+  assert.equal((await waiting()).length, 1)
+  assert.equal((await refuse()).statusCode, 200)
+  assert.equal((await allow(shown)).statusCode, 409)
+  c.db.prepare('UPDATE mcp_asks SET created=?').run(Date.now() - 86400001)
+  assert.equal((await ask()).json().state, 'waiting')
+  assert.equal((await allow(shown - 1)).statusCode, 409)
+  const old = Date.now() - 86400001
+  c.db.prepare('UPDATE mcp_asks SET created=?').run(old)
+  assert.equal((await allow(old)).statusCode, 409)
+  assert.equal((await refuse()).statusCode, 409)
+  assert.equal(held(), 0)
+
+  assert.equal((await ask()).json().state, 'waiting')
+  const [{ created }] = await waiting()
+  assert.equal((await allow(created)).statusCode, 200)
+  assert.deepEqual(await waiting(), [])
+  assert.equal((await ask()).json().state, 'allowed')
+  // The same answer twice finds nothing waiting.
+  assert.equal((await allow(created)).statusCode, 409)
+
+  // A tool that changed since it was given cannot be called, so asking is a request again.
+  c.db.prepare('UPDATE mcp_grants SET digest=?').run('0'.repeat(64))
+  assert.equal((await ask()).json().state, 'waiting')
+  assert.equal((await waiting()).length, 1)
+})

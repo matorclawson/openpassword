@@ -419,7 +419,14 @@ export function VaultReader({
           )
         ) : id && isService(id) ? (
           service ? (
-            <ServiceDetail key={id} service={service} agents={agents} request={request} reload={services.load} />
+            <ServiceDetail
+              key={id}
+              service={service}
+              agents={agents}
+              request={request}
+              reload={services.load}
+              actions={<CopyReference title={service.label} id={service.id} workspace={workspace} className="itemRef" />}
+            />
           ) : (
             <p role="status">{services.servers ? 'This service is not here.' : 'Loading…'}</p>
           )

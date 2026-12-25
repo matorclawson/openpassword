@@ -155,14 +155,17 @@ async function populate(page: Page) {
     await grant('studio-' + n, loops, ['loops.newsletter.create_campaign'])
     seats.push('studio-' + n)
   }
+  // One more agent on the computer, which asks for the connected service below.
+  await grant('studio-sound', loops, ['loops.newsletter.create_campaign'])
   const db = new DatabaseSync(join(dir, 'vault.sqlite'))
   const tenant = String((db.prepare('SELECT tenant FROM grants LIMIT 1').get() as any).tenant)
   db.prepare('INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub,revoked) VALUES(?,?,?,?,?,?,0)').run('host_fixture', tenant, 'Studio Mac mini', null, 4102444800000, 'fixture')
-  for (const label of seats)
+  for (const label of [...seats, 'studio-sound'])
     db.prepare('INSERT INTO host_grants SELECT id,? FROM grants WHERE label=?').run('host_fixture', label)
   const names = ['generate_image','edit_image','vectorize_image','remove_background','replace_background','crisp_upscale','creative_upscale','create_style','list_styles','get_user','list_models','mix_images','outpaint','inpaint','erase_region','generate_mockup','upscale_video','explore_styles','image_to_prompt','list_jobs','get_job','list_projects','get_project','account_balance']
   const tools = names.map((n, i) => ({ name: n, description: 'Example description of what ' + n.replace(/_/g, ' ') + ' does, as the server words it, with its limits and the formats it accepts.', digest: String(i).padStart(64, '0'), read_only: /^(list|get|account)/.test(n), input_schema: { type: 'object' } }))
   db.prepare('INSERT INTO mcp_servers VALUES(?,?,?,?,?,?,?,?)').run('mcp_fixture', tenant, 'Recraft', 'https://mcp.recraft.ai/mcp', 'unused', JSON.stringify(tools), Date.now(), Date.now())
+  db.prepare("INSERT INTO mcp_asks SELECT id,'mcp_fixture','waiting',? FROM grants WHERE label='studio-sound'").run(Date.now())
   db.close()
 }
 
