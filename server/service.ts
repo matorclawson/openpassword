@@ -740,7 +740,7 @@ function createService(
   }
   const pairedAgents = agents(api, db, {
     origin,
-    computer: hostAccess.identity,
+    computer: (r) => hostAccess.identity(r) ?? null,
     session,
     event,
     actor,
