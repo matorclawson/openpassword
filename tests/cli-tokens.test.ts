@@ -78,4 +78,25 @@ test('a refreshed pair is kept when the call after it fails: the retired token i
     '/v1/device/revoke Bearer second-access',
   ])
   assert.equal(stored(), undefined)
+
+  // Another process pairs the profile again between the refresh and the revoke. The trigger stands in for it.
+  const pairing = (device_id: string, name: string, expires: number) =>
+    JSON.stringify({
+      device_id,
+      access_token: name + '-access',
+      refresh_token: name + '-refresh',
+      access_expires_at: new Date(expires).toISOString(),
+      refresh_expires_at: new Date(Date.now() + 86400000).toISOString(),
+    })
+  db.prepare('INSERT INTO identities VALUES(?,?)').run(origin, pairing('device-example', 'first', Date.now() - 1000))
+  const replacement = pairing('device-replacement', 'replacement', Date.now() + 600000)
+  db.exec(
+    'CREATE TRIGGER repair AFTER INSERT ON identities BEGIN UPDATE identities SET tokens=\'' +
+      replacement +
+      '\' WHERE origin=NEW.origin; END',
+  )
+  seen.length = 0
+  assert.notEqual(await revoke(), 0)
+  assert.deepEqual(seen, ['refresh first-refresh'])
+  assert.equal(String(stored()!.tokens), replacement)
 })
