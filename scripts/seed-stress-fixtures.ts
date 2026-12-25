@@ -1,4 +1,4 @@
-// ADR-002 stress fixture: a scratch installation with 1,000+ vault items, 40 agents and 250 approval requests, then
+// Stress fixture: a scratch installation with 1,000+ vault items, 40 agents and 250 approval requests, then
 // screenshots of it and the list column measured while moving between item types. Nothing here reaches a provider or
 // an existing vault: the data directory is temporary and the broker's outbound transport is replaced.
 // After `make build`:
@@ -83,14 +83,14 @@ async function agent(token: string, path: string, body: object, key?: string) {
 
 
 // Lengths and scripts cycle by index, so every run makes the same vault.
-const words = ['API', 'Evaluación anual de proveedores', 'Münster Straßenbau Verwaltung', '日本語のサービス鍵', 'rod-benchmark-key',
+const words = ['API', 'Evaluación anual de proveedores', 'Münster Straßenbau Verwaltung', '日本語のサービス鍵', 'benchmark-key',
   'prod_read_replica_eu_central_1_reporting_credential_do_not_rotate_without_ticket', 'DNS', 'Newsletter delivery']
 const title = (i: number) => {
   const base = words[i % words.length] + ' ' + String(i).padStart(4, '0')
   return i % 25 === 0 ? (base + ' · billing and reconciliation for the international editorial desk and its partners').slice(0, 110) : base
 }
 const user = (i: number) =>
-  i % 5 === 0 ? '' : i % 7 === 0 ? 'very.long.service.account.name.for.automation+' + i + '@subsidiary.example-organisation.com' : 'seat' + i + '@example.com'
+  i % 5 === 0 ? '' : i % 7 === 0 ? 'very.long.service.account.name.for.automation+' + i + '@subsidiary.example-organisation.com' : 'user' + i + '@example.com'
 
 const named = { items: [] as { id: string; title: string }[], accounts: [] as string[], services: [] as { id: string; label: string; tools: number; agents: number }[] }
 const counts = { credentials: 0, providerAccounts: 0, mcpServices: 0, agents: 0, approvalRequests: 0, mcpToolGrants: 0, serviceRequests: 0 }
@@ -114,7 +114,7 @@ async function populate(page: Page) {
   const loops = connections[2]
   const tokens: { token: string; label: string }[] = []
   for (let i = 0; i < 40; i++) {
-    const label = i % 4 === 0 ? 'dt-animationstudio-director-of-photography-seat-' + i : i % 3 === 0 ? 'studio-cast-' + i : 'seat-' + i
+    const label = i % 4 === 0 ? 'international-editorial-desk-photography-assistant-' + i : i % 3 === 0 ? 'studio-cast-' + i : 'agent-' + i
     const made = await post(page, '/admin/grants', { label, connection_id: loops, operations: ['loops.newsletter.create_campaign'], hours: 168 })
     tokens.push({ token: made.access_token, label })
     counts.agents++
