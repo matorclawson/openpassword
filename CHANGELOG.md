@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.14 · 2026-12-25
+
+- **Add agent no longer does nothing on a wide screen.** Where the tool switchboard is already open beside a connected service, the button is gone and the page says to pick the agent there.
+- **A restart reads as a restart.** While an upgrade restarts the service, Settings shows **Restarting — reconnecting…** and keeps looking, instead of a `JSON.parse` error. Reads are tried again, and an answer the console cannot read is named in plain words.
+
 ## 0.5.13 · 2026-12-24
 
 - **Upgrade from Settings works.** An upgrade started there failed and rolled back with `Unexpected entry in the state directory: updates`: the vault copy taken before the new release starts refused the folder the download is staged in. The copy now leaves that folder out. The fix ships in the new release's own upgrader, so an install on 0.5.11 can take 0.5.13 from Settings with no manual step.
