@@ -80,6 +80,9 @@ async function tokens(revoke = false) {
   if (!revoke) return current
   return identity(async (latest, save) => {
     if (!latest) throw unpaired()
+    // The lock was let go in between: only the access that was asked about is revoked.
+    if (latest.device_id !== current.device_id)
+      throw Error('This profile was paired again while revoking, so nothing was revoked. Run openpassword revoke again.')
     await agentClient(latest.access_token).request('/v1/device/revoke', {})
     save(null)
     return latest
