@@ -609,18 +609,22 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
 
   // An agent that was given the service's reference asks to use it. It learns the service's name and nothing else; the
   // tools are the owner's to give, on their own page. Asking again is the same request.
+  // An agent of its own record may ask while it holds nothing: the request is kept under the agent.
   api.post('/v1/mcp/access-requests', async (r, reply) => {
-    const g = agent(r),
+    const a = deps.agents.authenticate(r)
+    if (a && paused(a.tenant)) fail(403, 'Access is paused')
+    const g = a ?? agent(r),
       b = z.object({ server_id: z.string().min(1).max(100) }).strict().parse(r.body),
       row = mine(g.tenant, b.server_id),
-      server = String(row.id)
+      server = String(row.id),
+      holder = a ? deps.agents.serviceGrant(a.id, server)?.id : g.id
     const answer = (state: string) => ({ server_id: server, server: String(row.label), state })
     // Allowed means a call would be taken now: a tool that changed since the owner gave it does not count.
     const offered = new Set(toolsOf(row).map((t) => t.name + ' ' + t.digest))
     if (
       db
         .prepare('SELECT tool,digest FROM mcp_grants WHERE grant_id=? AND server=?')
-        .all(g.id, server)
+        .all(String(holder ?? ''), server)
         .some((m) => offered.has(m.tool + ' ' + m.digest))
     )
       return answer('allowed')
@@ -639,9 +643,11 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   const asks = (tenant: string) =>
     db
       .prepare(
-        "SELECT a.grant_id,a.server AS server_id,s.label AS server,g.label AS agent,h.label AS host,a.created FROM mcp_asks a JOIN mcp_servers s ON s.id=a.server JOIN grants g ON g.id=a.grant_id JOIN host_grants hg ON hg.grant_id=g.id JOIN cli_hosts h ON h.id=hg.host WHERE s.tenant=? AND g.tenant=s.tenant AND g.active=1 AND g.expires>? AND h.revoked=0 AND a.state='waiting' AND a.created>? ORDER BY a.created,a.grant_id",
+        "SELECT a.grant_id,a.server AS server_id,s.label AS server,g.label AS agent,h.label AS host,a.created FROM mcp_asks a JOIN mcp_servers s ON s.id=a.server JOIN grants g ON g.id=a.grant_id JOIN host_grants hg ON hg.grant_id=g.id JOIN cli_hosts h ON h.id=hg.host WHERE s.tenant=? AND g.tenant=s.tenant AND g.active=1 AND g.expires>? AND h.revoked=0 AND a.state='waiting' AND a.created>?" +
+          " UNION ALL SELECT a.grant_id,a.server,s.label,g.label,h.label,a.created FROM mcp_asks a JOIN mcp_servers s ON s.id=a.server JOIN agents g ON g.id=a.grant_id JOIN cli_hosts h ON h.id=g.host WHERE s.tenant=? AND g.tenant=s.tenant AND g.revoked=0 AND h.revoked=0 AND a.state='waiting' AND a.created>?" +
+          ' ORDER BY 6,1',
       )
-      .all(tenant, Date.now(), Date.now() - PENDING_FOR)
+      .all(tenant, Date.now(), Date.now() - PENDING_FOR, tenant, Date.now() - PENDING_FOR)
   api.post('/admin/mcp/:id/asks/:grant/refuse', async (r) => {
     const s = owner(r),
       row = mine(s.tenant, target(r)),

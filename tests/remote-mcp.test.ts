@@ -622,3 +622,42 @@ test('an agent with no account is given one service, and its waiting calls end w
   assert.equal((await call('three')).statusCode, 401)
   assert.equal(b.state.calls.length, 1)
 })
+
+test('a paired agent with nothing yet asks for a service by its id, and learns only its name', async (t) => {
+  const b = await broker(t)
+  await b.connect()
+  const c = computer(b)
+  t.after(() => c.db.close())
+  const [server] = (await b.call('GET', '/admin/mcp', b.cookie)).json()
+  const pairing = (await c.as('', 'POST', '/v1/agents/authorizations', { device_name: 'renderer' })).json()
+  const { agent_id } = (await b.call('POST', '/admin/agents', b.cookie, { request: pairing.pairing_id })).json()
+  const own = (await c.as('', 'POST', '/v1/agents/token', { device_code: pairing.device_code })).json().access_token
+  const ask = () => c.as(own, 'POST', '/v1/mcp/access-requests', { server_id: server.id })
+  const waiting = async () => (await b.call('GET', '/admin/workspace', b.cookie)).json().service_requests
+  const answer = (path: string, body: object) => b.call('POST', '/admin/mcp/' + server.id + path, b.cookie, body)
+
+  const first = await ask()
+  assert.equal(first.statusCode, 202)
+  assert.deepEqual(first.json(), { server_id: server.id, server: 'Images', state: 'waiting' })
+  await ask()
+  const [request, ...more] = await waiting()
+  assert.equal(more.length, 0)
+  assert.deepEqual([request.grant_id, request.agent], [agent_id, 'renderer'])
+  assert.deepEqual((await c.as(own, 'GET', '/v1/mcp/tools')).json(), [])
+
+  assert.equal((await answer('/asks/' + agent_id + '/refuse', { asked: request.created })).statusCode, 200)
+  assert.equal((await ask()).json().state, 'refused')
+
+  // The owner gives it anyway: the next ask says so, and the request is gone.
+  const tools = server.tools.map(({ name, digest }: { name: string; digest: string }) => ({ name, digest }))
+  assert.equal((await answer('/grants', { grant_id: agent_id, tools })).statusCode, 200)
+  assert.equal((await ask()).json().state, 'allowed')
+  assert.equal((await waiting()).length, 0)
+
+  // Taken away, it asks again; removed, it is neither listed nor heard.
+  await answer('/grants', { grant_id: agent_id, tools: [] })
+  assert.equal((await ask()).json().state, 'waiting')
+  c.db.prepare('UPDATE agents SET revoked=1').run()
+  assert.equal((await waiting()).length, 0)
+  assert.equal((await ask()).statusCode, 401)
+})
