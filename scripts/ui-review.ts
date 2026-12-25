@@ -165,6 +165,8 @@ async function populate(page: Page) {
   const names = ['generate_image','edit_image','vectorize_image','remove_background','replace_background','crisp_upscale','creative_upscale','create_style','list_styles','get_user','list_models','mix_images','outpaint','inpaint','erase_region','generate_mockup','upscale_video','explore_styles','image_to_prompt','list_jobs','get_job','list_projects','get_project','account_balance']
   const tools = names.map((n, i) => ({ name: n, description: 'Example description of what ' + n.replace(/_/g, ' ') + ' does, as the server words it, with its limits and the formats it accepts.', digest: String(i).padStart(64, '0'), read_only: /^(list|get|account)/.test(n), input_schema: { type: 'object' } }))
   db.prepare('INSERT INTO mcp_servers VALUES(?,?,?,?,?,?,?,?)').run('mcp_fixture', tenant, 'Recraft', 'https://mcp.recraft.ai/mcp', 'unused', JSON.stringify(tools), Date.now(), Date.now())
+  // One agent already holds a custom grant, so the table has a row.
+  db.prepare("INSERT INTO mcp_grants SELECT id,'mcp_fixture','generate_image',?,1,5 FROM grants WHERE label='studio-cast'").run('0'.repeat(64))
   db.prepare("INSERT INTO mcp_asks SELECT id,'mcp_fixture','waiting',? FROM grants WHERE label='studio-sound'").run(Date.now())
   db.close()
 }
@@ -231,7 +233,7 @@ try {
         ['agent-access', '/agents'],
         ['give-access', '/agents', async (p) => { await p.getByRole('button', { name: 'Give access' }).first().click() }],
         null,
-        ['mcp-allow-tools', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click() }],
+        ['mcp-allow-sheet', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check() }],
         null,
         null,
         ['usage', '/activity/usage'],
@@ -243,42 +245,34 @@ try {
         ['service-item', '/vault/mcp_fixture'],
         ['new-account', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click() }],
         ['account-item', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click() }],
-        ['account-give-access', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click(); await p.getByRole('button', { name: 'Add agent' }).click() }],
+        ['account-give-access', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click(); await p.getByRole('button', { name: 'Allow agent' }).click() }],
         ['new-account-save', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click(); await p.locator('dialog[open]').evaluate((d) => d.scrollTo(0, d.scrollHeight)) }],
         ['settings-security', '/settings/security'],
         ['settings-applications', '/settings/applications'],
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
-        ['mcp-selected-only', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Add agent' }).click(); await p.getByRole('button', { name: 'All read-only' }).click(); await p.getByRole('button', { name: /^Selected/ }).click() }],
+        ['mcp-full-access', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /Full access/ }).check() }],
         ['pairing-device', '/device'],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
         ['approval-long-arguments', '/approvals/' + longApproval],
         // The second agent's save is refused here, and the first is answered without reaching the broker.
-        ['drawer-partial-save', '/vault/mcp_fixture', async (p) => {
+        ['allow-partial-save', '/vault/mcp_fixture', async (p) => {
           let asked = 0
           await p.unroute('**/api/admin/mcp/mcp_fixture/grants')
           await p.route('**/api/admin/mcp/mcp_fixture/grants', (route) =>
-            route.fulfill(asked++ ? { status: 409, json: { detail: 'The tool list changed. Read it again.' } } : { json: {} }),
+            route.fulfill(asked++ ? { status: 409, json: { detail: 'The tool list changed: look at it again' } } : { json: {} }),
           )
-          await p.getByRole('button', { name: 'Add agent' }).click()
-          await p.getByRole('button', { name: 'All read-only' }).click()
-          const policy = p.getByRole('button', { name: /^Policy/ })
-          if (await policy.isVisible()) await policy.click()
-          await p.locator('.also label').first().click()
-          if (await policy.isVisible()) await policy.click()
-          await p.getByRole('button', { name: 'Save access' }).click()
+          await p.getByRole('button', { name: 'Allow agent' }).click()
+          await p.locator('.agentPicks input').nth(0).check()
+          await p.locator('.agentPicks input').nth(1).check()
+          await p.getByRole('button', { name: 'Allow 2 agents' }).click()
           await p.locator('dialog[open] [role=alert]').waitFor()
         }],
         // Opened without the signed-in session, last so the number follows the screens above.
         ['sign-in', '/'],
-        // The drawer with its policy line opened, which only a phone folds.
-        ['drawer-policy-open', '/vault/mcp_fixture', async (p) => {
-          await p.getByRole('button', { name: 'Add agent' }).click()
-          const policy = p.getByRole('button', { name: /^Policy/ })
-          if (await policy.isVisible()) await policy.click()
-        }],
+        ['access-row-menu', '/vault/mcp_fixture', async (p) => { await p.locator('.rowMenu summary').first().click() }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()

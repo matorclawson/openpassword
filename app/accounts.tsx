@@ -71,15 +71,17 @@ export function AccountDetail({
         </div>
       </div>
       <section>
-        <h2>Who can use it</h2>
+        <div className="accessHead">
+          <h2>Who can use it</h2>
+          {state(c) === 'Active' && w.role !== 'viewer' && (
+            <button type="button" className="primary" onClick={() => give(c)}>
+              <Plus size={16} /> Allow agent
+            </button>
+          )}
+        </div>
         <div className="serviceCard">
           <AgentLinks w={w} c={c} />
         </div>
-        {state(c) === 'Active' && w.role !== 'viewer' && (
-          <button type="button" className="primary" onClick={() => give(c)}>
-            <Plus size={16} /> Add agent
-          </button>
-        )}
       </section>
       <section>
         <h2>About</h2>
