@@ -56,7 +56,7 @@ button {
   font-weight: 550;
 }
 button:hover {
-  background: var(--zeo-warn-bg);
+  background: var(--zeo-surface);
 }
 button:disabled {
   opacity: 0.45;
@@ -83,7 +83,7 @@ select:focus-visible {
 }
 aside {
   background: var(--zeo-rail-bg);
-  color: var(--zeo-warn-ink);
+  color: var(--zeo-rail-ink);
   padding: 30px 17px;
   display: flex;
   flex-direction: column;
@@ -137,8 +137,8 @@ nav :is(button, a):hover,
   background: var(--zeo-rail-bg);
 }
 nav :is(button, a)[aria-current] {
-  color: var(--zeo-warn-bg);
-  background: var(--zeo-rail-bg);
+  color: var(--zeo-rail-ink);
+  background: var(--zeo-rail-active);
   box-shadow: inset 3px 0 var(--zeo-accent);
 }
 nav b {
@@ -279,14 +279,14 @@ small {
 }
 .pill,
 .mark {
-  background: var(--zeo-warn-bg);
+  background: var(--zeo-surface);
   color: var(--zeo-ink-2);
   border-radius: 7px;
   padding: 5px 8px;
 }
 .pill.ok {
   color: var(--zeo-ok-ink);
-  background: var(--zeo-ok-bg);
+  background: var(--zeo-surface);
 }
 .mark {
   height: 36px;
@@ -332,14 +332,14 @@ small {
 }
 .loginArt {
   background: var(--zeo-rail-bg);
-  color: var(--zeo-accent-ink);
+  color: var(--zeo-rail-ink);
   padding: 8%;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 .loginArt p {
-  color: var(--zeo-ink-3);
+  color: var(--zeo-rail-ink);
 }
 .dial {
   width: min(65%, 340px);
@@ -395,7 +395,7 @@ form .check {
   width: auto;
 }
 .error {
-  background: var(--zeo-warn-bg);
+  background: var(--zeo-surface);
   color: var(--zeo-err-ink);
   padding: 8px;
 }
@@ -426,7 +426,7 @@ ul {
   margin-bottom: 18px;
 }
 pre {
-  background: var(--zeo-warn-bg);
+  background: var(--zeo-surface);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 12px;
@@ -968,7 +968,7 @@ kbd {
 }
 .loginArt {
   background: var(--zeo-ok-ink);
-  color: var(--zeo-warn-ink);
+  color: var(--zeo-rail-ink);
   position: relative;
   overflow: hidden;
   min-height: 100%;
@@ -1006,7 +1006,7 @@ kbd {
 .spindle {
   display: grid;
   place-items: center;
-  border: 1px solid var(--zeo-border-hair);
+  border: 1px solid var(--zeo-rail-muted);
   width: 43%;
   height: 43%;
   border-radius: 25%;
@@ -1590,7 +1590,7 @@ button.primary:disabled:hover {
   margin-bottom: 20px;
   align-items: center;
   background: var(--zeo-ok-ink);
-  color: var(--zeo-warn-ink);
+  color: var(--zeo-accent-ink);
 }
 .directoryCover > div:first-child {
   max-width: 70%;
@@ -3875,22 +3875,17 @@ dialog .primary:hover {
   grid-template-columns: 216px minmax(0, 1fr);
 }
 .shell aside {
-  --ink: var(--zeo-warn-ink);
+  --ink: var(--zeo-rail-ink);
   --quiet: var(--zeo-rail-muted);
-  --line: var(--zeo-rail-muted);
-  --surface: var(--zeo-rail-muted);
-  --color-muted: var(--zeo-rail-muted);
-  --color-foreground: var(--zeo-warn-ink);
+  --line: var(--zeo-rail-border);
+  --surface: var(--zeo-rail-active);
   background: var(--zeo-rail-bg);
-  color: var(--zeo-warn-ink);
-  border-color: var(--zeo-border-ink);
+  color: var(--zeo-rail-ink);
+  border-color: var(--zeo-rail-edge);
   padding: 16px 12px;
 }
 html[data-zeo-theme='dark'] .shell aside {
-  --line: var(--zeo-rail-muted);
-  --surface: var(--zeo-rail-muted);
-  background: var(--zeo-rail-bg);
-  border-right: 1.5px solid var(--zeo-border-hair);
+  border-right: 1.5px solid var(--zeo-rail-edge);
 }
 .shell .brand {
   font-size: 17px;
@@ -3924,8 +3919,8 @@ html[data-zeo-theme='dark'] .shell aside {
   color: var(--quiet);
 }
 .shell aside nav a[aria-current] {
-  background: var(--zeo-rail-bg);
-  color: var(--zeo-warn-ink);
+  background: var(--zeo-rail-active);
+  color: var(--zeo-rail-ink);
   box-shadow: inset 3px 0 var(--zeo-accent);
 }
 .shell aside nav a {
@@ -4144,7 +4139,7 @@ dialog.palette {
   }
   html[data-zeo-theme='dark'] .login .loginArt {
     border-right: 0;
-    border-bottom: 1.5px solid var(--zeo-border-hair);
+    border-bottom: 1.5px solid var(--zeo-rail-ink);
   }
 }
 .vaultPane :is(.recordActions button, .recordHeader button, .copyReference),
@@ -4272,7 +4267,7 @@ html[data-zeo-theme='dark'] .identity {
 }
 html[data-zeo-theme='dark'] .login .loginArt {
   background: var(--zeo-rail-bg);
-  border-right: 1.5px solid var(--zeo-border-hair);
+  border-right: 1.5px solid var(--zeo-rail-ink);
 }
 .login .primary,
 .loginForm .primary,
@@ -4305,13 +4300,13 @@ html[data-zeo-theme='dark'] .desk .recordMark {
   border-color: var(--zeo-border-hair);
 }
 .login .spindle {
-  border-color: var(--zeo-border-hair);
-  background: var(--zeo-rail-bg);
-  color: var(--zeo-accent-ink);
-  box-shadow: 0 0 0 12px var(--zeo-border-ink);
+  border-color: var(--zeo-rail-muted);
+  background: var(--zeo-rail-active);
+  color: var(--zeo-rail-ink);
+  box-shadow: 0 0 0 12px var(--zeo-rail-bg);
 }
 html[data-zeo-theme='dark'] .login .spindle {
-  box-shadow: 0 0 0 12px var(--zeo-border-ink);
+  box-shadow: 0 0 0 12px var(--zeo-rail-bg);
 }
 .login .loginFoot {
   color: var(--zeo-ink-3);
@@ -4329,4 +4324,11 @@ html[data-zeo-theme='dark'] .login .spindle {
   border-radius: var(--zeo-r-md);
   background: var(--zeo-rail-active);
   box-shadow: 2px 2px 0 var(--zeo-rail-ink);
+}
+
+.shell aside .spaceTrigger {
+  background: var(--zeo-rail-active);
+  border-color: var(--zeo-rail-border);
+  color: var(--zeo-rail-ink);
+  box-shadow: none;
 }
