@@ -3279,13 +3279,13 @@ select {
   background-size: 5px 5px !important;
   background-repeat: no-repeat !important;
 }
-summary:not(.itemMenu summary, .actions summary) {
+summary:not(.itemMenu summary, .actions summary, .rowMenu summary) {
   list-style: none;
 }
-summary:not(.itemMenu summary, .actions summary)::-webkit-details-marker {
+summary:not(.itemMenu summary, .actions summary, .rowMenu summary)::-webkit-details-marker {
   display: none;
 }
-summary:not(.itemMenu summary, .actions summary)::after {
+summary:not(.itemMenu summary, .actions summary, .rowMenu summary)::after {
   content: '';
   display: inline-block;
   width: 6px;
@@ -3296,7 +3296,7 @@ summary:not(.itemMenu summary, .actions summary)::after {
   vertical-align: 2px;
   transform: rotate(-45deg);
 }
-details[open] > summary:not(.itemMenu summary, .actions summary)::after {
+details[open] > summary:not(.itemMenu summary, .actions summary, .rowMenu summary)::after {
   transform: rotate(45deg);
 }
 
@@ -4306,7 +4306,7 @@ html[data-zeo-theme='dark'] .login .spindle {
 
 /* Who can use a connected service: one table, one quiet control a row. */
 .accessHead, .sheetActions { display: flex; justify-content: space-between; align-items: center; gap: var(--zeo-space-3); }
-.accessRow { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--zeo-ctrl-h); align-items: center; gap: var(--zeo-space-3); padding: var(--zeo-space-2) 0; }
+.accessRow { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--zeo-ctrl-h); align-items: center; gap: var(--zeo-space-3); padding: var(--zeo-space-2) var(--zeo-space-3); }
 .accessRow + .accessRow { border-top: 1px solid var(--zeo-border-hair); }
 .accessRow strong, .accessRow small, .agentPicks small, .levels small { display: block; overflow-wrap: anywhere; }
 .rowMenu { position: relative; }
@@ -4317,7 +4317,14 @@ html[data-zeo-theme='dark'] .login .spindle {
 .allowSheet { width: min(520px, calc(100vw - 32px)); padding: var(--zeo-space-5); background: var(--zeo-popover); color: var(--zeo-ink); border: var(--zeo-border-card); border-radius: var(--zeo-r-md); box-shadow: var(--zeo-shadow-modal); }
 .allowSheet[open] { display: grid; gap: var(--zeo-space-4); }
 .allowSheet::backdrop { background: var(--zeo-scrim); }
-.allowSheet input[type='search'] { width: 100%; }
+.allowSheet input[type='search'], .serviceCard label select { width: 100%; min-height: var(--zeo-ctrl-h); padding: 0 var(--zeo-space-3); }
+.serviceCard { grid-template-columns: minmax(0, 1fr); }
+.rowMenu .removeAction { margin: 0; justify-self: stretch; }
+@media (max-width: 520px) {
+  .accessRow { grid-template-columns: minmax(0, 1fr) var(--zeo-ctrl-h); }
+  .accessRow > .pill { grid-row: 2; grid-column: 1; justify-self: start; }
+  .accessRow > .rowMenu { grid-row: 1; grid-column: 2; }
+}
 .agentPicks { max-height: 260px; overflow: auto; border: var(--zeo-border-card); border-radius: var(--zeo-r-md); }
 .agentPicks label, .levels label { display: flex; gap: var(--zeo-space-2); align-items: flex-start; margin: 0; padding: var(--zeo-space-2) var(--zeo-space-3); }
 .agentPicks label + label { border-top: 1px solid var(--zeo-border-hair); }
@@ -4325,3 +4332,18 @@ html[data-zeo-theme='dark'] .login .spindle {
 .levels { display: grid; grid-template-columns: 1fr 1fr; gap: var(--zeo-space-3); }
 .levels label { border: var(--zeo-border-card); border-radius: var(--zeo-r-md); }
 .levels label:has(input:checked) { box-shadow: var(--zeo-shadow-card); }
+
+/* A long name stays one line in the trail, and the chosen item keeps most of a narrow window. */
+.desk > header > .crumbs { min-width: 0; }
+.desk nav.crumbs ol { flex-wrap: nowrap; }
+.desk nav.crumbs li { min-width: 0; white-space: nowrap; }
+.desk nav.crumbs li:not(:last-child) { flex: none; }
+.desk nav.crumbs li:last-child { flex: 0 1 auto; overflow: hidden; }
+.desk nav.crumbs li:last-child > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk nav.crumbs li:last-child a { display: block; }
+@media (min-width: 901px) and (max-width: 1279px) {
+  .desk .canvas .vaultSplit { grid-template-columns: 300px minmax(0, 1fr); }
+  .vaultPane .reader .recordHeader { gap: var(--zeo-space-3); }
+  .vaultPane .reader .recordHeader .recordMark { width: 40px; height: 40px; }
+  .vaultPane .reader .recordHeader h1 { font-size: 1.6rem; overflow-wrap: anywhere; }
+}
