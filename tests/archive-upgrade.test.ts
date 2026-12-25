@@ -445,6 +445,33 @@ test('a damaged or altered copy is refused and the live directory is left untouc
   }
 })
 
+// The console stages a download in updates/, inside the state directory, so every upgrade it starts meets it there.
+test('the console upgrade spool is left out of the vault copy, and nothing else that is not a file is', () => {
+  const f = fixture()
+  try {
+    const spool = join(f.data, 'updates')
+    fs.mkdirSync(join(spool, 'staging', '0.5.12'), { recursive: true })
+    fs.mkdirSync(join(spool, 'inbox'))
+    fs.writeFileSync(join(spool, 'staging', '0.5.12', 'archive.tar.gz'), 'staged')
+    const before = schema(join(f.data, 'vault.sqlite'))
+    snapshotStore(f.data, f.snap)
+    assert.ok(!fs.existsSync(join(f.snap, 'updates')))
+    migrate(f.data)
+    restoreStore(f.data, f.snap)
+    assert.deepEqual(schema(join(f.data, 'vault.sqlite')), before)
+    assert.equal(fs.readFileSync(join(f.data, 'master.key'), 'utf8'), 'old-master-key\n')
+
+    // Only a real directory of that name is the spool: a link under it, or any other directory, still stops the copy.
+    fs.symlinkSync(tmpdir(), join(f.data, 'updates'))
+    assert.throws(() => snapshotStore(f.data, f.snap + '-link'), /Unexpected entry in the state directory: updates/)
+    fs.rmSync(join(f.data, 'updates'))
+    fs.mkdirSync(join(f.data, 'elsewhere'))
+    assert.throws(() => snapshotStore(f.data, f.snap + '-dir'), /Unexpected entry in the state directory: elsewhere/)
+  } finally {
+    cleanup(f.dir)
+  }
+})
+
 test('a restore interrupted between the two renames completes on retry', () => {
   const f = fixture()
   try {

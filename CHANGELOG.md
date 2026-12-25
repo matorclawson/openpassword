@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.13 · 2026-12-24
+
+- **Upgrade from Settings works.** An upgrade started there failed and rolled back with `Unexpected entry in the state directory: updates`: the vault copy taken before the new release starts refused the folder the download is staged in. The copy now leaves that folder out. The fix ships in the new release's own upgrader, so an install on 0.5.11 can take 0.5.13 from Settings with no manual step.
+
 ## 0.5.12 · 2026-12-24
 
 - **Search everything.** `Cmd/Ctrl+K` searches pages, vault items, connected services and agents, all in the browser. `/` goes to a list's own search box where there is one.
