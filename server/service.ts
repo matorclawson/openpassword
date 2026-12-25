@@ -775,6 +775,9 @@ function createService(
         .parse(r.query)
       const authorize = () => {
         if (path === '/v1/activity') {
+          // An agent reads what was done under its own name, whatever it holds: actions, ids and times.
+          const a = pairedAgents.authenticate(r)
+          if (a) return { tenant: a.tenant, actor: a.id }
           const g = grant(r)
           return { tenant: g.tenant, actor: g.id }
         }

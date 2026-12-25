@@ -192,10 +192,15 @@
       "method": "GET",
       "path": "/v1/activity",
       "expect": {
-        "status": 401
+        "status": 200,
+        "body.events.0.action": "Agent signed in",
+        "body.events.0.actor": "$agent"
       },
       "as": "requester",
-      "bearer": "Bearer ${access}"
+      "bearer": "Bearer ${access}",
+      "counts": {
+        "body.events": 1
+      }
     },
     {
       "op": "call",
