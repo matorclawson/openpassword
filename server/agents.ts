@@ -31,7 +31,7 @@ type Deps = {
 export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   const { computer, session, event, actor, tx, seal, open, limit } = deps
   db.exec(`CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,label TEXT NOT NULL,host TEXT NOT NULL,created INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS agent_pairs(id TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE,label TEXT NOT NULL,tenant TEXT NOT NULL,host TEXT NOT NULL,expires INTEGER NOT NULL,agent TEXT);
+    CREATE TABLE IF NOT EXISTS agent_pairs(id TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE,label TEXT NOT NULL,tenant TEXT NOT NULL,host TEXT NOT NULL,expires INTEGER NOT NULL,agent TEXT,again TEXT);
     CREATE TABLE IF NOT EXISTS agent_families(id TEXT PRIMARY KEY,agent TEXT NOT NULL,access TEXT NOT NULL,access_until INTEGER NOT NULL,refresh TEXT NOT NULL,refresh_until INTEGER NOT NULL,ended INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS agent_families_access ON agent_families(access);
     CREATE INDEX IF NOT EXISTS agent_families_refresh ON agent_families(refresh);
@@ -65,7 +65,10 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   }
 
   api.post('/v1/agents/authorizations', async (r) => {
-    const label = z.object({ device_name: z.string().trim().min(1).max(100) }).strict().parse(r.body).device_name,
+    const b = z
+        .object({ device_name: z.string().trim().min(1).max(100), agent_id: z.string().min(1).max(100).optional() })
+        .strict()
+        .parse(r.body),
       host = paired(r),
       code = opaque(),
       user = randomBytes(5).toString('hex').toUpperCase(),
@@ -73,11 +76,25 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       expires = Date.now() + PAIRING_FOR
     actor(String(host.id))
     tx(() => {
+      // Signing in again keeps the agent, under the name the owner knows it by.
+      const known = b.agent_id
+        ? (get('SELECT label FROM agents WHERE id=? AND tenant=? AND host=? AND revoked=0', b.agent_id, String(host.tenant), String(host.id)) ??
+          fail(409, 'That agent cannot sign in again from this computer'))
+        : undefined
       run('DELETE FROM agent_pairs WHERE expires<=?', Date.now())
       const waiting = get('SELECT count(*) AS n FROM agent_pairs WHERE host=? AND agent IS NULL', String(host.id))
       if (Number(waiting?.n) >= PAIRINGS_PER_COMPUTER)
         fail(409, 'This computer already has ' + PAIRINGS_PER_COMPUTER + ' agents waiting for the owner')
-      run('INSERT INTO agent_pairs VALUES(?,?,?,?,?,?,NULL)', id, digest(code), label, String(host.tenant), String(host.id), expires)
+      run(
+        'INSERT INTO agent_pairs VALUES(?,?,?,?,?,?,NULL,?)',
+        id,
+        digest(code),
+        known ? String(known.label) : b.device_name,
+        String(host.tenant),
+        String(host.id),
+        expires,
+        b.agent_id ?? null,
+      )
       event(String(host.tenant), 'Agent pairing requested', id)
     })
     return {
@@ -98,9 +115,8 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   }
   api.post('/admin/agents', async (r) => {
     const s = owner(r),
-      b = z.object({ request: z.string().uuid() }).strict().parse(r.body),
-      id = 'agent_' + randomUUID()
-    tx(() => {
+      b = z.object({ request: z.string().uuid() }).strict().parse(r.body)
+    const agent = tx(() => {
       const p =
         get(
           'SELECT p.* FROM agent_pairs p JOIN cli_hosts h ON h.id=p.host WHERE p.id=? AND p.tenant=? AND h.revoked=0 AND p.agent IS NULL AND p.expires>?',
@@ -108,11 +124,17 @@ export function agents(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
           s.tenant,
           Date.now(),
         ) ?? fail(409, 'That request is not waiting')
-      run('INSERT INTO agents VALUES(?,?,?,?,?,0)', id, s.tenant, p.label, p.host, Date.now())
+      const id = p.again ? String(p.again) : 'agent_' + randomUUID()
+      if (p.again) {
+        if (!get('SELECT 1 FROM agents WHERE id=? AND revoked=0', id)) fail(409, 'That agent was removed')
+        // Approving a new sign-in ends the one before.
+        run('UPDATE agent_families SET ended=1 WHERE agent=?', id)
+      } else run('INSERT INTO agents VALUES(?,?,?,?,?,0)', id, s.tenant, p.label, p.host, Date.now())
       run('UPDATE agent_pairs SET agent=? WHERE id=?', id, p.id)
-      event(s.tenant, 'Agent added', id)
+      event(s.tenant, p.again ? 'Agent sign-in approved' : 'Agent added', id)
+      return id
     })
-    return { agent_id: id }
+    return { agent_id: agent }
   })
 
   api.post('/v1/agents/token', async (r, reply) => {

@@ -1,0 +1,191 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "renderer"
+      },
+      "save": {
+        "request": "body.pairing_id",
+        "device": "body.device_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request"
+      },
+      "save": {
+        "agent": "body.agent_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device"
+      },
+      "save": {
+        "access": "body.access_token",
+        "refresh": "body.refresh_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 409
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "renderer",
+        "agent_id": "agent_00000000-0000-0000-0000-000000000000"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "another name",
+        "agent_id": "$agent"
+      },
+      "save": {
+        "request2": "body.pairing_id",
+        "device2": "body.device_code"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 200
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/agents",
+      "expect": {
+        "status": 200,
+        "body.agent_id": "$agent"
+      },
+      "cookie": "$cookie",
+      "body": {
+        "request": "$request2"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "Bearer ${access}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token/refresh",
+      "expect": {
+        "status": 401
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "refresh_token": "$refresh"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/token",
+      "expect": {
+        "status": 200,
+        "body.agent_id": "$agent"
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_code": "$device2"
+      },
+      "save": {
+        "later": "body.access_token"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/whoami",
+      "expect": {
+        "status": 200,
+        "body.agent_id": "$agent",
+        "body.label": "renderer"
+      },
+      "as": "requester",
+      "bearer": "Bearer ${later}"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/device/revoke",
+      "expect": {
+        "status": 204
+      },
+      "as": "requester",
+      "bearer": "Bearer ${later}",
+      "body": {}
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/agents/authorizations",
+      "expect": {
+        "status": 409
+      },
+      "as": "requester",
+      "bearer": "",
+      "body": {
+        "device_name": "renderer",
+        "agent_id": "$agent"
+      }
+    }
+  ]
+}
