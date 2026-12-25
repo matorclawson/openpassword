@@ -166,6 +166,8 @@ function AllowSheet({
     [filter, F] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => dialog.current?.showModal(), [])
+  // An agent saved by a partial attempt has left the sheet, so a retry must not send it again.
+  const chosen = picked.filter((id) => agents.some((a) => a.id === id))
   const found = agents.filter((a) => (a.label + ' ' + (a.host ?? '')).toLowerCase().includes(filter.toLowerCase()))
   return (
     <dialog ref={dialog} className="allowSheet" aria-label={'Allow an agent to use ' + shown.label} onCancel={(e) => (e.preventDefault(), close())}>
@@ -203,8 +205,8 @@ function AllowSheet({
         <button type="button" onClick={close}>
           Cancel
         </button>
-        <button type="button" className="primary" disabled={busy || !picked.length} onClick={() => void allow(picked, level, toolsAt(shown, level))}>
-          Allow {picked.length ? count(picked.length, 'agent') : 'agent'}
+        <button type="button" className="primary" disabled={busy || !chosen.length} onClick={() => void allow(chosen, level, toolsAt(shown, level))}>
+          Allow {chosen.length ? count(chosen.length, 'agent') : 'agent'}
         </button>
       </div>
     </dialog>
