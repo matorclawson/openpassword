@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One ZEO look.** The console takes its colours, type and borders from the shared ZEO token sheet, in light and dark. The list of vault items keeps its width when a connected service is open.
+
 - **Ask for a connected service the way you ask for a key.** A service now has **Copy reference**. An agent that has access runs `openpassword request <reference>`; the request waits in Approvals and on the service's page, where you allow Read-only or Full access, or refuse.
 
 ## 0.5.14 · 2026-12-25

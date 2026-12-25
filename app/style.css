@@ -1,7 +1,25 @@
 @import 'tailwindcss';
-@import '../brand/theme.css';
-@import '../brand/fonts.css';
-@import '../brand/palettes.css';
+@import './zeo-tokens.css';
+@import './zeo-tailwind.css';
+@import './zeo-components.css';
+@font-face{font-family:"Space Grotesk";src:url("/fonts/space-grotesk-latin.woff2") format("woff2");font-weight:300 700;font-display:swap}
+@font-face{font-family:"Source Serif 4";src:url("/fonts/source-serif-4-latin.woff2") format("woff2");font-weight:200 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url("/fonts/jetbrains-mono-latin.woff2") format("woff2");font-weight:100 800;font-display:swap}
+/* Short names this sheet's layout rules use, each a canonical token. */
+:root {
+  --ink: var(--zeo-ink);
+  --paper: var(--zeo-bg);
+  --surface: var(--zeo-card);
+  --line: var(--zeo-border-hair);
+  --quiet: var(--zeo-ink-2);
+  --focus: var(--zeo-ink);
+  --error-ink: var(--zeo-err-ink);
+  --error-bg: var(--zeo-err-bg);
+  --ink-rule: var(--zeo-border-ink);
+  --switch: var(--zeo-shadow-switch);
+  --switch-down: var(--zeo-shadow-switch-active);
+  --control: var(--zeo-ctrl-h);
+}
 @font-face {
   font-family: Space;
   src: url('/fonts/space-grotesk-latin.woff2');
@@ -11,11 +29,11 @@
 }
 body {
   margin: 0;
-  color: #24211d;
+  color: var(--zeo-ink);
   font:
     14px system-ui,
     sans-serif;
-  background: #faf8f5;
+  background: var(--zeo-card);
 }
 button,
 input,
@@ -31,14 +49,14 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px solid #dcd5cb;
+  border: 1px solid var(--zeo-border-hair);
   border-radius: 7px;
   background: white;
   padding: 8px 12px;
   font-weight: 550;
 }
 button:hover {
-  background: #f4eee6;
+  background: var(--zeo-warn-bg);
 }
 button:disabled {
   opacity: 0.45;
@@ -47,16 +65,16 @@ button:disabled {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 3px solid #d35e2c;
+  outline: 3px solid var(--zeo-accent);
   outline-offset: 2px;
 }
 .primary {
-  background: #b94917;
-  color: #fff;
+  background: var(--zeo-accent);
+  color: var(--zeo-accent-ink);
   border-color: transparent;
 }
 .primary:hover {
-  background: #993e16;
+  background: var(--zeo-accent);
 }
 .shell {
   display: grid;
@@ -64,8 +82,8 @@ select:focus-visible {
   min-height: 100dvh;
 }
 aside {
-  background: #211f1c;
-  color: #f7f4ec;
+  background: var(--zeo-rail-bg);
+  color: var(--zeo-warn-ink);
   padding: 30px 17px;
   display: flex;
   flex-direction: column;
@@ -80,15 +98,15 @@ aside {
   letter-spacing: -1px;
 }
 .brand span {
-  color: #ffa572;
+  color: var(--zeo-accent);
 }
 .org {
   margin: 36px 0 22px;
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #302d29;
-  border: 1px solid #4b4640;
+  background: var(--zeo-rail-bg);
+  border: 1px solid var(--zeo-border-ink);
   padding: 10px;
   border-radius: 8px;
 }
@@ -99,7 +117,7 @@ aside {
   border: 0;
 }
 .org option {
-  color: #222;
+  color: var(--zeo-ink);
 }
 nav {
   display: grid;
@@ -110,18 +128,18 @@ nav :is(button, a),
   justify-content: flex-start;
   border: 0;
   background: transparent;
-  color: #cac4bc;
+  color: var(--zeo-ink-3);
   text-align: left;
   padding: 12px;
 }
 nav :is(button, a):hover,
 .signout:hover {
-  background: #39342f;
+  background: var(--zeo-rail-bg);
 }
 nav :is(button, a)[aria-current] {
-  color: #ffd4b8;
-  background: #4a352a;
-  box-shadow: inset 3px 0 #e8692a;
+  color: var(--zeo-warn-bg);
+  background: var(--zeo-rail-bg);
+  box-shadow: inset 3px 0 var(--zeo-accent);
 }
 nav b {
   margin-left: auto;
@@ -133,9 +151,9 @@ nav b {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #e5dfd7;
+  border-bottom: 1px solid var(--zeo-border-hair);
   padding: 14px 4.5%;
-  background: #fffdfa;
+  background: var(--zeo-card);
 }
 .desk header span,
 .heading,
@@ -148,7 +166,7 @@ article,
   gap: 10px;
 }
 .desk header span {
-  color: #726b64;
+  color: var(--zeo-ink-2);
 }
 .canvas {
   margin: 0 auto;
@@ -182,7 +200,7 @@ h3 {
   justify-content: space-between;
 }
 p {
-  color: #6b6560;
+  color: var(--zeo-ink-2);
   line-height: 1.6;
   margin: 8px 0 18px;
 }
@@ -195,9 +213,9 @@ p {
 .metrics > div,
 .panel,
 dialog {
-  border: 1px solid #ded8cf;
+  border: 1px solid var(--zeo-border-hair);
   border-radius: 12px;
-  background: #fff;
+  background: var(--zeo-card);
 }
 .metrics > div {
   display: grid;
@@ -207,14 +225,14 @@ dialog {
   gap: 12px;
 }
 .metrics svg {
-  color: #b67650;
+  color: var(--zeo-accent);
   grid-column: 2;
   grid-row: 1;
 }
 .metrics span {
   grid-column: 1;
   grid-row: 1;
-  color: #655e57;
+  color: var(--zeo-ink-2);
 }
 .metrics strong {
   font-size: 32px;
@@ -227,7 +245,7 @@ dialog {
 .toolbar,
 article {
   padding: 18px 22px;
-  border-bottom: 1px solid #eee9e2;
+  border-bottom: 1px solid var(--zeo-border-hair);
 }
 article:last-child {
   border-bottom: 0;
@@ -236,8 +254,8 @@ article:last-child {
   display: flex;
   gap: 5px;
   align-items: center;
-  color: #837b72;
-  border: 1px solid #ded8ce;
+  color: var(--zeo-ink-3);
+  border: 1px solid var(--zeo-border-hair);
   padding: 6px 8px;
   border-radius: 7px;
   font-size: 12px;
@@ -256,19 +274,19 @@ article strong {
   display: block;
 }
 small {
-  color: #746c62;
+  color: var(--zeo-ink-2);
   font-size: 12px;
 }
 .pill,
 .mark {
-  background: #f3eee7;
-  color: #695448;
+  background: var(--zeo-warn-bg);
+  color: var(--zeo-ink-2);
   border-radius: 7px;
   padding: 5px 8px;
 }
 .pill.ok {
-  color: #216349;
-  background: #e6f4ee;
+  color: var(--zeo-ok-ink);
+  background: var(--zeo-ok-bg);
 }
 .mark {
   height: 36px;
@@ -284,7 +302,7 @@ small {
   margin: 0 auto 12px;
   width: 32px;
   height: 32px;
-  color: #a5704b;
+  color: var(--zeo-accent);
 }
 .cards {
   padding: 16px;
@@ -299,7 +317,7 @@ small {
   flex-direction: column;
 }
 .card span {
-  color: #736b61;
+  color: var(--zeo-ink-2);
   font-size: 12px;
   display: flex;
   gap: 7px;
@@ -313,15 +331,15 @@ small {
   grid-template-columns: 1fr 1fr;
 }
 .loginArt {
-  background: #211f1c;
-  color: #fff;
+  background: var(--zeo-rail-bg);
+  color: var(--zeo-accent-ink);
   padding: 8%;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 .loginArt p {
-  color: #d7cabd;
+  color: var(--zeo-ink-3);
 }
 .dial {
   width: min(65%, 340px);
@@ -329,12 +347,12 @@ small {
   display: grid;
   place-items: center;
   margin: auto;
-  border: 2px solid #ba784e;
+  border: 2px solid var(--zeo-accent);
   border-radius: 50%;
-  outline: 1px dashed #89715a;
+  outline: 1px dashed var(--zeo-border-hair);
   outline-offset: 20px;
-  color: #e9a36f;
-  background: repeating-radial-gradient(circle, #28241f 0 16px, #43382d 17px 18px);
+  color: var(--zeo-accent);
+  background: repeating-radial-gradient(circle, var(--zeo-rail-bg) 0 16px, var(--zeo-rail-bg) 17px 18px);
 }
 .dial svg {
   width: 45%;
@@ -345,7 +363,7 @@ small {
   width: min(80%, 430px);
 }
 .loginForm > svg {
-  color: #b94917;
+  color: var(--zeo-accent);
   margin-bottom: 18px;
 }
 form {
@@ -360,11 +378,11 @@ fieldset {
 }
 form input,
 form select {
-  border: 1px solid #cfc7bc;
+  border: 1px solid var(--zeo-border-hair);
   border-radius: 6px;
   padding: 9px 10px;
   width: 100%;
-  background: #fff;
+  background: var(--zeo-card);
 }
 form .check {
   display: flex;
@@ -377,8 +395,8 @@ form .check {
   width: auto;
 }
 .error {
-  background: #fcebe6;
-  color: #923823;
+  background: var(--zeo-warn-bg);
+  color: var(--zeo-err-ink);
   padding: 8px;
 }
 .dialogHead {
@@ -393,7 +411,7 @@ dialog {
   color: inherit;
 }
 dialog::backdrop {
-  background: #201e1b88;
+  background: var(--zeo-scrim);
 }
 li {
   display: flex;
@@ -401,14 +419,14 @@ li {
   align-items: center;
   gap: 10px;
   padding: 8px 0;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--zeo-border-hair);
   font-size: 12px;
 }
 ul {
   margin-bottom: 18px;
 }
 pre {
-  background: #f6f2ed;
+  background: var(--zeo-warn-bg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 12px;
@@ -459,7 +477,7 @@ pre {
     align-items: flex-start;
   }
   .metrics span {
-    font-size: 11px;
+    font-size: var(--zeo-text-meta);
   }
   .login {
     display: flex;
@@ -485,7 +503,7 @@ pre {
 .sourceLink {
   margin-top: auto;
   padding: 14px 12px 2px;
-  color: #c9c0b4;
+  color: var(--zeo-ink-3);
   font-size: 12px;
   text-decoration: underline;
 }
@@ -493,7 +511,7 @@ pre {
   margin-top: 0;
 }
 textarea {
-  border: 1px solid #d9d1c7;
+  border: 1px solid var(--zeo-border-hair);
   border-radius: 7px;
   min-height: 90px;
   padding: 10px;
@@ -502,7 +520,7 @@ textarea {
   .sourceLink {
     display: block;
     padding: 4px 8px;
-    font-size: 11px;
+    font-size: var(--zeo-text-meta);
   }
 }
 
@@ -513,7 +531,7 @@ textarea {
   padding: 20px;
 }
 .authentication details {
-  border-top: 1px solid #dcd5cb;
+  border-top: 1px solid var(--zeo-border-hair);
   padding: 12px 0;
 }
 .authentication summary,
@@ -538,32 +556,17 @@ nav a {
 }
 
 /* Product interaction and layout roles over the shared family tokens. */
-:root {
-  --ink: var(--color-foreground);
-  --paper: var(--color-background);
-  --surface: var(--color-warm-white);
-  --line: var(--color-border);
-  --quiet: var(--color-muted-foreground);
-  --focus: #12665f;
-  --error-ink: #8d2d24;
-  --error-bg: #f9e5dd;
-}
-html[data-palette='dark'] {
-  --focus: #87cdc0;
-  --error-ink: #ffbaaa;
-  --error-bg: #432a26;
-}
 body {
   color: var(--ink);
   background: var(--paper);
-  font: 15px/1.45 var(--font-display);
+  font: 15px/1.45 var(--zeo-font-display);
 }
 h1,
 h2,
 h3,
 strong,
 .brand {
-  font-family: var(--font-display);
+  font-family: var(--zeo-font-display);
 }
 h1 {
   font-size: clamp(2.5rem, 4.5vw, 4.4rem);
@@ -587,22 +590,22 @@ textarea {
   border-radius: var(--radius-sm);
 }
 button:hover {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
 }
 button:disabled {
   opacity: 1;
   color: var(--quiet);
-  background: var(--color-card);
+  background: var(--zeo-surface);
 }
 button.primary {
-  background: var(--color-primary);
-  color: #25221f;
+  background: var(--zeo-accent);
+  color: var(--zeo-ink);
   border: 1px solid transparent;
   min-height: 44px;
   padding-inline: 18px;
 }
 button.primary:hover {
-  background: color-mix(in srgb, var(--color-primary), white 14%);
+  background: color-mix(in srgb, var(--zeo-accent), white 14%);
 }
 :where(a, button, input, select, summary, textarea):focus-visible,
 button:focus-visible,
@@ -615,7 +618,7 @@ select:focus-visible {
   grid-template-columns: 232px minmax(0, 1fr);
 }
 .shell aside {
-  background: var(--color-card);
+  background: var(--zeo-surface);
   color: var(--ink);
   border-right: 1px solid var(--line);
   padding: 28px 16px;
@@ -626,8 +629,8 @@ select:focus-visible {
   color: inherit;
 }
 .brand span {
-  background: var(--color-primary);
-  color: #25221f;
+  background: var(--zeo-accent);
+  color: var(--zeo-ink);
   border-radius: 9px;
   width: 36px;
   height: 36px;
@@ -659,11 +662,11 @@ nav a,
 }
 nav a:hover,
 .signout:hover {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
 }
 nav a[aria-current] {
   color: var(--ink);
-  background: color-mix(in srgb, var(--color-secondary) 17%, var(--color-card));
+  background: color-mix(in srgb, var(--zeo-ink) 17%, var(--zeo-surface));
   box-shadow: inset 3px 0 var(--focus);
 }
 .version {
@@ -676,7 +679,7 @@ nav a[aria-current] {
 kbd,
 .field code,
 time {
-  font-family: var(--font-mono);
+  font-family: var(--zeo-font-mono);
 }
 .sourceLink {
   margin: 0;
@@ -735,7 +738,7 @@ time {
 .field label,
 .readerMeta span,
 .loginFoot {
-  font: 550 11px/1.35 var(--font-mono);
+  font: 550 12px/1.35 var(--zeo-font-mono);
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
@@ -751,7 +754,7 @@ time {
   color: var(--focus);
 }
 .vaultIntro p {
-  font: normal 20px/1.45 var(--font-serif);
+  font: normal 20px/1.45 var(--zeo-font-serif);
   margin: 8px 0 0;
 }
 .directory,
@@ -771,7 +774,7 @@ time {
 }
 .directoryTools > span,
 .pager {
-  font: 12px var(--font-mono);
+  font: 12px var(--zeo-font-mono);
   color: var(--quiet);
 }
 .find {
@@ -797,7 +800,7 @@ time {
   color: var(--ink);
 }
 kbd {
-  font-size: 10px;
+  font-size: var(--zeo-text-meta);
   white-space: nowrap;
   padding: 2px 4px;
   border: 1px solid var(--line);
@@ -806,7 +809,7 @@ kbd {
 .listLabels {
   display: flex;
   justify-content: space-between;
-  background: var(--color-card);
+  background: var(--zeo-surface);
   color: var(--quiet);
   padding: 10px 59px 10px 24px;
 }
@@ -822,7 +825,7 @@ kbd {
 }
 .vaultRow:hover,
 .vaultRow:focus-visible {
-  background: var(--color-card);
+  background: var(--zeo-surface);
 }
 .vaultRow:focus-visible {
   outline-offset: -3px;
@@ -832,7 +835,7 @@ kbd {
   border-radius: 0 0 12px 12px;
 }
 .itemSigil {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   color: var(--ink);
   display: grid;
   place-items: center;
@@ -855,7 +858,7 @@ kbd {
   font-weight: 590;
 }
 .rowText small {
-  font: 12px/1.7 var(--font-mono);
+  font: 12px/1.7 var(--zeo-font-mono);
 }
 .vaultRow time {
   font-size: 12px;
@@ -964,8 +967,8 @@ kbd {
   background: var(--paper);
 }
 .loginArt {
-  background: #183932;
-  color: #f6f1df;
+  background: var(--zeo-ok-ink);
+  color: var(--zeo-warn-ink);
   position: relative;
   overflow: hidden;
   min-height: 100%;
@@ -980,11 +983,11 @@ kbd {
   place-items: center;
   position: relative;
   border-radius: 50%;
-  border: 1px solid #779587;
+  border: 1px solid var(--zeo-border-hair);
   background: repeating-radial-gradient(
     circle at center,
     transparent 0 11px,
-    #688e7a75 12px 13px,
+    color-mix(in srgb, var(--zeo-ink) 46%, transparent) 12px 13px,
     transparent 14px 17px
   );
 }
@@ -992,7 +995,7 @@ kbd {
 .plate:after {
   content: '';
   position: absolute;
-  border: 1px solid #a6b8a4;
+  border: 1px solid var(--zeo-border-hair);
   inset: 8%;
   border-radius: 32%;
   transform: rotate(35deg);
@@ -1003,14 +1006,14 @@ kbd {
 .spindle {
   display: grid;
   place-items: center;
-  border: 1px solid #a2ac91;
+  border: 1px solid var(--zeo-border-hair);
   width: 43%;
   height: 43%;
   border-radius: 25%;
-  background: #214339;
-  color: #e7aa73;
+  background: var(--zeo-ok-ink);
+  color: var(--zeo-accent);
   z-index: 1;
-  box-shadow: 0 0 0 12px #183932;
+  box-shadow: 0 0 0 12px var(--zeo-ok-ink);
 }
 .spindle svg {
   width: 61%;
@@ -1020,7 +1023,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #c6d3bf;
+  color: var(--zeo-ink-3);
 }
 .loginPane {
   min-width: 0;
@@ -1041,7 +1044,7 @@ kbd {
   margin-bottom: 20px;
 }
 .loginForm form > p {
-  font: 18px/1.5 var(--font-serif);
+  font: 18px/1.5 var(--zeo-font-serif);
   margin: 0;
 }
 .loginForm input {
@@ -1253,7 +1256,7 @@ nav a svg,
   margin-top: 2px;
 }
 .spaceMenu [aria-current] {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
 }
 .heading {
   margin-bottom: 28px;
@@ -1263,7 +1266,7 @@ nav a svg,
   min-width: 0;
 }
 .heading p {
-  font: 20px/1.45 var(--font-serif);
+  font: 20px/1.45 var(--zeo-font-serif);
   margin-bottom: 0;
 }
 .panel,
@@ -1281,7 +1284,7 @@ li,
   border-color: var(--line);
 }
 .toolbar {
-  background: var(--color-card);
+  background: var(--zeo-surface);
   gap: 12px;
 }
 .toolbar h2 {
@@ -1339,15 +1342,15 @@ article {
 }
 .pill,
 .mark {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   color: var(--ink);
 }
 .pill.ok {
-  background: color-mix(in srgb, var(--color-secondary) 16%, var(--surface));
+  background: color-mix(in srgb, var(--zeo-ink) 16%, var(--surface));
   color: var(--ink);
 }
 .pill {
-  font: 11px var(--font-mono);
+  font: 12px var(--zeo-font-mono);
   white-space: nowrap;
 }
 .actions {
@@ -1380,13 +1383,13 @@ article {
   width: 40px;
   height: 40px;
   border: 1px solid var(--line);
-  font: 550 16px var(--font-mono);
+  font: 550 16px var(--zeo-font-mono);
   margin-bottom: 10px;
 }
 .card > small,
 .feedStatus,
 .version code {
-  font-family: var(--font-mono);
+  font-family: var(--zeo-font-mono);
 }
 .card > strong {
   font-size: 21px;
@@ -1464,7 +1467,7 @@ article {
 dialog pre,
 pre {
   color: var(--ink);
-  background: var(--color-card);
+  background: var(--zeo-surface);
 }
 form input,
 form select,
@@ -1477,7 +1480,7 @@ form input::placeholder {
   color: var(--quiet);
 }
 dialog::backdrop {
-  background: #17181499;
+  background: var(--zeo-scrim);
 }
 .dialogHead {
   border-bottom: 1px solid var(--line);
@@ -1533,7 +1536,7 @@ summary:focus-visible {
 button.primary:disabled,
 button.primary:disabled:hover {
   color: var(--quiet);
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   border-color: var(--line);
   cursor: not-allowed;
 }
@@ -1586,15 +1589,15 @@ button.primary:disabled:hover {
   border-radius: var(--radius-lg);
   margin-bottom: 20px;
   align-items: center;
-  background: #183e36;
-  color: #faf6ea;
+  background: var(--zeo-ok-ink);
+  color: var(--zeo-warn-ink);
 }
 .directoryCover > div:first-child {
   max-width: 70%;
 }
 .directoryCover .vaultTab,
 .directoryCover .vaultTab svg {
-  color: #c1dace;
+  color: var(--zeo-ink-3);
 }
 .directoryCover .vaultTab {
   margin-bottom: 12px;
@@ -1603,7 +1606,7 @@ button.primary:disabled:hover {
 .directoryCover h1,
 .recordHeader h1,
 .loginForm h1 {
-  font-family: var(--font-serif);
+  font-family: var(--zeo-font-serif);
   font-weight: 540;
   letter-spacing: -0.045em;
 }
@@ -1611,8 +1614,8 @@ button.primary:disabled:hover {
   font-size: clamp(3rem, 5vw, 5rem);
 }
 .directoryCover p {
-  color: #e1e8dc;
-  font: 400 16px/1.5 var(--font-display);
+  color: var(--zeo-accent-ink);
+  font: 400 16px/1.5 var(--zeo-font-display);
   margin-top: 10px;
 }
 .directoryCover .primary {
@@ -1631,7 +1634,7 @@ button.primary:disabled:hover {
 .coverEngraving i {
   position: absolute;
   inset: 6%;
-  border: 1px solid #91b99a55;
+  border: 1px solid color-mix(in srgb, var(--zeo-ink) 33%, transparent);
   border-radius: 28%;
 }
 .coverEngraving i:nth-child(2) {
@@ -1647,8 +1650,8 @@ button.primary:disabled:hover {
   transform: rotate(72deg);
 }
 .recordMark {
-  --stamp: #285646;
-  --stock: #e4eee1;
+  --stamp: var(--zeo-ok-ink);
+  --stock: var(--zeo-accent-ink);
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -1661,16 +1664,16 @@ button.primary:disabled:hover {
   flex: none;
 }
 .recordMark.tone1 {
-  --stamp: #83422e;
-  --stock: #f6e1cd;
+  --stamp: var(--zeo-accent);
+  --stock: var(--zeo-warn-bg);
 }
 .recordMark.tone2 {
-  --stamp: #745714;
-  --stock: #efe7c7;
+  --stamp: var(--zeo-warn-ink);
+  --stock: var(--zeo-warn-ink);
 }
 .recordMark.tone3 {
-  --stamp: #4f546e;
-  --stock: #e5e4ed;
+  --stamp: var(--zeo-ink-2);
+  --stock: var(--zeo-accent-ink);
 }
 .recordMark i {
   position: absolute;
@@ -1693,7 +1696,7 @@ button.primary:disabled:hover {
   background: currentColor;
   border-radius: 50%;
 }
-html[data-palette='dark'] .recordMark {
+html[data-zeo-theme='dark'] .recordMark {
   color: var(--stock);
   background: color-mix(in srgb, var(--stamp) 70%, var(--paper));
 }
@@ -1717,7 +1720,7 @@ html[data-palette='dark'] .recordMark {
   font-size: clamp(2.7rem, 4vw, 4.6rem);
 }
 .recordHeader p {
-  font: 15px var(--font-display);
+  font: 15px var(--zeo-font-display);
   margin-top: 8px;
 }
 .recordLayout {
@@ -1807,7 +1810,7 @@ html[data-palette='dark'] .recordMark {
   border: 0;
 }
 .providerGroup h3 {
-  font: 500 clamp(1.35rem, 2vw, 1.8rem)/1.2 var(--font-serif);
+  font: 500 clamp(1.35rem, 2vw, 1.8rem)/1.2 var(--zeo-font-serif);
   letter-spacing: -0.035em;
   overflow-wrap: anywhere;
 }
@@ -1826,14 +1829,14 @@ html[data-palette='dark'] .recordMark {
 }
 .providerGroup button:hover,
 .providerGroup button:focus-visible {
-  background: var(--color-card);
+  background: var(--zeo-surface);
 }
 .providerGroup strong {
   font-weight: 580;
   overflow-wrap: anywhere;
 }
 .providerGroup span {
-  font: 12px var(--font-mono);
+  font: 12px var(--zeo-font-mono);
   color: var(--quiet);
 }
 @media (max-width: 800px) {
@@ -1900,7 +1903,7 @@ html[data-palette='dark'] .recordMark {
 }
 .panel article:target {
   box-shadow: inset 3px 0 var(--focus);
-  background: var(--color-card);
+  background: var(--zeo-surface);
 }
 .itemPicker {
   display: grid;
@@ -2086,7 +2089,7 @@ html[data-palette='dark'] .recordMark {
   font-weight: 550;
 }
 .bundle code {
-  font-family: var(--font-mono);
+  font-family: var(--zeo-font-mono);
   overflow-wrap: anywhere;
 }
 .bundle .tableScroll {
@@ -2186,18 +2189,18 @@ article.linked {
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--line, #d7d9df);
+  border: 1px solid var(--line, var(--zeo-border-hair));
   border-radius: 10px;
   cursor: pointer;
 }
 .choiceCard:has(input:checked) {
-  border-color: var(--accent, #4b5bd6);
-  box-shadow: 0 0 0 1px var(--accent, #4b5bd6);
+  border-color: var(--accent, var(--zeo-info-ink));
+  box-shadow: 0 0 0 1px var(--accent, var(--zeo-info-ink));
 }
 .choiceCard input {
   width: auto;
   margin-top: 3px;
-  accent-color: var(--accent, #4b5bd6);
+  accent-color: var(--accent, var(--zeo-info-ink));
 }
 .choiceCard small {
   display: block;
@@ -2206,11 +2209,11 @@ article.linked {
 
 /* Status pills: Connected is green, Pending or waiting amber, Removed or expired red. Colour is never the only cue: the word is always shown. */
 .pill.warn {
-  background: color-mix(in srgb, #d9a21b 18%, var(--surface, #fff));
+  background: color-mix(in srgb, var(--zeo-warn-ink) 18%, var(--surface, var(--zeo-card)));
   color: var(--ink);
 }
 .pill.bad {
-  background: color-mix(in srgb, #c8483d 16%, var(--surface, #fff));
+  background: color-mix(in srgb, var(--zeo-err-ink) 16%, var(--surface, var(--zeo-card)));
   color: var(--ink);
 }
 
@@ -2308,7 +2311,7 @@ a.brand {
   font-size: 0.85em;
 }
 .vaultFilter [aria-current] {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   font-weight: 600;
 }
 .vaultPane {
@@ -2333,7 +2336,7 @@ a.brand {
   padding: 12px 16px;
 }
 .vaultSplit .vaultRow[aria-current='page'] {
-  background: color-mix(in srgb, var(--color-secondary) 16%, var(--surface));
+  background: color-mix(in srgb, var(--zeo-ink) 16%, var(--surface));
 }
 .vaultSplit .copyRef {
   margin-right: 10px;
@@ -2442,7 +2445,7 @@ a.brand {
   font-size: 0.85em;
 }
 .vaultPill [aria-current] {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   font-weight: 600;
 }
 .vaultFilter select {
@@ -2461,7 +2464,7 @@ a.brand {
 .tag {
   padding: 2px 10px;
   border-radius: 99px;
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   font-size: 0.85em;
 }
 /* Choosing a type is not saving: the dialog's Save button waits for a type's form. */
@@ -2527,7 +2530,7 @@ dialog:has(.templateGallery) .formFoot > button.primary {
   cursor: pointer;
 }
 .chip.on {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   font-weight: 600;
 }
 
@@ -2541,7 +2544,7 @@ dialog:has(.templateGallery) .formFoot > button.primary {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: var(--color-muted);
+  background: var(--zeo-inset);
 }
 .serviceHead {
   display: flex;
@@ -2780,7 +2783,7 @@ dialog.drawer {
 }
 .service .removeAction {
   margin-left: auto;
-  color: color-mix(in srgb, #c8483d 75%, var(--ink));
+  color: color-mix(in srgb, var(--zeo-err-ink) 75%, var(--ink));
 }
 .facts {
   display: grid;
@@ -2879,7 +2882,7 @@ dialog:not(.drawer) .formFoot {
   /* A little wider than the form, so a focused card's outline does not show at its sides. */
   margin: 0 -4px -24px;
   padding: 10px 4px 24px;
-  background: var(--surface, #fff);
+  background: var(--surface, var(--zeo-card));
 }
 .overviewQuiet {
   margin: 0;
@@ -2961,12 +2964,12 @@ input[type='radio'] {
   accent-color: var(--focus);
 }
 button.danger {
-  color: #fff;
-  background: #a8332a;
+  color: var(--zeo-accent-ink);
+  background: var(--zeo-err-ink);
   border-color: transparent;
 }
 button.danger:hover {
-  background: #8c2a22;
+  background: var(--zeo-err-ink);
 }
 dialog .formFoot {
   display: flex;
@@ -3009,7 +3012,7 @@ dialog .formFoot > p {
   white-space: nowrap;
 }
 .segmented button[aria-pressed='true'] {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
   font-weight: 650;
 }
 .segmented span {
@@ -3081,7 +3084,7 @@ dialog .formFoot > p {
   text-decoration: none;
 }
 .waitingList .waitingRow:hover {
-  background: var(--color-muted);
+  background: var(--zeo-inset);
 }
 .waitingRow strong,
 .waitingRow small {
@@ -3172,7 +3175,7 @@ button.quietDanger {
   margin-left: auto;
   border-color: transparent;
   background: none;
-  color: color-mix(in srgb, #c8483d 80%, var(--ink));
+  color: color-mix(in srgb, var(--zeo-err-ink) 80%, var(--ink));
 }
 @media (max-width: 800px) {
   /* A form's fields and buttons share one width. */
@@ -3370,7 +3373,7 @@ div:has(> label > input[type='datetime-local']) > label {
   }
   /* A tab cut off at the edge fades, so it reads as more to scroll to. */
   .desk .spaceTabs {
-    mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(90deg, transparent, var(--zeo-ink) 14px, var(--zeo-ink) calc(100% - 14px), transparent);
   }
   .vaultList .listHeader,
   .vaultSplit .vaultFilter {
@@ -3702,4 +3705,628 @@ article.agentRow details {
   display: flex;
   align-items: center;
   min-height: 32px;
+}
+
+/* Hardware Lab details */
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('/fonts/instrument-sans-latin.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Spline Sans Mono';
+  src: url('/fonts/spline-sans-mono-latin.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+body {
+  font-family: var(--zeo-font-sans);
+}
+h1,
+h2,
+h3,
+.brand,
+button,
+.button {
+  font-family: var(--zeo-font-display);
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+}
+input,
+select,
+textarea {
+  font-family: var(--zeo-font-sans);
+}
+time,
+code,
+kbd,
+.crumbs,
+.pill,
+.modelPlate,
+.version {
+  font-family: var(--zeo-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--zeo-accent);
+}
+
+/* Corners are drawn with a ruler. */
+button,
+.button,
+input,
+select,
+textarea,
+.pill,
+nav a,
+.shell :is(.org, .signout),
+.segmented,
+.segmented button,
+.picks button,
+.saveError .quietPill,
+.also label.chip,
+.tag {
+  border-radius: 3px;
+}
+section.card,
+section.updates.card,
+section.privateHome,
+.serviceCard,
+.panel,
+.statTile,
+dialog,
+.choice label,
+.templateCard,
+dl.arguments,
+.search {
+  border-radius: 4px;
+}
+
+/* Sheets have an ink edge. */
+.panel,
+.serviceCard,
+section.updates.card,
+section.privateHome,
+.statTile,
+.teamJourney {
+  border: 1.5px solid var(--ink-rule);
+  background: var(--surface);
+  box-shadow: none;
+}
+dialog {
+  border: 1.5px solid var(--ink-rule);
+}
+input:not([type='checkbox'], [type='radio'], [type='hidden']),
+select,
+textarea,
+.search,
+.desk .find {
+  border: 1.5px solid var(--ink-rule);
+}
+.search input,
+.find input,
+.appearance select,
+.palette input,
+.org select {
+  border: 0 !important;
+}
+
+/* Switches: what can be pressed stands off the sheet, and goes down when pressed. */
+.primary,
+button.danger,
+.picks button,
+.saveError .quietPill,
+.headActions > button,
+.appearance,
+.desk .heading button,
+.desk .listHeader button,
+.formFoot button,
+.saveBar button,
+.desk .actions button,
+.agentRow > button {
+  border: 1.5px solid var(--ink-rule);
+  box-shadow: var(--switch);
+}
+.primary:active,
+button.danger:active,
+.picks button:active,
+.headActions > button:active,
+.desk .actions button:active,
+.agentRow > button:active {
+  transform: translate(1px, 1px);
+  box-shadow: var(--switch-down);
+}
+/* The plain buttons of a page or a dialog are switches too; rows, tabs and text actions are not. */
+.desk .canvas button:not([class], [aria-label^='Close'], .serviceCard.people button, .itemMenu button, .teamHome button, .segmented button),
+dialog button:not([class], [aria-label^='Close'], .templateGallery button, .segmented button, [aria-label^='Close']),
+.desk a.button {
+  border: 1.5px solid var(--ink-rule);
+  box-shadow: var(--switch);
+}
+button:disabled {
+  box-shadow: none;
+}
+
+/* The chosen item is the sheet pulled out of the stack. */
+.vaultSplit .vaultRow[aria-current='page'] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--ink-rule);
+  border-radius: 3px;
+}
+.primary,
+.desk .primary,
+dialog .primary {
+  background: var(--zeo-accent);
+  color: var(--zeo-accent-ink);
+}
+.primary:hover,
+.desk .primary:hover,
+dialog .primary:hover {
+  background: color-mix(in srgb, var(--zeo-accent) 90%, var(--zeo-rail-bg));
+}
+
+/* The instrument rail. */
+.shell {
+  grid-template-columns: 216px minmax(0, 1fr);
+}
+.shell aside {
+  --ink: var(--zeo-warn-ink);
+  --quiet: var(--zeo-rail-muted);
+  --line: var(--zeo-rail-muted);
+  --surface: var(--zeo-rail-muted);
+  --color-muted: var(--zeo-rail-muted);
+  --color-foreground: var(--zeo-warn-ink);
+  background: var(--zeo-rail-bg);
+  color: var(--zeo-warn-ink);
+  border-color: var(--zeo-border-ink);
+  padding: 16px 12px;
+}
+html[data-zeo-theme='dark'] .shell aside {
+  --line: var(--zeo-rail-muted);
+  --surface: var(--zeo-rail-muted);
+  background: var(--zeo-rail-bg);
+  border-right: 1.5px solid var(--zeo-border-hair);
+}
+.shell .brand {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+}
+.shell .brand span {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  background: var(--zeo-accent);
+  color: var(--zeo-accent-ink);
+}
+.modelPlate {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--zeo-text-meta);
+  letter-spacing: 0.12em;
+  color: var(--quiet);
+}
+.shell .org {
+  margin: 14px 0;
+}
+.shell aside nav::before {
+  content: 'MODULES';
+  padding: 0 12px 4px;
+  font-family: var(--zeo-font-mono);
+  font-size: var(--zeo-text-meta);
+  letter-spacing: 0.12em;
+  color: var(--quiet);
+}
+.shell aside nav a[aria-current] {
+  background: var(--zeo-rail-bg);
+  color: var(--zeo-warn-ink);
+  box-shadow: inset 3px 0 var(--zeo-accent);
+}
+.shell aside nav a {
+  min-height: 34px;
+  padding-block: 7px;
+}
+.shell aside nav b {
+  background: var(--zeo-accent);
+  color: var(--zeo-rail-ink);
+  border-radius: 3px;
+  padding: 0 6px;
+  font: 600 12px/18px var(--zeo-font-mono);
+}
+.shell aside button {
+  color: var(--ink);
+}
+.shell aside .mobileNavToggle {
+  background: transparent;
+  border-color: var(--line);
+}
+
+/* The topbar: one height for every control. */
+.desk > header {
+  min-height: 48px;
+  padding-block: 7px;
+  border-bottom: 1.5px solid var(--ink-rule);
+}
+.headActions > button,
+.appearance {
+  height: var(--control);
+  min-height: var(--control);
+  background: var(--surface);
+  border-radius: 3px;
+}
+.appearance {
+  padding-inline: 8px;
+}
+.appearance select {
+  min-height: 0;
+  height: 26px;
+}
+.headActions > button:not(.searchTrigger) {
+  width: var(--control);
+  padding: 0;
+  justify-content: center;
+}
+.headActions > .searchTrigger {
+  justify-content: flex-start;
+  width: 260px;
+  padding: 0 8px;
+  gap: 8px;
+  font: 13px var(--zeo-font-sans);
+  color: var(--quiet);
+}
+.searchTrigger span {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.searchTrigger kbd {
+  font-size: var(--zeo-text-meta);
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.desk .spaceTabs a[aria-current] {
+  border-bottom-color: var(--zeo-accent);
+}
+
+/* Metadata reads as an instrument's labels. */
+.desk .toolbar h2,
+.serviceHead + section h2,
+.listHeader h1 {
+  letter-spacing: -0.02em;
+}
+.drawer h2,
+dialog form .formGroup {
+  letter-spacing: 0.02em;
+}
+
+/* Search and jump. */
+dialog.palette {
+  width: min(560px, calc(100vw - 24px));
+  margin: 10vh auto auto;
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--zeo-ink) 35%, transparent);
+}
+.palette input {
+  width: 100%;
+  padding: 14px 16px;
+  border-bottom: 1.5px solid var(--ink-rule) !important;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+}
+.palette input:focus-visible {
+  outline: none;
+}
+.palette ul {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.palette li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.palette li > span {
+  flex: 1;
+  min-width: 0;
+}
+.palette li :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette li code {
+  font-size: var(--zeo-text-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--quiet);
+}
+.palette li[aria-selected='true'] {
+  background: var(--zeo-inset);
+  box-shadow: inset 3px 0 var(--zeo-accent);
+}
+.palette p {
+  margin: 0;
+  padding: 12px 16px;
+}
+
+@media (max-width: 800px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell aside {
+    padding: 14px 12px 8px;
+  }
+  .shell aside button.mobileNavToggle {
+    width: var(--control);
+    height: var(--control);
+    min-height: var(--control);
+  }
+  .searchOnly .search kbd {
+    display: none;
+  }
+  .shell .modelPlate,
+  .shell aside nav::before {
+    display: none;
+  }
+  :root {
+    --control: 36px;
+  }
+  .headActions > .searchTrigger {
+    width: var(--control);
+    justify-content: center;
+    padding: 0;
+  }
+  .desk > header .searchTrigger :is(span, kbd) {
+    display: none;
+  }
+  /* The product name keeps the row: the theme picker is its icon, with the choices behind it. */
+  .shell .brand {
+    font-size: 15px;
+  }
+  .desk > header .headActions {
+    gap: 6px;
+  }
+  .desk > header .appearance {
+    position: relative;
+    width: var(--control);
+    justify-content: center;
+    padding: 0;
+  }
+  .desk > header .appearance > svg {
+    display: block;
+  }
+  .desk > header .appearance select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+  .desk > header .appearance:focus-within {
+    outline: 3px solid var(--zeo-accent);
+    outline-offset: 2px;
+  }
+  .desk > header {
+    border-bottom: 0;
+    min-height: 0;
+  }
+  .desk > header .headActions > button,
+  .desk > header .appearance {
+    border-color: var(--ink-rule);
+    background: var(--surface);
+    min-height: var(--control);
+  }
+}
+
+@media (max-width: 800px) {
+  .desk > header {
+    top: 7px;
+    right: 54px;
+  }
+  html[data-zeo-theme='dark'] .login .loginArt {
+    border-right: 0;
+    border-bottom: 1.5px solid var(--zeo-border-hair);
+  }
+}
+.vaultPane :is(.recordActions button, .recordHeader button, .copyReference),
+html .desk select {
+  border: 1.5px solid var(--ink-rule);
+}
+
+/* Dark mode is the light one printed in chalk: sheets cast the same offset. */
+html[data-zeo-theme='dark'] :is(.panel, .serviceCard, section.updates.card, section.privateHome, .statTile, .teamJourney, dialog:not(.drawer)) {
+  box-shadow: var(--switch);
+}
+
+/* Who is signed in. */
+.identity {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1.5px solid var(--line);
+  border-radius: 4px;
+}
+html[data-zeo-theme='dark'] .identity {
+  border-color: var(--zeo-border-hair);
+  box-shadow: 2.5px 2.5px 0 var(--zeo-border-hair);
+}
+.monogram {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--zeo-accent);
+  border-radius: 3px;
+  font: 600 12px var(--zeo-font-mono);
+}
+.who {
+  flex: 1;
+  min-width: 0;
+}
+.who :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.who small {
+  color: var(--quiet);
+  font: 12px var(--zeo-font-mono);
+}
+.shell aside .identity .signout {
+  margin: 0;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+  color: var(--quiet);
+}
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-bottom: 24px;
+}
+@media (max-width: 800px) {
+  .shell aside[data-navigation='closed'] .identity {
+    display: none;
+  }
+  .shell aside[data-navigation='open'] .identity {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin-top: 8px;
+  }
+}
+
+/* The switchboard: the third pane, beside the service. */
+@media (min-width: 1280px) {
+  dialog.drawer.switchboard {
+    position: fixed;
+    inset: 91px 0 0 auto;
+    width: 400px;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-left: 1.5px solid var(--ink-rule);
+    box-shadow: none;
+    background: var(--zeo-surface);
+    color: var(--ink);
+    z-index: 2;
+  }
+  .desk .canvas:has(> .vaultSplit) {
+    max-width: none;
+    margin: 0;
+    padding: 0 400px 0 0;
+  }
+  .desk .canvas .vaultSplit {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .switchboard > header::before {
+    content: 'TOOL SWITCHBOARD';
+    font: 600 12px var(--zeo-font-mono);
+    letter-spacing: 0.12em;
+    color: var(--quiet);
+  }
+  .switchboard > header {
+    display: grid;
+    justify-content: start;
+    gap: 2px;
+  }
+  .switchboard h2 {
+    font-size: 1rem;
+  }
+}
+
+/* Etched ticks mark the counted sections. */
+.vaultSplit .directoryTools > span::before {
+  content: '// ';
+  color: var(--zeo-accent);
+}
+
+/* The sign-in picture is cut from the same dark stock as the rail, and its button reads as every primary does. */
+.login .loginArt {
+  background: var(--zeo-rail-bg);
+}
+html[data-zeo-theme='dark'] .login .loginArt {
+  background: var(--zeo-rail-bg);
+  border-right: 1.5px solid var(--zeo-border-hair);
+}
+.login .primary,
+.loginForm .primary,
+.loginForm > button.primary {
+  color: var(--zeo-accent-ink);
+}
+
+/* Copying a reference is a switch like Reveal and Copy beside it. */
+.desk button.itemRef {
+  border: 1.5px solid var(--ink-rule);
+  box-shadow: var(--switch);
+}
+.desk button.itemRef:active {
+  transform: translate(1px, 1px);
+  box-shadow: var(--switch-down);
+}
+
+/* One marker colour: item plates and the sign-in picture are putty and ink. */
+.desk .recordMark,
+html[data-zeo-theme='dark'] .desk .recordMark {
+  color: var(--zeo-ink);
+  background: var(--zeo-inset);
+}
+.login .plate {
+  border-color: var(--zeo-border-hair);
+  background: repeating-radial-gradient(circle at center, transparent 0 11px, color-mix(in srgb, var(--zeo-rail-ink) 20%, transparent) 12px 13px, transparent 14px 17px);
+}
+.login .plate::before,
+.login .plate::after {
+  border-color: var(--zeo-border-hair);
+}
+.login .spindle {
+  border-color: var(--zeo-border-hair);
+  background: var(--zeo-rail-bg);
+  color: var(--zeo-accent-ink);
+  box-shadow: 0 0 0 12px var(--zeo-border-ink);
+}
+html[data-zeo-theme='dark'] .login .spindle {
+  box-shadow: 0 0 0 12px var(--zeo-border-ink);
+}
+.login .loginFoot {
+  color: var(--zeo-ink-3);
+}
+
+/* Canonical shell geometry, and the framed identity card. */
+.shell {
+  grid-template-columns: var(--zeo-rail-w) minmax(0, 1fr);
+}
+.desk > header {
+  height: var(--zeo-topbar-h);
+}
+.shell aside .identity {
+  border: 1.5px solid var(--zeo-rail-ink);
+  border-radius: var(--zeo-r-md);
+  background: var(--zeo-rail-active);
+  box-shadow: 2px 2px 0 var(--zeo-rail-ink);
 }

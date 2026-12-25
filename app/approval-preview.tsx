@@ -290,7 +290,7 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
         sandbox=""
         referrerPolicy="no-referrer"
         title="Draft approval preview"
-        style={{ width: '100%', minHeight: 180, border: '1px solid #bcb4a8', background: 'white' }}
+        style={{ width: '100%', minHeight: 180, border: 'var(--zeo-border-card)', background: 'var(--zeo-card)' }}
         srcDoc={
           '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src ' +
           "'none'" +

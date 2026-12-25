@@ -1,0 +1,84 @@
+/* ============================================================================
+ * ZEO DESIGN SYSTEM v1.2 — TAILWIND v4 LIVE BRIDGE
+ * Import AFTER `@import "tailwindcss";` and `./zeo-tokens.css`.
+ * Uses `@theme inline` so every utility resolves LIVE to `--zeo-*` variables
+ * across Light Mode, Option D1 Dark Mode, and per-product `data-zeo-app`.
+ *
+ * Always uses live inline theme mapping. DO NOT edit locally. Sync byte-for-byte from:
+ *   org-architect/design-system/zeo-v1.2/zeo-tailwind.css
+ * ============================================================================ */
+
+@theme inline {
+  /* Surfaces */
+  --color-bg: var(--zeo-bg);
+  --color-surface: var(--zeo-surface);
+  --color-card: var(--zeo-card);
+  --color-inset: var(--zeo-inset);
+  --color-popover: var(--zeo-popover);
+
+  /* Borders */
+  --color-hair: var(--zeo-border-hair);
+  --color-rule: var(--zeo-border-ink);
+
+  /* Ink */
+  --color-ink: var(--zeo-ink);
+  --color-ink-2: var(--zeo-ink-2);
+  --color-ink-3: var(--zeo-ink-3);
+
+  /* Left Instrument Rail */
+  --color-rail: var(--zeo-rail-bg);
+  --color-rail-edge: var(--zeo-rail-edge);
+  --color-rail-border: var(--zeo-rail-border);
+  --color-rail-ink: var(--zeo-rail-ink);
+  --color-rail-muted: var(--zeo-rail-muted);
+  --color-rail-active: var(--zeo-rail-active);
+
+  /* Product Marker Accent */
+  --color-accent: var(--zeo-accent);
+  --color-accent-hover: var(--zeo-accent-hover);
+  --color-accent-ink: var(--zeo-accent-ink);
+  --color-focus: var(--zeo-focus);
+
+  /* Semantic Status */
+  --color-ok-bg: var(--zeo-ok-bg);
+  --color-ok-ink: var(--zeo-ok-ink);
+  --color-warn-bg: var(--zeo-warn-bg);
+  --color-warn-ink: var(--zeo-warn-ink);
+  --color-err-bg: var(--zeo-err-bg);
+  --color-err-ink: var(--zeo-err-ink);
+  --color-info-bg: var(--zeo-info-bg);
+  --color-info-ink: var(--zeo-info-ink);
+
+  /* Fonts */
+  --font-display: var(--zeo-font-display);
+  --font-sans: var(--zeo-font-sans);
+  --font-mono: var(--zeo-font-mono);
+  --font-serif: var(--zeo-font-serif);
+
+  /* Type Scale (enforces 12px readable floor) */
+  --text-display: var(--zeo-text-display);
+  --text-h1: var(--zeo-text-h1);
+  --text-h2: var(--zeo-text-h2);
+  --text-h3: var(--zeo-text-h3);
+  --text-body: var(--zeo-text-body);
+  --text-sm: var(--zeo-text-sm);
+  --text-meta: var(--zeo-text-meta);
+
+  /* Radii (ruler-drawn corners) */
+  --radius-sm: var(--zeo-r-sm);
+  --radius-md: var(--zeo-r-md);
+  --radius-pill: var(--zeo-r-pill);
+
+  /* Tactile Offset Shadows */
+  --shadow-switch: var(--zeo-shadow-switch);
+  --shadow-switch-active: var(--zeo-shadow-switch-active);
+  --shadow-card: var(--zeo-shadow-card);
+  --shadow-modal: var(--zeo-shadow-modal);
+
+  /* Fixed Shell & Control Sizes */
+  --spacing-ctrl: var(--zeo-ctrl-h);
+  --spacing-ctrl-lg: var(--zeo-ctrl-h-lg);
+  --spacing-rail: var(--zeo-rail-w);
+  --spacing-topbar: var(--zeo-topbar-h);
+  --spacing-list: var(--zeo-list-w);
+}
