@@ -506,11 +506,36 @@ test('an agent asks for a service by its id; it waits until the owner allows or 
   c.db.prepare('UPDATE mcp_asks SET created=?').run(Date.now() - 86400001)
   assert.equal((await ask()).json().state, 'waiting')
   const [tool] = server.tools
-  const given = await b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, {
-    grant_id: 'grant-1',
-    tools: [{ name: tool.name, digest: tool.digest }],
-  })
-  assert.equal(given.statusCode, 200)
+  const allow = (asked: number) =>
+    b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, {
+      grant_id: 'grant-1',
+      asked,
+      tools: [{ name: tool.name, digest: tool.digest }],
+    })
+  const held = () => c.db.prepare('SELECT count(*) AS n FROM mcp_grants').get()!.n
+  // An answer to a request that was refused, or that has run out, gives nothing.
+  const [{ created: shown }] = await waiting()
+  assert.equal((await refuse()).statusCode, 200)
+  assert.equal((await allow(shown)).statusCode, 409)
+  c.db.prepare('UPDATE mcp_asks SET created=?').run(Date.now() - 86400001)
+  assert.equal((await ask()).json().state, 'waiting')
+  assert.equal((await allow(shown - 1)).statusCode, 409)
+  const old = Date.now() - 86400001
+  c.db.prepare('UPDATE mcp_asks SET created=?').run(old)
+  assert.equal((await allow(old)).statusCode, 409)
+  assert.equal((await refuse()).statusCode, 409)
+  assert.equal(held(), 0)
+
+  assert.equal((await ask()).json().state, 'waiting')
+  const [{ created }] = await waiting()
+  assert.equal((await allow(created)).statusCode, 200)
   assert.deepEqual(await waiting(), [])
   assert.equal((await ask()).json().state, 'allowed')
+  // The same answer twice finds nothing waiting.
+  assert.equal((await allow(created)).statusCode, 409)
+
+  // A tool that changed since it was given cannot be called, so asking is a request again.
+  c.db.prepare('UPDATE mcp_grants SET digest=?').run('0'.repeat(64))
+  assert.equal((await ask()).json().state, 'waiting')
+  assert.equal((await waiting()).length, 1)
 })

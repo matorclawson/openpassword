@@ -594,7 +594,15 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       row = mine(g.tenant, b.server_id),
       server = String(row.id)
     const answer = (state: string) => ({ server_id: server, server: String(row.label), state })
-    if (db.prepare('SELECT 1 FROM mcp_grants WHERE grant_id=? AND server=?').get(g.id, server)) return answer('allowed')
+    // Allowed means a call would be taken now: a tool that changed since the owner gave it does not count.
+    const offered = new Set(toolsOf(row).map((t) => t.name + ' ' + t.digest))
+    if (
+      db
+        .prepare('SELECT tool,digest FROM mcp_grants WHERE grant_id=? AND server=?')
+        .all(g.id, server)
+        .some((m) => offered.has(m.tool + ' ' + m.digest))
+    )
+      return answer('allowed')
     const asked = db.prepare('SELECT state,created FROM mcp_asks WHERE grant_id=? AND server=?').get(g.id, server)
     // A refusal stands for a day, and so does a request nobody has answered.
     const live = !!asked && Number(asked.created) > Date.now() - PENDING_FOR
@@ -620,8 +628,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     tx(() => {
       if (
         !db
-          .prepare("UPDATE mcp_asks SET state='refused',created=? WHERE grant_id=? AND server=? AND state='waiting'")
-          .run(Date.now(), grantId, String(row.id)).changes
+          .prepare("UPDATE mcp_asks SET state='refused',created=? WHERE grant_id=? AND server=? AND state='waiting' AND created>?")
+          .run(Date.now(), grantId, String(row.id), Date.now() - PENDING_FOR).changes
       )
         fail(409, 'That request is not waiting')
       event(s.tenant, 'Remote MCP access refused', grantId)
@@ -716,6 +724,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       b = z
         .object({
           grant_id: z.string().min(1).max(100),
+          // When the answer is to a request: the time of the request the owner was shown.
+          asked: z.number().int().optional(),
           tools: z
             .array(
               z
@@ -741,6 +751,12 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       fail(409, 'Choose agent access that is bound to a connected computer')
     const offered = new Map(toolsOf(row).map((t) => [t.name, t]))
     tx(() => {
+      // An answer gives nothing once its request is refused, over, already answered or replaced by a later one.
+      if (
+        b.asked !== undefined &&
+        !asks(s.tenant).some((a) => a.grant_id === b.grant_id && a.server_id === row.id && a.created === b.asked)
+      )
+        fail(409, 'That request is not waiting')
       db.prepare('DELETE FROM mcp_grants WHERE grant_id=? AND server=?').run(b.grant_id, String(row.id))
       for (const t of b.tools) {
         // The owner allows what was on their screen, not what the server offers by now.
