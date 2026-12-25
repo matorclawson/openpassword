@@ -65,6 +65,11 @@ test('no record is a checkout; an unreadable, malformed, mismatched or foreign r
     mkdirSync(join(root, 'RELEASE.json')) // present but not readable as a file
     assert.equal(readBuild(root).state, 'invalid')
     rmSync(join(root, 'RELEASE.json'), { recursive: true })
+    // The last second a date can hold is kept; the one after it would fail every conversion, so it is dropped.
+    for (const [source_epoch, kept] of [[8640000000000, 8640000000000], [8640000000001, null]]) {
+      release(root, { source_epoch })
+      assert.equal((readBuild(root) as { source_epoch: number | null }).source_epoch, kept)
+    }
     release(root, { tree: 5, source_epoch: 'x' }) // optional fields of the wrong shape are dropped, not trusted
     assert.deepEqual(readBuild(root), { state: 'packaged', version: '9.9.9', commit, tree: null, source_epoch: null })
   } finally {
@@ -86,6 +91,8 @@ test('/health carries the build, one release header names it, and the op names s
   const health = await app.inject('/health')
   assert.equal(health.statusCode, 200)
   assert.deepEqual(health.json().build, packaged)
+  const { version, commit: running, released_at } = health.json()
+  assert.deepEqual({ version, commit: running, released_at }, { version: 'v9.9.9', commit, released_at: '2025-10-09T08:53:20.000Z' })
   assert.equal(health.json().contract, undefined)
   assert.doesNotMatch(health.body, /secret-path|lockfile|node_binary/)
   // One canonical release identity: the existing header, and no second one.

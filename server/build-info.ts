@@ -40,7 +40,11 @@ export function readBuild(
         version,
         commit: meta.commit,
         tree: typeof meta.tree === 'string' && hex.test(meta.tree) ? meta.tree : null,
-        source_epoch: Number.isSafeInteger(meta.source_epoch) ? (meta.source_epoch as number) : null,
+        // A time no date can hold is as good as none.
+        source_epoch:
+          Number.isSafeInteger(meta.source_epoch) && Math.abs(meta.source_epoch as number) <= 8640000000000
+            ? (meta.source_epoch as number)
+            : null,
       }
   } catch {
     // Unreadable as a release record.
