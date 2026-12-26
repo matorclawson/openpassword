@@ -2,15 +2,13 @@
 
 ## Unreleased
 
+## 0.5.14 · 2026-12-26
+
 - **One place to allow an agent.** A connected service shows who can use it in one table, and **Allow agent** opens one sheet: pick agents, choose Read-only or Full access. Grants made earlier with per-tool settings are shown as Custom and stay as they are until you pick a level. The tool switchboard is gone.
 - **Quiet rows.** Revoke is one small control on each row instead of a button on each.
 - **One ZEO look.** The console takes its colours, type and borders from the shared ZEO token sheet, in light and dark. The list of vault items keeps its width when a connected service is open.
-
 - **`/health` names the release,** on the console and the broker. Beside `status` it now carries `version` (the release tag), `commit` and `released_at` (the time of the tagged commit). A source checkout answers `null` for the last two.
 - **Ask for a connected service the way you ask for a key.** A service now has **Copy reference**. An agent that has access runs `openpassword request <reference>`; the request waits in Approvals and on the service's page, where you allow Read-only or Full access, or refuse.
-
-## 0.5.14 · 2026-12-25
-
 - **A restart reads as a restart.** While an upgrade restarts the service, Settings shows **Restarting — reconnecting…** and keeps looking, instead of a `JSON.parse` error. Reads are tried again, and an answer the console cannot read is named in plain words.
 
 ## 0.5.13 · 2026-12-24
