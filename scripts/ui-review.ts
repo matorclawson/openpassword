@@ -327,7 +327,7 @@ try {
       await page.locator('.savedNote').getByRole('button', { name: 'Copy' }).click()
       await page.locator('.savedNote').getByRole('button', { name: 'Copied' }).waitFor()
       const handed = await page.evaluate(() => navigator.clipboard.readText())
-      // This console is on a loopback address, so the line names no broker.
+      // The line names no server address.
       assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Full access\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
       console.log('Copied: ' + handed)
     } finally {

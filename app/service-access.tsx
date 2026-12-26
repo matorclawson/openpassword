@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from 'react'
 import { MoreHorizontal, Plus } from 'lucide-react'
 import type { Agent, Service } from './services'
 import { CopyButton } from './copyable'
-import { agentAddress } from './agent-address'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Level = 'read' | 'full'
@@ -43,10 +42,9 @@ export function ServiceAccess({ service, agents, request, reload, reference }: {
     const grants = service.grants.filter((g) => g.grant_id === id)
     return { id, label: grants[0].label, host: agents.find((a) => a.id === id)?.host, level: held(service, grants) }
   })
-  const summary = (agent: string, host: string | undefined, level: string) => {
-    const broker = agentAddress(location.origin)
-    return 'OpenPassword access: ' + agent + (host ? ' on ' + host : '') + ' can use ' + service.label + ': ' + level + '. ' + reference + '.' + (broker ? ' Broker: ' + broker : '')
-  }
+  // No server address: the console's own need not be the one agents call, and a connected computer already holds its own.
+  const summary = (agent: string, host: string | undefined, level: string) =>
+    'OpenPassword access: ' + agent + (host ? ' on ' + host : '') + ' can use ' + service.label + ': ' + level + '. ' + reference + '.'
   async function save(ids: string[], level: Level | null, tools: { name: string; digest: string }[]) {
     B(true)
     E('')
