@@ -110,6 +110,14 @@ try {
       // A new owner lands on the overview.
       await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
       assert.equal(new URL(p.url()).pathname, '/')
+      // The theme picker repaints the page, and the script it relies on is named for this release.
+      assert.match((await p.locator('script[src^="/appearance.js"]').getAttribute('src'))!, /\?v=\d+\.\d+\.\d+$/)
+      for (const [choice, paint] of [['dark', 'rgb(24, 23, 21)'], ['light', 'rgb(239, 236, 228)']]) {
+        await p.getByRole('combobox', { name: 'Appearance' }).first().selectOption(choice)
+        assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), paint, choice)
+      }
+      await p.getByRole('combobox', { name: 'Appearance' }).first().selectOption('system')
+      console.log('Light and Dark each repainted the page.')
       if (!demo) await checkSearch(p, origin)
       if (!demo) await checkRestart(p, origin)
       if (demo) {

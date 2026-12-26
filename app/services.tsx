@@ -80,6 +80,7 @@ export function ServiceDetail({
   agents,
   request,
   reload,
+  reference,
   answered,
   actions,
 }: {
@@ -87,6 +88,8 @@ export function ServiceDetail({
   agents: Agent[]
   request: Request
   reload: () => Promise<void>
+  // What names this service to an agent: title, id and workspace, never a stored value.
+  reference: string
   // Something waiting was answered here.
   answered: (said: string) => Promise<unknown>
   actions?: React.ReactNode
@@ -149,7 +152,7 @@ export function ServiceDetail({
           ))}
         </section>
       )}
-      <ServiceAccess service={service} agents={agents} request={request} reload={reload} />
+      <ServiceAccess service={service} agents={agents} request={request} reload={reload} reference={reference} />
       <section>
         <h2>About</h2>
         <div className="serviceCard">

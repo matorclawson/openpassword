@@ -69,3 +69,22 @@ function Copyable({ value, what, multiline = false, masked }: Props) {
     </div>
   )
 }
+
+// A button alone, for a line that is put together to be pasted elsewhere and has no box of its own on the page.
+export function CopyButton({ value, label }: { value: string; label: string }) {
+  const [state, S] = useState<'idle' | 'copied' | 'failed'>('idle')
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (!navigator.clipboard?.writeText) return S('failed')
+        navigator.clipboard.writeText(value).then(
+          () => S('copied'),
+          () => S('failed'),
+        )
+      }}
+    >
+      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy did not work' : label}
+    </button>
+  )
+}
