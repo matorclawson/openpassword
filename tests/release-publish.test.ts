@@ -81,6 +81,21 @@ test('nothing is published without the key, the confirmation, clean notes and a 
   for (const f of [wrongKey, unconfirmed, handWritten, unsignedCli]) assert.equal(created(f.calls), false)
 })
 
+test('what is signed and uploaded is what the key holder confirmed, whatever happens to the build directory', async (t) => {
+  const f = fixture(t)
+  const archive = `openpassword-${version}-linux-arm64.tar.gz`
+  let shown = ''
+  await f.run({
+    confirm: async (_name, digest) => {
+      shown = digest
+      writeFileSync(join(f.dir, archive), 'rebuilt meanwhile')
+      return true
+    },
+  })
+  assert.equal(readFileSync(join(f.store, archive), 'utf8'), 'archive')
+  assert.equal(parseManifest(readFileSync(join(f.store, 'MANIFEST.json'), 'utf8')).artifacts['linux-arm64']!.sha256, shown)
+})
+
 test('what GitHub serves afterwards is checked too', async (t) => {
   const f = fixture(t, (store) => writeFileSync(join(store, `openpassword-${version}-linux-arm64.tar.gz`), 'other bytes'))
   await assert.rejects(f.run(), /PUBLISHED, but what was downloaded does not check/)

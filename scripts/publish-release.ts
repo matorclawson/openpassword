@@ -7,7 +7,7 @@
 // DIR holds the built archives, the signed CLI, release-public.pem and NOTES.md (the changelog section).
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -103,7 +103,16 @@ export function check(dir: string, version: string, commit: string, key: KeyObje
   }
 }
 
-export async function publish(options: {
+// What the key holder provides. Everything else is written here.
+const builtNames = (version: string) => [
+  `openpassword-cli-v${version}.cjs`,
+  `openpassword-cli-v${version}.sig`,
+  'release-public.pem',
+  'NOTES.md',
+  ...shipped.map((p) => archiveName(version, p)),
+]
+
+type Options = {
   dir: string
   version: string
   commit: string
@@ -111,12 +120,25 @@ export async function publish(options: {
   gh: (args: string[]) => string
   // Shown each digest; answers whether it is the one the key holder was told.
   confirm: (name: string, digest: string) => Promise<boolean>
-}) {
+}
+
+// Confirmed, signed and uploaded from a copy only this user can write, so a rebuild meanwhile changes nothing.
+export async function publish(options: Options) {
+  const staged = mkdtempSync(join(tmpdir(), 'op-release-'))
+  try {
+    for (const name of builtNames(options.version)) copyFileSync(join(options.dir, name), join(staged, name))
+    await publishStaged({ ...options, dir: staged })
+  } finally {
+    rmSync(staged, { recursive: true, force: true })
+  }
+}
+
+async function publishStaged(options: Options) {
   const { dir, version, commit, key, gh, confirm } = options
   const tag = 'v' + version
   const publicKey = createPublicKey(key)
   const published = createPublicKey(readFileSync(join(dir, 'release-public.pem')))
-  if (!publicKey.equals(published)) throw Error('This private key is not the release key in ' + dir)
+  if (!publicKey.equals(published)) throw Error('This private key is not the release key that release-public.pem names')
   if (!['identical', 'ahead'].includes(gh(['api', `repos/${repository}/compare/${commit}...main`, '--jq', '.status']).trim()))
     throw Error('The commit is not on main')
   const releasedAt = gh(['api', `repos/${repository}/git/commits/${commit}`, '--jq', '.committer.date']).trim()
