@@ -16,7 +16,7 @@ export async function checkRestart(p: Page, origin: string) {
   assert.doesNotMatch(await p.locator('main').innerText(), /JSON|unexpected character|Unexpected token/i)
   await p.unroute(reads)
   await p.getByRole('heading', { name: 'Updates' }).waitFor({ timeout: 40000 })
-  await p.goto(origin + '/')
+  await p.goto(origin + '/overview')
   await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
   console.log('Settings named a restart in plain words and recovered without a reload.')
 }
