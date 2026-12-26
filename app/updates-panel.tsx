@@ -17,6 +17,7 @@ type Check = {
     published: string
     signed: boolean
     installable: boolean
+    blocked: string | null
   } | null
   newer: boolean
   problem: string
@@ -159,9 +160,11 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
         {latest && check.newer && (
           <>
             <p>
-              <span className={latest.signed ? 'pill ok' : 'pill warn'}>
-                {latest.signed ? 'Signed' : 'No signature'}
-              </span>{' '}
+              {latest.installable && (
+                <span className={latest.signed ? 'pill ok' : 'pill warn'}>
+                  {latest.signed ? 'Signed' : 'Unsigned'}
+                </span>
+              )}{' '}
               <a href={latest.url} target="_blank" rel="noreferrer noopener">
                 Release page
               </a>
@@ -170,12 +173,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
               <summary>What is in v{latest.version}</summary>
               <pre className="notes">{latest.notes || 'No notes were published.'}</pre>
             </details>
-            {!latest.installable && (
-              <p role="status">
-                The release notes do not give the archive digest and commit, so it cannot be installed
-                from here.
-              </p>
-            )}
+            {latest.blocked && <p role="status">{latest.blocked}.</p>}
             {check.updatable && latest.installable && !check.busy && pending === null && (
               <div className="actions">
                 {confirming ? (

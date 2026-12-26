@@ -330,6 +330,28 @@ try {
       // The line names no server address.
       assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Full access\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
       console.log('Copied: ' + handed)
+      // A waiting tool call is in the queue and on the badge, and deciding it leaves a line that says what happens next.
+      let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat' }, agent: 'studio-raster', created: Date.now() }]
+      await page.route('**/api/admin/workspace?*', async (route) => {
+        const answer = await route.fetch()
+        await route.fulfill({ response: answer, json: { ...(await answer.json()), mcp_calls: waiting } })
+      })
+      await page.route('**/api/admin/mcp/calls/mcpcall_fixture/approve', (route) => {
+        waiting = []
+        return route.fulfill({ json: { ok: true } })
+      })
+      await page.goto(origin + '/approvals')
+      const card = page.getByRole('group', { name: 'studio-raster asks to call generate_image on Recraft' })
+      await card.waitFor()
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme })
+        await page.screenshot({ path: join(out, '40-mcp-call-waiting-' + scheme + '.png'), fullPage: true })
+      }
+      await card.getByRole('button', { name: 'Approve' }).click()
+      await card.waitFor({ state: 'detached' })
+      await page.getByRole('status').filter({ hasText: 'Approved: generate_image for studio-raster on Recraft' }).waitFor()
+      await page.screenshot({ path: join(out, '41-mcp-call-approved.png'), fullPage: true })
+      console.log('A waiting tool call was in the queue, and Approve said what happens next.')
     } finally {
       await browser.close()
     }

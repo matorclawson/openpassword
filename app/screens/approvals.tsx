@@ -10,6 +10,7 @@ import type { Approval, Workspace } from '../console/types'
 import { KeyAccess } from '../key-access'
 import { ServiceAsk } from '../service-asks'
 import { useServices } from '../services'
+import { McpCallCard } from '../service-calls'
 
 export function Approvals({
   w,
@@ -22,6 +23,7 @@ export function Approvals({
   depositCard,
   approvalCard,
   give,
+  said,
 }: {
   w: Workspace
   linked: string
@@ -33,10 +35,12 @@ export function Approvals({
   depositCard: (d: DepositView) => ReactNode
   approvalCard: (a: Approval) => ReactNode
   give: (request: string) => void
+  said: (text: string) => void
 }) {
   // Pairing requests wait for the same people as everything else here; a viewer answers none of them.
   const pairing = w.role === 'viewer' ? [] : w.requests
   const asked = w.service_requests ?? []
+  const calls = w.mcp_calls ?? []
   // The services are read for their tools, and again whenever what is asked changes.
   const services = useServices(request, asked.length > 0, asked.map((a) => a.server_id + a.grant_id).join())
   return (
@@ -62,7 +66,8 @@ export function Approvals({
               service={service}
               ask={a}
               request={request}
-              done={async () => {
+              done={async (text) => {
+                said(text)
                 await load()
                 await services.load()
               }}
@@ -70,6 +75,17 @@ export function Approvals({
           )
         )
       })}
+      {calls.map((c) => (
+        <McpCallCard
+          key={c.id}
+          call={c}
+          request={request}
+          done={async (text) => {
+            said(text)
+            await load()
+          }}
+        />
+      ))}
       {pairing.map((r) => (
         <article key={r.id} id={requestAnchor(r.id)}>
           <div className="grow">
@@ -101,7 +117,7 @@ export function Approvals({
             .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
             .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
             .map(approvalCard)
-        ) : w.key_requests?.length || w.host_requests?.length || pairing.length || asked.length ? null : (
+        ) : w.key_requests?.length || w.host_requests?.length || pairing.length || asked.length || calls.length ? null : (
           <div className="empty">
             <ShieldCheck />
             <h3>No pending requests</h3>

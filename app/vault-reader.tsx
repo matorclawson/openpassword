@@ -48,6 +48,8 @@ type Props = {
   accountSearchText: (account: Connection) => string
   accountRow: (c: Connection, current: boolean) => React.ReactNode
   accountPage: (c: Connection) => React.ReactNode
+  // Something waiting on a connected service was answered here.
+  answered: (said: string) => Promise<unknown>
   path: string
   workspace: string
   role: string
@@ -161,6 +163,7 @@ export function VaultReader({
   accountSearchText,
   accountRow,
   accountPage,
+  answered,
 }: Props) {
   const [, , id, section] = path.split('/')
   const [category, setCategory] = useState(''),
@@ -426,6 +429,7 @@ export function VaultReader({
               request={request}
               reload={services.load}
               reference={itemReference(service.label, service.id, workspace)}
+              answered={answered}
               actions={<CopyReference title={service.label} id={service.id} workspace={workspace} className="itemRef" />}
             />
           ) : (
