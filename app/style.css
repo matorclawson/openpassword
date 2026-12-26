@@ -2602,6 +2602,12 @@ dialog:has(.templateGallery) .formFoot > button.primary {
   min-width: 140px;
 }
 .savedNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0;
   padding: 10px 14px;
   border: 1px solid var(--focus);
   border-radius: 10px;

@@ -322,6 +322,14 @@ try {
       await page.locator('dialog[open]').waitFor({ state: 'detached' })
       assert.deepEqual(sent.slice(2), [sent[1]], 'a retry rewrote an agent that was already saved')
       console.log('A retry after a partial save sent only the agent that was left.')
+
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+      await page.locator('.savedNote').getByRole('button', { name: 'Copy' }).click()
+      await page.locator('.savedNote').getByRole('button', { name: 'Copied' }).waitFor()
+      const handed = await page.evaluate(() => navigator.clipboard.readText())
+      // The line names no server address.
+      assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Full access\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
+      console.log('Copied: ' + handed)
       // A waiting tool call is in the queue and on the badge, and deciding it leaves a line that says what happens next.
       let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat' }, agent: 'studio-raster', created: Date.now() }]
       await page.route('**/api/admin/workspace?*', async (route) => {
