@@ -7,7 +7,7 @@ import { request } from '../console/api'
 import { VaultReader } from '../vault-reader'
 
 export function VaultScreen() {
-  const { w, pathname, revision, name, show, startGrant, setSourceItem, error, modal } = useConsole()
+  const { w, pathname, revision, name, show, startGrant, setSourceItem, error, modal, said, load } = useConsole()
   return (
     <>
       {error && !modal && error}
@@ -18,6 +18,10 @@ export function VaultScreen() {
         role={w.role}
         revision={revision}
         request={request}
+        answered={async (text) => {
+          said(text)
+          await load()
+        }}
         open={show}
         agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
         accounts={w.connections}
