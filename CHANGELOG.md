@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Upgrades read a signed manifest, not the release notes.** Each release now carries `MANIFEST.json`, signed with the release key, and Settings offers an upgrade only from it. A missing or edited line in the notes can no longer hide the Upgrade button. If this server has no release key and no unsigned opt-in, Settings now says so instead of offering an upgrade that would be refused.
 - **Tool calls wait on Approvals.** A connected service's call that needs your yes was shown only on that service's page. It is now in **Approvals**, on the badge and on Overview, and also still on the service's page. After you decide, the page says what was decided and that an approved call runs when the agent asks again.
 
 ## 0.5.14 · 2026-12-26
