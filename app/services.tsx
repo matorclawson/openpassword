@@ -2,12 +2,13 @@
 // Connected services (remote MCP servers) as vault items: a row in the vault list, and a page that says who can use it.
 import { ServiceAccess } from './service-access'
 import { ServiceAsk } from './service-asks'
+import { McpCallCard } from './service-calls'
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Plug } from 'lucide-react'
 
 type Tool = { name: string; description: string; digest: string; read_only: boolean }
 type Given = { grant_id: string; label: string; tool: string; digest: string; ask: number; daily_cap: number }
-type Pending = { id: string; agent: string; tool: string; hash: string; arguments: unknown }
+type Pending = { id: string; agent: string; tool: string; hash: string; arguments: unknown; created: number }
 export type Service = {
   id: string
   label: string
@@ -79,16 +80,23 @@ export function ServiceDetail({
   agents,
   request,
   reload,
+  answered,
   actions,
 }: {
   service: Service
   agents: Agent[]
   request: Request
   reload: () => Promise<void>
+  // Something waiting was answered here.
+  answered: (said: string) => Promise<unknown>
   actions?: React.ReactNode
 }) {
   const [error, E] = useState(''),
     [busy, B] = useState(false)
+  const done = async (said: string) => {
+    await answered(said)
+    await reload()
+  }
   async function work(f: () => Promise<unknown>) {
     B(true)
     E('')
@@ -129,29 +137,15 @@ export function ServiceDetail({
         <section>
           <h2>Waiting for you</h2>
           {service.asks.map((a) => (
-            <ServiceAsk key={a.grant_id} service={service} ask={a} request={request} done={reload} />
+            <ServiceAsk key={a.grant_id} service={service} ask={a} request={request} done={done} />
           ))}
           {service.pending.map((c) => (
-            <div className="serviceCard" key={c.id}>
-              <strong>
-                {c.agent} asks to call <code>{c.tool}</code>
-              </strong>
-              <pre>{JSON.stringify(c.arguments, null, 2)}</pre>
-              <div className="actions">
-                {(['approve', 'deny'] as const).map((verb) => (
-                  <button
-                    key={verb}
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void work(() => request('admin/mcp/calls/' + c.id + '/' + verb, { shown_sha256: c.hash }))
-                    }
-                  >
-                    {verb === 'approve' ? 'Approve' : 'Deny'}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <McpCallCard
+              key={c.id}
+              call={{ ...c, server_id: service.id, server: service.label }}
+              request={request}
+              done={done}
+            />
           ))}
         </section>
       )}

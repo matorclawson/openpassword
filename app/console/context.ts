@@ -29,6 +29,7 @@ export type Console = {
   setSourceItem: (item: { id: string; title: string } | null) => void
   linked: string
   given: string
+  said: (text: string) => void
   depositCard: (d: DepositView) => ReactNode
   approvalCard: (a: Approval) => ReactNode
   describe: (id: string) => ReturnType<typeof import('../activity-names').describeActivityId>

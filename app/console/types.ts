@@ -1,6 +1,7 @@
 // What the console reads about a workspace (GET /api/admin/workspace).
 import type { Provider } from '../../packages/connectors'
 import type { DepositView } from '../../server/deposits'
+import type { McpCall } from '../service-calls'
 export type Connection = {
   private_source: boolean
   vault_item: { id: string; title: string } | null
@@ -58,6 +59,8 @@ export type Workspace = {
   key_requests?: unknown[]
   // Agents asking to use a connected service.
   service_requests?: { grant_id: string; server_id: string; server: string; agent: string; host: string; created: number }[]
+  // Tool calls on connected services that wait for the owner.
+  mcp_calls?: McpCall[]
   // Computers this workspace removed that ask again, proven by their old key.
   host_requests?: { id: string; label: string; code: string; replaces: string; expires: number }[]
   events: { action: string; subject: string; at: number; actor: string }[]
