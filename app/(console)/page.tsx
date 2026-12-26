@@ -1,8 +1,10 @@
 'use client'
-import { useConsole } from '../console/context'
-import { Overview } from '../screens/overview'
+import { useRouter } from 'next/navigation'
+import { useEffect } from 'react'
 
-export default function OverviewPage() {
-  const { w } = useConsole()
-  return <Overview key={w.tenant} />
+// The front page is Activity; a query a sign-in came back with goes along.
+export default function FrontPage() {
+  const router = useRouter()
+  useEffect(() => router.replace('/activity' + location.search), [router])
+  return null
 }

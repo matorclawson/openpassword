@@ -51,7 +51,9 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     (pathname.startsWith('/vault/') && pathname !== '/vault/private') ||
     (pathname === '/settings/team' && w && w.role !== 'owner')
       ? 'Vault items'
-      : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
+      : pathname === '/'
+        ? 'Activity'
+        : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
         (hostRequest
           ? 'Computers'
           : pathname === '/device' || bundle
@@ -130,7 +132,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   // first page, and a request expires without one.
   const signedIn = !!w
   useEffect(() => {
-    if (!signedIn || !['/', '/approvals', '/activity'].includes(pathname)) return
+    if (!signedIn || !['/overview', '/approvals', '/activity'].includes(pathname)) return
     const timer = setInterval(() => {
       if (!document.hidden) load().catch(() => {})
     }, 3000)
@@ -507,8 +509,8 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             request={request}
             done={async (setup) => {
               await load()
-              // A new workspace starts on its overview.
-              if (setup) go('Overview')
+              // A new workspace starts on the front page.
+              if (setup) go('Activity')
             }}
           />
           {error}

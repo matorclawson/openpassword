@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Activity is the front page.** Opening the console lands on **Activity**, with everything that waits for you at the top and decided there, as on Approvals. **Overview** is still in the sidebar, at `/overview`.
+
 - **Tool calls wait on Approvals.** A connected service's call that needs your yes was shown only on that service's page. It is now in **Approvals**, on the badge and on Overview, and also still on the service's page. After you decide, the page says what was decided and that an approved call runs when the agent asks again.
 
 ## 0.5.14 · 2026-12-26
