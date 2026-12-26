@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Upgrades read a signed manifest, not the release notes.** Each release now carries `MANIFEST.json`, signed with the release key, and Settings offers an upgrade only from it. A missing or edited line in the notes can no longer hide the Upgrade button. If this server has no release key and no unsigned opt-in, Settings now says so instead of offering an upgrade that would be refused.
+
 ## 0.5.14 · 2026-12-26
 
 - **One place to allow an agent.** A connected service shows who can use it in one table, and **Allow agent** opens one sheet: pick agents, choose Read-only or Full access. Grants made earlier with per-tool settings are shown as Custom and stay as they are until you pick a level. The tool switchboard is gone.
