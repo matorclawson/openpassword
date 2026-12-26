@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { MoreHorizontal, Plus } from 'lucide-react'
 import type { Agent, Service } from './services'
+import { CopyButton } from './copyable'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Level = 'read' | 'full'
@@ -30,19 +31,24 @@ function held(service: Service, grants: Service['grants']) {
   return 'Custom · ' + count(grants.length, 'tool') + (asks ? ', asks for ' + asks : ', never asks')
 }
 
-export function ServiceAccess({ service, agents, request, reload }: { service: Service; agents: Agent[]; request: Request; reload: () => Promise<void> }) {
+export function ServiceAccess({ service, agents, request, reload, reference }: { service: Service; agents: Agent[]; request: Request; reload: () => Promise<void>; reference: string }) {
   const [adding, A] = useState(false),
     [busy, B] = useState(false),
     [note, N] = useState(''),
+    // What the last save gave, one line for each agent, to hand on. Nothing in it is secret.
+    [handoff, G] = useState(''),
     [error, E] = useState('')
   const given = [...new Set(service.grants.map((g) => g.grant_id))].map((id) => {
     const grants = service.grants.filter((g) => g.grant_id === id)
     return { id, label: grants[0].label, host: agents.find((a) => a.id === id)?.host, level: held(service, grants) }
   })
+  const summary = (agent: string, host: string | undefined, level: string) =>
+    'OpenPassword grant: ' + agent + (host ? ' on ' + host : '') + ' can use ' + service.label + ': ' + level + '. ' + reference + '. Broker: ' + location.origin
   async function save(ids: string[], level: Level | null, tools: { name: string; digest: string }[]) {
     B(true)
     E('')
     N('')
+    G('')
     const done: string[] = []
     const name = (id: string) => agents.find((a) => a.id === id)?.label ?? given.find((a) => a.id === id)?.label ?? id
     try {
@@ -55,6 +61,7 @@ export function ServiceAccess({ service, agents, request, reload }: { service: S
           ? done.map(name).join(', ') + ' can use ' + service.label + ': ' + levelName[level] + '.'
           : done.map(name).join(', ') + ' can no longer use ' + service.label + '.',
       )
+      if (level) G(done.map((id) => summary(name(id), agents.find((a) => a.id === id)?.host, levelName[level])).join('\n'))
       A(false)
     } catch (e) {
       E((done.length ? 'Saved for ' + done.map(name).join(', ') + ' only. ' : 'Nothing was saved. ') + (e as Error).message)
@@ -74,9 +81,10 @@ export function ServiceAccess({ service, agents, request, reload }: { service: S
         )}
       </div>
       {note && (
-        <p className="savedNote" role="status">
-          {note}
-        </p>
+        <div className="savedNote">
+          <span role="status">{note}</span>
+          {handoff && <CopyButton key={handoff} value={handoff} label="Copy" />}
+        </div>
       )}
       {error && !adding && <p role="alert">{error}</p>}
       <div className="serviceCard people">
@@ -105,6 +113,7 @@ export function ServiceAccess({ service, agents, request, reload }: { service: S
                         {levelName[level]}
                       </button>
                     ))}
+                    <CopyButton value={summary(a.label, a.host, a.level)} label="Copy grant summary" />
                     <button
                       type="button"
                       className="removeAction"

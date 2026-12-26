@@ -425,6 +425,7 @@ export function VaultReader({
               agents={agents}
               request={request}
               reload={services.load}
+              reference={itemReference(service.label, service.id, workspace)}
               actions={<CopyReference title={service.label} id={service.id} workspace={workspace} className="itemRef" />}
             />
           ) : (

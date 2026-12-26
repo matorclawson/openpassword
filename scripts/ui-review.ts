@@ -322,6 +322,13 @@ try {
       await page.locator('dialog[open]').waitFor({ state: 'detached' })
       assert.deepEqual(sent.slice(2), [sent[1]], 'a retry rewrote an agent that was already saved')
       console.log('A retry after a partial save sent only the agent that was left.')
+
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+      await page.locator('.savedNote').getByRole('button', { name: 'Copy' }).click()
+      await page.locator('.savedNote').getByRole('button', { name: 'Copied' }).waitFor()
+      const handed = await page.evaluate(() => navigator.clipboard.readText())
+      assert.match(handed, /^OpenPassword grant: .+ on .+ can use .+: Full access\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\. Broker: http\S+$/)
+      console.log('Copied: ' + handed)
     } finally {
       await browser.close()
     }
