@@ -220,12 +220,12 @@ try {
       await page.getByLabel('Username').fill('operator')
       await page.getByLabel('Choose a password').fill('screenshot-fixture-only')
       await page.getByRole('button', { name: 'Create account' }).click()
-      await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
       await populate(page)
 
       // null keeps the number of a screen that is gone.
       const screens: ([string, string, ((p: Page) => Promise<void>)?] | null)[] = [
-        ['home', '/'],
+        ['home', '/overview'],
         ['vault', '/vault'],
         ['vault-item', '/vault', async (p) => { await p.locator('.vaultRow', { hasText: 'Example mail login' }).click() }],
         ['new-item', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click() }],
@@ -342,6 +342,13 @@ try {
       })
       await page.goto(origin + '/approvals')
       const card = page.getByRole('group', { name: 'studio-raster asks to call generate_image on Recraft' })
+      await card.waitFor()
+      // The front page is Activity, with the same card to decide on.
+      await page.goto(origin)
+      await page.waitForURL(origin + '/activity')
+      await card.waitFor()
+      await page.screenshot({ path: join(out, '42-front-page.png'), fullPage: true })
+      await page.goto(origin + '/approvals')
       await card.waitFor()
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme })

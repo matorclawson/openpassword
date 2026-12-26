@@ -107,9 +107,9 @@ try {
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Choose a password').fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Create account' }).click()
-      // A new owner lands on the overview.
-      await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname, '/')
+      // A new owner lands on the activity page.
+      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/activity')
       // The theme picker repaints the page, and the script it relies on is named for this release.
       assert.match((await p.locator('script[src^="/appearance.js"]').getAttribute('src'))!, /\?v=\d+\.\d+\.\d+$/)
       for (const [choice, paint] of [['dark', 'rgb(24, 23, 21)'], ['light', 'rgb(239, 236, 228)']]) {
@@ -269,20 +269,18 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).click()
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await checkScreen(p, 'sign-in')
-      // A returning owner signing in on / stays on the overview.
+      // A returning owner signing in on / lands on the activity page.
       await p.goto(origin + '/')
       await p.getByRole('heading', { name: 'Sign in to OpenPassword' }).waitFor()
       await p.getByLabel('Username').fill('operator')
       await p.getByLabel('Password', { exact: true }).fill('browser-only-fixture')
       await p.getByRole('button', { name: 'Sign in', exact: true }).click()
       await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
-      await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname, '/')
-      // / with a query is left as it is.
+      await p.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
+      assert.equal(new URL(p.url()).pathname, '/activity')
+      // A query on / goes along.
       await p.goto(origin + '/?from=browser-check')
-      // The redirect, if any, runs before the signed-in page renders.
-      await p.getByRole('button', { name: 'Menu', exact: true }).waitFor()
-      assert.equal(new URL(p.url()).pathname + new URL(p.url()).search, '/?from=browser-check')
+      await p.waitForURL(origin + '/activity?from=browser-check')
       await p.setViewportSize({ width: 1280, height: 900 })
       await p.goto(origin + '/vault/private')
       let recovery: string

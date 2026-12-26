@@ -194,7 +194,7 @@ try {
       await page.getByLabel('Username').fill(username)
       await page.getByLabel('Choose a password').fill(password)
       await page.getByRole('button', { name: 'Create account' }).click()
-      await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
       const started = Date.now()
       const waiting = await populate(page)
       const seeded = Date.now() - started
@@ -209,7 +209,7 @@ try {
 
       const svc = (tools: number) => named.services.find((s) => s.tools === tools)!
       const screens: [string, string][] = [
-        ['home', '/'], ['vault', '/vault'], ['item-short', '/vault/' + named.items[6].id], ['item-long', '/vault/' + named.items[25].id],
+        ['home', '/overview'], ['vault', '/vault'], ['item-short', '/vault/' + named.items[6].id], ['item-long', '/vault/' + named.items[25].id],
         ['service-25', '/vault/' + svc(25).id], ['service-0', '/vault/' + svc(0).id], ['service-5', '/vault/' + svc(5).id],
         ['service-80', '/vault/' + svc(80).id], ['approvals', '/approvals'], ['approval', '/approvals/' + waiting[0]],
         ['agents', '/agents'], ['activity', '/activity'], ['usage', '/activity/usage'], ['settings', '/settings'],

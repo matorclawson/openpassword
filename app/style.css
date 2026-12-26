@@ -3210,9 +3210,13 @@ button.quietDanger {
   padding: 10px 18px;
   border-bottom: 1px solid var(--line);
 }
-.activityBar .waitingLine {
-  font-weight: 600;
-  text-decoration: underline;
+.waitingHere > h2 {
+  margin: 0;
+  padding: 14px 18px 0;
+  font-size: 1rem;
+}
+.waitingHere {
+  border-bottom: 1px solid var(--line);
 }
 
 /* One family for headings and body, everywhere a page names itself. */
@@ -3308,7 +3312,6 @@ details[open] > summary:not(.itemMenu summary, .actions summary, .rowMenu summar
 
 /* Text actions read as actions by colour and weight, without underlines. */
 .desk .quietLink,
-.activityBar .waitingLine,
 .activityBar button {
   text-decoration: none;
   color: var(--focus);

@@ -45,7 +45,7 @@ export async function checkSearch(p: Page, origin: string) {
   await results.getByRole('option').filter({ hasText: 'Zebra needle' }).waitFor()
   await box.press('Escape')
   await p.unroute(items)
-  await p.goto(origin + '/')
+  await p.goto(origin + '/overview')
   await p.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
   console.log('Search kept its highlight while records arrived and found an item on the 101st page.')
 }

@@ -19,6 +19,7 @@ export const tabs = [
 export type Tab = (typeof tabs)[number][0]
 // The sidebar has five spaces. A space with several pages shows them as tabs above its content; every page keeps its address.
 export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
+  { name: 'Activity', home: 'Activity', pages: ['Activity', 'Usage'] },
   { name: 'Overview', home: 'Overview', pages: ['Overview'] },
   { name: 'Vault', home: 'Vault items', pages: ['Vault items', 'Private vault'] },
   { name: 'Approvals', home: 'Approvals', pages: ['Approvals'] },
@@ -27,11 +28,10 @@ export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
     home: 'Agent access',
     pages: ['Agent access'],
   },
-  { name: 'Activity', home: 'Activity', pages: ['Activity', 'Usage'] },
   { name: 'Settings', home: 'Workspace', pages: ['Workspace', 'People', 'Computers', 'Security', 'Applications', 'Team', 'About'] },
 ]
 export const paths: Record<Tab, string> = {
-  Overview: '/',
+  Overview: '/overview',
   'Team': '/settings/team',
   About: '/settings/about',
   'Agent access': '/agents',
