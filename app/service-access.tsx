@@ -43,7 +43,7 @@ export function ServiceAccess({ service, agents, request, reload, reference }: {
     return { id, label: grants[0].label, host: agents.find((a) => a.id === id)?.host, level: held(service, grants) }
   })
   const summary = (agent: string, host: string | undefined, level: string) =>
-    'OpenPassword grant: ' + agent + (host ? ' on ' + host : '') + ' can use ' + service.label + ': ' + level + '. ' + reference + '. Broker: ' + location.origin
+    'OpenPassword access: ' + agent + (host ? ' on ' + host : '') + ' can use ' + service.label + ': ' + level + '. ' + reference + '. Broker: ' + location.origin
   async function save(ids: string[], level: Level | null, tools: { name: string; digest: string }[]) {
     B(true)
     E('')
@@ -113,7 +113,7 @@ export function ServiceAccess({ service, agents, request, reload, reference }: {
                         {levelName[level]}
                       </button>
                     ))}
-                    <CopyButton value={summary(a.label, a.host, a.level)} label="Copy grant summary" />
+                    <CopyButton value={summary(a.label, a.host, a.level)} label="Copy access summary" />
                     <button
                       type="button"
                       className="removeAction"

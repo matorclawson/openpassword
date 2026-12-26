@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The theme picker works after an upgrade.** A browser could keep the script of the release before, and Light, Dark and System then changed nothing. The script's address now carries the version.
+- **Hand access on in one click.** After you allow an agent, **Copy** takes one line per agent: who, on which computer, the service, the access, the item reference and the server's address. **Copy access summary** in each row's menu does the same. The line holds no secret.
+
 ## 0.5.14 · 2026-12-26
 
 - **One place to allow an agent.** A connected service shows who can use it in one table, and **Allow agent** opens one sheet: pick agents, choose Read-only or Full access. Grants made earlier with per-tool settings are shown as Custom and stay as they are until you pick a level. The tool switchboard is gone.
