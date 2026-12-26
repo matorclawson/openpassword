@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { MoreHorizontal } from 'lucide-react'
 export function ExpiryField({
   label,
   name,
@@ -68,12 +69,12 @@ export function actionButton(text: string, fn: () => void) {
     </button>
   )
 }
-// One way to revoke (usability rule 9): the same button on connections, agent access and members, named for what it
-// revokes, then the same confirmation, which says what stops.
+// One way to revoke (usability rule 9): the same quiet row control on connections, agent access and members, named for
+// what it revokes, then the same confirmation, which says what stops.
 export function RevokeButton({ id, label, show }: { id: string; label: string; show: (modal: string, id?: string) => void }) {
   return (
-    <button type="button" aria-label={'Revoke access for ' + label} onClick={() => show('revoke', id)}>
-      Revoke access
+    <button type="button" className="quietRow" title="Revoke access" aria-label={'Revoke access for ' + label} onClick={() => show('revoke', id)}>
+      <MoreHorizontal size={16} aria-hidden="true" />
     </button>
   )
 }

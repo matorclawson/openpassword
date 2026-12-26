@@ -4,12 +4,12 @@ import { SunMoon } from 'lucide-react'
 export function Appearance() {
   const [value, set] = useState('system')
   useEffect(() => {
-    const sync = () => set(document.documentElement.dataset.appearance || 'system')
+    const sync = () => set(document.documentElement.dataset.themeChoice || 'system')
     sync()
     const observer = new MutationObserver(sync)
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-appearance'],
+      attributeFilter: ['data-theme-choice'],
     })
     return () => observer.disconnect()
   }, [])

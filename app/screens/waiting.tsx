@@ -35,7 +35,7 @@ export function Waiting({ w }: { w: Workspace }) {
   )
   return (
     <section className="pinned waitingList" aria-labelledby="waiting-heading">
-      <div className="toolbar">
+      <div className="toolbar flex">
         <h2 id="waiting-heading">Waiting for you</h2>
         <a href="/approvals">Review all</a>
       </div>

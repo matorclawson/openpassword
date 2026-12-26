@@ -139,7 +139,8 @@ export function TeamOverview({
           <section className="teamJourney">
             <div className="teamSection">
               <h2>Workspace access</h2>
-              <button onClick={() => open('member')}>Add member</button>
+              {/* The setup step above offers this while a teammate is the next thing to do. */}
+              {stage !== 1 && <button onClick={() => open('member')}>Add member</button>}
             </div>
             <p>
               Member roles apply to the whole shared workspace. Keep personal credentials in Private
