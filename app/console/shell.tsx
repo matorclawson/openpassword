@@ -25,6 +25,7 @@ import { ConsoleContext, type Console } from './context'
 import { Brand } from './parts'
 import { ConsoleDialog } from './dialog'
 import { approvalCards } from '../screens/approval-cards'
+import { waitingCount } from '../screens/waiting'
 import { Crumbs } from './crumbs'
 import { Identity } from './identity'
 import { openSearch, Search, SearchTrigger } from './search'
@@ -181,7 +182,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     return () => controller.abort()
   }, [following, w?.tenant])
   // A request expires without an event, so while the badge counts one there the workspace is also read on a timer.
-  const counting = following && pathname !== '/approvals' && !!w?.requests.length
+  const counting = following && pathname !== '/approvals' && !!(w?.requests.length || w?.mcp_calls?.length)
   useEffect(() => {
     if (!counting) return
     const timer = setInterval(() => {
@@ -190,15 +191,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer)
   }, [counting])
   // What waits for this person: agent requests, writes to approve, deposited keys and key requests.
-  const waiting =
-    w && w.role !== 'viewer'
-      ? w.requests.length +
-        w.approvals.length +
-        (w.deposits?.length ?? 0) +
-        (w.key_requests?.length ?? 0) +
-        (w.service_requests?.length ?? 0) +
-        (w.host_requests?.length ?? 0)
-      : null
+  const waiting = w && w.role !== 'viewer' ? waitingCount(w) : null
   // The count last read, for one workspace: nothing is new until that workspace has been read once.
   const seen = useRef<{ tenant: string; count: number } | null>(null)
   const [notifying, NP] = useState(() =>
@@ -548,7 +541,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             : null
   const screen: Console = {
     w, tab, pathname, revision, busy, modal, error, work, load, show, go, q, Q, search, includes, active,
-    expired, name, creation, startGrant, setSourceItem, linked, given, depositCard, approvalCard, describe,
+    expired, name, creation, startGrant, setSourceItem, linked, given, said: GV, depositCard, approvalCard, describe,
     canNotify: notifying === 'default',
     notify: () => void Notification.requestPermission().then(NP),
     give: (id) => {
@@ -592,11 +585,8 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
               Icon = tabs.find(([n]) => n === sp.home)![1],
               waiting =
                 sp.name === 'Approvals'
-                  ? w.approvals.length +
-                    (w.deposits?.length ?? 0) +
-                    (w.key_requests?.length ?? 0) +
-                    (w.service_requests?.length ?? 0) +
-                    (w.host_requests?.length ?? 0)
+                  ? // Agent requests are counted on Activity.
+                    waitingCount(w) - w.requests.length
                   : sp.name === 'Activity' && w.role !== 'viewer'
                     ? w.requests.length
                     : 0

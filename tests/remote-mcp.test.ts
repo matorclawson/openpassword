@@ -369,6 +369,24 @@ test('a tool that writes waits for the owner, is sent once, and its token stays 
   assert.equal(b.state.calls.length, 1)
 })
 
+test('a waiting call is in the workspace queue for the owner until it is decided', async (t) => {
+  const b = await allowed(t)
+  const queue = async (cookie = b.cookie) =>
+    (await b.api.inject({ method: 'GET', url: '/admin/workspace', headers: { cookie } })).json().mcp_calls
+  assert.deepEqual(await queue(), [])
+  const member = await b.api.inject({ method: 'POST', url: '/admin/members', headers: { cookie: b.cookie }, payload: { label: 'Ed', role: 'editor' } })
+  const editor = await b.signIn(member.json().token)
+  assert.equal((await b.call('one')).statusCode, 202)
+  const [waiting] = await queue()
+  assert.deepEqual(
+    [waiting.server_id, waiting.server, waiting.tool, waiting.arguments],
+    [b.server.id, 'Images', 'generate_image', { prompt: 'a cat' }],
+  )
+  assert.deepEqual(await queue(editor), [])
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  assert.deepEqual(await queue(), [])
+})
+
 test('a denied call is never sent', async (t) => {
   const b = await allowed(t)
   await b.call('one')

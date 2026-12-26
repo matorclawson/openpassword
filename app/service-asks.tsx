@@ -6,18 +6,18 @@ import type { Ask, Service } from './services'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
-export function ServiceAsk({ service, ask, request, done }: { service: Service; ask: Ask; request: Request; done: () => Promise<unknown> }) {
+export function ServiceAsk({ service, ask, request, done }: { service: Service; ask: Ask; request: Request; done: (said: string) => Promise<unknown> }) {
   const reading = service.tools.filter((t) => t.read_only)
   const [full, F] = useState(!reading.length),
     [busy, B] = useState(false),
     [error, E] = useState('')
   const tools = full ? service.tools : reading
-  async function answer(path: string, body: object) {
+  async function answer(path: string, body: object, said: string) {
     B(true)
     E('')
     try {
       await request('admin/mcp/' + service.id + path, body)
-      await done()
+      await done(said)
     } catch (e) {
       E((e as Error).message)
     } finally {
@@ -45,12 +45,18 @@ export function ServiceAsk({ service, ask, request, done }: { service: Service; 
           className="primary"
           disabled={busy || !tools.length}
           onClick={() =>
-            void answer('/grants', { grant_id: ask.grant_id, asked: ask.created, tools: tools.map((t) => ({ name: t.name, digest: t.digest })) })
+            void answer(
+              '/grants',
+              { grant_id: ask.grant_id, asked: ask.created, tools: tools.map((t) => ({ name: t.name, digest: t.digest })) },
+              ask.agent + ' can use ' + service.label + ': ' + (full ? 'Full access' : 'Read-only') + '.',
+            )
           }
         >
           Allow
         </button>
-        <button type="button" disabled={busy} onClick={() => void answer('/asks/' + ask.grant_id + '/refuse', { asked: ask.created })}>
+        <button type="button" disabled={busy} onClick={() =>
+            void answer('/asks/' + ask.grant_id + '/refuse', { asked: ask.created }, 'Refused: ' + ask.agent + ' cannot use ' + service.label + '.')
+          }>
           Refuse
         </button>
       </div>
