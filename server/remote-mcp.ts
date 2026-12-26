@@ -621,15 +621,22 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
         "SELECT a.grant_id,a.server AS server_id,s.label AS server,g.label AS agent,h.label AS host,a.created FROM mcp_asks a JOIN mcp_servers s ON s.id=a.server JOIN grants g ON g.id=a.grant_id JOIN host_grants hg ON hg.grant_id=g.id JOIN cli_hosts h ON h.id=hg.host WHERE s.tenant=? AND g.tenant=s.tenant AND g.active=1 AND g.expires>? AND h.revoked=0 AND a.state='waiting' AND a.created>? ORDER BY a.created,a.grant_id",
       )
       .all(tenant, Date.now(), Date.now() - PENDING_FOR)
-  // Calls that wait for the owner, of agent access that still stands.
+  // Calls that wait for the owner and could still run if approved: the access stands and sits on a connected computer,
+  // and the permission and the tool are the ones the call was made under.
   const pending = (tenant: string) => {
     expire()
     return db
       .prepare(
-        "SELECT c.id,c.server AS server_id,s.label AS server,c.tool,c.hash,c.arguments,c.created,g.label AS agent FROM mcp_calls c JOIN mcp_servers s ON s.id=c.server JOIN grants g ON g.id=c.grant_id WHERE s.tenant=? AND c.tenant=s.tenant AND g.active=1 AND g.expires>? AND c.state='pending' ORDER BY c.created,c.id",
+        "SELECT c.id,c.server AS server_id,s.label AS server,s.tools,c.tool,c.hash,c.arguments,c.created,g.label AS agent,m.digest FROM mcp_calls c JOIN mcp_servers s ON s.id=c.server JOIN grants g ON g.id=c.grant_id JOIN mcp_grants m ON m.grant_id=c.grant_id AND m.server=c.server AND m.tool=c.tool JOIN host_grants hg ON hg.grant_id=g.id JOIN cli_hosts h ON h.id=hg.host WHERE s.tenant=? AND c.tenant=s.tenant AND g.active=1 AND g.expires>? AND h.revoked=0 AND c.state='pending' ORDER BY c.created,c.id",
       )
       .all(tenant, Date.now())
-      .map((c) => ({ ...c, server_id: String(c.server_id), arguments: open(String(c.arguments), String(c.id)) }))
+      .flatMap(({ tools, digest, ...c }) => {
+        const args = open(String(c.arguments), String(c.id))
+        const same =
+          toolsOf({ tools }).some((t) => t.name === c.tool && t.digest === digest) &&
+          hashed(canonical([c.server_id, c.tool, digest, args])) === c.hash
+        return same ? [{ ...c, id: String(c.id), server_id: String(c.server_id), arguments: args }] : []
+      })
   }
   api.post('/admin/mcp/:id/asks/:grant/refuse', async (r) => {
     const s = owner(r),
@@ -795,8 +802,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     api.post('/admin/mcp/calls/:id/' + verb, async (r) => {
       const s = owner(r),
         b = z.object({ shown_sha256: z.string().length(64) }).strict().parse(r.body)
-      expire()
       tx(() => {
+        if (!pending(s.tenant).some((c) => c.id === target(r))) fail(409, 'This call can no longer run')
         // The hash covers server, tool, its digest and the exact arguments the owner was shown.
         if (
           !db

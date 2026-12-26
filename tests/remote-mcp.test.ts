@@ -387,6 +387,36 @@ test('a waiting call is in the workspace queue for the owner until it is decided
   assert.deepEqual(await queue(), [])
 })
 
+test('a call whose permission, computer or tool is gone leaves the queue and cannot be approved', async (t) => {
+  const b = await allowed(t)
+  const queue = async () =>
+    (await b.api.inject({ method: 'GET', url: '/admin/workspace', headers: { cookie: b.cookie } })).json().mcp_calls
+  assert.equal((await b.call('one')).statusCode, 202)
+  const [waiting] = await queue()
+  const approve = () =>
+    b.api.inject({
+      method: 'POST',
+      url: '/admin/mcp/calls/' + waiting.id + '/approve',
+      headers: { cookie: b.cookie },
+      payload: { shown_sha256: waiting.hash },
+    })
+  const gone = async () => {
+    assert.deepEqual(await queue(), [])
+    assert.deepEqual((await b.admin()).pending, [])
+    assert.equal((await approve()).statusCode, 409)
+  }
+  assert.equal((await b.give([])).statusCode, 200)
+  await gone()
+  assert.equal((await b.give([{ name: 'generate_image', digest: b.digest }])).statusCode, 200)
+  assert.equal((await queue()).length, 1)
+  b.db.prepare('UPDATE cli_hosts SET revoked=1').run()
+  await gone()
+  b.db.prepare('UPDATE cli_hosts SET revoked=0').run()
+  b.state.tools = [{ ...b.state.tools[0], description: 'Something else now' }, ...b.state.tools.slice(1)]
+  assert.equal((await b.refreshTools()).statusCode, 200)
+  await gone()
+})
+
 test('a denied call is never sent', async (t) => {
   const b = await allowed(t)
   await b.call('one')
