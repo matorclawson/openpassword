@@ -9,6 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { remoteTools } from '../packages/cli/mcp.ts'
+import { tables } from '../server/spend-prices.ts'
 import { service } from '../server/service.ts'
 
 const origin = 'http://localhost:3000'
@@ -592,4 +593,109 @@ test('an agent asks for a service by its id; it waits until the owner allows or 
   c.db.prepare('UPDATE mcp_grants SET digest=?').run('0'.repeat(64))
   assert.equal((await ask()).json().state, 'waiting')
   assert.equal((await waiting()).length, 1)
+})
+
+tables['mcp.example.com'] = {
+  source: 'https://mcp.example.com/prices',
+  as_of: new Date().toISOString().slice(0, 10),
+  microusd_per_credit: 15000,
+  tools: { generate_image: { credits: 1, neutral: ['prompt'] } },
+}
+
+// An agent allowed to generate, asking each time, then given a budget.
+async function budgeted(t: TestContext, cap: number) {
+  const b = await allowed(t, 'generate_image', { daily_cap: 1 })
+  const admin = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) =>
+    b.api.inject({ method, url, payload, headers: { cookie: b.cookie } })
+  const budget = (cap_microusd: number) => admin('POST', '/admin/mcp/' + b.server.id + '/budgets', { grant_id: 'grant-1', cap_microusd })
+  assert.equal((await budget(cap)).statusCode, 200)
+  const state = async () => (await b.admin()).budgets[0]
+  return { ...b, request: admin, budget, spent: state }
+}
+
+test('a budget runs priced calls without asking, up to its cap and not a call further', async (t) => {
+  const b = await budgeted(t, 30000)
+  // The daily cap of 1 does not apply under a budget.
+  for (const key of ['one', 'two']) assert.equal((await b.call(key)).json().state, 'confirmed')
+  const refused = await b.call('three')
+  assert.equal(refused.statusCode, 402, refused.body)
+  assert.equal(b.state.calls.length, 2)
+  assert.deepEqual([(await b.spent()).used, (await b.spent()).held], [30000, 0])
+  // Topped up, the same key runs once.
+  assert.equal((await b.budget(45000)).statusCode, 200)
+  assert.equal((await b.call('three')).json().state, 'confirmed')
+  assert.equal((await b.call('three')).json().state, 'confirmed')
+  assert.equal(b.state.calls.length, 3)
+  assert.equal((await b.spent()).used, 45000)
+})
+
+test('two calls cannot both take the last of a budget', async (t) => {
+  const b = await budgeted(t, 15000)
+  const answers = await Promise.all([b.call('one'), b.call('two')])
+  assert.deepEqual(answers.map((a) => a.statusCode).sort(), [200, 402])
+  assert.equal(b.state.calls.length, 1)
+})
+
+test('a call whose answer never came stays reserved until the owner says what happened', async (t) => {
+  const b = await budgeted(t, 45000)
+  b.state.answer = 'server-error'
+  const lost = (await b.call('one')).json()
+  b.state.answer = 'drop'
+  const dropped = (await b.call('two')).json()
+  b.state.answer = 'tool-error'
+  const errored = (await b.call('three')).json()
+  assert.deepEqual([(await b.spent()).used, (await b.spent()).held], [45000, 30000])
+  const resolve = (call: string, body: object) => b.request('POST', '/admin/mcp/calls/' + call + '/spend', body)
+  assert.equal((await resolve(errored.call_id, { release: true, note: 'x' })).statusCode, 409)
+  assert.equal((await resolve(lost.call_id, { release: true, note: 'not charged' })).statusCode, 200)
+  assert.equal((await resolve(lost.call_id, { release: true, note: 'again' })).statusCode, 409)
+  assert.equal((await resolve(dropped.call_id, { amount_microusd: 1000, note: 'from the statement' })).statusCode, 200)
+  assert.deepEqual([(await b.spent()).used, (await b.spent()).held], [16000, 0])
+})
+
+test('a call with no price asks, and is counted as unknown, never as nothing', async (t) => {
+  const b = await budgeted(t, 15000)
+  // An argument the rule does not name: the price no longer holds.
+  const args = { prompt: 'a cat', n: 50 }
+  assert.equal((await b.call('one', args)).statusCode, 202)
+  assert.equal(b.state.calls.length, 0)
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  const done = (await b.call('one', args)).json()
+  assert.equal(done.state, 'confirmed')
+  assert.deepEqual([(await b.spent()).used, (await b.spent()).unknown], [0, 1])
+  const correct = (entry_id: string, amount_microusd: number) =>
+    b.request('POST', '/admin/mcp/calls/' + done.call_id + '/correct', { entry_id, amount_microusd, note: 'statement' })
+  const entry = '11111111-1111-4111-8111-111111111111'
+  for (let i = 0; i < 2; i++) assert.equal((await correct(entry, 90000)).statusCode, 200)
+  // The real cost is kept whole, above the cap, and nothing more is claimed until the cap covers it.
+  assert.deepEqual([(await b.spent()).used, (await b.spent()).unknown], [90000, 0])
+  assert.equal((await b.call('two')).statusCode, 402)
+})
+
+test('when a budget ends, paid calls ask again, and the ledger cannot be edited', async (t) => {
+  const b = await budgeted(t, 45000)
+  assert.equal((await b.call('one')).json().state, 'confirmed')
+  assert.equal((await b.request('DELETE', '/admin/mcp/' + b.server.id + '/budgets/grant-1')).statusCode, 200)
+  assert.equal((await b.call('two')).statusCode, 202)
+  assert.throws(() => b.db.prepare('UPDATE mcp_spend SET amount_microusd=0').run(), /only added to/)
+  assert.throws(() => b.db.prepare('DELETE FROM mcp_spend').run(), /only added to/)
+})
+
+test('a second broker does not start on a vault one is using', async (t) => {
+  const b = await broker(t)
+  assert.throws(() => service(b.dir, origin), /Another broker/)
+})
+
+test('a restart in the middle of a call leaves its cost reserved', async (t) => {
+  const b = await budgeted(t, 15000)
+  b.state.answer = 'drop'
+  const lost = (await b.call('one')).json()
+  // As a broker that stopped while sending would have left it.
+  b.db.prepare("UPDATE mcp_calls SET state='sending' WHERE id=?").run(lost.call_id)
+  await b.api.close()
+  const again = service(b.dir, origin)
+  t.after(() => again.close())
+  assert.equal(b.db.prepare('SELECT state FROM mcp_calls WHERE id=?').get(lost.call_id)!.state, 'unknown')
+  const kinds = b.db.prepare('SELECT kind FROM mcp_spend WHERE call_id=?').all(lost.call_id)
+  assert.deepEqual(kinds.map((k) => k.kind), ['reserve'])
 })

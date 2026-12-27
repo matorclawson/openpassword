@@ -292,11 +292,12 @@ export function service(
   initializeHostPolicy = false,
   limits: Limits = {},
 ) {
-  const owner = limits.engineBin ? claimEngineOwner(dir) : undefined
+  // One broker a vault: a second one would mark the first one's live calls as lost.
+  const owner = claimEngineOwner(dir)
   try {
     return createService(dir, origin, transport, relay, initializeHostPolicy, limits, owner)
   } catch (error) {
-    owner?.close()
+    owner.close()
     throw error
   }
 }
