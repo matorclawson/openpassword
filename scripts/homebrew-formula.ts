@@ -1,5 +1,5 @@
 // Writes the Homebrew formula for a published CLI, after checking the release's signature over it with the release key
-// you name. The key holder puts the output in the tap. Needs Node 24, this checkout and `gh`; no npm install.
+// you name, and that the signed CLI says it is that version. The key holder puts the output in the tap. Needs Node 24, this checkout and `gh`; no npm install.
 //
 //   node scripts/homebrew-formula.ts VERSION release-public.pem > openpassword.rb
 import { execFileSync } from 'node:child_process'
@@ -38,6 +38,9 @@ export function published(version: string, key: KeyObject, gh: (args: string[]) 
     const cli = readFileSync(join(dir, name + '.cjs'))
     if (!signedBy(key, cli, readFileSync(join(dir, name + '.sig')).toString('base64')))
       throw Error('The release key did not sign this CLI; no formula was written')
+    // The version is read from the signed bytes: a tag or a file name could put another release's CLI under it.
+    if (!cli.includes(`OpenPassword CLI ${version} `))
+      throw Error('The signed CLI is not version ' + version + '; no formula was written')
     return formula(version, createHash('sha256').update(cli).digest('hex'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
