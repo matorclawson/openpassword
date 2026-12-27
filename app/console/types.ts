@@ -41,6 +41,8 @@ export type Workspace = {
   requests: { id: string; label: string; host: string }[]
   version: string
   packaged: boolean
+  // When the notification feed's token was made; null without one.
+  activity_feed?: number | null
   directory: { id: string; label: string }[]
   operation_stops: string[]
   provider_stops: string[]

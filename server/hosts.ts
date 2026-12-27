@@ -6,6 +6,9 @@ import { z } from 'zod'
 import { digest, opaque } from './store.ts'
 
 type Principal = { tenant: string; role: string }
+// How long a computer's request to connect waits.
+export const hostRequestMs = 600000
+
 export function hosts(
   api: FastifyInstance,
   db: DatabaseSync,
@@ -103,8 +106,7 @@ export function hosts(
     -- key. Only that workspace's owner sees it listed; every other request is reachable by its secret link alone.
     CREATE TABLE IF NOT EXISTS host_request_bindings(request TEXT PRIMARY KEY,tenant TEXT NOT NULL,replaces TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS host_request_bindings_tenant ON host_request_bindings(tenant);`)
-  const requestLife = 600000,
-    perSource = 3,
+  const perSource = 3,
     allWaiting = 200
   // Waiting requests are counted per network, not per address: an IPv4 /24 or an IPv6 /48, the smallest block one
   // party is commonly given. A few addresses in one place cannot then fill every slot, and the connection code, which
@@ -182,7 +184,7 @@ export function hosts(
         )
       db.prepare(
         'INSERT INTO host_requests(id,label,pub,code,link,poll,source,expires) VALUES(?,?,?,?,?,?,?,?)',
-      ).run(id, b.label, b.key, code, digest(link), digest(poll), network(r.ip), Date.now() + requestLife)
+      ).run(id, b.label, b.key, code, digest(link), digest(poll), network(r.ip), Date.now() + hostRequestMs)
       if (prior?.revoked)
         db.prepare('INSERT INTO host_request_bindings VALUES(?,?,?)').run(id, String(prior.tenant), String(prior.id))
       db.exec('COMMIT')
@@ -196,7 +198,7 @@ export function hosts(
       key_fingerprint: keyFingerprint(b.key),
       approve_url: origin + '/computers/approve/' + id + '#' + link,
       poll_token: poll,
-      expires_at: new Date(Date.now() + requestLife).toISOString(),
+      expires_at: new Date(Date.now() + hostRequestMs).toISOString(),
       interval_seconds: 5,
     }
   })

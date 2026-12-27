@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A read-only feed of what waits for you.** `GET /api/activity` lists pending requests by agent and service name, for a notification client. **Settings → Security → Notification feed** makes and revokes its token.
+
 ## 0.5.16 · 2026-12-27
 
 - **Budgets in the console and the command line.** **Allow agent** now offers Read-only, **Ask each time** (what was called Full access), **Budget** ($1, $5, $20 or your own amount) and **Full access, uncapped**. A service shows what each agent has spent of its budget, with **Top up** and **Revoke budget**. A call that does not fit, or `openpassword request <reference> --budget 5.00usd`, puts a request on Activity and Approvals. Calls with no answer or no known price are listed on the service's page to be accounted for, and its price per credit can be changed there.

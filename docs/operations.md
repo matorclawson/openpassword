@@ -199,6 +199,8 @@ Keep the reverse proxy's response timeout above 20 seconds. Each broker process 
 
 To reproduce the gateway load checks, in the project root on a development machine as an ordinary account (no sudo), run `node --import tsx scripts/gateway-load.ts --minute` for 3,000 scheduled chat requests over one minute or omit `--minute` for a 40-client burst. Both use loopback HTTP, a disposable SQLite vault and a simulated upstream. The check verifies dispatches, saved requests, consumption records and the grant's activity cursor.
 
+**Notification feed.** `GET /api/activity` states what waits for a workspace's owner as `zeo.activity/v1`: `source`, `account`, `epoch`, `watermark`, `truncated` and `open`, each item with its kind (`approval` or `budget`), time, and a title naming the agent and the service. It carries no arguments, previews, item names or amounts. It is read by the owner's console session, or with `Authorization: Bearer` and the read-only token made under **Settings → Security → Notification feed**; the token reads nothing else, a new one replaces it, and **Revoke** ends it. `epoch` is new at every start. Poll it; there is no stream yet. It is not `/api/admin/activity`, which is the audit log.
+
 ## Check an installation
 
 **Run as:** your own account through sudo · **Where:** the installed server · **sudo:** yes
