@@ -13,10 +13,11 @@ export function FeedToken({ created, reload }: { created: number | null; reload:
     E('')
     try {
       await f()
-      await reload()
     } catch (e) {
       E((e as Error).message)
     } finally {
+      // Also after a failure: a token may have been made whose answer was lost.
+      await reload().catch(() => {})
       B(false)
     }
   }

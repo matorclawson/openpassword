@@ -884,3 +884,17 @@ test('a call that waits is in the feed with the agent and the service only', asy
   assert.deepEqual(response.json().open.map((i: any) => [i.kind, i.title]), [['approval', 'agent asks to call ' + b.server.label]])
   assert.doesNotMatch(response.body, /a cat/)
 })
+
+test('a feed token is not kept with the answer a repeated console request gets', async (t) => {
+  const b = await budgeted(t, 15000)
+  const make = () => b.api.inject({ method: 'POST', url: '/admin/activity-token', payload: {}, headers: { cookie: b.cookie, 'idempotency-key': 'feed-token-attempt-0001' } })
+  const first = await make()
+  assert.equal(first.statusCode, 200, first.body)
+  const again = await make()
+  assert.deepEqual([again.statusCode, again.json().code], [409, 'write_answer_expired'])
+  assert.equal(b.db.prepare("SELECT response FROM console_writes WHERE key='feed-token-attempt-0001'").get()!.response, '')
+  // No second token was made: the first still reads.
+  const read = await b.api.inject({ method: 'GET', url: '/activity', headers: { authorization: 'Bearer ' + first.json().token } })
+  assert.equal(read.statusCode, 200)
+  assert.equal(b.db.prepare("SELECT count(*) AS n FROM events WHERE action='Activity feed token created'").get()!.n, 1)
+})

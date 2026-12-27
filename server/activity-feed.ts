@@ -64,12 +64,13 @@ export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps)
         }
       })
       .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.id.localeCompare(b.id))
-    const open = all.slice(0, MOST)
+    const open = all.slice(0, MOST),
+      cut = truncated || all.length > MOST
     // The position moves when what is stated changes, and never back within an epoch.
-    const digest = hash(JSON.stringify(open))
+    const digest = hash(JSON.stringify([cut, open]))
     let mark = marks.get(tenant)
     if (mark?.digest !== digest) marks.set(tenant, (mark = { digest, seq: Math.max((mark?.seq ?? 0) + 1, Date.now()) }))
-    return { schema: 'zeo.activity/v1', source, account: tenant, epoch, watermark: mark.seq, truncated: truncated || all.length > MOST, open }
+    return { schema: 'zeo.activity/v1', source, account: tenant, epoch, watermark: mark.seq, truncated: cut, open }
   })
 
   // One token for each workspace. It reads this list and nothing else; a new one replaces the old.
