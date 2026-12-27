@@ -73,7 +73,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const enroll = (statement: object) =>
     api.inject({ method: 'POST', url: '/v1/hosts/fleet-enroll', payload: statement, headers: { 'openpassword-protocol-version': '1' } })
   const events = () => (vault('SELECT action FROM events') as { action: string }[]).map((e) => e.action)
-  return { dir, api, send, vault, addPasskey, pem, pub, hostKey, register, enroll, events }
+  return { stop: () => api.close(), dir, api, send, vault, addPasskey, pem, pub, hostKey, register, enroll, events }
 }
 
 test('a fleet key registered with a passkey connects its number of computers and no more', async (t) => {
@@ -180,6 +180,7 @@ test('a computer key has one spelling, so a removed computer cannot come back un
   assert.equal((await w.send('POST', '/v1/hosts/enrollments', { label: 'asked', key: respelled(key) })).statusCode, 422)
   // One stored before this was required is respelled at start.
   w.vault('UPDATE cli_hosts SET pub=? WHERE id=?', respelled(key), done.json().id)
+  await w.stop()
   const again = service(w.dir, origin)
   await again.ready()
   await again.close()

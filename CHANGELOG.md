@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Spend budgets for connected services (engine).** An agent's access to a service can carry a budget in dollars: priced calls then run without asking until it is used up, each cost reserved before the call is sent and kept in a ledger that is only added to. A call with no price still asks, and the budget does not limit it. The console and command for it follow; for now it is set through the owner's API. Every broker now holds an exclusive lock on its vault, so a second one does not start.
+
 ## 0.5.15 · 2026-12-26
 
 - **Activity is the front page.** Opening the console lands on **Activity**, with everything that waits for you at the top and decided there, as on Approvals. **Overview** is still in the sidebar, at `/overview`.
