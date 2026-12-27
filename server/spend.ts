@@ -110,10 +110,21 @@ export function spendLedger(db: DatabaseSync) {
       if (amount === 'release') after(r, 'release', { note })
       else after(r, 'settle', { amount_microusd: amount, note })
     },
-    // Sets what a settled call cost; the ledger records the change. The same entry id writes once.
+    // Sets what a settled call cost; the ledger records the change. The same entry id with the same call, amount and
+    // note writes once; with anything else it is refused. True when something was written.
     correct(call: string, entry: string, amount: number, note: string) {
-      if (db.prepare('SELECT 1 FROM mcp_spend WHERE entry_id=?').get(entry)) return
+      const before = db.prepare('SELECT seq,call_id,kind,note FROM mcp_spend WHERE entry_id=?').get(entry) as Row | undefined
+      if (before) {
+        const then = db
+          .prepare("SELECT amount_microusd AS a FROM mcp_spend WHERE call_id=? AND seq<=? AND kind IN ('settle','correct') AND amount_microusd IS NOT NULL")
+          .all(call, before.seq)
+          .map((r) => r.a)
+        if (before.call_id !== call || before.kind !== 'correct' || before.note !== note || total(then) !== amount)
+          throw new Refusal(409, 'This entry id was used for another correction')
+        return false
+      }
       after(reservation(call)!, 'correct', { entry_id: entry, amount_microusd: amount - (cost(call) ?? 0), note })
+      return true
     },
     cap(tenant: string, budget: Budget, agent: string, service: string, delta: number) {
       write({ tenant, budget_id: budget.id, grant_id: budget.grant_id, agent, service, kind: 'cap', amount_microusd: delta })

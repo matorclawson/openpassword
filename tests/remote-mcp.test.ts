@@ -667,6 +667,9 @@ test('a call with no price asks, and is counted as unknown, never as nothing', a
     b.request('POST', '/admin/mcp/calls/' + done.call_id + '/correct', { entry_id, amount_microusd, note: 'statement' })
   const entry = '11111111-1111-4111-8111-111111111111'
   for (let i = 0; i < 2; i++) assert.equal((await correct(entry, 90000)).statusCode, 200)
+  // The same id for another amount writes nothing and says so.
+  assert.equal((await correct(entry, 1)).statusCode, 409)
+  assert.equal(b.db.prepare("SELECT count(*) AS n FROM events WHERE action='Spend corrected'").get()!.n, 1)
   // The real cost is kept whole, above the cap, and nothing more is claimed until the cap covers it.
   assert.deepEqual([(await b.spent()).used, (await b.spent()).unknown], [90000, 0])
   assert.equal((await b.call('two')).statusCode, 402)
@@ -698,4 +701,20 @@ test('a restart in the middle of a call leaves its cost reserved', async (t) => 
   assert.equal(b.db.prepare('SELECT state FROM mcp_calls WHERE id=?').get(lost.call_id)!.state, 'unknown')
   const kinds = b.db.prepare('SELECT kind FROM mcp_spend WHERE call_id=?').all(lost.call_id)
   assert.deepEqual(kinds.map((k) => k.kind), ['reserve'])
+})
+
+test('held money can still be resolved after its service is removed', async (t) => {
+  const b = await budgeted(t, 45000)
+  b.state.answer = 'drop'
+  const lost = (await b.call('one')).json()
+  b.state.answer = 'ok'
+  const done = (await b.call('two')).json()
+  assert.equal((await b.request('DELETE', '/admin/mcp/' + b.server.id)).statusCode, 200)
+  const at = (call: string, verb: string, body: object) => b.request('POST', '/admin/mcp/calls/' + call + '/' + verb, body)
+  assert.equal((await at(lost.call_id, 'spend', { release: true, note: 'not charged' })).statusCode, 200)
+  const entry = '22222222-2222-4222-8222-222222222222'
+  assert.equal((await at(done.call_id, 'correct', { entry_id: entry, amount_microusd: 7, note: 'statement' })).statusCode, 200)
+  // The id is bound to its call.
+  assert.equal((await at(lost.call_id, 'correct', { entry_id: entry, amount_microusd: 7, note: 'statement' })).statusCode, 409)
+  assert.deepEqual(b.db.prepare("SELECT DISTINCT arguments FROM mcp_calls").all().map((r) => r.arguments), [''])
 })

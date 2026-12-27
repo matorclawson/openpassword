@@ -34,9 +34,9 @@ export type Quote = { amount: number; credits: number; rate: number; priced: str
 // The most this call can cost, or null when that cannot be said.
 export function quote(url: string, tool: string, args: Record<string, unknown>, rate: number | undefined, now: number): Quote | null {
   const host = new URL(url).host
-  const table = tables[host]
+  const table = Object.hasOwn(tables, host) ? tables[host] : undefined
   const rule = table && Object.hasOwn(table.tools, tool) ? table.tools[tool] : undefined
-  if (!table || !rule || now - Date.parse(table.as_of) > STALE_AFTER) return null
+  if (!table || !rule || !(now - Date.parse(table.as_of) <= STALE_AFTER)) return null
   if (Object.keys(args).some((a) => !rule.neutral.includes(a))) return null
   const per = rate ?? table.microusd_per_credit
   const amount = rule.credits * per

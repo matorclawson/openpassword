@@ -935,8 +935,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     tx(() => {
       spentCall(s.tenant, target(r))
       if (spend.ended(target(r))?.kind !== 'settle') fail(409, 'Only a settled call can be corrected')
-      spend.correct(target(r), b.entry_id, b.amount_microusd, b.note)
-      event(s.tenant, 'Spend corrected', target(r))
+      if (spend.correct(target(r), b.entry_id, b.amount_microusd, b.note)) event(s.tenant, 'Spend corrected', target(r))
     })
     return { ok: true }
   })
@@ -1071,7 +1070,10 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     const s = owner(r),
       row = mine(s.tenant, target(r))
     tx(() => {
-      for (const table of ['mcp_grants', 'mcp_calls', 'mcp_asks', 'mcp_budgets', 'mcp_rates'])
+      // A call the ledger names stays, without its arguments: what is held or recorded for it can still be resolved.
+      db.prepare("UPDATE mcp_calls SET arguments='' WHERE server=?").run(String(row.id))
+      db.prepare('DELETE FROM mcp_calls WHERE server=? AND id NOT IN (SELECT call_id FROM mcp_spend WHERE call_id IS NOT NULL)').run(String(row.id))
+      for (const table of ['mcp_grants', 'mcp_asks', 'mcp_budgets', 'mcp_rates'])
         db.prepare('DELETE FROM ' + table + ' WHERE server=?').run(String(row.id))
       db.prepare('DELETE FROM mcp_servers WHERE id=?').run(String(row.id))
       event(s.tenant, 'Remote MCP server removed', String(row.id))
