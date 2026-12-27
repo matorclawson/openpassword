@@ -21,6 +21,10 @@ const excluded: ReadonlySet<string> = new Set([
   '/admin/items/:id/reveal',
 ])
 
+// Answers that hand out a lasting credential which is otherwise kept only as a digest. The key is still claimed, so a
+// repeat makes no second one; it is told the answer is no longer kept.
+const unkept: ReadonlySet<string> = new Set(['POST /admin/activity-token'])
+
 // Closed set. Callers and contract cases compare the code, never the text.
 const refusals = {
   write_key_invalid: [400, 'Idempotency-Key must be 16 to 100 letters, digits, "-" or "_"'],
@@ -45,7 +49,7 @@ export function consoleWrites(
     CREATE INDEX IF NOT EXISTS console_writes_age ON console_writes(at)`)
   // Claims this process is still working on. A claim that is not here and has no answer was interrupted.
   const live = new Set<string>()
-  const claims = new WeakMap<FastifyRequest, { session: string; tenant: string; key: string }>()
+  const claims = new WeakMap<FastifyRequest, { session: string; tenant: string; key: string; keep: boolean }>()
   const context = (s: string, key: string) => 'console-write/' + s + '/' + key
   function sweep() {
     db.prepare("UPDATE console_writes SET response='' WHERE at<=? AND response<>''").run(now() - answerFor)
@@ -97,7 +101,7 @@ export function consoleWrites(
     const claim = claims.get(r)
     if (!claim) return payload
     claims.delete(r)
-    const { session: s, tenant, key } = claim
+    const { session: s, tenant, key, keep } = claim
     live.delete(context(s, key))
     const status = reply.statusCode
     // After a server error nobody knows what happened: the claim stays without an answer.
@@ -105,7 +109,7 @@ export function consoleWrites(
       const type = String(reply.getHeader('content-type') ?? 'application/json; charset=utf-8')
       db.prepare('UPDATE console_writes SET at=?,response=? WHERE session=? AND key=?').run(
         now(),
-        seal({ status, type, body: payload ?? '' }, context(s, key) + '/' + tenant),
+        keep ? seal({ status, type, body: payload ?? '' }, context(s, key) + '/' + tenant) : '',
         s,
         key,
       )
@@ -134,7 +138,7 @@ export function consoleWrites(
         .run(s, key, now(), seal(fingerprint(r, tenant), context(s, key) + '/request'))
       if (!taken.changes) return answer(r, reply, s, tenant, key)
       live.add(context(s, key))
-      claims.set(r, { session: s, tenant, key })
+      claims.set(r, { session: s, tenant, key, keep: !unkept.has(r.method + ' ' + r.routeOptions.url) })
     },
   }
 }

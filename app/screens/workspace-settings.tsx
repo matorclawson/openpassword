@@ -4,6 +4,7 @@ import { ShieldCheck } from 'lucide-react'
 import { ApplicationDetails } from '../application-details'
 import { Authentication, Profile } from '../authentication'
 import { HostDirectory } from '../host-directory'
+import { FeedToken } from '../feed-token'
 import { dollars } from '../money'
 import { readApplications, request } from '../console/api'
 import { actionButton as btn, RevokeButton } from '../console/parts'
@@ -151,6 +152,7 @@ export function WorkspaceSettings({
           )}
         </section>
       )}
+      {section === 'security' && w.role === 'owner' && <FeedToken key={w.tenant} created={w.activity_feed ?? null} reload={load} />}
       {section === 'applications' &&
         (w.role === 'owner' ? (
         <section className="authentication">

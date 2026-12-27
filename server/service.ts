@@ -14,7 +14,7 @@ import { approvalLines } from './approvals.ts'
 import { hasNonFinite } from './finite.ts'
 import { personalVault } from './personal-vault.ts'
 import { sshBroker } from './ssh-broker.ts'
-import { hosts } from './hosts.ts'
+import { hostRequestMs, hosts } from './hosts.ts'
 import { connectionMove } from './connection-move.ts'
 import { bundles } from './bundles.ts'
 import { deposits } from './deposits.ts'
@@ -23,6 +23,7 @@ import { exactText, withMember } from './exact-body.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { releaseHeader, releaseIdentity } from './release-identity.ts'
 import { activity } from './activity.ts'
+import { activityFeed, type Waiting } from './activity-feed.ts'
 import { recordSignIn } from './passkeys.ts'
 import { consoleAuth } from './console-auth.ts'
 import { googleOwner, type GoogleOwnerSettings } from './google-owner.ts'
@@ -1394,6 +1395,15 @@ function createService(
       return { ok: true }
     })
   })
+  // Computers that wait to give an agent access, and writes that wait to be approved.
+  const pairing = (tenant: string) =>
+    all(
+      'SELECT p.id,p.label,h.label AS host,p.expires FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE h.tenant=? AND h.revoked=0 AND p.expires>? AND p.grant_id IS NULL AND p.id NOT IN (SELECT pair FROM bundle_lines) ORDER BY p.rowid DESC LIMIT 100',
+      tenant,
+      now(),
+    )
+  const pendingRuns = (s: Principal) =>
+    all("SELECT id,actor,conn,op,preview,created FROM runs WHERE tenant=? AND state='pending' ORDER BY created", s.tenant).filter((x) => manages(s, x.conn))
   api.get('/admin/workspace', async (r) => {
     const s = session(r),
       t = s.tenant
@@ -1405,17 +1415,14 @@ function createService(
         'SELECT id,label,revoked,expires,pub IS NOT NULL AS enrolled FROM cli_hosts WHERE tenant=? ORDER BY rowid DESC',
         t,
       ),
-      requests: all(
-        'SELECT p.id,p.label,h.label AS host FROM pairs p JOIN host_pairs hp ON hp.pair=p.id JOIN cli_hosts h ON h.id=hp.host WHERE h.tenant=? AND h.revoked=0 AND p.expires>? AND p.grant_id IS NULL AND p.id NOT IN (SELECT pair FROM bundle_lines) ORDER BY p.rowid DESC LIMIT 100',
-        t,
-        now(),
-      ),
+      requests: pairing(t).map(({ expires: _, ...p }) => p),
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
       service_requests: s.role === 'owner' ? mcp.asks(t) : [],
       budget_requests: s.role === 'owner' ? mcp.budgetAsks(t) : [],
       mcp_calls: s.role === 'owner' ? mcp.pending(t) : [],
       host_requests: s.role === 'owner' ? hostAccess.returning(t) : [],
+      activity_feed: s.role === 'owner' ? notifications.created(t) : null,
       version: releasePackage.version,
       // A packaged release (RELEASE.json present), whose GitHub release notes carry its digests; not a source checkout.
       packaged: !!identity?.includes('+'),
@@ -1521,11 +1528,7 @@ function createService(
          FROM grants g WHERE tenant=? ORDER BY g.rowid DESC`,
         t,
       ).filter((g) => grantManager(s, g)),
-      approvals: all(
-        "SELECT id,actor,conn,op,preview,created FROM runs WHERE tenant=? AND state='pending' ORDER BY created",
-        t,
-      )
-        .filter((x) => manages(s, x.conn))
+      approvals: pendingRuns(s)
         .map((x) => ({
           ...x,
           preview:
@@ -2685,6 +2688,33 @@ function createService(
     tx,
     open,
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
+  })
+  const notifications = activityFeed(api, db, {
+    owner: (r) => {
+      const s = session(r)
+      if (s.role !== 'owner') fail(403, 'Owner required')
+      return s.tenant
+    },
+    event,
+    tx,
+    waiting: (tenant) => {
+      // The owner, with no session: what a workspace's owner may answer.
+      const owner = { tenant, role: 'owner', token: '' } as unknown as Principal
+      const name = (table: 'grants' | 'connections', id: unknown, otherwise: string) =>
+        String(get('SELECT label FROM ' + table + ' WHERE id=? AND tenant=?', String(id), tenant)?.label ?? otherwise)
+      const pairs = pairing(tenant)
+      const list: Waiting[] = [
+        ...pairs.map((p) => ({ kind: 'approval' as const, key: ['access', String(p.id)], title: p.label + ' asks for access', at: Number(p.expires) - pairLimits.hostLifetimeMs })),
+        ...hostAccess.returning(tenant).map((h) => ({ kind: 'approval' as const, key: ['computer', String(h.id)], title: h.label + ' asks to connect again', at: Number(h.expires) - hostRequestMs })),
+        ...keyDeposits.waiting(tenant).map((d) => ({ kind: 'approval' as const, key: ['deposit', d.id], title: (d.host.label || 'A computer') + ' asks to add a ' + d.provider_name + ' key', at: Date.parse(d.created_at) })),
+        ...keyAccess.waiting(tenant).map((k) => ({ kind: 'approval' as const, key: ['key', k.id], title: k.agent + ' asks to use a key', at: Date.parse(k.created_at) })),
+        ...mcp.asks(tenant).map((a) => ({ kind: 'approval' as const, key: ['service', String(a.grant_id), String(a.server_id), Number(a.created)], title: a.agent + ' asks to use ' + a.server, at: Number(a.created) })),
+        ...mcp.budgetAsks(tenant).map((a: any) => ({ kind: 'budget' as const, key: ['budget', String(a.grant_id), String(a.server_id), Number(a.created)], title: a.agent + ' asks for budget on ' + a.server, at: Number(a.created) })),
+        ...mcp.pending(tenant).map((c: any) => ({ kind: 'approval' as const, key: ['call', c.id], title: c.agent + ' asks to call ' + c.server, at: Number(c.created) })),
+        ...pendingRuns(owner).map((x) => ({ kind: 'approval' as const, key: ['write', String(x.id)], title: name('grants', x.actor, 'An agent') + ' asks to write to ' + name('connections', x.conn, 'a service'), at: Number(x.created) })),
+      ]
+      return { list, truncated: pairs.length === 100 }
+    },
   })
   api.post('/admin/grants', async (r) => {
     const s = session(r),

@@ -837,3 +837,64 @@ test('the service page lists calls to account for, prices, and which waiting cal
   assert.equal((await b.request('POST', '/admin/mcp/' + b.server.id + '/rate', { microusd_per_credit: 12500 })).statusCode, 200)
   assert.equal((await b.admin()).pricing.microusd_per_credit, 12500)
 })
+
+test('the activity feed states what waits for the owner, to the owner or its read-only token, and no more', async (t) => {
+  const b = await budgeted(t, 15000)
+  const read = (headers: Record<string, string>) => b.api.inject({ method: 'GET', url: '/activity', headers })
+  const owner = { cookie: b.cookie }
+  const before = (await read(owner)).json()
+  assert.deepEqual([before.schema, before.open, before.truncated], ['zeo.activity/v1', [], false])
+
+  await b.call('one')
+  assert.equal((await b.call('secret prompt', { prompt: 'a secret prompt' })).statusCode, 402)
+  const token = (await b.request('POST', '/admin/activity-token', {})).json().token
+  const bearer = { authorization: 'Bearer ' + token }
+  const response = await read(bearer)
+  assert.equal(response.statusCode, 200, response.body)
+  const feed = response.json()
+  assert.deepEqual(feed.open.map((i: any) => [i.kind, i.severity, i.state, i.title]), [['budget', 'action_required', 'open', 'agent asks for budget on ' + b.server.label]])
+  assert.match(feed.open[0].item_ref, /^[A-Za-z0-9_-]{32}$/)
+  assert.doesNotMatch(response.body, /secret prompt|15000|generate_image/)
+  // The same list is at the same position; a change moves it forward.
+  assert.ok(feed.watermark > before.watermark)
+  assert.equal((await read(bearer)).json().watermark, feed.watermark)
+  assert.equal((await b.budget(45000)).statusCode, 200)
+  const after = (await read(bearer)).json()
+  assert.deepEqual(after.open, [])
+  assert.ok(after.watermark > feed.watermark)
+  assert.deepEqual([after.source, after.epoch, after.account], [feed.source, feed.epoch, feed.account])
+
+  // The token reads the feed and nothing else, is replaced by the next one, and ends when revoked.
+  assert.equal((await b.api.inject({ method: 'GET', url: '/admin/workspace', headers: bearer })).statusCode, 401)
+  assert.equal((await b.api.inject({ method: 'POST', url: '/admin/activity-token', headers: bearer, payload: {} })).statusCode, 401)
+  assert.equal((await read({})).statusCode, 401)
+  assert.equal((await read({ authorization: 'Bearer nonsense', ...owner })).statusCode, 401)
+  const next = (await b.request('POST', '/admin/activity-token', {})).json().token
+  assert.equal((await read(bearer)).statusCode, 401)
+  assert.equal((await read({ authorization: 'Bearer ' + next })).statusCode, 200)
+  assert.equal((await b.request('DELETE', '/admin/activity-token')).statusCode, 200)
+  assert.equal((await read({ authorization: 'Bearer ' + next })).statusCode, 401)
+  assert.equal(b.db.prepare("SELECT count(*) AS n FROM events WHERE action LIKE 'Activity feed token%'").get()!.n, 3)
+})
+
+test('a call that waits is in the feed with the agent and the service only', async (t) => {
+  const b = await budgeted(t, 45000)
+  assert.equal((await b.call('two', { prompt: 'a cat', n: 2 })).statusCode, 202)
+  const response = await b.api.inject({ method: 'GET', url: '/activity', headers: { cookie: b.cookie } })
+  assert.deepEqual(response.json().open.map((i: any) => [i.kind, i.title]), [['approval', 'agent asks to call ' + b.server.label]])
+  assert.doesNotMatch(response.body, /a cat/)
+})
+
+test('a feed token is not kept with the answer a repeated console request gets', async (t) => {
+  const b = await budgeted(t, 15000)
+  const make = () => b.api.inject({ method: 'POST', url: '/admin/activity-token', payload: {}, headers: { cookie: b.cookie, 'idempotency-key': 'feed-token-attempt-0001' } })
+  const first = await make()
+  assert.equal(first.statusCode, 200, first.body)
+  const again = await make()
+  assert.deepEqual([again.statusCode, again.json().code], [409, 'write_answer_expired'])
+  assert.equal(b.db.prepare("SELECT response FROM console_writes WHERE key='feed-token-attempt-0001'").get()!.response, '')
+  // No second token was made: the first still reads.
+  const read = await b.api.inject({ method: 'GET', url: '/activity', headers: { authorization: 'Bearer ' + first.json().token } })
+  assert.equal(read.statusCode, 200)
+  assert.equal(b.db.prepare("SELECT count(*) AS n FROM events WHERE action='Activity feed token created'").get()!.n, 1)
+})
