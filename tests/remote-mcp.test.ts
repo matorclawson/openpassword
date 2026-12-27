@@ -773,6 +773,16 @@ test('the one waiting for a request that was replaced is told so, before and aft
   assert.equal((await askFor(b, { budget_asked: second })).json().state, 'allowed')
 })
 
+test('ending a budget answers the request that waits, and an older one stays replaced', async (t) => {
+  const b = await budgeted(t, 15000)
+  const first = (await askFor(b, { budget_microusd: 5000000 })).json().asked
+  const second = (await askFor(b, { budget_microusd: 20000000 })).json().asked
+  assert.equal((await b.request('DELETE', '/admin/mcp/' + b.server.id + '/budgets/grant-1')).statusCode, 200)
+  assert.equal((await askFor(b, { budget_asked: first })).json().state, 'superseded')
+  assert.equal((await askFor(b, { budget_asked: second })).json().state, 'revoked')
+  assert.deepEqual(await moneyAsks(b), [])
+})
+
 test('a top-up made from an older cap does not overwrite a newer one', async (t) => {
   const b = await budgeted(t, 15000)
   const top = (cap_microusd: number, was: number) => b.request('POST', '/admin/mcp/' + b.server.id + '/budgets', { grant_id: 'grant-1', cap_microusd, was })

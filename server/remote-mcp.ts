@@ -622,7 +622,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
         ...(state === 'allowed' && spend.live(budget) ? { budget: { cap_microusd: budget!.cap_microusd, used: spend.spent(budget!.id).used } } : {}),
       }
     }
-    // An answered request keeps its row, so that the one waiting for an earlier request learns it was replaced.
+    // A request's row is never deleted while its service stands, so that the one waiting for an earlier request learns it
+    // was replaced.
     const money = () => db.prepare('SELECT state,created,decided FROM mcp_budget_asks WHERE grant_id=? AND server=?').get(g.id, server)
     // The request for money as it stands, for the one who waits for its answer.
     const asking = () => reply.code(202).send({ ...answer('waiting'), asked: Number(money()!.created) })
@@ -631,6 +632,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       // created names the request: a later one for another amount takes its place.
       if (m && Number(m.created) !== b.budget_asked) return answer('superseded')
       if (m?.state === 'refused' && Number(m.decided) > Date.now() - PENDING_FOR) return answer('refused')
+      if (m?.state === 'revoked') return answer('revoked')
       if (m?.state === 'waiting' && Number(m.created) > Date.now() - PENDING_FOR) return asking()
     }
     // Allowed means a call would be taken now: a tool that changed since the owner gave it does not count.
@@ -653,7 +655,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       tx(() => {
         db.prepare("INSERT OR REPLACE INTO mcp_asks VALUES(?,?,'waiting',?)").run(g.id, server, Date.now())
         // An amount from an earlier request does not travel with this one.
-        db.prepare('DELETE FROM mcp_budget_asks WHERE grant_id=? AND server=?').run(g.id, server)
+        db.prepare("UPDATE mcp_budget_asks SET state='answered' WHERE grant_id=? AND server=?").run(g.id, server)
         event(g.tenant, 'Remote MCP access asked for', server)
       })
     if (b.budget_microusd !== undefined && askForBudget(g.tenant, g.id, server, b.budget_microusd) === 'waiting') return asking()
@@ -727,7 +729,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
           .run(Date.now(), grantId, String(row.id), asked, Date.now() - PENDING_FOR).changes
       )
         fail(409, 'That request is not waiting')
-      db.prepare('DELETE FROM mcp_budget_asks WHERE grant_id=? AND server=?').run(grantId, String(row.id))
+      db.prepare("UPDATE mcp_budget_asks SET state='answered' WHERE grant_id=? AND server=?").run(grantId, String(row.id))
       event(s.tenant, 'Remote MCP access refused', grantId)
     })
     return { ok: true }
@@ -1018,7 +1020,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       const budget = spend.latest(grantId, String(row.id))
       if (!spend.live(budget)) fail(409, 'No budget is running')
       db.prepare('UPDATE mcp_budgets SET revoked=? WHERE id=?').run(Date.now(), budget!.id)
-      db.prepare('DELETE FROM mcp_budget_asks WHERE grant_id=? AND server=?').run(grantId, String(row.id))
+      db.prepare("UPDATE mcp_budget_asks SET state='revoked' WHERE grant_id=? AND server=? AND state='waiting'").run(grantId, String(row.id))
       event(s.tenant, 'Spend budget ended', grantId)
     })
     return { ok: true }

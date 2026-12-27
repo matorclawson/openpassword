@@ -482,6 +482,7 @@ async function main() {
         return
       }
       if (asked.state === 'refused') throw Error('The owner refused access to ' + asked.server)
+      if (asked.state === 'revoked') throw Error('The owner ended the budget on ' + asked.server)
       if (asked.state === 'superseded') throw Error('A later request for ' + asked.server + ' replaced this one; the owner answers that one')
       if (!told) console.log('Waiting for the owner to answer at ' + client.origin + '/approvals')
       told = true
