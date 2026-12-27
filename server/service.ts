@@ -439,9 +439,11 @@ function createService(
   let infrastructure: ReturnType<typeof engines> | undefined
   let draining = false
   let inFlight = 0
+  let endActivityStreams = () => {}
   api.decorate('beginDrain', () => {
     draining = true
     feed.wakeAll()
+    endActivityStreams()
   })
   const build = readBuild(limits.buildRoot)
   api.addHook('onRequest', async (r, reply) => {
@@ -965,6 +967,7 @@ function createService(
         clearInterval(referenceSweep)
         keyDeposits.stop()
         feed.close()
+        endActivityStreams()
         closer.begin()
       },
       endWriters: async () => {
@@ -986,6 +989,7 @@ function createService(
   // Waiting readers are answered at once, so that closing does not sit out their wait.
   api.addHook('preClose', async () => {
     feed.close()
+    endActivityStreams()
     clearInterval(recording)
     // A broker that has released, or failed to, and is told to stop records its calls now.
     if (update.phase() !== 'serving') update.cutAll()
@@ -2716,6 +2720,7 @@ function createService(
       return { list, truncated: pairs.length === 100 }
     },
   })
+  endActivityStreams = notifications.end
   api.post('/admin/grants', async (r) => {
     const s = session(r),
       t = s.tenant,

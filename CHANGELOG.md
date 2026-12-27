@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A read-only feed of what waits for you.** `GET /api/activity` lists pending requests by agent and service name, for a notification client. **Settings → Security → Notification feed** makes and revokes its token.
+- **A read-only feed of what waits for you.** `GET /api/activity` lists pending requests by agent and service name, for a notification client, and `GET /api/activity/stream` sends each change as it happens. **Settings → Security → Notification feed** makes and revokes its token.
 
 ## 0.5.16 · 2026-12-27
 

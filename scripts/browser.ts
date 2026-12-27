@@ -118,6 +118,19 @@ try {
       }
       await p.getByRole('combobox', { name: 'Appearance' }).first().selectOption('system')
       console.log('Light and Dark each repainted the page.')
+      // The activity stream arrives as it is written through the console's proxy, neither held back nor compressed.
+      const streamed = await p.evaluate(async () => {
+        const abort = new AbortController(),
+          timer = setTimeout(() => abort.abort(), 5000)
+        const reader = (await fetch('/api/activity/stream', { signal: abort.signal })).body!.getReader()
+        let text = ''
+        while (!text.includes('event: snapshot')) text += new TextDecoder().decode((await reader.read()).value)
+        clearTimeout(timer)
+        abort.abort()
+        return text
+      })
+      assert.match(streamed, /event: hello[\s\S]+event: snapshot/)
+      console.log('The activity stream reached the page as it was written.')
       if (!demo) await checkSearch(p, origin)
       if (!demo) await checkRestart(p, origin)
       if (demo) {
