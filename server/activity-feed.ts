@@ -3,7 +3,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { PassThrough } from 'node:stream'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
 export type Waiting = {
   kind: 'approval' | 'budget'
@@ -34,14 +34,16 @@ type Item = {
 }
 // What has been stated for one workspace. seq rises by one for each change; the log holds the changes after floor.
 type State = { open: Item[]; cut: boolean; seq: number; floor: number; log: { seq: number; item: Item }[] }
-type Reader = { tenant: string; request: FastifyRequest; out: PassThrough; sent: number; spoke: number }
+type Reader = { tenant: string; request: FastifyRequest; reply: FastifyReply; out: PassThrough; sent: number; spoke: number }
 
 const MOST = 500
 const KEPT = 1000
 const STREAMS = 64
 const STREAMS_EACH = 8
-// A reader this far behind in taking its bytes is dropped; it connects again and is given a snapshot.
+// A reader this far behind in taking its bytes is cut off; it connects again and is given a snapshot.
 const UNREAD = 1 << 20
+// How long an ending stream is given to deliver its last bytes.
+const LINGER = 500
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url')
 // At most 200 bytes of plain text.
 function short(text: string) {
@@ -108,32 +110,50 @@ export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps)
   })
 
   // The same list, then each change to it, as server-sent events.
-  const streams = new Set<Reader>()
+  // streams are those still being told; open holds each until its response has closed, which is what the limits count.
+  const streams = new Set<Reader>(),
+    open = new Set<Reader>()
   let timer: NodeJS.Timeout | undefined
   let ended = false
-  function say(to: Reader, event: string, data: unknown, id?: number) {
-    to.out.write((id === undefined ? '' : 'id: ' + id + '\n') + 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n')
-    to.spoke = Date.now()
-  }
-  function snapshot(to: Reader, state: State) {
-    say(to, 'snapshot', { watermark: state.seq, truncated: state.cut, open: state.open }, state.seq)
-    to.sent = state.seq
-  }
-  function drop(to: Reader) {
+  function forget(to: Reader) {
     streams.delete(to)
-    to.out.end()
     if (!streams.size) {
       clearInterval(timer)
       timer = undefined
     }
   }
+  // Nothing more is delivered, not even what is queued.
+  function cut(to: Reader) {
+    forget(to)
+    to.out.destroy()
+    to.reply.raw.destroy()
+  }
+  function finish(to: Reader) {
+    forget(to)
+    to.out.end()
+    setTimeout(() => open.has(to) && cut(to), LINGER).unref()
+  }
+  function write(to: Reader, chunk: string) {
+    if (to.out.destroyed || to.out.writableEnded) return
+    if (to.out.writableLength + to.out.readableLength + to.reply.raw.writableLength + Buffer.byteLength(chunk) > UNREAD) return cut(to)
+    to.out.write(chunk)
+    to.spoke = Date.now()
+  }
+  // The id names the epoch: seq starts again with each, and a position from another one must not be resumed.
+  function say(to: Reader, event: string, data: unknown, seq?: number) {
+    write(to, (seq === undefined ? '' : 'id: ' + epoch + ':' + seq + '\n') + 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n')
+  }
+  function snapshot(to: Reader, state: State) {
+    say(to, 'snapshot', { watermark: state.seq, truncated: state.cut, open: state.open }, state.seq)
+    to.sent = state.seq
+  }
   function tick() {
     const seen = new Map<string, State>()
     for (const to of [...streams]) {
       try {
-        // A revoked token and an ended session end their streams.
-        if (reader(to.request) !== to.tenant || to.out.writableLength > UNREAD) {
-          drop(to)
+        // A revoked token and an ended session get nothing more.
+        if (reader(to.request) !== to.tenant) {
+          cut(to)
           continue
         }
         const state = seen.get(to.tenant) ?? refresh(to.tenant)
@@ -148,11 +168,10 @@ export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps)
               to.sent = change.seq
             }
         if (Date.now() - to.spoke >= (deps.beatMs ?? 15000)) {
-          to.out.write(':\n\n')
-          to.spoke = Date.now()
+          write(to, ':\n\n')
         }
       } catch {
-        drop(to)
+        cut(to)
       }
     }
   }
@@ -160,21 +179,26 @@ export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps)
   api.get('/activity/stream', async (request, reply) => {
     const tenant = reader(request)
     if (ended) throw Object.assign(Error('The broker is updating'), { statusCode: 503 })
-    if (streams.size >= STREAMS || [...streams].filter((s) => s.tenant === tenant).length >= STREAMS_EACH)
+    if (open.size >= STREAMS || [...open].filter((s) => s.tenant === tenant).length >= STREAMS_EACH)
       throw Object.assign(Error('Too many open activity streams'), { statusCode: 429 })
     const state = refresh(tenant)
-    const to: Reader = { tenant, request, out: new PassThrough(), sent: 0, spoke: Date.now() }
+    const to: Reader = { tenant, request, reply, out: new PassThrough(), sent: 0, spoke: Date.now() }
     say(to, 'hello', { schema: 'zeo.activity/v1', source, account: tenant, epoch })
     // The changes a returning reader missed, for its history; the snapshot after them is what is open now.
     const last = request.headers['last-event-id']
     if (last !== undefined) {
-      const seen = /^\d{1,15}$/.test(String(last)) ? Number(last) : -1
+      const [, from, at] = /^([0-9a-f-]{36}):(\d{1,15})$/.exec(String(last)) ?? []
+      const seen = from === epoch ? Number(at) : -1
       if (seen < state.floor || seen > state.seq) say(to, 'reset', {})
       else for (const change of state.log) if (change.seq > seen) say(to, 'item', change, change.seq)
     }
-    snapshot(to, state)
+    open.add(to)
     streams.add(to)
-    reply.raw.once('close', () => drop(to))
+    reply.raw.once('close', () => {
+      open.delete(to)
+      forget(to)
+    })
+    snapshot(to, state)
     if (!timer) {
       timer = setInterval(tick, deps.tickMs ?? 2000)
       timer.unref()
@@ -204,7 +228,7 @@ export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     // Ends every stream and takes no more: an open one would hold up a shutdown or a handover.
     end() {
       ended = true
-      for (const to of [...streams]) drop(to)
+      for (const to of [...streams]) finish(to)
     },
     created: (tenant: string) => (db.prepare('SELECT created FROM activity_tokens WHERE tenant=?').get(tenant)?.created as number | undefined) ?? null,
   }

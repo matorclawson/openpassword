@@ -2,6 +2,8 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { connect } from 'node:net'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import Fastify from 'fastify'
@@ -29,7 +31,7 @@ test('the position moves when the list becomes truncated, though the items shown
   assert.ok(over.watermark > full.watermark)
 })
 
-type Event = { event: string; id?: number; data: any }
+type Event = { event: string; id?: string; data: any }
 
 // Reads server-sent events off a live connection, keeping heartbeats apart.
 async function open(url: string, headers: Record<string, string> = {}) {
@@ -41,7 +43,8 @@ async function open(url: string, headers: Record<string, string> = {}) {
     done = false
   const queue: Event[] = []
   async function pull() {
-    const chunk = await reader.read()
+    // A stream that is cut off ends in an error rather than at an end.
+    const chunk = await reader.read().catch(() => ({ done: true as const, value: undefined }))
     if (chunk.done) return (done = true)
     text += Buffer.from(chunk.value).toString()
     for (let end = text.indexOf('\n\n'); end >= 0; end = text.indexOf('\n\n')) {
@@ -53,7 +56,7 @@ async function open(url: string, headers: Record<string, string> = {}) {
       }
       const field = (name: string) => block.split('\n').find((l) => l.startsWith(name + ': '))?.slice(name.length + 2)
       const id = field('id')
-      queue.push({ event: field('event')!, ...(id ? { id: Number(id) } : {}), data: JSON.parse(field('data')!) })
+      queue.push({ event: field('event')!, ...(id ? { id } : {}), data: JSON.parse(field('data')!) })
     }
     return false
   }
@@ -102,25 +105,26 @@ test('a stream states the list, then each change once, one position at a time', 
   const hello = (await a.next())!
   assert.deepEqual([hello.event, hello.id, hello.data.schema, hello.data.account], ['hello', undefined, 'zeo.activity/v1', 'team'])
   const first = (await a.next())!
-  assert.deepEqual([first.event, first.id, first.data.open.map((i: any) => i.title)], ['snapshot', 1, ['one asks']])
+  const at = (seq: number) => hello.data.epoch + ':' + seq
+  assert.deepEqual([first.event, first.id, first.data.open.map((i: any) => i.title)], ['snapshot', at(1), ['one asks']])
 
   s.state.keys = ['one', 'two']
   const added = (await a.next())!
-  assert.deepEqual([added.event, added.id, added.data.seq, added.data.item.title, added.data.item.state], ['item', 2, 2, 'two asks', 'open'])
+  assert.deepEqual([added.event, added.id, added.data.seq, added.data.item.title, added.data.item.state], ['item', at(2), 2, 'two asks', 'open'])
   s.state.keys = ['one']
   const answered = (await a.next())!
-  assert.deepEqual([answered.id, answered.data.item.id, answered.data.item.state], [3, added.data.item.id, 'resolved'])
+  assert.deepEqual([answered.id, answered.data.item.id, answered.data.item.state], [at(3), added.data.item.id, 'resolved'])
   // The snapshot endpoint is at the same position.
   assert.equal((await (await fetch(s.url)).json()).watermark, 3)
   assert.ok((await a.beat()) > 0)
 
   // A returning reader is given what it missed, then what is open now.
-  const back = await open(s.stream, { 'last-event-id': '1' })
+  const back = await open(s.stream, { 'last-event-id': at(1) })
   t.after(back.close)
   const seen = [await back.next(), await back.next(), await back.next(), await back.next()]
-  assert.deepEqual(seen.map((e) => [e!.event, e!.id]), [['hello', undefined], ['item', 2], ['item', 3], ['snapshot', 3]])
-  // One from a position this broker never reached, or that is no number, is told to start over.
-  for (const last of ['99', 'x']) {
+  assert.deepEqual(seen.map((e) => [e!.event, e!.id]), [['hello', undefined], ['item', at(2)], ['item', at(3)], ['snapshot', at(3)]])
+  // A position not reached, one from another epoch though its number is held, and nonsense are all told to start over.
+  for (const last of [at(99), '00000000-0000-0000-0000-000000000000:2', '2', 'x']) {
     const lost = await open(s.stream, { 'last-event-id': last })
     t.after(lost.close)
     assert.deepEqual([(await lost.next())!.event, (await lost.next())!.event, (await lost.next())!.event], ['hello', 'reset', 'snapshot'])
@@ -130,7 +134,7 @@ test('a stream states the list, then each change once, one position at a time', 
   s.state.truncated = true
   assert.equal((await a.next())!.event, 'reset')
   const again = (await a.next())!
-  assert.deepEqual([again.event, again.id, again.data.truncated], ['snapshot', 4, true])
+  assert.deepEqual([again.event, again.id, again.data.truncated], ['snapshot', at(4), true])
 })
 
 test('a stream ends with its authority, is limited in number, and ends when the broker stops', async (t) => {
@@ -173,4 +177,36 @@ test('an open stream does not keep the broker from draining or closing', async (
     }
     await api.close()
   }
+})
+
+test('a reader that takes nothing is cut off, holds its slot until it has closed, and does not delay the end', async (t) => {
+  const s = await streaming(t)
+  const { port, pathname } = new URL(s.stream)
+  const connections = () => new Promise<number>((done) => s.api.server.getConnections((_, n) => done(n)))
+  const stalled = () => {
+    const socket = connect(Number(port), '127.0.0.1', () => socket.write('GET ' + pathname + ' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'))
+    socket.on('error', () => {})
+    socket.pause()
+    t.after(() => void socket.destroy())
+  }
+  const until = async (met: () => Promise<boolean>) => {
+    for (const end = Date.now() + 20000; !(await met()); await delay(20)) assert.ok(Date.now() < end, 'timed out')
+  }
+  stalled()
+  await until(async () => (await connections()) === 1)
+  // Every look finds hundreds of new requests, until more is queued than a reader is allowed.
+  let round = 0
+  const churn = setInterval(() => (s.state.keys = Array.from({ length: 400 }, (_, n) => 'x'.repeat(150) + round + '-' + n)), 5)
+  t.after(() => clearInterval(churn))
+  const growing = setInterval(() => round++, 25)
+  t.after(() => clearInterval(growing))
+  await until(async () => (await connections()) === 0)
+  clearInterval(churn)
+  clearInterval(growing)
+
+  // One that is behind, but not yet too far, is not waited for when the broker ends.
+  stalled()
+  await until(async () => (await connections()) === 1)
+  s.feed.end()
+  await until(async () => (await connections()) === 0)
 })
