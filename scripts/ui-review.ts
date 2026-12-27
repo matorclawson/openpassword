@@ -179,7 +179,7 @@ async function populate(page: Page) {
     spender.prepare("INSERT INTO mcp_calls VALUES(?,?,?,'mcp_fixture','vectorize_image',?,'x','',?,?,NULL,?)").run(call, tenant, id, call, state, Date.now(), Date.now())
     for (const kind of kinds) spend.run(call + kind, tenant, budget, call, id, kind, amount, Date.now())
   }
-  spender.prepare("INSERT INTO mcp_budget_asks VALUES(?,'mcp_fixture',5000000,'waiting',?)").run(id, Date.now())
+  spender.prepare("INSERT INTO mcp_budget_asks VALUES(?,'mcp_fixture',5000000,'waiting',?,NULL)").run(id, Date.now())
   spender.close()
 }
 

@@ -761,6 +761,29 @@ test('an answered request for money is not made again by the one waiting for it'
   assert.deepEqual(await moneyAsks(b), [])
 })
 
+test('the one waiting for a request that was replaced is told so, before and after the answer', async (t) => {
+  const b = await budgeted(t, 15000)
+  const first = (await askFor(b, { budget_microusd: 5000000 })).json().asked
+  const second = (await askFor(b, { budget_microusd: 20000000 })).json().asked
+  assert.notEqual(second, first)
+  assert.equal((await askFor(b, { budget_asked: first })).json().state, 'superseded')
+  assert.equal((await askFor(b, { budget_asked: second })).statusCode, 202)
+  assert.equal((await b.budget(20015000)).statusCode, 200)
+  assert.equal((await askFor(b, { budget_asked: first })).json().state, 'superseded')
+  assert.equal((await askFor(b, { budget_asked: second })).json().state, 'allowed')
+})
+
+test('a top-up made from an older cap does not overwrite a newer one', async (t) => {
+  const b = await budgeted(t, 15000)
+  const top = (cap_microusd: number, was: number) => b.request('POST', '/admin/mcp/' + b.server.id + '/budgets', { grant_id: 'grant-1', cap_microusd, was })
+  assert.equal((await top(45000, 15000)).statusCode, 200)
+  assert.equal((await top(30000, 15000)).statusCode, 409)
+  assert.equal((await b.spent()).cap_microusd, 45000)
+  assert.equal((await b.request('DELETE', '/admin/mcp/' + b.server.id + '/budgets/grant-1')).statusCode, 200)
+  assert.equal((await top(60000, 45000)).statusCode, 409)
+  assert.equal((await top(15000, 0)).statusCode, 200)
+})
+
 test('access asked for with an amount is allowed together with its budget, or not at all', async (t) => {
   const b = await budgeted(t, 15000)
   assert.equal((await b.give([])).statusCode, 200)

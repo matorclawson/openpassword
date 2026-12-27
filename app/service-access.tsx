@@ -137,7 +137,7 @@ export function ServiceAccess({ service, agents, request, reload, reference }: {
                     <MoreHorizontal size={16} />
                   </summary>
                   <div>
-                    <button type="button" disabled={busy || !service.pricing} onClick={() => T(a.id)}>
+                    <button type="button" disabled={busy || !service.pricing} onClick={(e) => (e.currentTarget.closest('details')!.removeAttribute('open'), T(a.id))}>
                       {a.budget && running(a.budget) ? 'Top up' : 'Set a budget'}
                     </button>
                     {a.budget && running(a.budget) && (
@@ -178,8 +178,14 @@ export function ServiceAccess({ service, agents, request, reload, reference }: {
           label={given.find((a) => a.id === topping)?.label ?? topping}
           budget={given.find((a) => a.id === topping)?.budget}
           close={() => T(undefined)}
-          save={async (cap) => {
-            await request('admin/mcp/' + service.id + '/budgets', { grant_id: topping, cap_microusd: cap })
+          save={async (cap, was) => {
+            try {
+              await request('admin/mcp/' + service.id + '/budgets', { grant_id: topping, cap_microusd: cap, was })
+            } catch (e) {
+              // Show what the budget is now before the owner tries again.
+              await reload()
+              throw e
+            }
             T(undefined)
             E('')
             G('')
@@ -316,7 +322,7 @@ function Spent({ budget }: { budget: Service['budgets'][number] }) {
   )
 }
 
-function TopUp({ label, budget, close, save }: { label: string; budget?: Service['budgets'][number]; close: () => void; save: (cap: number) => Promise<void> }) {
+function TopUp({ label, budget, close, save }: { label: string; budget?: Service['budgets'][number]; close: () => void; save: (cap: number, was: number) => Promise<void> }) {
   const [amount, A] = useState('5'),
     [busy, B] = useState(false),
     [error, E] = useState('')
@@ -343,7 +349,7 @@ function TopUp({ label, budget, close, save }: { label: string; budget?: Service
           disabled={busy || cap === null}
           onClick={() => {
             B(true)
-            save(cap!).catch((e) => {
+            save(cap!, more ? budget!.cap_microusd : 0).catch((e) => {
               E((e as Error).message)
               B(false)
             })

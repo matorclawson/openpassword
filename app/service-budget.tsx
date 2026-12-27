@@ -69,7 +69,7 @@ export function BudgetAskCard({ ask, request, done }: { ask: BudgetAsk; request:
           className="primary"
           disabled={busy || cap === null}
           onClick={() =>
-            void answer('/budgets', { grant_id: ask.grant_id, cap_microusd: cap, asked: ask.created }, ask.agent + ' has a budget of ' + dollars(cap!) + ' on ' + ask.server + '.')
+            void answer('/budgets', { grant_id: ask.grant_id, cap_microusd: cap, asked: ask.created, was: ask.budget?.cap_microusd ?? 0 }, ask.agent + ' has a budget of ' + dollars(cap!) + ' on ' + ask.server + '.')
           }
         >
           {cap === null ? 'Top up' : ask.budget ? 'Top up to ' + dollars(cap) : 'Allow ' + dollars(cap)}
