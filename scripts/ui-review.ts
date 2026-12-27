@@ -287,7 +287,14 @@ try {
         ['access-row-menu', '/vault/mcp_fixture', async (p) => { await p.locator('.rowMenu summary').first().click() }],
         ['budget-allow-sheet', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /^Budget/ }).check() }],
         ['budget-top-up', '/vault/mcp_fixture', async (p) => { const row = p.locator('.accessRow', { hasText: 'studio-raster' }); await row.locator('.rowMenu summary').click(); await row.getByRole('button', { name: 'Top up' }).click() }],
-        ['feed-token', '/settings/security', async (p) => { p.once('dialog', (d) => void d.accept()); await p.getByRole('button', { name: /^(Create|Replace)$/ }).click(); await p.locator('.copyable').waitFor() }],
+        ['feed-token', '/settings/security', async (p) => {
+          const make = p.getByRole('button', { name: /^(Create|Replace)$/ })
+          await make.waitFor()
+          // Only replacing asks first: a listener left waiting would answer the next run's question twice.
+          if ((await make.textContent()) === 'Replace') p.once('dialog', (d) => void d.accept())
+          await make.click()
+          await p.locator('.copyable').waitFor()
+        }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
