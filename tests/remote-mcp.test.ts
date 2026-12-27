@@ -709,12 +709,98 @@ test('held money can still be resolved after its service is removed', async (t) 
   const lost = (await b.call('one')).json()
   b.state.answer = 'ok'
   const done = (await b.call('two')).json()
+  const other = (await b.call('three')).json()
   assert.equal((await b.request('DELETE', '/admin/mcp/' + b.server.id)).statusCode, 200)
   const at = (call: string, verb: string, body: object) => b.request('POST', '/admin/mcp/calls/' + call + '/' + verb, body)
   assert.equal((await at(lost.call_id, 'spend', { release: true, note: 'not charged' })).statusCode, 200)
   const entry = '22222222-2222-4222-8222-222222222222'
   assert.equal((await at(done.call_id, 'correct', { entry_id: entry, amount_microusd: 7, note: 'statement' })).statusCode, 200)
-  // The id is bound to its call.
-  assert.equal((await at(lost.call_id, 'correct', { entry_id: entry, amount_microusd: 7, note: 'statement' })).statusCode, 409)
+  // The id is bound to its call: another settled one cannot take it.
+  assert.equal((await at(other.call_id, 'correct', { entry_id: entry, amount_microusd: 7, note: 'statement' })).statusCode, 409)
   assert.deepEqual(b.db.prepare("SELECT DISTINCT arguments FROM mcp_calls").all().map((r) => r.arguments), [''])
+})
+
+type Budgeted = Awaited<ReturnType<typeof budgeted>>
+const moneyAsks = async (b: Budgeted) => (await b.request('GET', '/admin/workspace')).json().budget_requests
+const askFor = (b: Budgeted, body: object = {}) => b.agent('POST', '/v1/mcp/access-requests', { server_id: b.server.id, ...body })
+
+test('a call over budget leaves one request to top up, which the answer closes', async (t) => {
+  const b = await budgeted(t, 15000)
+  assert.equal((await b.call('one')).json().state, 'confirmed')
+  for (const key of ['two', 'three']) assert.equal((await b.call(key)).statusCode, 402)
+  const [ask, ...more] = await moneyAsks(b)
+  assert.equal(more.length, 0)
+  assert.deepEqual([ask.grant_id, ask.agent, ask.amount_microusd, ask.budget], ['grant-1', 'agent', null, { cap_microusd: 15000, used: 15000 }])
+  const top = (asked: number) => b.request('POST', '/admin/mcp/' + b.server.id + '/budgets', { grant_id: 'grant-1', cap_microusd: 30000, asked })
+  assert.equal((await top(ask.created + 1)).statusCode, 409)
+  assert.equal((await top(ask.created)).statusCode, 200)
+  assert.equal((await top(ask.created)).statusCode, 409)
+  assert.deepEqual(await moneyAsks(b), [])
+  assert.equal((await b.call('two')).json().state, 'confirmed')
+})
+
+test('an agent asks for money once and waits for that answer; a refusal stands', async (t) => {
+  const b = await budgeted(t, 15000)
+  const first = await askFor(b, { budget_microusd: 5000000 })
+  assert.equal(first.statusCode, 202)
+  const { asked } = first.json()
+  assert.equal((await askFor(b, { budget_asked: asked })).statusCode, 202)
+  assert.equal((await moneyAsks(b))[0].amount_microusd, 5000000)
+  assert.equal((await b.request('POST', '/admin/mcp/' + b.server.id + '/budget-asks/grant-1/refuse', { asked })).statusCode, 200)
+  assert.equal((await askFor(b, { budget_asked: asked })).json().state, 'refused')
+  assert.equal((await askFor(b, { budget_microusd: 1 })).json().state, 'refused')
+  assert.deepEqual(await moneyAsks(b), [])
+})
+
+test('an answered request for money is not made again by the one waiting for it', async (t) => {
+  const b = await budgeted(t, 15000)
+  const { asked } = (await askFor(b, { budget_microusd: 30000 })).json()
+  assert.equal((await b.budget(45000)).statusCode, 200)
+  const answer = (await askFor(b, { budget_asked: asked })).json()
+  assert.deepEqual([answer.state, answer.budget], ['allowed', { cap_microusd: 45000, used: 0 }])
+  assert.deepEqual(await moneyAsks(b), [])
+})
+
+test('access asked for with an amount is allowed together with its budget, or not at all', async (t) => {
+  const b = await budgeted(t, 15000)
+  assert.equal((await b.give([])).statusCode, 200)
+  assert.equal((await askFor(b, { budget_microusd: 5000000 })).statusCode, 202)
+  const workspace = (await b.request('GET', '/admin/workspace')).json()
+  assert.deepEqual(workspace.budget_requests, [])
+  const [ask] = workspace.service_requests
+  assert.equal(ask.budget_microusd, 5000000)
+  const give = (digest: string) =>
+    b.request('POST', '/admin/mcp/' + b.server.id + '/grants', {
+      grant_id: 'grant-1',
+      asked: ask.created,
+      tools: [{ name: 'generate_image', digest }],
+      budget: { cap_microusd: 5000000 },
+    })
+  assert.equal((await give('0'.repeat(64))).statusCode, 409)
+  assert.equal((await b.admin()).budgets.length, 0)
+  assert.equal((await give(b.digest)).statusCode, 200)
+  assert.deepEqual([(await b.spent()).cap_microusd, (await b.spent()).used], [5000000, 0])
+  assert.equal((await b.call('one')).json().state, 'confirmed')
+})
+
+test('the service page lists calls to account for, prices, and which waiting call the budget does not limit', async (t) => {
+  const b = await budgeted(t, 45000)
+  b.state.answer = 'drop'
+  const lost = (await b.call('one')).json()
+  b.state.answer = 'ok'
+  assert.equal((await b.call('two', { prompt: 'a cat', n: 2 })).statusCode, 202)
+  let shown = await b.admin()
+  assert.equal(shown.pending[0].unpriced, true)
+  assert.deepEqual(shown.unsettled.map((c: any) => [c.call_id, c.kind, c.amount_microusd]), [[lost.call_id, 'held', 15000]])
+  assert.equal(shown.pricing.microusd_per_credit, 15000)
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  const unpriced = (await b.call('two', { prompt: 'a cat', n: 2 })).json()
+  shown = await b.admin()
+  assert.deepEqual(shown.unsettled.map((c: any) => [c.call_id, c.kind]), [[unpriced.call_id, 'unknown'], [lost.call_id, 'held']])
+  assert.equal((await b.request('POST', '/admin/mcp/calls/' + lost.call_id + '/spend', { release: true, note: 'not charged' })).statusCode, 200)
+  const entry = '33333333-3333-4333-8333-333333333333'
+  assert.equal((await b.request('POST', '/admin/mcp/calls/' + unpriced.call_id + '/correct', { entry_id: entry, amount_microusd: 0, note: 'free' })).statusCode, 200)
+  assert.deepEqual((await b.admin()).unsettled, [])
+  assert.equal((await b.request('POST', '/admin/mcp/' + b.server.id + '/rate', { microusd_per_credit: 12500 })).statusCode, 200)
+  assert.equal((await b.admin()).pricing.microusd_per_credit, 12500)
 })

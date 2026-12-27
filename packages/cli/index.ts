@@ -443,16 +443,42 @@ async function main() {
   }
   // Given a connected service's reference, ask its owner to let this agent access use it, and wait for the answer.
   if (cmd === 'request') {
+    const usage = 'Usage: openpassword request SERVICE_REFERENCE (copied from the service in the console) [--budget 5.00usd]'
+    const flag = args.indexOf('--budget')
+    let budget_microusd: number | undefined
+    if (flag >= 0) {
+      const m = /^(\d{1,7})(?:\.(\d{0,6}))?(?:usd)?$/i.exec(args[flag + 1] ?? '')
+      budget_microusd = m ? Number(m[1]) * 1e6 + Number((m[2] ?? '').padEnd(6, '0')) : 0
+      if (!budget_microusd || budget_microusd > 1e12) throw Error(usage)
+    }
     const id = /\bmcp_[0-9a-f-]{8,}/.exec(args.join(' '))?.[0]
-    if (!id) throw Error('Usage: openpassword request SERVICE_REFERENCE (copied from the service in the console)')
-    let told = false
+    if (!id) throw Error(usage)
+    let told = false,
+      budget_asked: number | undefined
     for (const until = Date.now() + 86400000; Date.now() < until; ) {
-      const asked = await agentClient((await tokens()).access_token).request<{ server: string; state: string }>(
-        '/v1/mcp/access-requests',
-        { server_id: id },
-      )
+      const asked = await agentClient((await tokens()).access_token).request<{
+        server: string
+        state: string
+        asked?: number
+        budget?: { cap_microusd: number; used: number }
+      }>('/v1/mcp/access-requests', {
+        server_id: id,
+        // The amount is asked for once; after that the same request is waited for.
+        ...(budget_asked ? { budget_asked } : budget_microusd ? { budget_microusd } : {}),
+      })
+      budget_asked ??= asked.asked
       if (asked.state === 'allowed') {
-        console.log('Allowed: ' + asked.server + '. Restart your harness to see its tools.')
+        const usd = (n: number) => '$' + (n / 1e6).toFixed(2)
+        console.log(
+          'Allowed: ' +
+            asked.server +
+            (asked.budget
+              ? ', budget ' + usd(asked.budget.used) + ' of ' + usd(asked.budget.cap_microusd) + ' spent'
+              : budget_microusd
+                ? ', with no budget'
+                : '') +
+            '. Restart your harness to see its tools.',
+        )
         return
       }
       if (asked.state === 'refused') throw Error('The owner refused access to ' + asked.server)
@@ -603,7 +629,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

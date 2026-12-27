@@ -116,6 +116,7 @@ type RemoteTool = {
   description: string
   input_schema: unknown
   ask: boolean
+  budgeted?: boolean
 }
 // Tools of remote MCP servers the owner allowed this agent access, under `server__tool`. They are read once, when the
 // harness starts this server. A broker without them, or an access that has none, changes nothing.
@@ -143,7 +144,11 @@ export async function remoteTools(server: McpServer, client: () => Promise<OpenP
       {
         description:
           tool.description +
-          (tool.ask ? ' The owner approves each call: after approval, call again with the same arguments.' : ''),
+          (tool.budgeted
+            ? ' Paid calls run against the owner’s budget; a call with no known price waits for approval, then call again with the same arguments.'
+            : tool.ask
+              ? ' The owner approves each call: after approval, call again with the same arguments.'
+              : ''),
         inputSchema,
       },
       async (args: unknown) => remoteCall(client, tool, args as Record<string, unknown>),
