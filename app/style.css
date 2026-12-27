@@ -4356,3 +4356,15 @@ html[data-zeo-theme='dark'] .login .spindle {
   .vaultPane .reader .recordHeader .recordMark { width: 40px; height: 40px; }
   .vaultPane .reader .recordHeader h1 { font-size: 1.6rem; overflow-wrap: anywhere; }
 }
+
+/* Budgets on connected services. */
+.budgetPick { display: flex; flex-wrap: wrap; gap: var(--zeo-space-2); }
+.budgetPick button[aria-pressed='true'] { border-color: var(--zeo-ink); background: var(--zeo-inset); }
+.budgetPick input { width: 8rem; min-height: var(--zeo-ctrl-h); padding: 0 var(--zeo-space-3); }
+.budgetChoice { display: grid; gap: var(--zeo-space-3); }
+.budgetChoice select, .settleFields input, .rateRow input { min-height: var(--zeo-ctrl-h); padding: 0 var(--zeo-space-3); }
+.accessLevel { display: grid; justify-items: end; gap: var(--zeo-space-1); }
+.accessLevel meter { width: 8rem; height: 0.5rem; }
+.settleFields { display: grid; grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); gap: var(--zeo-space-2); }
+.rateRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zeo-space-3); }
+.rateRow input { width: 8rem; }

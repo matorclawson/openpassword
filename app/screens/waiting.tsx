@@ -13,6 +13,7 @@ export const waitingCount = (w: Workspace) =>
       (w.key_requests?.length ?? 0) +
       (w.service_requests?.length ?? 0) +
       (w.mcp_calls?.length ?? 0) +
+      (w.budget_requests?.length ?? 0) +
       (w.host_requests?.length ?? 0)
 
 // What the request calls its own subject, so two requests for one action can be told apart.
@@ -51,6 +52,9 @@ export function Waiting({ w }: { w: Workspace }) {
       )}
       {(w.service_requests ?? []).map((s) =>
         row(s.server_id + s.grant_id, s.agent + ' asks to use ' + s.server, 'From ' + s.host, '/approvals'),
+      )}
+      {(w.budget_requests ?? []).map((b) =>
+        row(b.server_id + b.grant_id + 'budget', b.agent + ' asks for budget on ' + b.server, 'From ' + b.host, '/approvals'),
       )}
       {(w.mcp_calls ?? []).map((c) =>
         row(c.id, c.agent + ' → ' + c.server, 'Call ' + c.tool, '/approvals'),

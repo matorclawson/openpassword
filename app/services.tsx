@@ -2,13 +2,14 @@
 // Connected services (remote MCP servers) as vault items: a row in the vault list, and a page that says who can use it.
 import { ServiceAccess } from './service-access'
 import { ServiceAsk } from './service-asks'
+import { BudgetAskCard, Pricing, UnsettledCall } from './service-budget'
 import { McpCallCard } from './service-calls'
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Plug } from 'lucide-react'
 
 type Tool = { name: string; description: string; digest: string; read_only: boolean }
 type Given = { grant_id: string; label: string; tool: string; digest: string; ask: number; daily_cap: number }
-type Pending = { id: string; agent: string; tool: string; hash: string; arguments: unknown; created: number }
+type Pending = { id: string; agent: string; tool: string; hash: string; arguments: unknown; created: number; unpriced?: boolean }
 export type Service = {
   id: string
   label: string
@@ -18,8 +19,23 @@ export type Service = {
   grants: Given[]
   pending: Pending[]
   asks: Ask[]
+  budgets: { grant_id: string; cap_microusd: number; expires: number | null; revoked: number | null; used: number; held: number; unknown: number }[]
+  budget_asks: BudgetAsk[]
+  unsettled: Unsettled[]
+  pricing: { source: string; as_of: string; stale: boolean; microusd_per_credit: number; tools: { name: string; credits: number }[] } | null
 }
-export type Ask = { grant_id: string; agent: string; host: string; created: number }
+export type Ask = { grant_id: string; agent: string; host: string; created: number; budget_microusd?: number | null }
+export type BudgetAsk = {
+  grant_id: string
+  server_id: string
+  server: string
+  agent: string
+  host: string
+  amount_microusd: number | null
+  created: number
+  budget: { cap_microusd: number; used: number } | null
+}
+export type Unsettled = { call_id: string; agent: string; tool: string; amount_microusd: number | null; at: number; kind: 'held' | 'unknown' }
 export type Agent = { id: string; label: string; host?: string }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
@@ -45,6 +61,8 @@ export function useServices(request: Request, enabled: boolean, revision: number
   return { servers: enabled ? servers : [], error, load }
 }
 
+const waitingOn = (s: Service) => s.pending.length + s.asks.length + s.budget_asks.length
+
 export function ServiceRow({ service, current }: { service: Service; current: boolean }) {
   const agents = new Set(service.grants.map((g) => g.grant_id)).size
   return (
@@ -67,8 +85,8 @@ export function ServiceRow({ service, current }: { service: Service; current: bo
           <strong>{service.label}</strong>
           <small>Connected service · {agents ? count(agents, 'agent') : 'no agents yet'}</small>
         </span>
-        {service.pending.length + service.asks.length > 0 && (
-          <span className="pill warn">{service.pending.length + service.asks.length} waiting</span>
+        {waitingOn(service) > 0 && (
+          <span className="pill warn">{waitingOn(service)} waiting</span>
         )}
       </a>
     </div>
@@ -136,11 +154,14 @@ export function ServiceDetail({
       </div>
       {actions}
       {error && <p role="alert">{error}</p>}
-      {service.pending.length + service.asks.length > 0 && (
+      {waitingOn(service) > 0 && (
         <section>
           <h2>Waiting for you</h2>
           {service.asks.map((a) => (
             <ServiceAsk key={a.grant_id} service={service} ask={a} request={request} done={done} />
+          ))}
+          {service.budget_asks.map((a) => (
+            <BudgetAskCard key={a.grant_id + a.created} ask={a} request={request} done={done} />
           ))}
           {service.pending.map((c) => (
             <McpCallCard
@@ -153,6 +174,15 @@ export function ServiceDetail({
         </section>
       )}
       <ServiceAccess service={service} agents={agents} request={request} reload={reload} reference={reference} />
+      {service.unsettled.length > 0 && (
+        <section>
+          <h2>Calls to account for</h2>
+          {service.unsettled.map((c) => (
+            <UnsettledCall key={c.call_id} call={c} request={request} done={done} />
+          ))}
+        </section>
+      )}
+      <Pricing key={service.id} service={service} request={request} reload={reload} />
       <section>
         <h2>About</h2>
         <div className="serviceCard">

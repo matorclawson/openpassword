@@ -11,6 +11,8 @@ export type McpCall = {
   arguments: unknown
   agent: string
   created: number
+  // Under a budget, a call whose price nobody knows.
+  unpriced?: boolean
 }
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
@@ -40,6 +42,7 @@ export function McpCallCard({ call, request, done }: { call: McpCall; request: R
       <strong>
         {call.agent} asks to call <code>{call.tool}</code> on {call.server}
       </strong>
+      {call.unpriced && <p>No known price: the budget does not limit this call.</p>}
       <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
       {error && <p role="alert">{error}</p>}
       <div className="actions">

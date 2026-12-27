@@ -1413,6 +1413,7 @@ function createService(
       deposits: s.role === 'owner' ? keyDeposits.waiting(t) : [],
       key_requests: s.role === 'owner' ? keyAccess.waiting(t) : [],
       service_requests: s.role === 'owner' ? mcp.asks(t) : [],
+      budget_requests: s.role === 'owner' ? mcp.budgetAsks(t) : [],
       mcp_calls: s.role === 'owner' ? mcp.pending(t) : [],
       host_requests: s.role === 'owner' ? hostAccess.returning(t) : [],
       version: releasePackage.version,

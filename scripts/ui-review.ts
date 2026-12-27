@@ -169,6 +169,18 @@ async function populate(page: Page) {
   db.prepare("INSERT INTO mcp_grants SELECT id,'mcp_fixture','generate_image',?,1,5 FROM grants WHERE label='studio-cast'").run('0'.repeat(64))
   db.prepare("INSERT INTO mcp_asks SELECT id,'mcp_fixture','waiting',? FROM grants WHERE label='studio-sound'").run(Date.now())
   db.close()
+  // One agent works on a budget, has spent some of it, has a call that got no answer, and asks for more.
+  const spender = new DatabaseSync(join(dir, 'vault.sqlite'))
+  const id = String((spender.prepare("SELECT id FROM grants WHERE label='studio-raster'").get() as any).id)
+  await post(page, '/admin/mcp/mcp_fixture/grants', { grant_id: id, tools: tools.map((t) => ({ name: t.name, digest: t.digest })), budget: { cap_microusd: 1000000 } })
+  const budget = String((spender.prepare('SELECT id FROM mcp_budgets WHERE grant_id=?').get(id) as any).id)
+  const spend = spender.prepare("INSERT INTO mcp_spend(entry_id,tenant,budget_id,call_id,grant_id,agent,service,tool,kind,amount_microusd,at) VALUES(?,?,?,?,?,'studio-raster','Recraft','vectorize_image',?,?,?)")
+  for (const [call, state, kinds, amount] of [['mcpcall_done', 'confirmed', ['reserve', 'settle'], 585000], ['mcpcall_held', 'unknown', ['reserve'], 15000]] as const) {
+    spender.prepare("INSERT INTO mcp_calls VALUES(?,?,?,'mcp_fixture','vectorize_image',?,'x','',?,?,NULL,?)").run(call, tenant, id, call, state, Date.now(), Date.now())
+    for (const kind of kinds) spend.run(call + kind, tenant, budget, call, id, kind, amount, Date.now())
+  }
+  spender.prepare("INSERT INTO mcp_budget_asks VALUES(?,'mcp_fixture',5000000,'waiting',?,NULL)").run(id, Date.now())
+  spender.close()
 }
 
 try {
@@ -252,7 +264,7 @@ try {
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
-        ['mcp-full-access', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /Full access/ }).check() }],
+        ['mcp-full-access', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /Ask each time/ }).check() }],
         ['pairing-device', '/device'],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
@@ -273,6 +285,8 @@ try {
         // Opened without the signed-in session, last so the number follows the screens above.
         ['sign-in', '/'],
         ['access-row-menu', '/vault/mcp_fixture', async (p) => { await p.locator('.rowMenu summary').first().click() }],
+        ['budget-allow-sheet', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /^Budget/ }).check() }],
+        ['budget-top-up', '/vault/mcp_fixture', async (p) => { const row = p.locator('.accessRow', { hasText: 'studio-raster' }); await row.locator('.rowMenu summary').click(); await row.getByRole('button', { name: 'Top up' }).click() }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
@@ -317,7 +331,7 @@ try {
       await page.locator('.agentPicks input').nth(1).check()
       await page.getByRole('button', { name: 'Allow 2 agents' }).click()
       await page.locator('dialog[open] [role=alert]').waitFor()
-      await page.getByRole('radio', { name: /Full access/ }).check()
+      await page.getByRole('radio', { name: /Ask each time/ }).check()
       await page.getByRole('button', { name: /^Allow \d+ agents?$/ }).click()
       await page.locator('dialog[open]').waitFor({ state: 'detached' })
       assert.deepEqual(sent.slice(2), [sent[1]], 'a retry rewrote an agent that was already saved')
@@ -328,7 +342,7 @@ try {
       await page.locator('.savedNote').getByRole('button', { name: 'Copied' }).waitFor()
       const handed = await page.evaluate(() => navigator.clipboard.readText())
       // The line names no server address.
-      assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Full access\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
+      assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Ask each time\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
       console.log('Copied: ' + handed)
       // A waiting tool call is in the queue and on the badge, and deciding it leaves a line that says what happens next.
       let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat' }, agent: 'studio-raster', created: Date.now() }]

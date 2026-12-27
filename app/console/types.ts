@@ -1,4 +1,5 @@
 // What the console reads about a workspace (GET /api/admin/workspace).
+import type { BudgetAsk } from '../services'
 import type { Provider } from '../../packages/connectors'
 import type { DepositView } from '../../server/deposits'
 import type { McpCall } from '../service-calls'
@@ -59,6 +60,8 @@ export type Workspace = {
   key_requests?: unknown[]
   // Agents asking to use a connected service.
   service_requests?: { grant_id: string; server_id: string; server: string; agent: string; host: string; created: number }[]
+  // Agents asking for money on a service they can already use.
+  budget_requests?: BudgetAsk[]
   // Tool calls on connected services that wait for the owner.
   mcp_calls?: McpCall[]
   // Computers this workspace removed that ask again, proven by their old key.

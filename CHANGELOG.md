@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Spend budgets for connected services (engine).** An agent's access to a service can carry a budget in dollars: priced calls then run without asking until it is used up, each cost reserved before the call is sent and kept in a ledger that is only added to. A call with no price still asks, and the budget does not limit it. The console and command for it follow; for now it is set through the owner's API. Every broker now holds an exclusive lock on its vault, so a second one does not start.
+- **Budgets in the console and the command line.** **Allow agent** now offers Read-only, **Ask each time** (what was called Full access), **Budget** ($1, $5, $20 or your own amount) and **Full access, uncapped**. A service shows what each agent has spent of its budget, with **Top up** and **Revoke budget**. A call that does not fit, or `openpassword request <reference> --budget 5.00usd`, puts a request on Activity and Approvals. Calls with no answer or no known price are listed on the service's page to be accounted for, and its price per credit can be changed there.
+- **Spend budgets for connected services (engine).** An agent's access to a service can carry a budget in dollars: priced calls then run without asking until it is used up, each cost reserved before the call is sent and kept in a ledger that is only added to. A call with no price still asks, and the budget does not limit it. Every broker now holds an exclusive lock on its vault, so a second one does not start.
 
 ## 0.5.15 · 2026-12-26
 
