@@ -3,10 +3,11 @@
 import { Refusal } from './refusal.ts'
 
 export const reasonHelp =
-  'Say why in a sentence: 15 to 280 characters on one line, with at least three different words.'
+  'Say why in an English sentence: 15 to 280 characters on one line, with at least three different words.'
 const placeholders = new Set(['test', 'testing', 'todo', 'none', 'null', 'reason', 'purpose', 'placeholder', 'lorem', 'ipsum', 'tbd', 'xxx'])
 
 export function approvalReason(value: unknown) {
+  // Words are counted in English letters, as ruled: a reason written only in another script is refused.
   const text = typeof value === 'string' ? value.trim() : ''
   const words = new Set((text.match(/[A-Za-z]{3,}/g) ?? []).map((word) => word.toLowerCase()))
   if (

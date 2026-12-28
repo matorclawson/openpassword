@@ -166,7 +166,7 @@ function withReason(schema: unknown) {
       [reasonField]: {
         type: 'string',
         description:
-          'Why you are making this call, in one plain sentence of 15 to 280 characters. Required when the owner approves the call.',
+          'Why you are making this call, in one plain English sentence of 15 to 280 characters. Required when the owner approves the call.',
       },
     },
   }

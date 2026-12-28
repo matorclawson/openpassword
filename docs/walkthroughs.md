@@ -101,7 +101,7 @@ claude mcp add --scope user --transport stdio openpassword \
 
 The agent can discover and invoke the read operation you selected. Open **Usage** to see the upstream request. To check pairing directly from the terminal, run `openpassword connections`. To end access, revoke the grant in **Agent access**.
 
-**Say why.** A tool call that waits for the owner must carry a reason: one plain sentence of 15 to 280 characters. MCP tools take it as `openpassword_reason`; `POST /v1/mcp/calls` takes it as `reason`, beside `arguments`. Without it the call is refused with `reason_required` and nothing is asked of the owner.
+**Say why.** A tool call that waits for the owner must carry a reason: one plain sentence in English of 15 to 280 characters, with at least three different words of three letters or more. A reason written only in another script is refused. MCP tools take it as `openpassword_reason`; `POST /v1/mcp/calls` takes it as `reason`, beside `arguments`. Without it the call is refused with `reason_required` and nothing is asked of the owner.
 
 The MCP connection gives the agent tools. The coding client continues to use its own configured model for inference.
 

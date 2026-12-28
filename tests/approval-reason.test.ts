@@ -14,6 +14,7 @@ test('a sentence passes and anything a person cannot weigh is refused', () => {
     '{"why": "upload the background frame"}',
     '"upload the background frame"',
     'upload it',
+    'Пожалуйста проверьте эту накладную',
     'aaaaaaaaaaaaaaaaaaaa',
     'test test test test test',
     'todo placeholder reason',
