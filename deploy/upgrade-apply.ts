@@ -299,7 +299,24 @@ function writeOutcome(paths: Paths, outcome: Record<string, unknown>) {
     flag: 'wx',
   })
   fs.renameSync(temp, file)
+  // What has finished, newest first, for the console's list. The last outcome above is what counts: a history that cannot be
+  // read or written stops nothing.
+  if (outcome.state === 'installing') return
+  try {
+    const history = join(paths.state, 'upgrade-history.json')
+    let earlier: unknown[] = []
+    try {
+      const read = JSON.parse(fs.readFileSync(history, 'utf8'))
+      if (Array.isArray(read)) earlier = read
+    } catch {}
+    const next = history + '.' + randomUUID()
+    fs.writeFileSync(next, JSON.stringify([outcome, ...earlier].slice(0, historyKept)) + '\n', { mode: 0o644, flag: 'wx' })
+    fs.renameSync(next, history)
+  } catch (error) {
+    console.error('The upgrade history was not written: ' + (error as Error).message)
+  }
 }
+const historyKept = 20
 
 // The trust key is a root-owned file nobody else can change: otherwise the check proves nothing.
 function trustKey(paths: Paths) {

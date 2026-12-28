@@ -360,3 +360,27 @@ test('the Updates routes are for the owner, and a checkout says it cannot upgrad
     403,
   )
 })
+
+test('a history entry that is not an outcome is left out, and the rest is shown', async (t) => {
+  const g = github(t)
+  assert.deepEqual((await g.u.check()).history, [])
+  const kept = { state: 'rejected', code: 'digest', version: null, at: '2026-12-28T00:00:00Z' }
+  writeFileSync(
+    join(g.home, 'upgrade-history.json'),
+    JSON.stringify([null, 7, 'x', {}, { state: 'installed', at: 5 }, kept]),
+  )
+  assert.deepEqual((await g.u.check()).history, [kept])
+})
+
+test('the previous version is what the installer last published for the release that runs', async (t) => {
+  const g = github(t)
+  const published = (value: unknown) => writeFileSync(join(g.home, 'activation.json'), JSON.stringify(value))
+  assert.equal((await g.u.check()).previous, null)
+  published({ previous: '0.5.8', running: '0.5.9' })
+  assert.equal((await g.u.check()).previous, '0.5.8')
+  // Activated since by an installer that publishes nothing, or not a version.
+  published({ previous: '0.5.8', running: '0.5.7' })
+  assert.equal((await g.u.check()).previous, null)
+  published({ previous: '0.5.8; reboot', running: '0.5.9' })
+  assert.equal((await g.u.check()).previous, null)
+})

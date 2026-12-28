@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -26,6 +27,7 @@ import {
   signedMessage,
   type Paths,
 } from '../deploy/upgrade-apply.ts'
+import { publishActivation, recordActivation } from '../deploy/upgrade.ts'
 
 // The root side of the console's Upgrade, run against a temporary root with a stand-in installer.
 const commit = 'a'.repeat(40)
@@ -344,4 +346,56 @@ test('the spool is opened without following a link, and its owner is read from w
   const link = join(w.root, 'linked-spool')
   symlinkSync(w.paths.spool, link)
   assert.throws(() => openSpool(link), /not a plain directory/)
+})
+
+test('finished upgrades are kept newest first, at most twenty, and a damaged history stops nothing', (t) => {
+  const w = world(t)
+  const history = () => JSON.parse(readFileSync(join(w.paths.state, 'upgrade-history.json'), 'utf8'))
+  mkdirSync(w.paths.state, { recursive: true })
+  writeFileSync(join(w.paths.state, 'upgrade-history.json'), 'not json')
+  assert.equal(apply(w.paths, w.request('0.6.0')).state, 'installed')
+  assert.deepEqual(history().map((o: { state: string; version: string }) => [o.state, o.version]), [['installed', '0.6.0']])
+  for (let i = 0; i < 21; i++) apply(w.paths, w.request('0.5.' + i, {}, 'old.json'))
+  assert.equal(history().length, 20)
+  assert.equal(history()[0].version, '0.5.20')
+  assert.ok(history().every((o: { state: string }) => o.state !== 'installing'))
+})
+
+test('the installer publishes the previous release for anyone to read, also under a private umask', (t) => {
+  const w = world(t)
+  const folder = join(w.root, 'published')
+  const old = process.umask(0o077)
+  try {
+    publishActivation(folder, '0.5.9', '0.6.0')
+  } finally {
+    process.umask(old)
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'activation.json'), 'utf8')), { previous: '0.5.9', running: '0.6.0' })
+  assert.deepEqual([statSync(folder).mode & 0o777, statSync(join(folder, 'activation.json')).mode & 0o777], [0o755, 0o644])
+})
+
+test('the published previous version is withdrawn before the rollback target moves', (t) => {
+  const w = world(t)
+  const folder = join(w.root, 'published'),
+    file = join(folder, 'activation.json')
+  publishActivation(folder, '0.5.9', '0.6.0')
+  // The rollback target cannot be written: nothing is left saying what it is.
+  assert.throws(() => recordActivation(join(w.root, 'missing', 'previous.json'), {}, folder, '0.6.0', '0.6.1'))
+  assert.equal(existsSync(file), false)
+  recordActivation(join(w.root, 'previous.json'), { version: '0.6.0' }, folder, '0.6.0', '0.6.1')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { previous: '0.6.0', running: '0.6.1' })
+})
+
+test('a published previous version that cannot be removed is emptied', { skip: process.getuid!() === 0 }, (t) => {
+  const w = world(t)
+  const folder = join(w.root, 'published')
+  publishActivation(folder, '0.5.9', '0.6.0')
+  // Writable again before the temporary root is removed, which is registered to happen first.
+  chmodSync(folder, 0o555)
+  try {
+    recordActivation(join(w.root, 'previous.json'), {}, folder, '0.6.0', '0.6.1')
+    assert.equal(readFileSync(join(folder, 'activation.json'), 'utf8'), '')
+  } finally {
+    chmodSync(folder, 0o755)
+  }
 })
