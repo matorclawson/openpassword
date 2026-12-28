@@ -27,6 +27,16 @@ test('only a listed call passes, and a question wins over a broad allow', () => 
     assert.equal(decide(rules, method, path), 'refuse', method + ' ' + path)
 })
 
+test('another spelling of a path never gets an easier decision', () => {
+  for (const path of ['/v1/tokens/abc/', '/v1/Tokens/abc', '/v1/TOKENS/ABC'])
+    assert.equal(decide(rules, 'GET', path), 'ask', path)
+  for (const path of ['/v1/%74okens/abc', '/v1/tokens%2Fabc', '/v1/a%3Ab', '/v1/a%2a', '/v1/%00', '/v1/a%09b', '/v1/a%c3%a9'])
+    assert.equal(decide(rules, 'GET', path), 'refuse', path)
+  // What cannot be written as itself is still escaped, in capitals.
+  assert.equal(decide(rules, 'GET', '/v1/a%20b/%C3%A9'), 'allow')
+  assert.equal(decide(rules, 'GET', '/V1/servers'), 'refuse')
+})
+
 test('a path a server could read as another one is refused', () => {
   for (const path of [
     'v1/x',
