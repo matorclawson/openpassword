@@ -266,6 +266,8 @@ try {
         ['approval-detail', '/approvals/' + waitingApproval],
         ['mcp-full-access', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /Ask each time/ }).check() }],
         ['pairing-device', '/device'],
+        ['http-api-new', '/vault/api_new'],
+        ['http-api-item', '/vault/api_new', async (p) => { await p.getByLabel('Name').fill('Example cloud'); await p.getByLabel('Address').fill('https://api.example.com'); await p.getByLabel('Key', { exact: true }).fill('example-key'); await p.getByLabel('Without asking').fill('GET /v1/**'); await p.getByLabel('Ask me first').fill('POST /v1/servers'); await p.getByRole('button', { name: 'Connect' }).click(); await p.getByRole('heading', { name: 'Example cloud' }).waitFor() }],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
         ['approval-long-arguments', '/approvals/' + longApproval],

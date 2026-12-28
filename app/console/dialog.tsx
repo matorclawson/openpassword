@@ -432,6 +432,10 @@ export function ConsoleDialog({
                 key={selected}
                 preset={selected || undefined}
                 owner={w.role === 'owner'}
+                api={() => {
+                  close()
+                  history.pushState(null, '', '/vault/api_new')
+                }}
                 account={() => {
                   S(Object.keys(w.providers)[0])
                   M('connection')

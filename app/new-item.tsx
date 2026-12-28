@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'
-import {
+import { Globe,
   Banknote,
   Layers,
   CreditCard,
@@ -38,11 +38,14 @@ export function NewItem({
   preset,
   owner,
   account,
+  api,
 }: {
   preset?: string
   owner?: boolean
   // A provider account has its own form; choosing it here hands over to that one.
   account?: () => void
+  // An HTTP API has its own page.
+  api?: () => void
 }) {
   const [chosen, setChosen] = useState<Template | undefined>(
     templates.find((t) => t.category === preset),
@@ -78,6 +81,13 @@ export function NewItem({
             <Plug size={22} aria-hidden="true" />
             <strong>Connected service</strong>
             <small>Sign in to an MCP server, such as Recraft</small>
+          </button>
+        )}
+        {owner && api && (
+          <button type="button" className="templateCard" onClick={api}>
+            <Globe size={22} aria-hidden="true" />
+            <strong>HTTP API</strong>
+            <small>A key agents use for the calls you allow</small>
           </button>
         )}
         {account && (

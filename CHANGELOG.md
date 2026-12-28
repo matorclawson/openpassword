@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **HTTP APIs in the vault.** An owner can connect an API under **New item → HTTP API**: its address, its key and the calls to allow or ask about. The key is never shown again. Agents cannot call it yet.
+
 - **A map from address to code.** `ROUTES.md` lists every page, redirect and broker endpoint with the files that answer it, and a test fails when it falls behind.
 
 ## 0.5.17 · 2026-12-28
