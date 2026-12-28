@@ -4,10 +4,8 @@
 
 - **An approval is used when the agent asks again.** A call asked again after the agent's process restarted made a second request and left the approved one unused. The same call by the same agent now takes over the one not yet sent, and is still sent once.
 - **Parameters read as rows.** A waiting tool call shows each parameter by name, with the exact payload under **Raw payload**.
-
 - **A tool call that waits for you now says why.** An agent must give a plain-sentence reason for a call you approve; without one it is refused before it reaches you. The card shows the reason first, then the tool and its parameters. A command line older than this release cannot send a reason, so its ask-first calls are refused until it is upgraded.
 - **HTTP APIs in the vault.** An owner can connect an API under **New item → HTTP API**: its address, its key and the calls to allow or ask about. The key is never shown again. Agents cannot call it yet.
-
 - **A map from address to code.** `ROUTES.md` lists every page, redirect and broker endpoint with the files that answer it, and a test fails when it falls behind.
 - **A forgotten password can be reset, without email.** **Forgot your password?** on the sign-in page (`/login/reset`) shows a challenge. On the computer that runs OpenPassword, `openpassword auth reset <challenge>` names the account and prints a one-time code for that browser. Setting the new password ends the account's sessions; the private-vault passphrase is not touched. With `--remove-passkeys` the account's passkeys go too, for one that is lost or was made for another address.
 - **Change your username.** Under **Settings → Security**, with your current password, without setting a new password.
