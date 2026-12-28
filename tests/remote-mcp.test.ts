@@ -33,6 +33,7 @@ function upstream() {
     redirect: false,
     revoked: '',
     refuseAll: false,
+    refuseExchange: false,
     // How the event stream ends its lines, and whether it arrives a byte at a time.
     eol: '\r\n',
     bytewise: false,
@@ -117,6 +118,7 @@ function upstream() {
     if (url.pathname === '/token') {
       const body = new URLSearchParams(String(init?.body))
       state.tokenRequests.push(body)
+      if (state.refuseExchange) return new Response(null, { status: 400 })
       if (body.get('grant_type') === 'refresh_token') {
         // A rotating refresh token is good once.
         if (body.get('refresh_token') !== 'refresh-' + state.access)
@@ -954,6 +956,13 @@ test('a sign-in that ends in another browser is finished by a code or the addres
   assert.equal((await complete(late)).statusCode, 400)
   t.mock.timers.reset()
   assert.equal(b.state.tokenRequests.length, 2)
+
+  // Nor when the starting browser's own exchange is refused.
+  b.state.refuseExchange = true
+  const refused = await b.call('GET', await begin(), b.cookie)
+  assert.ok(refused.statusCode >= 400)
+  assert.match(String(refused.headers['content-type']), /^text\/html/)
+  assert.equal(refused.headers['referrer-policy'], 'no-referrer')
 
   // A browser is never shown JSON.
   for (const url of [back, '/oauth/mcp/callback?error=access_denied', '/oauth/mcp/callback?code=x&state=unknown']) {

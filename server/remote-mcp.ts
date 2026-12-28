@@ -1236,7 +1236,14 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     }
     if (!s || s.token !== started.session || s.tenant !== started.tenant)
       return page(reply, 200, handoffPage(handoff(q.data, hashed(q.data.state), Number(started.expires))))
-    const id = await redeem(r, s, q.data)
+    let id: string
+    try {
+      id = await redeem(r, s, q.data)
+    } catch (error) {
+      const status = error instanceof Refusal ? error.statusCode : 500
+      r.log.warn('Remote MCP sign-in not finished (' + status + ')')
+      return page(reply, status, stoppedPage())
+    }
     return reply.redirect(origin + '/vault/' + encodeURIComponent(id))
   })
 
