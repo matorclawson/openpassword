@@ -56,19 +56,19 @@ In `next.config.ts`.
 
 ## Forwarded to the broker
 
-In `next.config.ts`. `/api/<path>` reaches the broker as `/<path>`; the others arrive unchanged.
+In `next.config.ts`: the path on the web server, and the path the broker receives.
 
-| Path |
-| --- |
-| `/v1/:path*` |
-| `/api/:path*` |
-| `/hooks/:id` |
-| `/delegate` |
-| `/delegate/confirm` |
-| `/delegate/exchange` |
-| `/delegate/status` |
-| `/.well-known/openpassword-jwks.json` |
-| `/.well-known/openpassword-delegation-keys.json` |
+| Path | To |
+| --- | --- |
+| `/v1/:path*` | `/v1/:path*` |
+| `/api/:path*` | `/:path*` |
+| `/hooks/:id` | `/hooks/:id` |
+| `/delegate` | `/delegate` |
+| `/delegate/confirm` | `/delegate/confirm` |
+| `/delegate/exchange` | `/delegate/exchange` |
+| `/delegate/status` | `/delegate/status` |
+| `/.well-known/openpassword-jwks.json` | `/.well-known/openpassword-jwks.json` |
+| `/.well-known/openpassword-delegation-keys.json` | `/.well-known/openpassword-delegation-keys.json` |
 
 ## Broker endpoints
 

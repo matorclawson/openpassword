@@ -40,8 +40,12 @@ test('ROUTES.md names every page, and files that exist', () => {
 test('ROUTES.md names every redirect and forwarded path', async () => {
   const redirects = await config.redirects!()
   assert.deepEqual(table('Redirects').sort(), redirects.map((r) => [r.source, r.destination]).sort())
-  const rewrites = (await config.rewrites!()) as { source: string }[]
-  assert.deepEqual(table('Forwarded to the broker').map(([path]) => path).sort(), rewrites.map((r) => r.source).sort())
+  const rewrites = (await config.rewrites!()) as { source: string; destination: string }[]
+  // Everything is forwarded to one broker, so only the path it receives is compared.
+  assert.deepEqual(
+    table('Forwarded to the broker').sort(),
+    rewrites.map((r) => [r.source, r.destination.replace(/^http:\/\/127\.0\.0\.1:\d+/, '')]).sort(),
+  )
 })
 
 test('ROUTES.md names every broker endpoint and the file that registers it', async (t) => {
