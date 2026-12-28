@@ -360,3 +360,14 @@ test('the Updates routes are for the owner, and a checkout says it cannot upgrad
     403,
   )
 })
+
+test('a history entry that is not an outcome is left out, and the rest is shown', async (t) => {
+  const g = github(t)
+  assert.deepEqual((await g.u.check()).history, [])
+  const kept = { state: 'rejected', code: 'digest', version: null, at: '2026-12-28T00:00:00Z' }
+  writeFileSync(
+    join(g.home, 'upgrade-history.json'),
+    JSON.stringify([null, 7, 'x', {}, { state: 'installed', at: 5 }, kept]),
+  )
+  assert.deepEqual((await g.u.check()).history, [kept])
+})

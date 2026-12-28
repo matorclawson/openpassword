@@ -269,7 +269,11 @@ export function updates(options: {
   function history() {
     try {
       const read = JSON.parse(readFileSync(join(dirname(outcome), 'upgrade-history.json'), 'utf8'))
-      return Array.isArray(read) ? (read as Record<string, unknown>[]).slice(0, 20) : []
+      // Only entries the page can show: one that is not an outcome is skipped, so it cannot take the page down.
+      const shown = (o: unknown): o is Record<string, unknown> =>
+        !!o && typeof o === 'object' && typeof (o as { state?: unknown }).state === 'string' &&
+        ['version', 'from', 'code', 'message', 'at'].every((k) => ['string', 'undefined'].includes(typeof (o as Record<string, unknown>)[k]) || (o as Record<string, unknown>)[k] === null)
+      return Array.isArray(read) ? read.filter(shown).slice(0, 20) : []
     } catch {
       return []
     }
