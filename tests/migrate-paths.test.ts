@@ -4,7 +4,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, op
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { personalPlace, places } from '../packages/client/paths.ts'
+import { migrationLock, personalPlace, places } from '../packages/client/paths.ts'
 import { migratePaths } from '../packages/cli/migrate-paths.ts'
 import { claimEngineOwner } from '../server/engines.ts'
 
@@ -133,4 +133,61 @@ test('a relative link out of its folder is refused; one inside it keeps working'
   symlinkSync('master.key', join(all.server.earlier, 'in'))
   migratePaths(h, {}, [])
   assert.equal(readFileSync(join(all.server.now, 'in'), 'utf8'), 'key')
+})
+
+test('a command that starts during a move waits for it, and a second move is refused', (t) => {
+  const h = home(t),
+    { all, state } = places(h)
+  put(join(all.cli.earlier, 'devices.sqlite'), '')
+  mkdirSync(state, { recursive: true })
+  const lock = new DatabaseSync(migrationLock(state))
+  lock.exec('BEGIN EXCLUSIVE')
+  assert.throws(() => personalPlace('cli', h, process.platform, quiet, 0), /is moving the state/)
+  assert.throws(() => migratePaths(h, {}, []), /already running/)
+  lock.close()
+  assert.equal(personalPlace('cli', h, process.platform, quiet, 0), all.cli.earlier)
+})
+
+test('a folder made again during the move is cleared if empty; otherwise both and the copy are kept', (t) => {
+  for (const written of [false, true]) {
+    const h = home(t),
+      { all, state } = places(h)
+    put(join(all.server.earlier, 'master.key'), 'key')
+    let once = false
+    const link: typeof symlinkSync = (target, path) => {
+      if (!once) {
+        once = true
+        mkdirSync(join(String(path), 'made'), { recursive: true })
+        if (written) writeFileSync(join(String(path), 'made', 'new'), 'new')
+      }
+      symlinkSync(target, path)
+    }
+    const move = () => migratePaths(h, {}, [], process.platform, link)
+    if (!written) {
+      move()
+      assert.ok(lstatSync(all.server.earlier).isSymbolicLink())
+      continue
+    }
+    assert.throws(move, /no link could be left/)
+    const [backup] = readdirSync(join(state, 'backups'))
+    for (const at of [all.server.now, join(state, 'backups', backup)])
+      assert.equal(readFileSync(join(at, 'master.key'), 'utf8'), 'key')
+    assert.equal(readFileSync(join(all.server.earlier, 'made/new'), 'utf8'), 'new')
+  }
+})
+
+test('a link whose target is away is refused, not taken for no state', (t) => {
+  const h = home(t),
+    { all } = places(h),
+    disk = join(h, 'disk')
+  symlinkSync(disk, all.server.earlier)
+  assert.throws(() => personalPlace('server', h, process.platform, quiet), /cannot be reached/)
+  assert.throws(() => migratePaths(h, {}, []), /cannot be reached/)
+  put(join(disk, 'master.key'), 'key')
+  assert.equal(personalPlace('server', h, process.platform, quiet), all.server.earlier)
+  // The link a move leaves may lead to a place that is not there yet.
+  mkdirSync(join(h, '.config'), { recursive: true })
+  symlinkSync(all.cli.now, all.cli.earlier)
+  assert.equal(personalPlace('cli', h, process.platform, quiet), all.cli.now)
+  assert.equal(personalPlace('hosts', h, process.platform, quiet), places(h).all.hosts.now)
 })

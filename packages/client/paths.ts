@@ -1,5 +1,6 @@
-import { readdirSync, realpathSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 // Whether a place already holds state: anything there but an empty directory, or entries named in `others` (which
 // belong to another tool sharing the directory). A missing place holds none.
@@ -109,6 +110,38 @@ const same = (a: string, b: string) => {
   }
 }
 
+// A link on the way to `path` whose target cannot be reached now, such as one to a disk that is not mounted. State may
+// be behind it, so it is never taken for a place with nothing in it.
+export function unreachable(path: string, home: string): string | undefined {
+  for (let at = path; at !== home && at !== dirname(at); at = dirname(at)) {
+    try {
+      if (lstatSync(at).isSymbolicLink() && !existsSync(at)) return at
+    } catch {
+      // Nothing by this name, or behind a link further up: go on to that one.
+    }
+  }
+}
+
+// Whether a link is one `migrate-paths` leaves: it leads to a new place, which may simply not be there yet.
+export const leftByMigration = (link: string, all: ReturnType<typeof places>['all']) => {
+  const target = resolve(dirname(link), readlinkSync(link))
+  return Object.values(all).some((place) => place.now === target)
+}
+
+// Held by `migrate-paths` for as long as it moves folders, and by the system only as long as that process lives.
+export const migrationLock = (state: string) => join(state, 'migrate.lock')
+function waitForMigration(state: string, wait: number) {
+  if (!existsSync(migrationLock(state))) return
+  const lock = new DatabaseSync(migrationLock(state))
+  try {
+    lock.exec(`PRAGMA busy_timeout=${Math.trunc(wait)}; BEGIN; SELECT count(*) FROM sqlite_master; ROLLBACK`)
+  } catch {
+    throw Error('openpassword: `openpassword migrate-paths` is moving the state. Try again when it has finished.')
+  } finally {
+    lock.close()
+  }
+}
+
 // Which of the two places to use. State only in the earlier one is used where it is, with a word about moving it; state
 // in both cannot be told apart and is refused. A link left by `migrate-paths` makes them one place.
 let told = false
@@ -120,8 +153,14 @@ export function personalPlace(
     if (!told) console.error(line)
     told = true
   },
+  wait = 20000,
 ): string {
-  const { now, earlier } = places(home, platform).all[place]
+  const { state, all } = places(home, platform),
+    { now, earlier } = all[place]
+  waitForMigration(state, wait)
+  const lost = unreachable(earlier, home)
+  if (lost && !leftByMigration(lost, all))
+    throw Error(`openpassword: ${lost} is a link to ${readlinkSync(lost)}, which cannot be reached. Make it available, or remove the link.`)
   if (!holds(place, earlier) || same(earlier, now)) return now
   if (holds(place, now))
     throw Error(

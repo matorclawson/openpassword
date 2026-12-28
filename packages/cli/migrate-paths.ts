@@ -4,10 +4,10 @@
 // before the rename goes on writing to the same file.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { holds, places, type Place } from '@openpassword/client/paths'
+import { holds, leftByMigration, migrationLock, places, unreachable, type Place } from '@openpassword/client/paths'
 
 // The commands of other openpassword processes of this account that keep state open.
 export function runningNow(): string[] {
@@ -83,8 +83,55 @@ function check(root: string, skip: string[]) {
   }
 }
 
-export function migratePaths(home: string, env: Record<string, string | undefined>, running: string[], platform: string = process.platform) {
+// Removes a folder that holds nothing but empty folders; anything else in it stays, and so does the folder.
+function removeEmpty(path: string) {
+  if (!at(path)?.isDirectory()) return
+  for (const entry of readdirSync(path)) removeEmpty(join(path, entry))
+  if (!readdirSync(path).length) rmdirSync(path)
+}
+
+// Leaves the link at the earlier place. A process that began before the move may have made the folder again, empty.
+function leaveLink(now: string, earlier: string, link: typeof symlinkSync) {
+  for (let tries = 0; ; tries++)
+    try {
+      return link(now, earlier)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || tries === 3) throw e
+      removeEmpty(earlier)
+    }
+}
+
+export function migratePaths(
+  home: string,
+  env: Record<string, string | undefined>,
+  running: string[],
+  platform: string = process.platform,
+  link: typeof symlinkSync = symlinkSync,
+) {
   const { state, all } = places(home, platform)
+  mkdirSync(state, { recursive: true, mode: 0o700 })
+  // Commands that start now wait for this to be let go before they choose a place.
+  const guard = new DatabaseSync(migrationLock(state))
+  try {
+    try {
+      guard.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE')
+    } catch {
+      throw Error('migrate-paths is already running. Nothing was moved.')
+    }
+    return moveState(home, env, running, state, all, link)
+  } finally {
+    guard.close()
+  }
+}
+
+function moveState(
+  home: string,
+  env: Record<string, string | undefined>,
+  running: string[],
+  state: string,
+  all: ReturnType<typeof places>['all'],
+  link: typeof symlinkSync,
+) {
   const named: Partial<Record<Place, string | undefined>> = {
     hosts: env.OPENPASSWORD_HOST_HOME,
     keeper: env.OPENPASSWORD_KEEPER_HOME,
@@ -94,6 +141,9 @@ export function migratePaths(home: string, env: Record<string, string | undefine
   // Everything is checked before anything moves.
   const move = (Object.keys(all) as Place[]).filter((place) => {
     const { now, earlier } = all[place]
+    const lost = unreachable(earlier, home)
+    if (lost && !named[place] && !leftByMigration(lost, all))
+      throw Error(lost + ' is a link to a place that cannot be reached. Nothing was moved.')
     if (named[place] || at(earlier)?.isSymbolicLink() || !holds(place, earlier)) return false
     if (holds(place, now)) throw Error(`State exists in both ${earlier} and ${now}. Nothing was moved; keep one of them.`)
     if (at(now) && (!at(now)!.isDirectory() || readdirSync(now).length))
@@ -114,6 +164,7 @@ export function migratePaths(home: string, env: Record<string, string | undefine
   for (const place of move) {
     const { now, earlier } = all[place],
       backup = join(state, 'backups', place + '-' + stamp)
+    let renamed = false
     try {
       mkdirSync(dirname(now), { recursive: true, mode: 0o700 })
       mkdirSync(dirname(backup), { recursive: true, mode: 0o700 })
@@ -125,16 +176,24 @@ export function migratePaths(home: string, env: Record<string, string | undefine
       })
       if (contents(earlier).join('\n') !== contents(backup).join('\n')) throw Error('it changed while it was copied')
       renameSync(earlier, now)
-      try {
-        symlinkSync(now, earlier)
-      } catch (e) {
-        renameSync(now, earlier)
-        throw e
-      }
+      renamed = true
+      leaveLink(now, earlier, link)
     } catch (e) {
-      // The copy is kept only when the folder itself could not be put back.
-      if (at(earlier)) rmSync(backup, { recursive: true, force: true })
-      throw Error([...said, earlier + ' was not moved: ' + (e as Error).message].join('\n'))
+      // Put the folder back, unless something new is at its old place by now. The copy goes only if nothing was lost
+      // from where it was: the folder never left, or is back.
+      if (renamed && !at(earlier))
+        try {
+          renameSync(now, earlier)
+          renamed = false
+        } catch {
+          // Reported below, with where everything is.
+        }
+      if (!renamed) rmSync(backup, { recursive: true, force: true })
+      const what = renamed
+        ? `${earlier} was moved to ${now}, but no link could be left at the old place (${(e as Error).message}). ` +
+          `Look at both before going on; a copy as it was is in ${backup}.`
+        : `${earlier} was not moved: ${(e as Error).message}`
+      throw Error([...said, what].join('\n'))
     }
     said.push('Moved ' + earlier + ' to ' + now + ' (a copy as it was is in ' + backup + ').')
   }
