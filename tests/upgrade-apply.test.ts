@@ -385,3 +385,13 @@ test('the published previous version is withdrawn before the rollback target mov
   recordActivation(join(w.root, 'previous.json'), { version: '0.6.0' }, folder, '0.6.0', '0.6.1')
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { previous: '0.6.0', running: '0.6.1' })
 })
+
+test('a published previous version that cannot be removed is emptied', { skip: process.getuid!() === 0 }, (t) => {
+  const w = world(t)
+  const folder = join(w.root, 'published')
+  publishActivation(folder, '0.5.9', '0.6.0')
+  chmodSync(folder, 0o555)
+  t.after(() => chmodSync(folder, 0o755))
+  recordActivation(join(w.root, 'previous.json'), {}, folder, '0.6.0', '0.6.1')
+  assert.doesNotMatch(readFileSync(join(folder, 'activation.json'), 'utf8'), /0\.5\.9/)
+})

@@ -662,10 +662,17 @@ export function publishActivation(folder: string, previous: string | null, runni
 // previous.json moves only with nothing published: what was said is taken back first, so a failure part way leaves the
 // console saying nothing rather than naming a release the host would no longer return to.
 export function recordActivation(previousFile: string, record: object, folder: string, previous: string | null, running: string | null) {
+  const file = join(folder, 'activation.json')
   try {
-    fs.rmSync(join(folder, 'activation.json'), { force: true })
-  } catch (error) {
-    console.error('The published previous version was not withdrawn: ' + (error as Error).message)
+    fs.rmSync(file, { force: true })
+  } catch {
+    // A folder that will not give up its entry may still let the file be emptied, which says nothing. The activation is not
+    // stopped over this: stopping here would leave the services down.
+    try {
+      fs.truncateSync(file)
+    } catch (error) {
+      console.error('The published previous version was not withdrawn: ' + (error as Error).message)
+    }
   }
   atomic(previousFile, JSON.stringify(record))
   publishActivation(folder, previous, running)
