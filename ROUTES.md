@@ -220,6 +220,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/profile/passkeys/name` | `server/passkeys.ts` |
 | GET | `/profile/passkeys/ready` | `server/passkeys.ts` |
 | POST | `/profile/password` | `server/console-auth.ts` |
+| POST | `/profile/username` | `server/console-auth.ts` |
 | GET | `/profile/vault` | `server/personal-vault.ts` |
 | POST | `/profile/vault` | `server/personal-vault.ts` |
 | POST | `/profile/vault/deposits` | `server/personal-vault.ts` |

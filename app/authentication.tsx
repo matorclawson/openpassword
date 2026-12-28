@@ -669,6 +669,30 @@ export function Profile({ request }: { request: Request }) {
             {!!linked && only && <small>Add a password or another account first.</small>}
           </div>
         ))}
+        {profile?.username && (
+          <form
+            key={profile.username}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = e.currentTarget,
+                data = Object.fromEntries(new FormData(form))
+              void act(async () => {
+                await request('profile/username', data)
+                form.reset()
+              }, 'Username changed.')
+            }}
+          >
+            <label>
+              Change username
+              <input name="username" defaultValue={profile.username} required maxLength={80} autoComplete="username" />
+            </label>
+            <label>
+              Current password
+              <input name="current_password" type="password" required autoComplete="current-password" />
+            </label>
+            <button disabled={busy}>Change username</button>
+          </form>
+        )}
         <p>A password is optional. Nothing here needs one.</p>
         <form
           onSubmit={(e) => {
