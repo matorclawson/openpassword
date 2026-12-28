@@ -65,6 +65,10 @@ test(
       bridge.kill()
     })
     await once(bridge.stderr, 'data')
+    // The socket is deleted under the running bridge, as a cleaner of temporary folders does: it comes back.
+    rmSync(socket)
+    for (let i = 0; i < 100 && !existsSync(socket); i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.ok(existsSync(socket), 'the bridge listens at its path again')
     const agent = cli('pair')
     t.after(() => {
       agent.kill()

@@ -425,13 +425,31 @@ export function serveHost(origin: string, socket: string) {
       server.listen(socket)
     })
   })
-  server.listen(socket, () => {
+  server.on('listening', () => {
     chmodSync(socket, 0o660)
     console.error('Host bridge ready:', socket)
   })
+  server.listen(socket)
+  // A cleaner of temporary folders can delete the socket under a running bridge, which then listens where no client can
+  // reach it. It listens again at the path. Only a missing path is acted on: whatever else is there stays.
+  const watch = setInterval(() => {
+    if (!server.listening) return
+    try {
+      lstatSync(socket)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      console.error('Host bridge socket was removed; listening again.')
+      server.close(() => {
+        if (!stopping) server.listen(socket)
+      })
+      server.closeAllConnections()
+    }
+  }, 2000)
+  watch.unref()
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {
       stopping = true
+      clearInterval(watch)
       server.close()
     })
 }
