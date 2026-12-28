@@ -25,6 +25,8 @@ test('a username changes only with the current password, and never to one in use
     post('/profile/username', { username, current_password }, cookie)
   assert.equal((await change('second', 'wrong-password')).statusCode, 403)
   assert.equal((await change('reader', 'a-long-password')).statusCode, 409)
+  assert.equal((await post('/profile/username', { username: 'Élodie', current_password: 'another-password' }, member)).statusCode, 200)
+  for (const same of ['élodie', 'E\u0301LODIE']) assert.equal((await change(same, 'a-long-password')).statusCode, 409, same)
   for (const bad of ['', '   ', 'a\nb', 'x'.repeat(81)]) assert.notEqual((await change(bad, 'a-long-password')).statusCode, 200, bad)
   assert.equal((await change('second', 'a-long-password')).statusCode, 200)
   assert.notEqual((await post('/auth/password', { username: 'first', password: 'a-long-password' })).statusCode, 200)

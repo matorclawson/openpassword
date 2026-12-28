@@ -231,8 +231,9 @@ export function consoleAuth(
     )
       refuse(403, 'Current sign-in password required')
     if (profile(r) !== id) refuse(403, 'Session changed')
-    // Names that differ only in case would read as one person.
-    if (db.prepare('SELECT id FROM profile_password WHERE lower(username)=lower(?) AND id!=?').get(b.username, id))
+    // Names that differ only in case, or in how an accent is encoded, would read as one person. SQLite folds ASCII alone.
+    const folded = (name: unknown) => String(name).normalize('NFC').toUpperCase().toLowerCase()
+    if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => folded(other.username) === folded(b.username)))
       refuse(409, 'Username unavailable')
     if (!db.prepare('UPDATE profile_password SET username=? WHERE id=? AND hash=?').run(b.username, id, previous.hash).changes)
       refuse(409, 'Sign-in settings changed')
