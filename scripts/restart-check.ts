@@ -10,7 +10,7 @@ export async function checkRestart(p: Page, origin: string) {
     refused++
     return route.fulfill({ status: 502, contentType: 'text/html', body: '<html><h1>502 Bad Gateway</h1></html>' })
   })
-  await p.goto(origin + '/settings/about')
+  await p.goto(origin + '/settings/updates')
   await p.getByRole('status').filter({ hasText: 'OpenPassword is not answering' }).waitFor({ timeout: 40000 })
   assert.ok(refused > 1, 'A read is tried again')
   assert.doesNotMatch(await p.locator('main').innerText(), /JSON|unexpected character|Unexpected token/i)

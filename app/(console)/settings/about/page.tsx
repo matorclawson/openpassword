@@ -1,6 +1,4 @@
 'use client'
-import { UpdatesPanel } from '../../../updates-panel'
-import { request } from '../../../console/api'
 import { useConsole } from '../../../console/context'
 
 export default function Page() {
@@ -19,7 +17,6 @@ export default function Page() {
         </a>
         <a href="/v1/openapi.json">HTTP API reference</a>
       </section>
-      {w.role === 'owner' && <UpdatesPanel key={w.tenant} request={request} owner />}
     </>
   )
 }
