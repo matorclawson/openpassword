@@ -165,6 +165,7 @@ async function populate(page: Page) {
   const names = ['generate_image','edit_image','vectorize_image','remove_background','replace_background','crisp_upscale','creative_upscale','create_style','list_styles','get_user','list_models','mix_images','outpaint','inpaint','erase_region','generate_mockup','upscale_video','explore_styles','image_to_prompt','list_jobs','get_job','list_projects','get_project','account_balance']
   const tools = names.map((n, i) => ({ name: n, description: 'Example description of what ' + n.replace(/_/g, ' ') + ' does, as the server words it, with its limits and the formats it accepts.', digest: String(i).padStart(64, '0'), read_only: /^(list|get|account)/.test(n), input_schema: { type: 'object' } }))
   db.prepare('INSERT INTO mcp_servers VALUES(?,?,?,?,?,?,?,?)').run('mcp_fixture', tenant, 'Recraft', 'https://mcp.recraft.ai/mcp', 'unused', JSON.stringify(tools), Date.now(), Date.now())
+  db.prepare('INSERT INTO mcp_states VALUES(?,?,?,?,?)').run(createHash('sha256').update('ui-review').digest('hex'), 'no-session', tenant, Date.now() + 86400000, 'unused')
   // One agent already holds a custom grant, so the table has a row.
   db.prepare("INSERT INTO mcp_grants SELECT id,'mcp_fixture','generate_image',?,1,5 FROM grants WHERE label='studio-cast'").run('0'.repeat(64))
   db.prepare("INSERT INTO mcp_asks SELECT id,'mcp_fixture','waiting',? FROM grants WHERE label='studio-sound'").run(Date.now())
@@ -296,6 +297,23 @@ try {
           await make.click()
           await p.locator('.copyable').waitFor()
         }],
+        // The link of a service being added, answered here: no provider is asked.
+        ['service-sign-in', '/vault', async (p) => {
+          await p.route('**/api/admin/mcp', (route) =>
+            route.request().method() === 'POST'
+              ? route.fulfill({ json: { url: 'https://auth.example.com/authorize?response_type=code&client_id=example&state=' + 'x'.repeat(43) } })
+              : route.continue(),
+          )
+          await p.getByRole('button', { name: /New item/ }).first().click()
+          await p.getByRole('button', { name: /^Connected service/ }).click()
+          await p.getByLabel('Name', { exact: true }).fill('Recraft')
+          await p.getByLabel('MCP server address').fill('https://mcp.example.com/mcp')
+          await p.getByRole('button', { name: 'Save item' }).click()
+          await p.getByRole('button', { name: 'Open sign-in page' }).waitFor()
+          await p.unroute('**/api/admin/mcp')
+        }],
+        // The same sign-in ending in a browser that is not unlocked.
+        ['sign-in-handoff', '/api/oauth/mcp/callback?code=example&state=ui-review'],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
@@ -309,7 +327,7 @@ try {
             if (!screen) continue
             const [name, path, act] = screen
             const file = String(n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
-            const signedOut = name === 'sign-in'
+            const signedOut = name === 'sign-in' || name === 'sign-in-handoff'
             const shown = signedOut ? stranger : page
             if (signedOut) {
               await stranger.setViewportSize({ width, height })

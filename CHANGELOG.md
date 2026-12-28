@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A connected service can be signed in to from another browser.** Adding one now offers **Open sign-in page**, which works as before, and the sign-in link to copy to a browser profile or computer where you are signed in to the service. A sign-in that ends in a browser where this vault is not unlocked shows a 6-character code (good for 2 minutes, once) instead of an error; paste it, or the whole address, into the window you started from.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28

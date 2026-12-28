@@ -67,7 +67,7 @@ export function NewItem({
           MCP server address
           <input name="url" type="url" required placeholder="https://mcp.example.com/mcp" />
         </label>
-        <small>Saving opens the service&rsquo;s sign-in page.</small>
+        <small>Saving makes the sign-in link.</small>
       </>
     )
   if (!chosen)
