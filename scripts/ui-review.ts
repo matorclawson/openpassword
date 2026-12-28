@@ -235,16 +235,18 @@ try {
       await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
       await populate(page)
 
+      // One signed-out page for every size: the gate host's headless Chrome dies when pages are opened and closed in turn.
+      const out_ = await (await browser.newContext()).newPage()
       for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
         for (const scheme of ['light', 'dark'] as const) {
-          const out_ = await browser.newPage({ viewport: { width, height }, colorScheme: scheme })
+          await out_.setViewportSize({ width, height })
+          await out_.emulateMedia({ colorScheme: scheme })
           await out_.goto(origin + '/login/reset')
           await out_.getByRole('button', { name: 'Continue' }).waitFor()
           await out_.screenshot({ path: join(out, '43-reset-' + size + '-' + scheme + '.png'), fullPage: true })
           await out_.getByRole('button', { name: 'Continue' }).click()
           await out_.getByRole('button', { name: 'Set password' }).waitFor()
           await out_.screenshot({ path: join(out, '44-reset-code-' + size + '-' + scheme + '.png'), fullPage: true })
-          await out_.close()
         }
 
       // null keeps the number of a screen that is gone.
