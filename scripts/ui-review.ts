@@ -261,6 +261,7 @@ try {
         ['account-give-access', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click(); await p.getByRole('button', { name: 'Allow agent' }).click() }],
         ['new-account-save', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click(); await p.locator('dialog[open]').evaluate((d) => d.scrollTo(0, d.scrollHeight)) }],
         ['settings-security', '/settings/security'],
+        ['change-username', '/settings', async (p) => { await p.getByText('Other options').click(); await p.getByRole('button', { name: 'Change username' }).waitFor() }],
         ['settings-applications', '/settings/applications'],
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],

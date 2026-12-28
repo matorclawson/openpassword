@@ -9,6 +9,7 @@
 - **HTTP APIs in the vault.** An owner can connect an API under **New item → HTTP API**: its address, its key and the calls to allow or ask about. The key is never shown again. Agents cannot call it yet.
 
 - **A map from address to code.** `ROUTES.md` lists every page, redirect and broker endpoint with the files that answer it, and a test fails when it falls behind.
+- **Change your username.** Under **Settings → Security**, with your current password, without setting a new password.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28

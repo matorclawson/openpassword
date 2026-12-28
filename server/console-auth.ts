@@ -210,6 +210,36 @@ export function consoleAuth(
     if (!updated.changes) refuse(409, 'Sign-in settings changed')
     return { ok: true }
   })
+  // The name alone: the password, its salt and every session stay as they are.
+  api.post('/profile/username', async (r) => {
+    const id = profile(r),
+      b = z
+        .object({
+          username: credentials.shape.username.regex(/^[^\p{Cc}\p{Cf}]+$/u, 'A username is one line of visible text'),
+          current_password: z.string().max(256),
+        })
+        .strict()
+        .parse(r.body)
+    const previous =
+      db.prepare('SELECT username,salt,hash FROM profile_password WHERE id=?').get(id) ??
+      refuse(409, 'Add a password first')
+    if (
+      !timingSafeEqual(
+        (await derive(b.current_password, String(previous.salt), 64)) as Buffer,
+        Buffer.from(String(previous.hash), 'hex'),
+      )
+    )
+      refuse(403, 'Current sign-in password required')
+    if (profile(r) !== id) refuse(403, 'Session changed')
+    // Names that differ only in case, or in how an accent is encoded, would read as one person. SQLite folds ASCII alone.
+    const folded = (name: unknown) => String(name).normalize('NFC').toUpperCase().toLowerCase()
+    if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => folded(other.username) === folded(b.username)))
+      refuse(409, 'Username unavailable')
+    if (!db.prepare('UPDATE profile_password SET username=? WHERE id=? AND hash=?').run(b.username, id, previous.hash).changes)
+      refuse(409, 'Sign-in settings changed')
+    event(session(r).tenant!, 'Username changed', id)
+    return { ok: true }
+  })
   api.delete('/profile/:method', async (r) => {
     const id = profile(r),
       method = z
