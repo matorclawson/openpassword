@@ -241,22 +241,24 @@ async function main() {
     return
   }
   if (cmd === 'auth') {
-    const fromStdin = args.length === 3 && args[2] === '--operator-stdin' && !process.stdin.isTTY
-    if (args[0] !== 'reset' || !/^[0-9a-f]{32}$/.test(args[1] ?? '') || !(args.length === 2 || fromStdin))
-      throw Error('Usage: openpassword auth reset CHALLENGE [--operator-stdin]')
+    const flags = args.slice(2),
+      removePasskeys = flags.includes('--remove-passkeys'),
+      fromStdin = flags.includes('--operator-stdin') && !process.stdin.isTTY
+    if (args[0] !== 'reset' || !/^[0-9a-f]{32}$/.test(args[1] ?? '') || flags.length !== Number(removePasskeys) + Number(fromStdin))
+      throw Error('Usage: openpassword auth reset CHALLENGE [--remove-passkeys] [--operator-stdin]')
     const challenge = args[1],
       token = operatorToken(fromStdin),
       port = brokerPort(),
       issued = Date.now()
     const proof = createHmac('sha256', createHash('sha256').update(token).digest())
-      .update('OpenPassword/reset/v1/' + issued + '/' + challenge)
+      .update('OpenPassword/reset/v1/' + issued + '/' + challenge + (removePasskeys ? '/remove-passkeys' : ''))
       .digest('hex')
     const response = await fetch('http://127.0.0.1:' + port + '/auth/reset/confirm', {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ challenge, issued, proof }),
+      body: JSON.stringify({ challenge, issued, removePasskeys, proof }),
     })
     const result = (await response.json().catch(() => ({}))) as {
       detail?: string
@@ -264,6 +266,7 @@ async function main() {
       username: string | null
       role: string
       code: string
+      passkeys: number
     }
     if (!response.ok) throw Error(result.detail || 'Broker declined the reset. Check the installed version.')
     // Said before the code, so that the operator sees whose password it sets.
@@ -272,6 +275,12 @@ async function main() {
         (result.username ? JSON.stringify(result.username) + ' (' + result.role + ')' : 'the owner, who has no username yet') +
         '.',
     )
+    if (removePasskeys) console.error('It also removes the account’s passkeys (' + result.passkeys + ').')
+    else if (result.passkeys)
+      console.error(
+        'The account keeps its ' + result.passkeys + ' passkey(s), and every change still needs one. If they cannot be used here, ' +
+          'start again in the browser and add --remove-passkeys.',
+      )
     console.error('Enter it in the browser that showed the challenge, at ' + new OpenPassword(result.origin).origin + ':')
     console.log(result.code)
     return
@@ -675,7 +684,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--operator-stdin] | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

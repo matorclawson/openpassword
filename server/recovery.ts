@@ -29,7 +29,7 @@ export function recovery(
   event: (tenant: string, action: string, subject: string) => void,
 ) {
   db.exec(
-    'CREATE TABLE IF NOT EXISTS password_resets(challenge TEXT PRIMARY KEY,browser TEXT NOT NULL,username TEXT NOT NULL,code TEXT,account TEXT,expires INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS password_resets(challenge TEXT PRIMARY KEY,browser TEXT NOT NULL,username TEXT NOT NULL,code TEXT,account TEXT,expires INTEGER NOT NULL,passkeys INTEGER NOT NULL DEFAULT 0)',
   )
   const cookie = (value: string, age: number) =>
     'op_reset=' + value + '; Path=/api/auth/reset; HttpOnly; SameSite=Strict; Max-Age=' + age +
@@ -59,7 +59,7 @@ export function recovery(
       refuse(429, 'Try again in ten minutes')
     const challenge = randomBytes(16).toString('hex'),
       browser = randomBytes(32).toString('base64url')
-    db.prepare('INSERT INTO password_resets VALUES(?,?,?,NULL,NULL,?)').run(challenge, digest(browser), b.username, Date.now() + LASTS)
+    db.prepare('INSERT INTO password_resets VALUES(?,?,?,NULL,NULL,?,0)').run(challenge, digest(browser), b.username, Date.now() + LASTS)
     reply.header('Set-Cookie', cookie(browser, LASTS / 1000))
     return { challenge, help }
   })
@@ -67,11 +67,11 @@ export function recovery(
   // The host's proof names one challenge. The answer says whose password the code will set.
   api.post('/auth/reset/confirm', async (r) => {
     const b = z
-      .object({ challenge: hex32, issued: z.number().int(), proof: z.string().regex(/^[0-9a-f]{64}$/) })
+      .object({ challenge: hex32, issued: z.number().int(), removePasskeys: z.boolean(), proof: z.string().regex(/^[0-9a-f]{64}$/) })
       .strict()
       .parse(r.body)
     const expected = createHmac('sha256', Buffer.from(admin, 'hex'))
-      .update('OpenPassword/reset/v1/' + b.issued + '/' + b.challenge)
+      .update('OpenPassword/reset/v1/' + b.issued + '/' + b.challenge + (b.removePasskeys ? '/remove-passkeys' : ''))
       .digest('hex')
     if (Math.abs(Date.now() - b.issued) > 30000 || !timingSafeEqual(Buffer.from(expected), Buffer.from(b.proof)))
       refuse(403, 'Reset unavailable')
@@ -84,11 +84,13 @@ export function recovery(
     if (!who) refuse(404, 'No account has that username')
     const code = randomBytes(16).toString('hex')
     // The code is for this account from here on, whoever holds the name when it is spent.
-    db.prepare('UPDATE password_resets SET code=?,account=? WHERE challenge=?').run(digest(code), who.id, b.challenge)
+    db.prepare('UPDATE password_resets SET code=?,account=?,passkeys=? WHERE challenge=?').run(digest(code), who.id, b.removePasskeys ? 1 : 0, b.challenge)
     return {
       origin,
       username: who.password ? String(who.password.username) : null,
       role: who.role,
+      // How many the code will remove, or keep.
+      passkeys: Number(db.prepare('SELECT count(*) AS n FROM passkeys WHERE profile=?').get(who.id)!.n),
       code,
     }
   })
@@ -107,7 +109,7 @@ export function recovery(
     try {
       expire()
       const row =
-        db.prepare('SELECT challenge,account FROM password_resets WHERE browser=? AND code=?').get(digest(browser!), digest(b.code)) ?? ended()
+        db.prepare('SELECT challenge,account,passkeys FROM password_resets WHERE browser=? AND code=?').get(digest(browser!), digest(b.code)) ?? ended()
       const who = account(String(row.account)) ?? ended()
       if (who.password) {
         db.prepare('UPDATE profile_password SET salt=?,hash=? WHERE id=?').run(salt, hash, who.id)
@@ -117,12 +119,18 @@ export function recovery(
           refuse(409, 'Username unavailable')
         db.prepare('INSERT INTO profile_password VALUES(?,?,?,?)').run(who.id, name, salt, hash)
       }
+      // A profile with a passkey on record must approve every change with it. One that is lost, or was made for another
+      // address, would leave the account signed in and unable to change anything, so the host may have them removed.
+      if (row.passkeys) {
+        db.prepare('DELETE FROM passkey_added WHERE id IN (SELECT id FROM passkeys WHERE profile=?)').run(who.id)
+        db.prepare('DELETE FROM passkeys WHERE profile=?').run(who.id)
+      }
       // Every session of this profile ends, and what it was about to approve.
       discardPending(db, who.id)
       if (who.id === 'owner') db.prepare('DELETE FROM sessions WHERE token NOT IN (SELECT session FROM session_members)').run()
       else db.prepare('DELETE FROM sessions WHERE token IN (SELECT session FROM session_members WHERE member=?)').run(who.id)
       db.prepare('DELETE FROM password_resets WHERE account=?').run(who.id)
-      event(who.tenant, 'Password reset from the host', who.id)
+      event(who.tenant, row.passkeys ? 'Password reset and passkeys removed from the host' : 'Password reset from the host', who.id)
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')

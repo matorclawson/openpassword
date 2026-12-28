@@ -28,11 +28,11 @@ async function broker(t: TestContext) {
   const signIn = async (username: string, password: string) => (await post('/auth/password', { username, password })).statusCode
   const signedIn = async (cookie: string) => (await api.inject({ url: '/profile', headers: { cookie } })).statusCode === 200
   // The command the host runs, against this broker.
-  const reset = (challenge: string) =>
+  const reset = (challenge: string, ...flags: string[]) =>
     new Promise<{ status: number; code: string; said: string }>((done) => {
       execFile(
         process.execPath,
-        ['--import', 'tsx', 'packages/cli/index.ts', 'auth', 'reset', challenge],
+        ['--import', 'tsx', 'packages/cli/index.ts', 'auth', 'reset', challenge, ...flags],
         { env: { ...process.env, HOME: dir, OPENPASSWORD_HOME: join(dir, 'vault'), OPENPASSWORD_PORT: String(port) } },
         (error, stdout, stderr) => done({ status: error ? 1 : 0, code: stdout.trim(), said: stderr }),
       )
@@ -79,7 +79,7 @@ test('a name with no account is answered alike in the browser, and the host is t
   assert.notEqual(answer.status, 0)
   assert.equal(answer.code, '')
   assert.match(answer.said, /No account has that username/)
-  const forged = await b.post('/auth/reset/confirm', { challenge: asked.challenge, issued: Date.now(), proof: 'a'.repeat(64) })
+  const forged = await b.post('/auth/reset/confirm', { challenge: asked.challenge, issued: Date.now(), removePasskeys: false, proof: 'a'.repeat(64) })
   assert.equal(forged.statusCode, 403)
 })
 
@@ -118,4 +118,23 @@ test('a reset ends every other code for that account, however it was named, and 
   db.close()
   assert.equal((await spend(code, late.cookie, 'a-third-password')).statusCode, 200)
   assert.equal(await b.signIn('renamed', 'a-third-password'), 200)
+})
+
+test('passkeys are kept by a reset unless the host asks for their removal', async (t) => {
+  const b = await broker(t)
+  const db = new DatabaseSync(b.database)
+  t.after(() => db.close())
+  db.prepare("INSERT INTO passkeys VALUES('old-key','owner','h',x'00',0,'Laptop')").run()
+  const count = () => Number(db.prepare('SELECT count(*) AS n FROM passkeys').get()!.n)
+  const reset = async (...flags: string[]) => {
+    const asked = await b.begin('boss'),
+      answer = await b.reset(asked.challenge, ...flags)
+    assert.equal(answer.status, 0, answer.said)
+    assert.equal((await b.post('/auth/reset/finish', { code: answer.code, password: 'the-new-password' }, asked.cookie)).statusCode, 200)
+    return answer.said
+  }
+  assert.match(await reset(), /keeps its 1 passkey/)
+  assert.equal(count(), 1)
+  assert.match(await reset('--remove-passkeys'), /also removes the account’s passkeys \(1\)/)
+  assert.equal(count(), 0)
 })
