@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A host bridge whose socket is deleted listens again.** `openpassword host serve` kept running after its socket file was removed, and every client was refused with no word from the bridge. It now notices within seconds and listens at the same path.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28
