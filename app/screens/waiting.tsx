@@ -57,7 +57,7 @@ export function Waiting({ w }: { w: Workspace }) {
         row(b.server_id + b.grant_id + 'budget', b.agent + ' asks for budget on ' + b.server, 'From ' + b.host, '/approvals'),
       )}
       {(w.mcp_calls ?? []).map((c) =>
-        row(c.id, c.agent + ' → ' + c.server, 'Call ' + c.tool, '/approvals'),
+        row(c.id, c.agent + ' → ' + c.server, ['Call ' + c.tool, c.reason].filter(Boolean).join(' · '), '/approvals'),
       )}
       {w.approvals.map((a) =>
         row(

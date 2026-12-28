@@ -135,7 +135,7 @@ export async function remoteTools(server: McpServer, client: () => Promise<OpenP
     taken.add(name)
     let inputSchema: z.ZodType
     try {
-      inputSchema = z.fromJSONSchema(tool.input_schema as Parameters<typeof z.fromJSONSchema>[0])
+      inputSchema = z.fromJSONSchema(withReason(tool.input_schema) as Parameters<typeof z.fromJSONSchema>[0])
     } catch {
       inputSchema = z.looseObject({})
     }
@@ -155,9 +155,26 @@ export async function remoteTools(server: McpServer, client: () => Promise<OpenP
     )
   }
 }
+// Every tool takes why it is being called. It is OpenPassword's own and is not passed to the server.
+const reasonField = 'openpassword_reason'
+function withReason(schema: unknown) {
+  const s = schema as { properties?: Record<string, unknown> }
+  return {
+    ...s,
+    properties: {
+      ...s.properties,
+      [reasonField]: {
+        type: 'string',
+        description:
+          'Why you are making this call, in one plain sentence of 15 to 280 characters. Required when the owner approves the call.',
+      },
+    },
+  }
+}
 // The key of a call waiting for approval is kept, so that asking again with the same arguments continues it.
 const waiting = new Map<string, string>()
-async function remoteCall(client: () => Promise<OpenPassword>, tool: RemoteTool, args: Record<string, unknown>) {
+async function remoteCall(client: () => Promise<OpenPassword>, tool: RemoteTool, given: Record<string, unknown>) {
+  const { [reasonField]: reason, ...args } = given
   const same = JSON.stringify([tool.server_id, tool.name, args])
   const key = waiting.get(same) ?? crypto.randomUUID()
   waiting.set(same, key)
@@ -168,6 +185,7 @@ async function remoteCall(client: () => Promise<OpenPassword>, tool: RemoteTool,
       tool: tool.name,
       arguments: args,
       idempotency_key: key,
+      ...(typeof reason === 'string' ? { reason } : {}),
     })
   } catch (error) {
     // The key no longer stands for this request: the next call takes a new one.

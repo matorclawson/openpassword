@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { canonical } from './request-digest.ts'
 import { Refusal } from './refusal.ts'
+import { approvalReason } from './approval-reason.ts'
 import { LARGE, spendLedger, type Budget } from './spend.ts'
 import { quote, STALE_AFTER, tables } from './spend-prices.ts'
 
@@ -156,6 +157,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     CREATE TABLE IF NOT EXISTS mcp_grants(grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,digest TEXT NOT NULL,ask INTEGER NOT NULL,daily_cap INTEGER NOT NULL,PRIMARY KEY(grant_id,server,tool));
     CREATE TABLE IF NOT EXISTS mcp_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,arguments TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,UNIQUE(grant_id,idem));
     CREATE TABLE IF NOT EXISTS mcp_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(grant_id,server));
+    CREATE TABLE IF NOT EXISTS mcp_call_reasons(call TEXT PRIMARY KEY,reason TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS mcp_budget_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,amount_microusd INTEGER,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,PRIMARY KEY(grant_id,server))`)
   const spend = spendLedger(db)
   // A call that was on its way when the broker stopped has no known outcome. Its reservation stays.
@@ -713,7 +715,10 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
         const unpriced =
           spend.live(spend.latest(String(grant_id), String(c.server_id))) &&
           quote(String(url), String(c.tool), args, spend.rate(String(c.server_id)), Date.now()) === null
-        return same ? [{ ...c, id: String(c.id), server_id: String(c.server_id), arguments: args, ...(unpriced ? { unpriced } : {}) }] : []
+        // A call that was waiting before reasons were asked for has none.
+        const said = db.prepare('SELECT reason FROM mcp_call_reasons WHERE call=?').get(String(c.id))
+        const reason = said ? String(open(String(said.reason), String(c.id) + '/reason')) : undefined
+        return same ? [{ ...c, id: String(c.id), server_id: String(c.server_id), arguments: args, ...(reason ? { reason } : {}), ...(unpriced ? { unpriced } : {}) }] : []
       })
   }
   api.post('/admin/mcp/:id/asks/:grant/refuse', async (r) => {
@@ -759,6 +764,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
           tool: z.string().min(1).max(128),
           arguments: z.record(z.string(), z.unknown()),
           idempotency_key: z.string().min(1).max(200),
+          reason: z.string().max(2000).optional(),
         })
         .strict()
         .parse(r.body)
@@ -779,7 +785,10 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
         .get(g.id)!.n
       if (asks && Number(waiting) >= PENDING_MAX) fail(429, 'Too many calls wait for the owner')
       const id = 'mcpcall_' + randomUUID()
+      // Checked before anything is recorded: a call without a reason never reaches the owner.
+      const reason = asks ? approvalReason(b.reason) : undefined
       tx(() => {
+        if (reason !== undefined) db.prepare('INSERT INTO mcp_call_reasons VALUES(?,?)').run(id, seal(reason, id + '/reason'))
         db.prepare('INSERT INTO mcp_calls VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL)').run(
           id,
           g.tenant,
@@ -802,7 +811,12 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     if (call.state === 'pending') return reply.code(202).send(done('pending'))
     // Asking is now required of a call recorded before it was.
     if (call.state === 'new' && asks) {
-      db.prepare("UPDATE mcp_calls SET state='pending' WHERE id=? AND state='new'").run(String(call.id))
+      const id = String(call.id),
+        reason = approvalReason(b.reason)
+      tx(() => {
+        db.prepare('INSERT OR REPLACE INTO mcp_call_reasons VALUES(?,?)').run(id, seal(reason, id + '/reason'))
+        db.prepare("UPDATE mcp_calls SET state='pending' WHERE id=? AND state='new'").run(id)
+      })
       return reply.code(202).send(done('pending'))
     }
     if (!sendable()) return done(String(call.state))
@@ -1202,6 +1216,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     tx(() => {
       // A call the ledger names stays, without its arguments: what is held or recorded for it can still be resolved.
       db.prepare("UPDATE mcp_calls SET arguments='' WHERE server=?").run(String(row.id))
+      db.prepare('DELETE FROM mcp_call_reasons WHERE call IN (SELECT id FROM mcp_calls WHERE server=?)').run(String(row.id))
       db.prepare('DELETE FROM mcp_calls WHERE server=? AND id NOT IN (SELECT call_id FROM mcp_spend WHERE call_id IS NOT NULL)').run(String(row.id))
       for (const table of ['mcp_grants', 'mcp_asks', 'mcp_budget_asks', 'mcp_budgets', 'mcp_rates'])
         db.prepare('DELETE FROM ' + table + ' WHERE server=?').run(String(row.id))
