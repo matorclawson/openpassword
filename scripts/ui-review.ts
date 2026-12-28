@@ -150,8 +150,6 @@ async function populate(page: Page) {
   await post(page, '/admin/items', { title: 'Example mail login', username: 'studio@example.com', value: 'synthetic', category: 'login' })
   await post(page, '/admin/items', { title: 'Voice API key', username: '', value: 'synthetic', category: 'api_credentials' })
   await post(page, '/admin/items', { title: 'Build host key', username: '', value: 'synthetic', category: 'ssh_key' })
-  // A username exists only with a password, and the form that changes it shows only then.
-  await post(page, '/profile/password', { username: 'studio-owner', password: 'synthetic-password' })
   const seats: string[] = []
   for (const n of ['rigging', 'cast', 'raster']) {
     await grant('studio-' + n, loops, ['loops.newsletter.create_campaign'])
