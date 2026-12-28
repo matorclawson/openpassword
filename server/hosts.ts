@@ -505,6 +505,9 @@ export function hosts(
     verified.set(r, id)
     return row
   }
+  // The address this server is configured for, said to anyone who asks, at whatever name they reached it. A computer
+  // following the server to a new address asks at the old one, which it already trusts.
+  api.get('/v1/origin', async () => ({ origin }))
   api.get('/v1/hosts/self', async (r) => {
     const host = identity(r)
     if (!host) deny()

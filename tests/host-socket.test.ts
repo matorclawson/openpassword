@@ -104,6 +104,40 @@ test(
     const [who] = await once(check.stdout, 'data')
     assert.equal(JSON.parse(String(who)).device_id, result.json().device_id)
     assert.equal((await done)[0], 0)
+
+    // The server moves to another address: the computer and its agent access follow without pairing again.
+    // Agents sign through the bridge, which signs what it is handed; the move itself reads the identity file.
+    const moved = { ...env, OPENPASSWORD_BROKER: 'http://localhost:' + port }
+    // While the old address says the server is there, nothing follows to another.
+    const early = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'move', origin], { env: moved })
+    let refused = ''
+    early.stderr.on('data', (chunk) => (refused += chunk))
+    assert.equal((await once(early, 'close'))[0], 1)
+    assert.match(refused, /says the server is at .* Nothing was moved/)
+    await api.close()
+    const there = service(dir, moved.OPENPASSWORD_BROKER)
+    await there.listen({ port, host: '127.0.0.1' })
+    t.after(() => there.close())
+    const run = async (vars: NodeJS.ProcessEnv, ...args: string[]) => {
+      const child = spawn(process.execPath, ['packages/cli/dist/index.js', ...args], { env: vars })
+      let out = '',
+        err = ''
+      child.stdout.on('data', (chunk) => (out += chunk))
+      child.stderr.on('data', (chunk) => (err += chunk))
+      const [code] = await once(child, 'close')
+      return { code, out, err }
+    }
+    assert.notEqual((await run(moved, 'whoami')).code, 0)
+    const move = await run(moved, 'host', 'move', origin)
+    assert.equal(move.code, 0, move.err)
+    assert.match(move.err, /Agent access moved: 1\./)
+    const after = await run(moved, 'whoami')
+    assert.equal(after.code, 0, after.err)
+    assert.equal(JSON.parse(after.out).device_id, result.json().device_id)
+    assert.notEqual((await run(env, 'whoami')).code, 0)
+    const again = await run(moved, 'host', 'move', origin)
+    assert.equal(again.code, 0, again.err)
+    assert.match(again.err, /Agent access moved: 0\./)
   },
 )
 

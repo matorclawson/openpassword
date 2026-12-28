@@ -13,6 +13,7 @@
 - **Change your username.** Under **Settings → Security**, with your current password, without setting a new password.
 - **Earlier upgrades are listed.** **Settings → Updates** keeps the last twenty finished upgrades from the console, with their outcome and time, starting with the first upgrade made by this release or later. After the next activation the page also gives the command that returns to the previous version, to run on the host; the console itself cannot ask for an older release.
 - **A host bridge whose socket is deleted listens again.** `openpassword host serve` kept running after its socket file was removed, and every client was refused with no word from the bridge. It now notices within seconds and listens at the same path.
+- **A computer can follow the server to a new address.** With `OPENPASSWORD_BROKER` set to the new address, `openpassword host move OLD_ADDRESS` re-files the computer's identity and the agent access kept there, once the old address confirms that the server moved there and the server at the new one knows the computer. No grant has to be given again.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28
