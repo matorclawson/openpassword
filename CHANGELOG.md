@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
+
 ## 0.5.17 · 2026-12-28
 
 - **A read-only feed of what waits for you.** `GET /api/activity` lists pending requests by agent and service name, for a notification client, and `GET /api/activity/stream` sends each change as it happens. **Settings → Security → Notification feed** makes and revokes its token.

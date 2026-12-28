@@ -650,7 +650,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           const space = spaces.find((x) => x.pages.includes(tab))
           const pages =
             space?.pages.filter(
-              (t) => !['Team', 'People', 'Computers', 'Applications'].includes(t) || w.role === 'owner',
+              (t) => !['Team', 'People', 'Computers', 'Applications', 'Updates'].includes(t) || w.role === 'owner',
             ) ?? []
           return pages.length > 1 && !hostRequest ? (
             <nav className="spaceTabs" aria-label={space!.name + ' sections'}>
