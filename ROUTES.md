@@ -20,12 +20,13 @@ Each page is `app/(console)<path>/page.tsx`, inside `app/(console)/layout.tsx`. 
 | `/device` | `app/(console)/device/page.tsx`<br>`app/screens/agent-access.tsx` | `server/service.ts` |
 | `/overview` | `app/(console)/overview/page.tsx`<br>`app/screens/overview.tsx` | `server/service.ts` |
 | `/settings` | `app/(console)/settings/page.tsx`<br>`app/screens/workspace-settings.tsx` | `server/service.ts` |
-| `/settings/about` | `app/(console)/settings/about/page.tsx`<br>`app/updates-panel.tsx` | `server/service.ts`<br>`server/updates.ts` |
+| `/settings/about` | `app/(console)/settings/about/page.tsx` | `server/service.ts` |
 | `/settings/applications` | `app/(console)/settings/applications/page.tsx`<br>`app/screens/workspace-settings.tsx`<br>`app/application-details.tsx` | `server/delegation.ts` |
 | `/settings/computers` | `app/(console)/settings/computers/page.tsx`<br>`app/screens/workspace-settings.tsx`<br>`app/host-directory.tsx` | `server/hosts.ts`<br>`server/ssh-broker.ts` |
 | `/settings/people` | `app/(console)/settings/people/page.tsx`<br>`app/screens/workspace-settings.tsx` | `server/service.ts` |
 | `/settings/security` | `app/(console)/settings/security/page.tsx`<br>`app/screens/workspace-settings.tsx`<br>`app/authentication.tsx`<br>`app/feed-token.tsx` | `server/console-auth.ts`<br>`server/passkeys.ts`<br>`server/activity-feed.ts` |
 | `/settings/team` | `app/(console)/settings/team/page.tsx`<br>`app/team-overview.tsx`<br>`app/screens/vault.tsx` | `server/service.ts` |
+| `/settings/updates` | `app/(console)/settings/updates/page.tsx`<br>`app/updates-panel.tsx` | `server/service.ts`<br>`server/updates.ts` |
 | `/vault` | `app/(console)/vault/page.tsx`<br>`app/screens/vault.tsx`<br>`app/accounts.tsx` | `server/service.ts` |
 | `/vault/[id]` | `app/(console)/vault/[id]/page.tsx`<br>`app/screens/vault.tsx` | `server/service.ts` |
 | `/vault/[id]/history` | `app/(console)/vault/[id]/history/page.tsx`<br>`app/screens/vault.tsx` | `server/service.ts` |
@@ -48,8 +49,7 @@ In `next.config.ts`.
 | `/consumption` | `/activity/usage` |
 | `/workspace` | `/settings` |
 | `/team` | `/settings/team` |
-| `/updates` | `/settings/about` |
-| `/settings/updates` | `/settings/about` |
+| `/updates` | `/settings/updates` |
 | `/private-vault` | `/vault/private` |
 | `/connections` | `/vault` |
 | `/integrations` | `/vault` |

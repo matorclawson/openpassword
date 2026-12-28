@@ -214,7 +214,7 @@ try {
         ['service-80', '/vault/' + svc(80).id], ['approvals', '/approvals'], ['approval', '/approvals/' + waiting[0]],
         ['agents', '/agents'], ['activity', '/activity'], ['usage', '/activity/usage'], ['settings', '/settings'],
         ['settings-people', '/settings/people'], ['settings-computers', '/settings/computers'], ['settings-security', '/settings/security'],
-        ['settings-applications', '/settings/applications'], ['settings-team', '/settings/team'], ['settings-about', '/settings/about'],
+        ['settings-applications', '/settings/applications'], ['settings-team', '/settings/team'], ['settings-about', '/settings/about'], ['settings-updates', '/settings/updates'],
         ['private-vault', '/vault/private'],
       ]
       const timing: Record<string, number> = {}
