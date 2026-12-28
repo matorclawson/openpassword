@@ -289,13 +289,9 @@ export function ConsoleLogin({
                 >
                   {member ? 'Administrator sign-in' : 'Use a workspace access token'}
                 </button>
-                <details>
-                  <summary>Forgot your password?</summary>
-                  <p>
-                    Sign in with a passkey or a connected account if you set one up. There is no reset by
-                    email. A workspace member can ask the owner for a new access token.
-                  </p>
-                </details>
+                <a className="quietLink" href="/login/reset">
+                  Forgot your password?
+                </a>
               </div>
             )}
           </>
