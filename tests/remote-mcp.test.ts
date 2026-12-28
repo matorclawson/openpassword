@@ -927,17 +927,19 @@ test('an approval is used by the same call asked again under a new key, once', a
   const done = (await b.call('after')).json()
   assert.deepEqual([done.call_id, done.state], [first.call_id, 'confirmed'])
   assert.equal(b.state.calls.length, 1)
+  // A late retry under either earlier key is told the outcome, and asks for nothing new.
+  for (const key of ['before', 'again', 'after']) assert.deepEqual((await b.call(key)).json(), { call_id: first.call_id, state: 'confirmed' })
   const next = (await b.call('later')).json()
   assert.equal(next.state, 'pending', 'an approval is for one call')
   assert.notEqual(next.call_id, first.call_id)
 })
 
-test('a call taken over under another key while the broker connects is answered with its state', async (t) => {
+test('a call another process claimed while the broker connects is answered with its state', async (t) => {
   const b = await allowed(t)
   const first = (await b.call('before')).json()
   assert.equal((await b.decide('approve')).statusCode, 200)
-  // Another process asks again, takes the call over and claims it first.
-  b.state.connecting = () => void b.db.prepare("UPDATE mcp_calls SET idem='other',state='sending'").run()
+  // Another process asks again under its own key and claims the call first.
+  b.state.connecting = () => void b.db.prepare("UPDATE mcp_calls SET state='sending'").run()
   const answer = await b.call('one')
   assert.deepEqual([answer.statusCode, answer.json()], [200, { call_id: first.call_id, state: 'sending' }])
   assert.equal(b.state.calls.length, 0)
