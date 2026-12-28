@@ -1,6 +1,7 @@
 import { engines, claimEngineOwner } from './engines.ts'
 import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
 import { updates } from './updates.ts'
+import { httpApis } from './http-api.ts'
 import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
 import { handover, HandoverError, type Settlement } from './handover.ts'
@@ -2683,6 +2684,7 @@ function createService(
     grant,
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
   })
+  httpApis(api, db, { session, seal, event, tx })
   const keyAccess = secretAccess(api, db, {
     origin,
     host: hostAccess.identity,
