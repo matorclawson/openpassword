@@ -2,7 +2,8 @@
 // Settings → Updates: the running release against the latest one, its notes, and the Upgrade button. The upgrade itself is
 // done by a root unit that checks everything again (server/updates.ts, deploy/upgrade-apply.ts); this page asks and reports.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { inOrder, releaseKey, stillPending } from './updates-state'
+import { CopyableValue } from './copyable'
+import { inOrder, releaseKey, stillPending, wayBack } from './updates-state'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Check = {
@@ -169,6 +170,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     }
   }
   const last = check.last
+  const back = wayBack(check.running, [last, ...(check.history ?? [])])
   // The newest entry is the last upgrade, shown above; while one installs, every entry is earlier.
   const earlier = (check.history ?? []).filter((o) => o.at !== last?.at)
   return (
@@ -247,6 +249,14 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
           </p>
         ) : (
           <p>None yet.</p>
+        )}
+        {back && (
+          <>
+            <h3>Go back to v{back.to}</h3>
+            <p>On this server’s host:</p>
+            <CopyableValue value={back.command} what="command" />
+            <small>The vault is not restored: what was written since the upgrade stays.</small>
+          </>
         )}
         {earlier.length > 0 && (
           <details>
