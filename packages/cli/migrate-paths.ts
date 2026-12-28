@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { holds, leftByMigration, migrationLock, places, unreachable, type Place } from '@openpassword/client/paths'
+import { holds, migrationLock, places, unreachable, type Place } from '@openpassword/client/paths'
 
 // The commands of other openpassword processes of this account that keep state open.
 export function runningNow(): string[] {
@@ -110,13 +110,13 @@ export function migratePaths(
 ) {
   const { state, all } = places(home, platform)
   mkdirSync(state, { recursive: true, mode: 0o700 })
-  // Commands that start now wait for this to be let go before they choose a place.
+  // Refused while any process uses an earlier place; one that starts now waits until this is let go.
   const guard = new DatabaseSync(migrationLock(state))
   try {
     try {
-      guard.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE')
+      guard.exec('PRAGMA busy_timeout=5000; BEGIN EXCLUSIVE')
     } catch {
-      throw Error('migrate-paths is already running. Nothing was moved.')
+      throw Error('Another openpassword process is using the state (a server, bridge, MCP server, keeper or another command). Stop it first. Nothing was moved.')
     }
     return moveState(home, env, running, state, all, link)
   } finally {
@@ -142,7 +142,7 @@ function moveState(
   const move = (Object.keys(all) as Place[]).filter((place) => {
     const { now, earlier } = all[place]
     const lost = unreachable(earlier, home)
-    if (lost && !named[place] && !leftByMigration(lost, all))
+    if (lost && !named[place])
       throw Error(lost + ' is a link to a place that cannot be reached. Nothing was moved.')
     if (named[place] || at(earlier)?.isSymbolicLink() || !holds(place, earlier)) return false
     if (holds(place, now)) throw Error(`State exists in both ${earlier} and ${now}. Nothing was moved; keep one of them.`)

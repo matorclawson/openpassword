@@ -2,7 +2,7 @@
 import { enroll, requestConnection, reconnect, serveHost, proof, fleetRequest, fleetSign, fleetEnroll, hostStatus, moveHost } from './host.js'
 import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
-import { personalPlace, places, stateDir } from '@openpassword/client/paths'
+import { personalPlace, places, releasePlaces, stateDir } from '@openpassword/client/paths'
 import { migratePaths, runningNow } from './migrate-paths.js'
 import { mkdirSync, existsSync, readFileSync, linkSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
@@ -284,6 +284,7 @@ async function main() {
   }
   if (cmd === 'migrate-paths') {
     if (args.length) throw Error('Usage: openpassword migrate-paths')
+    releasePlaces()
     for (const line of migratePaths(homedir(), process.env, runningNow())) console.log(line)
     return
   }

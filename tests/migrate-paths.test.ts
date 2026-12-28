@@ -4,7 +4,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, op
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { migrationLock, personalPlace, places } from '../packages/client/paths.ts'
+import { migrationLock, personalPlace, places, releasePlaces } from '../packages/client/paths.ts'
 import { migratePaths } from '../packages/cli/migrate-paths.ts'
 import { claimEngineOwner } from '../server/engines.ts'
 
@@ -33,6 +33,7 @@ for (const platform of ['darwin', 'linux'] as const)
     assert.equal(personalPlace('cli', h, platform, (line) => said.push(line)), old)
     assert.match(said[0], /migrate-paths/)
 
+    releasePlaces()
     const moved = migratePaths(h, {}, [], platform)
     assert.equal(moved.length, 4, moved.join('\n'))
     for (const [place, file, text] of [
@@ -143,9 +144,14 @@ test('a command that starts during a move waits for it, and a second move is ref
   const lock = new DatabaseSync(migrationLock(state))
   lock.exec('BEGIN EXCLUSIVE')
   assert.throws(() => personalPlace('cli', h, process.platform, quiet, 0), /is moving the state/)
-  assert.throws(() => migratePaths(h, {}, []), /already running/)
+  assert.throws(() => migratePaths(h, {}, []), /is using the state/)
   lock.close()
+  // A process that chose the earlier place holds the move off for as long as it lives.
   assert.equal(personalPlace('cli', h, process.platform, quiet, 0), all.cli.earlier)
+  assert.throws(() => migratePaths(h, {}, []), /is using the state/)
+  assert.ok(!lstatSync(all.cli.earlier).isSymbolicLink())
+  releasePlaces()
+  assert.equal(migratePaths(h, {}, []).length, 1)
 })
 
 test('a folder made again during the move is cleared if empty; otherwise both and the copy are kept', (t) => {
@@ -185,9 +191,10 @@ test('a link whose target is away is refused, not taken for no state', (t) => {
   assert.throws(() => migratePaths(h, {}, []), /cannot be reached/)
   put(join(disk, 'master.key'), 'key')
   assert.equal(personalPlace('server', h, process.platform, quiet), all.server.earlier)
-  // The link a move leaves may lead to a place that is not there yet.
+  releasePlaces()
+  // The same for the link a move leaves: it only ever led to state, so a missing target is state that is away.
   mkdirSync(join(h, '.config'), { recursive: true })
   symlinkSync(all.cli.now, all.cli.earlier)
-  assert.equal(personalPlace('cli', h, process.platform, quiet), all.cli.now)
-  assert.equal(personalPlace('hosts', h, process.platform, quiet), places(h).all.hosts.now)
+  for (const place of ['cli', 'hosts'] as const)
+    assert.throws(() => personalPlace(place, h, process.platform, quiet), /cannot be reached/)
 })

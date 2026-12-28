@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -122,24 +122,32 @@ export function unreachable(path: string, home: string): string | undefined {
   }
 }
 
-// Whether a link is one `migrate-paths` leaves: it leads to a new place, which may simply not be there yet.
-export const leftByMigration = (link: string, all: ReturnType<typeof places>['all']) => {
-  const target = resolve(dirname(link), readlinkSync(link))
-  return Object.values(all).some((place) => place.now === target)
-}
-
-// Held by `migrate-paths` for as long as it moves folders, and by the system only as long as that process lives.
+// Held shared by every process that uses a folder at its earlier place, for as long as that process lives, and
+// exclusively by `migrate-paths` while it moves folders. So nothing moves under a process that chose the earlier place,
+// and one that starts during a move waits and then chooses again. The system lets go however a process ends.
 export const migrationLock = (state: string) => join(state, 'migrate.lock')
-function waitForMigration(state: string, wait: number) {
-  if (!existsSync(migrationLock(state))) return
-  const lock = new DatabaseSync(migrationLock(state))
+const kept = new Map<string, DatabaseSync>()
+function keepPlaces(state: string, wait: number) {
+  if (kept.has(state)) return
+  let lock: DatabaseSync
   try {
-    lock.exec(`PRAGMA busy_timeout=${Math.trunc(wait)}; BEGIN; SELECT count(*) FROM sqlite_master; ROLLBACK`)
+    mkdirSync(state, { recursive: true, mode: 0o700 })
+    lock = new DatabaseSync(migrationLock(state))
   } catch {
-    throw Error('openpassword: `openpassword migrate-paths` is moving the state. Try again when it has finished.')
-  } finally {
-    lock.close()
+    return // An account that cannot write here cannot move anything either.
   }
+  try {
+    lock.exec(`PRAGMA busy_timeout=${Math.trunc(wait)}; BEGIN; SELECT count(*) FROM sqlite_master`)
+  } catch {
+    lock.close()
+    throw Error('openpassword: `openpassword migrate-paths` is moving the state. Try again when it has finished.')
+  }
+  kept.set(state, lock)
+}
+// For `migrate-paths` itself, which chose its own places before it knew it would move them.
+export function releasePlaces() {
+  for (const lock of kept.values()) lock.close()
+  kept.clear()
 }
 
 // Which of the two places to use. State only in the earlier one is used where it is, with a word about moving it; state
@@ -157,16 +165,24 @@ export function personalPlace(
 ): string {
   const { state, all } = places(home, platform),
     { now, earlier } = all[place]
-  waitForMigration(state, wait)
-  const lost = unreachable(earlier, home)
-  if (lost && !leftByMigration(lost, all))
-    throw Error(`openpassword: ${lost} is a link to ${readlinkSync(lost)}, which cannot be reached. Make it available, or remove the link.`)
-  if (!holds(place, earlier) || same(earlier, now)) return now
-  if (holds(place, now))
-    throw Error(
-      `openpassword state exists in both ${earlier} and ${now}; keep one of them (move or remove the other), ` +
-        'or name the place explicitly',
-    )
-  say('openpassword: state is still in ' + earlier + '. Move it with `openpassword migrate-paths`.')
-  return earlier
+  const choose = () => {
+    const lost = unreachable(earlier, home) ?? unreachable(now, home)
+    if (lost)
+      throw Error(`openpassword: ${lost} is a link to ${readlinkSync(lost)}, which cannot be reached. Make it available, or remove the link.`)
+    if (!holds(place, earlier) || same(earlier, now)) return now
+    if (holds(place, now))
+      throw Error(
+        `openpassword state exists in both ${earlier} and ${now}; keep one of them (move or remove the other), ` +
+          'or name the place explicitly',
+      )
+    return earlier
+  }
+  let chosen = choose()
+  if (chosen === earlier) {
+    // Choose again once held: a move may have finished while this waited.
+    keepPlaces(state, wait)
+    chosen = choose()
+  }
+  if (chosen === earlier) say('openpassword: state is still in ' + earlier + '. Move it with `openpassword migrate-paths`.')
+  return chosen
 }
