@@ -9,6 +9,8 @@ export type McpCall = {
   tool: string
   hash: string
   arguments: unknown
+  // Why the agent says it is calling.
+  reason?: string
   agent: string
   created: number
   // Under a budget, a call whose price nobody knows.
@@ -42,8 +44,16 @@ export function McpCallCard({ call, request, done }: { call: McpCall; request: R
       <strong>
         {call.agent} asks to call <code>{call.tool}</code> on {call.server}
       </strong>
+      {call.reason ? (
+        <figure className="callReason">
+          <figcaption>{call.agent} says</figcaption>
+          <blockquote>{call.reason}</blockquote>
+        </figure>
+      ) : (
+        <p>No reason was given.</p>
+      )}
       {call.unpriced && <p>No known price: the budget does not limit this call.</p>}
-      <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
+      {Object.keys((call.arguments ?? {}) as object).length ? <pre>{JSON.stringify(call.arguments, null, 2)}</pre> : <p>No parameters</p>}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <button type="button" className="primary" disabled={busy} onClick={() => void decide('approve')}>

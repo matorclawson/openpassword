@@ -336,8 +336,8 @@ async function allowed(t: TestContext, tool = 'generate_image', extra: object = 
   const give = (tools: object[]) =>
     b.call('POST', '/admin/mcp/' + server.id + '/grants', b.cookie, { grant_id: 'grant-1', tools })
   assert.equal((await give([{ name: tool, digest, ...extra }])).statusCode, 200)
-  const call = (key: string, args: object = { prompt: 'a cat' }) =>
-    c.agent('POST', '/v1/mcp/calls', { server_id: server.id, tool, arguments: args, idempotency_key: key })
+  const call = (key: string, args: object = { prompt: 'a cat' }, reason: string | undefined = 'Draw the cat the story needs') =>
+    c.agent('POST', '/v1/mcp/calls', { server_id: server.id, tool, arguments: args, idempotency_key: key, ...(reason === undefined ? {} : { reason }) })
   const decide = async (verb: 'approve' | 'deny') => {
     const [waiting] = (await b.call('GET', '/admin/mcp', b.cookie)).json()[0].pending
     return b.call('POST', '/admin/mcp/calls/' + waiting.id + '/' + verb, b.cookie, { shown_sha256: waiting.hash })
@@ -897,4 +897,20 @@ test('a feed token is not kept with the answer a repeated console request gets',
   const read = await b.api.inject({ method: 'GET', url: '/activity', headers: { authorization: 'Bearer ' + first.json().token } })
   assert.equal(read.statusCode, 200)
   assert.equal(b.db.prepare("SELECT count(*) AS n FROM events WHERE action='Activity feed token created'").get()!.n, 1)
+})
+
+test('a call that would wait is refused without a reason, and the owner is shown the reason given', async (t) => {
+  const b = await allowed(t)
+  for (const reason of ['', '{}', 'do it']) {
+    const refused = await b.call('one', {}, reason)
+    assert.equal(refused.statusCode, 400, refused.body)
+    assert.equal(refused.json().code, 'reason_required')
+  }
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM mcp_calls').get()!.n, 0)
+  assert.equal((await b.call('one', {}, 'Draw the cat the story needs')).statusCode, 202)
+  const [waiting] = (await b.admin()).pending
+  assert.equal(waiting.reason, 'Draw the cat the story needs')
+  // Asking again continues the request already made, with or without a reason.
+  assert.equal((await b.call('one', {}, '')).statusCode, 202)
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM mcp_calls').get()!.n, 1)
 })
