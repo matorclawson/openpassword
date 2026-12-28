@@ -354,7 +354,7 @@ try {
       assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Ask each time\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
       console.log('Copied: ' + handed)
       // A waiting tool call is in the queue and on the badge, and deciding it leaves a line that says what happens next.
-      let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat' }, reason: 'Draw the cat for the opening frame of episode two', agent: 'studio-raster', created: Date.now() }]
+      let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat', styles: ['ink wash', 'flat colour'], size: { width: 1920, height: 1080 } }, reason: 'Draw the cat for the opening frame of episode two', agent: 'studio-raster', created: Date.now() }]
       await page.route('**/api/admin/workspace?*', async (route) => {
         const answer = await route.fetch()
         await route.fulfill({ response: answer, json: { ...(await answer.json()), mcp_calls: waiting } })
