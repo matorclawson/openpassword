@@ -659,6 +659,17 @@ export function publishActivation(folder: string, previous: string | null, runni
     console.error('The previous version was not published: ' + (error as Error).message)
   }
 }
+// previous.json moves only with nothing published: what was said is taken back first, so a failure part way leaves the
+// console saying nothing rather than naming a release the host would no longer return to.
+export function recordActivation(previousFile: string, record: object, folder: string, previous: string | null, running: string | null) {
+  try {
+    fs.rmSync(join(folder, 'activation.json'), { force: true })
+  } catch (error) {
+    console.error('The published previous version was not withdrawn: ' + (error as Error).message)
+  }
+  atomic(previousFile, JSON.stringify(record))
+  publishActivation(folder, previous, running)
+}
 async function main() {
   ensure(process.getuid?.() === 0, 'Requires root and the upgrade.sh lock')
   const pending = join(state, 'pending.json'),
@@ -699,10 +710,7 @@ async function main() {
     restore: (loc) => restoreStore(loc.data, loc.store),
     discard: (store) => fs.rmSync(store, { recursive: true, force: true }),
     // previous.json names the vault copy for the operator. --rollback never restores it: the newer release has written since.
-    finish: (s, store) => {
-      atomic(previous, JSON.stringify({ ...s, store }))
-      publishActivation(published, s.version, next)
-    },
+    finish: (s, store) => recordActivation(previous, { ...s, store }, published, s.version, next),
     clear: () => clear(pending),
   }
   if (fs.existsSync(pending)) {

@@ -27,7 +27,7 @@ import {
   signedMessage,
   type Paths,
 } from '../deploy/upgrade-apply.ts'
-import { publishActivation } from '../deploy/upgrade.ts'
+import { publishActivation, recordActivation } from '../deploy/upgrade.ts'
 
 // The root side of the console's Upgrade, run against a temporary root with a stand-in installer.
 const commit = 'a'.repeat(40)
@@ -372,4 +372,16 @@ test('the installer publishes the previous release for anyone to read, also unde
   }
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'activation.json'), 'utf8')), { previous: '0.5.9', running: '0.6.0' })
   assert.deepEqual([statSync(folder).mode & 0o777, statSync(join(folder, 'activation.json')).mode & 0o777], [0o755, 0o644])
+})
+
+test('the published previous version is withdrawn before the rollback target moves', (t) => {
+  const w = world(t)
+  const folder = join(w.root, 'published'),
+    file = join(folder, 'activation.json')
+  publishActivation(folder, '0.5.9', '0.6.0')
+  // The rollback target cannot be written: nothing is left saying what it is.
+  assert.throws(() => recordActivation(join(w.root, 'missing', 'previous.json'), {}, folder, '0.6.0', '0.6.1'))
+  assert.equal(existsSync(file), false)
+  recordActivation(join(w.root, 'previous.json'), { version: '0.6.0' }, folder, '0.6.0', '0.6.1')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { previous: '0.6.0', running: '0.6.1' })
 })
