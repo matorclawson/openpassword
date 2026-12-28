@@ -154,6 +154,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/admin/mcp/:id/grants` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/:id/rate` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/:id/tools` | `server/remote-mcp.ts` |
+| POST | `/admin/mcp/complete` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/approve` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/correct` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/deny` | `server/remote-mcp.ts` |

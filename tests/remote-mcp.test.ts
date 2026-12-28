@@ -33,6 +33,7 @@ function upstream() {
     redirect: false,
     revoked: '',
     refuseAll: false,
+    refuseExchange: false,
     // How the event stream ends its lines, and whether it arrives a byte at a time.
     eol: '\r\n',
     bytewise: false,
@@ -117,6 +118,7 @@ function upstream() {
     if (url.pathname === '/token') {
       const body = new URLSearchParams(String(init?.body))
       state.tokenRequests.push(body)
+      if (state.refuseExchange) return new Response(null, { status: 400 })
       if (body.get('grant_type') === 'refresh_token') {
         // A rotating refresh token is good once.
         if (body.get('refresh_token') !== 'refresh-' + state.access)
@@ -943,4 +945,75 @@ test('a call another process claimed while the broker connects is answered with 
   const answer = await b.call('one')
   assert.deepEqual([answer.statusCode, answer.json()], [200, { call_id: first.call_id, state: 'sending' }])
   assert.equal(b.state.calls.length, 0)
+})
+
+test('a sign-in that ends in another browser is finished by a code or the address, once, by who started it', async (t) => {
+  const b = await broker(t)
+  const begin = async () => {
+    const asked = new URL((await b.start()).json().url)
+    return '/oauth/mcp/callback?code=example&state=' + asked.searchParams.get('state')
+  }
+  const complete = (answer: string, cookie = b.cookie) => b.call('POST', '/admin/mcp/complete', cookie, { answer })
+  const shown = async (back: string, cookie = '') => {
+    const page = await b.call('GET', back, cookie)
+    assert.equal(page.statusCode, 200)
+    assert.match(String(page.headers['content-type']), /^text\/html/)
+    assert.equal(page.headers['cache-control'], 'no-store')
+    assert.equal(page.headers['referrer-policy'], 'no-referrer')
+    assert.match(String(page.headers['content-security-policy']), /^default-src 'none'/)
+    assert.doesNotMatch(page.body, /example|state=/)
+    return page.body.match(/<output>([0-9a-f]{6})<\/output>/)![1]
+  }
+  const other = await b.signIn(readFileSync(join(b.dir, 'operator.token'), 'utf8'))
+
+  const back = await begin()
+  const first = await shown(back)
+  // Another unlocked session of the same owner is not the one that started it, and its try spends nothing.
+  assert.equal((await complete(first, other)).statusCode, 400)
+  assert.equal((await complete(first, '')).statusCode, 401)
+  // A reload replaces the code.
+  const code = await shown(back, other)
+  if (code !== first) assert.equal((await complete(first)).statusCode, 400)
+  assert.equal(b.state.tokenRequests.length, 0)
+  const done = await complete(code.toUpperCase())
+  assert.equal(done.statusCode, 200)
+  assert.equal(done.json().redirect, '/vault/' + done.json().id)
+  assert.equal(b.state.tokenRequests.length, 1)
+  assert.equal((await complete(code)).statusCode, 400)
+  assert.equal((await complete(origin + '/api' + back)).statusCode, 400)
+
+  // The whole address, from this console only.
+  const next = await begin()
+  assert.equal((await complete('https://elsewhere.example.com/api' + next)).statusCode, 400)
+  assert.equal((await complete(origin + '/api' + next, other)).statusCode, 400)
+  assert.equal((await complete(origin + '/api' + next)).statusCode, 200)
+  assert.equal((await complete(origin + '/api' + next)).statusCode, 400)
+  assert.equal(b.state.tokenRequests.length, 2)
+
+  // The issuer is checked as at the callback.
+  const forged = await begin()
+  const wrong = await shown(forged + '&iss=https://elsewhere.example.com')
+  assert.equal((await complete(wrong)).statusCode, 400)
+  assert.equal(b.state.tokenRequests.length, 2)
+
+  // Two minutes.
+  const late = await shown(await begin())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 121000 })
+  assert.equal((await complete(late)).statusCode, 400)
+  t.mock.timers.reset()
+  assert.equal(b.state.tokenRequests.length, 2)
+
+  // Nor when the starting browser's own exchange is refused.
+  b.state.refuseExchange = true
+  const refused = await b.call('GET', await begin(), b.cookie)
+  assert.ok(refused.statusCode >= 400)
+  assert.match(String(refused.headers['content-type']), /^text\/html/)
+  assert.equal(refused.headers['referrer-policy'], 'no-referrer')
+
+  // A browser is never shown JSON.
+  for (const url of [back, '/oauth/mcp/callback?error=access_denied', '/oauth/mcp/callback?code=x&state=unknown']) {
+    const page = await b.call('GET', url)
+    assert.equal(page.statusCode, 400)
+    assert.match(String(page.headers['content-type']), /^text\/html/)
+  }
 })

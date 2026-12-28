@@ -895,6 +895,7 @@ function createService(
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
+        '/admin/mcp/complete',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =

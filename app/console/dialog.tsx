@@ -22,6 +22,7 @@ export function ConsoleDialog({
   w,
   dialog,
   modal,
+  signIn,
   selected,
   grantId,
   tokens,
@@ -43,6 +44,7 @@ export function ConsoleDialog({
   w: Workspace
   dialog: RefObject<HTMLDialogElement | null>
   modal: string
+  signIn: string
   selected: string
   grantId: string
   tokens: string
@@ -94,6 +96,7 @@ export function ConsoleDialog({
             (
               {
                 item: 'New item',
+                mcpSignin: 'Sign in to the service',
                 deleteItem: 'Delete vault item',
                 app: 'Register identity application',
                 member: tokens ? 'Member access token' : 'Add workspace member',
@@ -442,6 +445,21 @@ export function ConsoleDialog({
                 }}
               />
             )}
+          {modal === 'mcpSignin' && (
+            <>
+              <button type="button" className="primary" onClick={() => location.assign(signIn)}>
+                Open sign-in page
+              </button>
+              <p>
+                <small>Signed in to the service in another browser or on another computer? Open the link there.</small>
+              </p>
+              <CopyableValue value={signIn} what="sign-in link" />
+              <label>
+                Code or address from that browser
+                <input name="answer" required maxLength={8000} autoComplete="off" spellCheck={false} />
+              </label>
+            </>
+          )}
           {modal === 'app' && (
             <>
               <label>
@@ -793,6 +811,7 @@ export function ConsoleDialog({
                 (
                   {
                     item: 'Save item',
+                    mcpSignin: 'Finish connecting',
                     deleteItem: 'Delete item',
                     app: 'Register application',
                     member: 'Create member token',
