@@ -914,3 +914,20 @@ test('a call that would wait is refused without a reason, and the owner is shown
   assert.equal((await b.call('one', {}, '')).statusCode, 202)
   assert.equal(b.db.prepare('SELECT count(*) AS n FROM mcp_calls').get()!.n, 1)
 })
+
+test('an approval is used by the same call asked again under a new key, once', async (t) => {
+  const b = await allowed(t)
+  // The computer's process may restart between asking and trying again, and then it has a new key.
+  const first = (await b.call('before')).json()
+  assert.equal((await b.call('again')).json().call_id, first.call_id)
+  assert.equal((await b.admin()).pending.length, 1)
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  const other = await b.call('other', { prompt: 'a dog' })
+  assert.equal(other.json().state, 'pending', 'other arguments are another request')
+  const done = (await b.call('after')).json()
+  assert.deepEqual([done.call_id, done.state], [first.call_id, 'confirmed'])
+  assert.equal(b.state.calls.length, 1)
+  const next = (await b.call('later')).json()
+  assert.equal(next.state, 'pending', 'an approval is for one call')
+  assert.notEqual(next.call_id, first.call_id)
+})

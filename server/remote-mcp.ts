@@ -779,6 +779,19 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     if (call && call.hash !== hash) fail(409, 'This key was used for another request')
     const now = () => terms(g.id, b.server_id, String(row.url), b.tool, b.arguments, granted(g, b.server_id, b.tool).given.ask)
     const asks = now().ask
+    // The key lives in the memory of the computer's process, and a restart loses it. The same call asked again under a
+    // new key takes over the one not yet sent, so the owner's approval of it is used. The claim below still sends it once.
+    if (!call && asks) {
+      const earlier = db
+        .prepare(
+          "SELECT id FROM mcp_calls WHERE grant_id=? AND hash=? AND state IN ('approved','pending') ORDER BY state,created DESC LIMIT 1",
+        )
+        .get(g.id, hash)
+      if (earlier) {
+        db.prepare('UPDATE mcp_calls SET idem=? WHERE id=?').run(b.idempotency_key, String(earlier.id))
+        call = find()
+      }
+    }
     if (!call) {
       const waiting = db
         .prepare("SELECT count(*) AS n FROM mcp_calls WHERE grant_id=? AND state='pending'")
