@@ -390,8 +390,12 @@ test('a published previous version that cannot be removed is emptied', { skip: p
   const w = world(t)
   const folder = join(w.root, 'published')
   publishActivation(folder, '0.5.9', '0.6.0')
+  // Writable again before the temporary root is removed, which is registered to happen first.
   chmodSync(folder, 0o555)
-  t.after(() => chmodSync(folder, 0o755))
-  recordActivation(join(w.root, 'previous.json'), {}, folder, '0.6.0', '0.6.1')
-  assert.doesNotMatch(readFileSync(join(folder, 'activation.json'), 'utf8'), /0\.5\.9/)
+  try {
+    recordActivation(join(w.root, 'previous.json'), {}, folder, '0.6.0', '0.6.1')
+    assert.equal(readFileSync(join(folder, 'activation.json'), 'utf8'), '')
+  } finally {
+    chmodSync(folder, 0o755)
+  }
 })
