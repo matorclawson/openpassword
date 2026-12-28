@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A tool call that waits for you now says why.** An agent must give a plain-sentence reason for a call you approve; without one it is refused before it reaches you. The card shows the reason first, then the tool and its parameters. A command line older than this release cannot send a reason, so its ask-first calls are refused until it is upgraded.
+- **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28
 
