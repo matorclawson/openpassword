@@ -19,13 +19,3 @@ export function inOrder() {
     return true
   }
 }
-
-// Going back is a command the host's operator runs: the console asks root for nothing older than what runs. The version
-// is named only when the newest upgrade the console knows of is the one running, so a change made on the host since is
-// not described from an old record.
-export function wayBack(running: string | null, newestFirst: ({ state: string; version?: string | null; from?: string } | null)[]) {
-  const installed = newestFirst.find((o) => o?.state === 'installed')
-  const semver = /^\d+\.\d+\.\d+$/
-  if (!running || installed?.version !== running || !semver.test(running) || !semver.test(installed.from ?? '')) return null
-  return { to: installed.from!, command: 'sudo sh /opt/openpassword/current/deploy/upgrade.sh --rollback ' + running }
-}

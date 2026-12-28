@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Earlier upgrades are listed.** **Settings → Updates** keeps the last twenty finished upgrades from the console, with their outcome and time, starting with the first upgrade made by this release or later. After a console upgrade the page also gives the command that returns to the previous version, to run on the host; the console itself cannot ask for an older release.
+- **Earlier upgrades are listed.** **Settings → Updates** keeps the last twenty finished upgrades from the console, with their outcome and time, starting with the first upgrade made by this release or later. After the next activation the page also gives the command that returns to the previous version, to run on the host; the console itself cannot ask for an older release.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28

@@ -15,6 +15,8 @@ const state = join(root, 'upgrade-state')
 const units = ['openpassword-broker.service', 'openpassword-web.service']
 const unitDir = '/etc/systemd/system'
 const dataLink = '/var/lib/openpassword'
+// Root-owned, world-readable, beside the outcomes of the console's upgrades.
+const published = '/var/lib/openpassword-upgrade'
 const semver = /^\d+\.\d+\.\d+$/
 // `dependents`: other units that were running and that systemd stops along with ours. The journal acts on it;
 // previous.json carries it too, where nothing reads it.
@@ -642,12 +644,29 @@ export async function activate(current: Snapshot, target: Snapshot, ops: Ops) {
   ops.finish(old, loc?.store ?? null)
   await bringUp(record, target, ops)
 }
+// What the console may say about going back: the release previous.json names, beside the one it was replaced by, for
+// anyone to read. previous.json itself stays root private. Written under upgrade.sh's umask, so the modes are set after.
+export function publishActivation(folder: string, previous: string | null, running: string | null) {
+  try {
+    if (!fs.existsSync(folder)) {
+      fs.mkdirSync(folder, { recursive: true })
+      fs.chmodSync(folder, 0o755)
+    }
+    const file = join(folder, 'activation.json')
+    atomic(file, JSON.stringify({ previous, running }), 0o644)
+    fs.chmodSync(file, 0o644)
+  } catch (error) {
+    console.error('The previous version was not published: ' + (error as Error).message)
+  }
+}
 async function main() {
   ensure(process.getuid?.() === 0, 'Requires root and the upgrade.sh lock')
   const pending = join(state, 'pending.json'),
     previous = join(state, 'previous.json')
   const [action, tree, digest, version, commit, arch] = process.argv.slice(2)
   let decisive = () => {}
+  // The release being activated, once it is known.
+  let next: string | null = null
   const ops: Ops = {
     dependents: () => dependentsOf(units, showDependencies),
     revive,
@@ -680,11 +699,16 @@ async function main() {
     restore: (loc) => restoreStore(loc.data, loc.store),
     discard: (store) => fs.rmSync(store, { recursive: true, force: true }),
     // previous.json names the vault copy for the operator. --rollback never restores it: the newer release has written since.
-    finish: (s, store) => atomic(previous, JSON.stringify({ ...s, store })),
+    finish: (s, store) => {
+      atomic(previous, JSON.stringify({ ...s, store }))
+      publishActivation(published, s.version, next)
+    },
     clear: () => clear(pending),
   }
   if (fs.existsSync(pending)) {
-    const how = await recoverPending(JSON.parse(fs.readFileSync(pending, 'utf8')), ops)
+    const record: Pending = JSON.parse(fs.readFileSync(pending, 'utf8'))
+    next = record.target?.version ?? null
+    const how = await recoverPending(record, ops)
     console.log(how === 'forward' ? 'Completed the committed activation.' : 'Recovered previous service configuration.')
   }
   if (action === '--recover') return
@@ -727,6 +751,7 @@ async function main() {
     refuseVaultDowngrade(targetDir, stateDir)
   }
   decisive = fenceNow
+  next = target.version
   fenceNow() // early refusal for the operator; the decisive check repeats with the services stopped
   preflight(target.version!)
   let keep: string | null = null

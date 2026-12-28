@@ -3,7 +3,7 @@
 // done by a root unit that checks everything again (server/updates.ts, deploy/upgrade-apply.ts); this page asks and reports.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
-import { inOrder, releaseKey, stillPending, wayBack } from './updates-state'
+import { inOrder, releaseKey, stillPending } from './updates-state'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Check = {
@@ -24,6 +24,7 @@ type Check = {
   problem: string
   last: Outcome | null
   history?: Outcome[]
+  previous?: string | null
   busy: boolean
 }
 type Outcome = {
@@ -170,7 +171,6 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     }
   }
   const last = check.last
-  const back = wayBack(check.running, [last, ...(check.history ?? [])])
   // The newest entry is the last upgrade, shown above; while one installs, every entry is earlier.
   const earlier = (check.history ?? []).filter((o) => o.at !== last?.at)
   return (
@@ -250,11 +250,11 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
         ) : (
           <p>None yet.</p>
         )}
-        {back && (
+        {check.previous && (
           <>
-            <h3>Go back to v{back.to}</h3>
+            <h3>Go back to v{check.previous}</h3>
             <p>On this server’s host:</p>
-            <CopyableValue value={back.command} what="command" />
+            <CopyableValue value={'sudo sh /opt/openpassword/current/deploy/upgrade.sh --rollback ' + check.running} what="command" />
             <small>The vault is not restored: what was written since the upgrade stays.</small>
           </>
         )}

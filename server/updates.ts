@@ -278,6 +278,16 @@ export function updates(options: {
       return []
     }
   }
+  // The release the host's `--rollback` returns to, as the installer last published it. Said only while the release it
+  // was published with is the one running: an activation by an older installer leaves the file behind.
+  function previous(running: string | undefined) {
+    try {
+      const read = JSON.parse(readFileSync(join(dirname(outcome), 'activation.json'), 'utf8'))
+      return read.running === running && typeof read.previous === 'string' && semver.test(read.previous) ? (read.previous as string) : null
+    } catch {
+      return null
+    }
+  }
   // An outcome of `installing` older than the installer's own time limit is a worker that died, not one still at work.
   const installing = (state: Record<string, unknown> | null) =>
     state?.state === 'installing' &&
@@ -316,6 +326,7 @@ export function updates(options: {
         problem,
         last: state,
         history: history(),
+        previous: previous(run.version),
         busy: staging || waiting() > 0 || installing(state),
       }
     },

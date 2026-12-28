@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -26,6 +27,7 @@ import {
   signedMessage,
   type Paths,
 } from '../deploy/upgrade-apply.ts'
+import { publishActivation } from '../deploy/upgrade.ts'
 
 // The root side of the console's Upgrade, run against a temporary root with a stand-in installer.
 const commit = 'a'.repeat(40)
@@ -357,4 +359,17 @@ test('finished upgrades are kept newest first, at most twenty, and a damaged his
   assert.equal(history().length, 20)
   assert.equal(history()[0].version, '0.5.20')
   assert.ok(history().every((o: { state: string }) => o.state !== 'installing'))
+})
+
+test('the installer publishes the previous release for anyone to read, also under a private umask', (t) => {
+  const w = world(t)
+  const folder = join(w.root, 'published')
+  const old = process.umask(0o077)
+  try {
+    publishActivation(folder, '0.5.9', '0.6.0')
+  } finally {
+    process.umask(old)
+  }
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'activation.json'), 'utf8')), { previous: '0.5.9', running: '0.6.0' })
+  assert.deepEqual([statSync(folder).mode & 0o777, statSync(join(folder, 'activation.json')).mode & 0o777], [0o755, 0o644])
 })

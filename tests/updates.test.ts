@@ -371,3 +371,16 @@ test('a history entry that is not an outcome is left out, and the rest is shown'
   )
   assert.deepEqual((await g.u.check()).history, [kept])
 })
+
+test('the previous version is what the installer last published for the release that runs', async (t) => {
+  const g = github(t)
+  const published = (value: unknown) => writeFileSync(join(g.home, 'activation.json'), JSON.stringify(value))
+  assert.equal((await g.u.check()).previous, null)
+  published({ previous: '0.5.8', running: '0.5.9' })
+  assert.equal((await g.u.check()).previous, '0.5.8')
+  // Activated since by an installer that publishes nothing, or not a version.
+  published({ previous: '0.5.8', running: '0.5.7' })
+  assert.equal((await g.u.check()).previous, null)
+  published({ previous: '0.5.8; reboot', running: '0.5.9' })
+  assert.equal((await g.u.check()).previous, null)
+})
