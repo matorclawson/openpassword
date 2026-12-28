@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A forgotten password can be reset, without email.** **Forgot your password?** on the sign-in page (`/login/reset`) shows a challenge. On the computer that runs OpenPassword, `openpassword auth reset <challenge>` names the account and prints a one-time code for that browser. Setting the new password ends the account's sessions; the private-vault passphrase is not touched.
 - **Change your username.** Under **Settings → Security**, with your current password, without setting a new password.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 

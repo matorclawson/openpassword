@@ -178,6 +178,34 @@ async function readPipedKey() {
 }
 const keyFingerprint = (secret: string) =>
   createHash('sha256').update(secret).digest('hex').slice(0, 16)
+// The broker's data directory, found the way the broker finds it (server/main.ts): this must run with the broker's own
+// OPENPASSWORD_HOME or ZEO_ROOT, or it looks in another place.
+function operatorToken(fromStdin: boolean) {
+  let token: string
+  if (fromStdin) token = readFileSync(0, 'utf8').trim()
+  else {
+    const tokenFile = join(
+      process.env.OPENPASSWORD_HOME || stateDir('openpassword', join(homedir(), '.openpassword')),
+      'operator.token',
+    )
+    try {
+      token = readFileSync(tokenFile, 'utf8').trim()
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      throw Error(
+        `No broker data at ${tokenFile}: run this as the broker's service owner, with the broker's ` +
+          'OPENPASSWORD_HOME or ZEO_ROOT',
+      )
+    }
+  }
+  if (!token) throw Error('Host authorization unavailable')
+  return token
+}
+function brokerPort() {
+  const port = Number(process.env.OPENPASSWORD_PORT || 4141)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid broker port')
+  return port
+}
 async function main() {
   if (cmd === 'vault-deposit') {
     if (args.length || process.stdin.isTTY) throw Error('Supply only the one-time receipt on stdin')
@@ -210,6 +238,42 @@ async function main() {
   }
   if (cmd === 'version' || cmd === '--version' || cmd === '-V') {
     console.log('OpenPassword CLI 0.5.17 · protocol 1')
+    return
+  }
+  if (cmd === 'auth') {
+    const fromStdin = args.length === 3 && args[2] === '--operator-stdin' && !process.stdin.isTTY
+    if (args[0] !== 'reset' || !/^[0-9a-f]{32}$/.test(args[1] ?? '') || !(args.length === 2 || fromStdin))
+      throw Error('Usage: openpassword auth reset CHALLENGE [--operator-stdin]')
+    const challenge = args[1],
+      token = operatorToken(fromStdin),
+      port = brokerPort(),
+      issued = Date.now()
+    const proof = createHmac('sha256', createHash('sha256').update(token).digest())
+      .update('OpenPassword/reset/v1/' + issued + '/' + challenge)
+      .digest('hex')
+    const response = await fetch('http://127.0.0.1:' + port + '/auth/reset/confirm', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ challenge, issued, proof }),
+    })
+    const result = (await response.json().catch(() => ({}))) as {
+      detail?: string
+      origin: string
+      username: string | null
+      role: string
+      code: string
+    }
+    if (!response.ok) throw Error(result.detail || 'Broker declined the reset. Check the installed version.')
+    // Said before the code, so that the operator sees whose password it sets.
+    console.error(
+      'This code sets the password of ' +
+        (result.username ? JSON.stringify(result.username) + ' (' + result.role + ')' : 'the owner, who has no username yet') +
+        '.',
+    )
+    console.error('Enter it in the browser that showed the challenge, at ' + new OpenPassword(result.origin).origin + ':')
+    console.log(result.code)
     return
   }
   if (cmd === 'setup-code') {
@@ -247,28 +311,8 @@ async function main() {
       !(args.length === 1 && args[0] === '--operator-stdin' && !process.stdin.isTTY)
     )
       throw Error('Usage: openpassword setup-code [--ssh user@host [--user]]')
-    // The broker's data directory, found the way the broker finds it (server/main.ts): this must run with the
-    // broker's own OPENPASSWORD_HOME or ZEO_ROOT, or it looks in another place.
-    let token: string
-    if (args.length) token = readFileSync(0, 'utf8').trim()
-    else {
-      const tokenFile = join(
-        process.env.OPENPASSWORD_HOME || stateDir('openpassword', join(homedir(), '.openpassword')),
-        'operator.token',
-      )
-      try {
-        token = readFileSync(tokenFile, 'utf8').trim()
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-        throw Error(
-          `No broker data at ${tokenFile}: run this as the broker's service owner, with the broker's ` +
-            'OPENPASSWORD_HOME or ZEO_ROOT',
-        )
-      }
-    }
-    if (!token) throw Error('Host authorization unavailable')
-    const port = Number(process.env.OPENPASSWORD_PORT || 4141)
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid broker port')
+    const token = operatorToken(!!args.length)
+    const port = brokerPort()
     const code = randomBytes(32).toString('base64url')
     const hash = createHash('sha256').update(code).digest('hex')
     const issued = Date.now()
@@ -631,7 +675,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--operator-stdin] | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

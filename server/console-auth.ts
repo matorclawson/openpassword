@@ -4,6 +4,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { randomBytes, scrypt, createHmac, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { passkeys, recordSignIn } from './passkeys.ts'
+import { recovery } from './recovery.ts'
+import { foldedName, username } from './usernames.ts'
 import { z } from 'zod'
 import { digest, opaque } from './store.ts'
 import { foldAddress, googleRunsMailbox, type GoogleOwner, maskAddress } from './google-owner.ts'
@@ -99,6 +101,7 @@ export function consoleAuth(
     login(reply, member)
   }
   passkeys(api, db, origin, session, signIn, event)
+  recovery(api, db, origin, admin, setupHelp(process.env.OPENPASSWORD_HOME, origin), event)
   function transaction(f: () => void) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -215,7 +218,7 @@ export function consoleAuth(
     const id = profile(r),
       b = z
         .object({
-          username: credentials.shape.username.regex(/^[^\p{Cc}\p{Cf}]+$/u, 'A username is one line of visible text'),
+          username,
           current_password: z.string().max(256),
         })
         .strict()
@@ -231,9 +234,7 @@ export function consoleAuth(
     )
       refuse(403, 'Current sign-in password required')
     if (profile(r) !== id) refuse(403, 'Session changed')
-    // Names that differ only in case, or in how an accent is encoded, would read as one person. SQLite folds ASCII alone.
-    const folded = (name: unknown) => String(name).normalize('NFC').toUpperCase().toLowerCase()
-    if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => folded(other.username) === folded(b.username)))
+    if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => foldedName(other.username) === foldedName(b.username)))
       refuse(409, 'Username unavailable')
     if (!db.prepare('UPDATE profile_password SET username=? WHERE id=? AND hash=?').run(b.username, id, previous.hash).changes)
       refuse(409, 'Sign-in settings changed')

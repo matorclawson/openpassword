@@ -196,6 +196,9 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/auth/passkey/begin` | `server/passkeys.ts` |
 | POST | `/auth/passkey/finish` | `server/passkeys.ts` |
 | POST | `/auth/password` | `server/console-auth.ts` |
+| POST | `/auth/reset/begin` | `server/recovery.ts` |
+| POST | `/auth/reset/confirm` | `server/recovery.ts` |
+| POST | `/auth/reset/finish` | `server/recovery.ts` |
 | POST | `/auth/setup` | `server/console-auth.ts` |
 | POST | `/auth/setup-code` | `server/console-auth.ts` |
 | GET | `/auth/status` | `server/console-auth.ts` |
