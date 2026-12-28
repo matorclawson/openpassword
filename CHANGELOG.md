@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Your sign-in settings are under Settings → Security.** Passkeys, username, password and linked accounts moved there from the general settings page, which keeps the sign-in providers and model spending. `/login` is now the sign-in page's address.
+
 ## 0.5.17 · 2026-12-28
 
 - **An approval is used when the agent asks again.** A call asked again after the agent's process restarted made a second request and left the approved one unused. The same call by the same agent now takes over the one not yet sent, and is still sent once.

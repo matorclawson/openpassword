@@ -359,7 +359,7 @@ export function Authentication({ request }: { request: Request }) {
                   await request('admin/authentication/' + p.provider, data)
                   form.reset()
                   window.dispatchEvent(new Event('signin-apps-updated'))
-                  M('Saved. You can now connect your account here or under How you sign in.')
+                  M('Saved. You can now connect your account under Security.')
                 })
               }}
             >

@@ -151,6 +151,9 @@ try {
       await p.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Settings', exact: true }).click()
       await p.getByRole('heading', { name: 'Sign-in options' }).waitFor()
       await checkWorkspace(p)
+      await p.goto(origin + '/login')
+      await p.waitForURL(origin + '/activity')
+      await p.goto(origin + '/settings')
       await p.getByText('Google · Not set up').click()
       assert.equal(
         await p
@@ -465,7 +468,7 @@ try {
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()
-      await p.goto(origin + '/settings')
+      await p.goto(origin + '/settings/security')
       // An authenticator now exists and the owner has no passkey: the offer appears, and can wait.
       const offer = p.getByRole('dialog', { name: 'Passkey' })
       await offer.getByRole('button', { name: 'Set up a passkey' }).waitFor()
@@ -608,7 +611,7 @@ try {
       await applicationRow.getByRole('button', { name: 'Hide details' }).click()
       assert.equal(await fields.count(), 0)
       // One click, no name and no password.
-      await p.goto(origin + '/settings')
+      await p.goto(origin + '/settings/security')
       await p.getByRole('button', { name: 'Set up a passkey' }).click()
       await p.getByRole('button', { name: /^Remove passkey on / }).waitFor()
       await captureBoth(p, 'how-you-sign-in')
