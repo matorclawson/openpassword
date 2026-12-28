@@ -1,5 +1,5 @@
 'use client'
-// Settings, Updates: the running release against the latest one, its notes, and the Upgrade button. The upgrade itself is
+// Settings → Updates: the running release against the latest one, its notes, and the Upgrade button. The upgrade itself is
 // done by a root unit that checks everything again (server/updates.ts, deploy/upgrade-apply.ts); this page asks and reports.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { inOrder, releaseKey, stillPending } from './updates-state'
@@ -94,7 +94,26 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     const timer = setInterval(() => void read(), 4000)
     return () => clearInterval(timer)
   }, [owner, check?.busy, asking, pending, away, read])
-  if (!owner) return <p role="status">Only an owner can see and start upgrades.</p>
+  const heading = (
+    <div className="heading">
+      <div>
+        <h1>Updates</h1>
+        <p>The version this workspace runs and the latest release.</p>
+      </div>
+      {check && (
+        <button type="button" onClick={() => void read(true)}>
+          Check again
+        </button>
+      )}
+    </div>
+  )
+  if (!owner)
+    return (
+      <>
+        {heading}
+        <p role="status">Only an owner can see and start upgrades.</p>
+      </>
+    )
   // An upgrade restarts the service: silence then is expected, and is not an alarm.
   const restarting = away && (asking || pending !== null || !!check?.busy || check?.last?.state === 'installing')
   const trouble = restarting ? (
@@ -102,7 +121,13 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   ) : (
     problem && <p role={away ? 'status' : 'alert'}>{problem}</p>
   )
-  if (!check) return trouble || <p role="status">Looking for updates…</p>
+  if (!check)
+    return (
+      <>
+        {heading}
+        {trouble || <p role="status">Looking for updates…</p>}
+      </>
+    )
   const latest = check.latest
   // A refresh that changes the release closes the confirmation: what is confirmed is what was on screen.
   const confirming = !!latest && confirmed === releaseKey(latest)
@@ -130,15 +155,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
   const last = check.last
   return (
     <>
-      <div className="heading">
-        <div>
-          <h2>Updates</h2>
-          <p>The version this workspace runs and the latest release.</p>
-        </div>
-        <button type="button" onClick={() => void read(true)}>
-          Check again
-        </button>
-      </div>
+      {heading}
       <section className="updates card" aria-label="Updates">
         {trouble}
         {check.problem && <p role="status">{check.problem}</p>}
@@ -205,7 +222,7 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
             An upgrade is waiting or running. This page looks again every few seconds.
           </p>
         )}
-        <h3>Last upgrade</h3>
+        <h2>Last upgrade</h2>
         {last ? (
           <p>
             {states[last.state] ?? last.state}

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Change your username.** Under **Settings → Security**, with your current password, without setting a new password.
+- **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28
 
