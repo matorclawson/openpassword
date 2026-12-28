@@ -317,6 +317,26 @@ export async function reconnect(origin: string, label: string, wait = delay) {
   }
   console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
+// The server answers at a new address. The computer's identity is filed under the address but not tied to it by the
+// server, so it is re-filed once the server at the new address has answered to it. The old file is kept beside, set
+// aside, and nothing is written unless that answer came. Returns false when there was nothing left to move.
+export async function moveHost(from: string, to: string) {
+  const old = file(from),
+    path = file(to)
+  // Through a bridge, or on a computer already moved, there is no file of the old address: the signer in use has to be
+  // known at the new one all the same, before any token follows it there.
+  if (!existsSync(old)) {
+    await hostStatus(to)
+    return false
+  }
+  const identity = readIdentity(from)
+  await new OpenPassword(to, undefined, identitySigner(identity)).request('/v1/hosts/self')
+  if (existsSync(path)) {
+    if (readIdentity(to).id !== identity.id) throw Error('This computer already has another identity for ' + to + '. Nothing was moved.')
+  } else writeFileSync(path, JSON.stringify({ id: identity.id, origin: to, key: identity.key }), { mode: 0o600, flag: 'wx', flush: true })
+  renameSync(old, old + '.moved-' + Date.now())
+  return true
+}
 // Connecting by a fleet key, with no owner's act for this computer: it writes what it asks, the holder of the fleet key
 // signs that, and the computer hands the signed statement in.
 type FleetRequest = { label: string; key: string }
