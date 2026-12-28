@@ -870,7 +870,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       if (error instanceof Refusal && error.statusCode === 402) askForBudget(g.tenant, g.id, b.server_id, null)
       throw error
     }
-    if (!claimed) return done(String(find()!.state))
+    // Read by id: another process may have taken the call over under its own key while this one connected.
+    if (!claimed) return done(String(db.prepare('SELECT state FROM mcp_calls WHERE id=?').get(String(call.id))!.state))
     const outcome = await perform(session, b.tool, b.arguments)
     tx(() => {
       db.prepare('UPDATE mcp_calls SET state=? WHERE id=?').run(outcome.state, String(call!.id))

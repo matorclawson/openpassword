@@ -931,3 +931,14 @@ test('an approval is used by the same call asked again under a new key, once', a
   assert.equal(next.state, 'pending', 'an approval is for one call')
   assert.notEqual(next.call_id, first.call_id)
 })
+
+test('a call taken over under another key while the broker connects is answered with its state', async (t) => {
+  const b = await allowed(t)
+  const first = (await b.call('before')).json()
+  assert.equal((await b.decide('approve')).statusCode, 200)
+  // Another process asks again, takes the call over and claims it first.
+  b.state.connecting = () => void b.db.prepare("UPDATE mcp_calls SET idem='other',state='sending'").run()
+  const answer = await b.call('one')
+  assert.deepEqual([answer.statusCode, answer.json()], [200, { call_id: first.call_id, state: 'sending' }])
+  assert.equal(b.state.calls.length, 0)
+})
