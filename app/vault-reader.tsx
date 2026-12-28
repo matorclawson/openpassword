@@ -6,6 +6,7 @@ import { templates, revealedSecrets } from './item-templates'
 import { ItemAccess } from './item-access'
 import { isAccount } from './accounts'
 import type { Connection } from './console/types'
+import { HttpApiDetail, HttpApiRow, NewHttpApi, isApi, newApi, useHttpApis } from './http-apis'
 import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
 import {
   ArrowLeft,
@@ -176,6 +177,7 @@ export function VaultReader({
     opener = useRef('')
   const writable = role !== 'viewer'
   const services = useServices(request, role === 'owner', revision)
+  const apis = useHttpApis(request, role === 'owner', revision)
   const listed =
     category === '' || category === 'provider_account'
       ? accounts.filter((c) => accountSearchText(c).toLowerCase().includes(q.toLowerCase()))
@@ -184,15 +186,19 @@ export function VaultReader({
     category === '' || category === 'connected_service'
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
       : []
-  // Services and provider accounts are not stored items, so their categories ask the item list for nothing.
-  const apart = category === 'connected_service' || category === 'provider_account'
-  const shownCount = connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
+  const httpApis =
+    category === '' || category === 'http_api'
+      ? (apis.apis ?? []).filter((a) => (a.label + ' ' + a.origin).toLowerCase().includes(q.toLowerCase()))
+      : []
+  // Services, APIs and provider accounts are not stored items, so their categories ask the item list for nothing.
+  const apart = ['connected_service', 'http_api', 'provider_account'].includes(category)
+  const shownCount = httpApis.length + connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
   const account = id && isAccount(id) ? accounts.find((c) => c.id === id) : undefined
   const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
     let active = true
     E('')
-    if (category === 'connected_service' || category === 'provider_account') {
+    if (['connected_service', 'http_api', 'provider_account'].includes(category)) {
       L({ rows: [], page: 1, total: 0 })
       return
     }
@@ -267,6 +273,7 @@ export function VaultReader({
             <option value="password">Password</option>
             <option value="provider_account">Provider account</option>
             {role === 'owner' && <option value="connected_service">Connected service</option>}
+            {role === 'owner' && <option value="http_api">HTTP API</option>}
           </select>
         </div>
         <section className="directory" aria-label="Vault directory">
@@ -315,6 +322,10 @@ export function VaultReader({
           {page === 1 && connected.map((s) => (
             <ServiceRow key={s.id} service={s} current={s.id === id} />
           ))}
+          {apis.error && <p role="alert">{apis.error}</p>}
+          {page === 1 && httpApis.map((a) => (
+            <HttpApiRow key={a.id} api={a} current={a.id === id} />
+          ))}
           {page === 1 && listed.map((c) => (
             <div key={c.id}>{accountRow(c, c.id === id)}</div>
           ))}
@@ -324,7 +335,7 @@ export function VaultReader({
             <p className="vaultNotice" role="status">
               Loading items…
             </p>
-          ) : apart ? null : !list.total && !connected.length && !listed.length ? (
+          ) : apart ? null : !list.total && !connected.length && !httpApis.length && !listed.length ? (
             <div className="vaultNotice">
               <img width="72" src="/brand/mator-searching.webp" alt="" />
               <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
@@ -419,6 +430,16 @@ export function VaultReader({
             <div key={id}>{accountPage(account)}</div>
           ) : (
             <p role="status">This account is not here.</p>
+          )
+        ) : id && isApi(id) ? (
+          role !== 'owner' ? (
+            <p role="status">Only an owner can see HTTP APIs.</p>
+          ) : id === newApi ? (
+            <NewHttpApi request={request} reload={apis.load} />
+          ) : apis.apis?.some((a) => a.id === id) ? (
+            <HttpApiDetail key={id} api={apis.apis.find((a) => a.id === id)!} request={request} reload={apis.load} />
+          ) : (
+            <p role="status">{apis.apis ? 'This API is not here.' : 'Loading…'}</p>
           )
         ) : id && isService(id) ? (
           service ? (

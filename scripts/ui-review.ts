@@ -165,6 +165,7 @@ async function populate(page: Page) {
   const names = ['generate_image','edit_image','vectorize_image','remove_background','replace_background','crisp_upscale','creative_upscale','create_style','list_styles','get_user','list_models','mix_images','outpaint','inpaint','erase_region','generate_mockup','upscale_video','explore_styles','image_to_prompt','list_jobs','get_job','list_projects','get_project','account_balance']
   const tools = names.map((n, i) => ({ name: n, description: 'Example description of what ' + n.replace(/_/g, ' ') + ' does, as the server words it, with its limits and the formats it accepts.', digest: String(i).padStart(64, '0'), read_only: /^(list|get|account)/.test(n), input_schema: { type: 'object' } }))
   db.prepare('INSERT INTO mcp_servers VALUES(?,?,?,?,?,?,?,?)').run('mcp_fixture', tenant, 'Recraft', 'https://mcp.recraft.ai/mcp', 'unused', JSON.stringify(tools), Date.now(), Date.now())
+  db.prepare('INSERT INTO mcp_states VALUES(?,?,?,?,?)').run(createHash('sha256').update('ui-review').digest('hex'), 'no-session', tenant, Date.now() + 86400000, 'unused')
   // One agent already holds a custom grant, so the table has a row.
   db.prepare("INSERT INTO mcp_grants SELECT id,'mcp_fixture','generate_image',?,1,5 FROM grants WHERE label='studio-cast'").run('0'.repeat(64))
   db.prepare("INSERT INTO mcp_asks SELECT id,'mcp_fixture','waiting',? FROM grants WHERE label='studio-sound'").run(Date.now())
@@ -235,6 +236,20 @@ try {
       await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor()
       await populate(page)
 
+      // One signed-out page for every size: the gate host's headless Chrome dies when pages are opened and closed in turn.
+      const out_ = await (await browser.newContext()).newPage()
+      for (const [width, height, size] of [[1440, 900, 'desktop'], [390, 844, 'narrow']] as const)
+        for (const scheme of ['light', 'dark'] as const) {
+          await out_.setViewportSize({ width, height })
+          await out_.emulateMedia({ colorScheme: scheme })
+          await out_.goto(origin + '/login/reset')
+          await out_.getByRole('button', { name: 'Continue' }).waitFor()
+          await out_.screenshot({ path: join(out, '43-reset-' + size + '-' + scheme + '.png'), fullPage: true })
+          await out_.getByRole('button', { name: 'Continue' }).click()
+          await out_.getByRole('button', { name: 'Set password' }).waitFor()
+          await out_.screenshot({ path: join(out, '44-reset-code-' + size + '-' + scheme + '.png'), fullPage: true })
+        }
+
       // null keeps the number of a screen that is gone.
       const screens: ([string, string, ((p: Page) => Promise<void>)?] | null)[] = [
         ['home', '/overview'],
@@ -261,12 +276,15 @@ try {
         ['account-give-access', '/vault', async (p) => { await p.getByRole('link', { name: /Engineering GitHub/ }).click(); await p.getByRole('button', { name: 'Allow agent' }).click() }],
         ['new-account-save', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click(); await p.getByRole('button', { name: /^Provider account/ }).click(); await p.locator('dialog[open]').evaluate((d) => d.scrollTo(0, d.scrollHeight)) }],
         ['settings-security', '/settings/security'],
+        ['change-username', '/settings', async (p) => { await p.getByText('Other options').click(); await p.getByRole('button', { name: 'Change username' }).waitFor() }],
         ['settings-applications', '/settings/applications'],
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
         ['mcp-full-access', '/vault/mcp_fixture', async (p) => { await p.getByRole('button', { name: 'Allow agent' }).click(); await p.locator('.agentPicks input').first().check(); await p.getByRole('radio', { name: /Ask each time/ }).check() }],
         ['pairing-device', '/device'],
+        ['http-api-new', '/vault/api_new'],
+        ['http-api-item', '/vault/api_new', async (p) => { await p.getByLabel('Name', { exact: true }).fill('Example cloud'); await p.getByLabel('Address', { exact: true }).fill('https://api.example.com'); await p.getByLabel('Key', { exact: true }).fill('example-key'); await p.getByLabel('Without asking').fill('GET /v1/**'); await p.getByLabel('Ask me first').fill('POST /v1/servers'); await p.getByRole('button', { name: 'Connect' }).click(); await p.getByRole('heading', { name: 'Example cloud' }).waitFor() }],
         ['revoke-confirm', '/agents', async (p) => { await p.getByRole('button', { name: 'Revoke access for Release reviewer' }).click() }],
         ['deny-confirm', '/approvals', async (p) => { await p.getByRole('button', { name: 'Deny', exact: true }).first().click() }],
         ['approval-long-arguments', '/approvals/' + longApproval],
@@ -296,6 +314,23 @@ try {
           await make.click()
           await p.locator('.copyable').waitFor()
         }],
+        // The link of a service being added, answered here: no provider is asked.
+        ['service-sign-in', '/vault', async (p) => {
+          await p.route('**/api/admin/mcp', (route) =>
+            route.request().method() === 'POST'
+              ? route.fulfill({ json: { url: 'https://auth.example.com/authorize?response_type=code&client_id=example&state=' + 'x'.repeat(43) } })
+              : route.continue(),
+          )
+          await p.getByRole('button', { name: /New item/ }).first().click()
+          await p.getByRole('button', { name: /^Connected service/ }).click()
+          await p.getByLabel('Name', { exact: true }).fill('Recraft')
+          await p.getByLabel('MCP server address').fill('https://mcp.example.com/mcp')
+          await p.getByRole('button', { name: 'Save item' }).click()
+          await p.getByRole('button', { name: 'Open sign-in page' }).waitFor()
+          await p.unroute('**/api/admin/mcp')
+        }],
+        // The same sign-in ending in a browser that is not unlocked.
+        ['sign-in-handoff', '/api/oauth/mcp/callback?code=example&state=ui-review'],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
@@ -309,7 +344,7 @@ try {
             if (!screen) continue
             const [name, path, act] = screen
             const file = String(n).padStart(2, '0') + '-' + name + '-' + size + '-' + scheme + '.png'
-            const signedOut = name === 'sign-in'
+            const signedOut = name === 'sign-in' || name === 'sign-in-handoff'
             const shown = signedOut ? stranger : page
             if (signedOut) {
               await stranger.setViewportSize({ width, height })
@@ -354,7 +389,7 @@ try {
       assert.match(handed, /^OpenPassword access: .+ on .+ can use .+: Ask each time\. OpenPassword vault item ".+" \(id: mcp_fixture, workspace: .+\)\.$/)
       console.log('Copied: ' + handed)
       // A waiting tool call is in the queue and on the badge, and deciding it leaves a line that says what happens next.
-      let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat' }, agent: 'studio-raster', created: Date.now() }]
+      let waiting = [{ id: 'mcpcall_fixture', server_id: 'mcp_fixture', server: 'Recraft', tool: 'generate_image', hash: '0'.repeat(64), arguments: { prompt: 'a cat', styles: ['ink wash', 'flat colour'], size: { width: 1920, height: 1080 } }, reason: 'Draw the cat for the opening frame of episode two', agent: 'studio-raster', created: Date.now() }]
       await page.route('**/api/admin/workspace?*', async (route) => {
         const answer = await route.fetch()
         await route.fulfill({ response: answer, json: { ...(await answer.json()), mcp_calls: waiting } })

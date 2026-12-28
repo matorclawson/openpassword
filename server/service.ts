@@ -1,6 +1,7 @@
 import { engines, claimEngineOwner } from './engines.ts'
 import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
 import { updates } from './updates.ts'
+import { httpApis } from './http-api.ts'
 import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
 import { handover, HandoverError, type Settlement } from './handover.ts'
@@ -878,6 +879,9 @@ function createService(
         '/profile/passkeys/finish',
         '/auth/setup',
         '/auth/setup-code',
+        '/auth/reset/begin',
+        '/auth/reset/confirm',
+        '/auth/reset/finish',
         '/auth/apple/start',
         '/auth/github/start',
         '/auth/google/start',
@@ -891,6 +895,7 @@ function createService(
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
+        '/admin/mcp/complete',
       ].includes(r.url.split('?')[0])
     ) {
       const trusted =
@@ -2683,6 +2688,7 @@ function createService(
     grant,
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
   })
+  httpApis(api, db, { session, seal, event, tx })
   const keyAccess = secretAccess(api, db, {
     origin,
     host: hostAccess.identity,

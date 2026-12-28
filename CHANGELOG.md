@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **An approval is used when the agent asks again.** A call asked again after the agent's process restarted made a second request and left the approved one unused. The same call by the same agent now takes over the one not yet sent, and is still sent once.
+- **Parameters read as rows.** A waiting tool call shows each parameter by name, with the exact payload under **Raw payload**.
+- **A tool call that waits for you now says why.** An agent must give a plain-sentence reason for a call you approve; without one it is refused before it reaches you. The card shows the reason first, then the tool and its parameters. A command line older than this release cannot send a reason, so its ask-first calls are refused until it is upgraded.
+- **HTTP APIs in the vault.** An owner can connect an API under **New item → HTTP API**: its address, its key and the calls to allow or ask about. The key is never shown again. Agents cannot call it yet.
+- **A map from address to code.** `ROUTES.md` lists every page, redirect and broker endpoint with the files that answer it, and a test fails when it falls behind.
+- **A forgotten password can be reset, without email.** **Forgot your password?** on the sign-in page (`/login/reset`) shows a challenge. On the computer that runs OpenPassword, `openpassword auth reset <challenge>` names the account and prints a one-time code for that browser. Setting the new password ends the account's sessions; the private-vault passphrase is not touched. With `--remove-passkeys` the account's passkeys go too, for one that is lost or was made for another address.
+- **Change your username.** Under **Settings → Security**, with your current password, without setting a new password.
+- **Earlier upgrades are listed.** **Settings → Updates** keeps the last twenty finished upgrades from the console, with their outcome and time, starting with the first upgrade made by this release or later. After the next activation the page also gives the command that returns to the previous version, to run on the host; the console itself cannot ask for an older release.
+- **A host bridge whose socket is deleted listens again.** `openpassword host serve` kept running after its socket file was removed, and every client was refused with no word from the bridge. It now notices within seconds and listens at the same path.
+- **A computer can follow the server to a new address.** With `OPENPASSWORD_BROKER` set to the new address, `openpassword host move OLD_ADDRESS` re-files the computer's identity and the agent access kept there, once the old address confirms that the server moved there and the server at the new one knows the computer. No grant has to be given again.
+- **A connected service can be signed in to from another browser.** Adding one now offers **Open sign-in page**, which works as before, and the sign-in link to copy to a browser profile or computer where you are signed in to the service. A sign-in that ends in a browser where this vault is not unlocked shows a 6-character code (good for 2 minutes, once) instead of an error; paste it, or the whole address, into the window you started from.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28

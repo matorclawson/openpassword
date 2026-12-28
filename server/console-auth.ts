@@ -4,6 +4,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { randomBytes, scrypt, createHmac, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { passkeys, recordSignIn } from './passkeys.ts'
+import { recovery } from './recovery.ts'
+import { foldedName, username } from './usernames.ts'
 import { z } from 'zod'
 import { digest, opaque } from './store.ts'
 import { foldAddress, googleRunsMailbox, type GoogleOwner, maskAddress } from './google-owner.ts'
@@ -99,6 +101,7 @@ export function consoleAuth(
     login(reply, member)
   }
   passkeys(api, db, origin, session, signIn, event)
+  recovery(api, db, origin, admin, setupHelp(process.env.OPENPASSWORD_HOME, origin), event)
   function transaction(f: () => void) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -208,6 +211,34 @@ export function consoleAuth(
           .prepare('INSERT OR IGNORE INTO profile_password VALUES(?,?,?,?)')
           .run(id, b.username, salt, hash.toString('hex'))
     if (!updated.changes) refuse(409, 'Sign-in settings changed')
+    return { ok: true }
+  })
+  // The name alone: the password, its salt and every session stay as they are.
+  api.post('/profile/username', async (r) => {
+    const id = profile(r),
+      b = z
+        .object({
+          username,
+          current_password: z.string().max(256),
+        })
+        .strict()
+        .parse(r.body)
+    const previous =
+      db.prepare('SELECT username,salt,hash FROM profile_password WHERE id=?').get(id) ??
+      refuse(409, 'Add a password first')
+    if (
+      !timingSafeEqual(
+        (await derive(b.current_password, String(previous.salt), 64)) as Buffer,
+        Buffer.from(String(previous.hash), 'hex'),
+      )
+    )
+      refuse(403, 'Current sign-in password required')
+    if (profile(r) !== id) refuse(403, 'Session changed')
+    if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => foldedName(other.username) === foldedName(b.username)))
+      refuse(409, 'Username unavailable')
+    if (!db.prepare('UPDATE profile_password SET username=? WHERE id=? AND hash=?').run(b.username, id, previous.hash).changes)
+      refuse(409, 'Sign-in settings changed')
+    event(session(r).tenant!, 'Username changed', id)
     return { ok: true }
   })
   api.delete('/profile/:method', async (r) => {

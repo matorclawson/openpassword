@@ -71,7 +71,6 @@ In `next.config.ts`: the path on the web server, and the path the broker receive
 | `/.well-known/openpassword-delegation-keys.json` | `/.well-known/openpassword-delegation-keys.json` |
 
 ## Broker endpoints
-
 The paths as the broker registers them: `/admin/items` below is `/api/admin/items` in a browser.
 
 | Method | Path | Handler |
@@ -83,6 +82,10 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | GET | `/admin/activity` | `server/service.ts` |
 | DELETE | `/admin/activity-token` | `server/activity-feed.ts` |
 | POST | `/admin/activity-token` | `server/activity-feed.ts` |
+| GET | `/admin/apis` | `server/http-api.ts` |
+| POST | `/admin/apis` | `server/http-api.ts` |
+| DELETE | `/admin/apis/:id` | `server/http-api.ts` |
+| POST | `/admin/apis/:id` | `server/http-api.ts` |
 | POST | `/admin/approvals/:id` | `server/service.ts` |
 | GET | `/admin/apps` | `server/delegation.ts` |
 | POST | `/admin/apps` | `server/delegation.ts` |
@@ -151,6 +154,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/admin/mcp/:id/grants` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/:id/rate` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/:id/tools` | `server/remote-mcp.ts` |
+| POST | `/admin/mcp/complete` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/approve` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/correct` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/deny` | `server/remote-mcp.ts` |
@@ -196,6 +200,9 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/auth/passkey/begin` | `server/passkeys.ts` |
 | POST | `/auth/passkey/finish` | `server/passkeys.ts` |
 | POST | `/auth/password` | `server/console-auth.ts` |
+| POST | `/auth/reset/begin` | `server/recovery.ts` |
+| POST | `/auth/reset/confirm` | `server/recovery.ts` |
+| POST | `/auth/reset/finish` | `server/recovery.ts` |
 | POST | `/auth/setup` | `server/console-auth.ts` |
 | POST | `/auth/setup-code` | `server/console-auth.ts` |
 | GET | `/auth/status` | `server/console-auth.ts` |
@@ -220,6 +227,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/profile/passkeys/name` | `server/passkeys.ts` |
 | GET | `/profile/passkeys/ready` | `server/passkeys.ts` |
 | POST | `/profile/password` | `server/console-auth.ts` |
+| POST | `/profile/username` | `server/console-auth.ts` |
 | GET | `/profile/vault` | `server/personal-vault.ts` |
 | POST | `/profile/vault` | `server/personal-vault.ts` |
 | POST | `/profile/vault/deposits` | `server/personal-vault.ts` |
@@ -265,6 +273,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/v1/hosts/enrollments` | `server/hosts.ts` |
 | POST | `/v1/hosts/enrollments/:id/status` | `server/hosts.ts` |
 | POST | `/v1/hosts/fleet-enroll` | `server/hosts.ts` |
+| GET | `/v1/origin` | `server/hosts.ts` |
 | GET | `/v1/hosts/self` | `server/hosts.ts` |
 | POST | `/v1/hubspot/issue-assets` | `server/service.ts` |
 | GET | `/v1/hubspot/issues/:id` | `server/service.ts` |

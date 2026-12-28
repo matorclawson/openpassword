@@ -2,11 +2,13 @@
 // offers, and calls to the tools the owner has given an agent access. The tables are its own, so an earlier release
 // opens the vault as before.
 import type { DatabaseSync } from 'node:sqlite'
-import { createHash, randomUUID } from 'node:crypto'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { canonical } from './request-digest.ts'
 import { Refusal } from './refusal.ts'
+import { approvalReason } from './approval-reason.ts'
+import { handoffPage, stoppedPage } from './mcp-handoff-page.ts'
 import { LARGE, spendLedger, type Budget } from './spend.ts'
 import { quote, STALE_AFTER, tables } from './spend-prices.ts'
 
@@ -50,6 +52,8 @@ const PAGES_MAX = 20
 const RESULT_MAX = 8 * 1048576
 // A call is checked against a tool list no older than this.
 const SNAPSHOT_AGE = 600000
+// A sign-in finished in another browser is carried back by a code that lasts this long.
+const HANDOFF_FOR = 120000
 // An approval not used within this long, and a request nobody decided, are over.
 const APPROVED_FOR = 3600000
 const PENDING_FOR = 86400000
@@ -153,9 +157,12 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   const { origin, outbound, session, seal, open, event, tx, grant, paused } = deps
   db.exec(`CREATE TABLE IF NOT EXISTS mcp_servers(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,label TEXT NOT NULL,url TEXT NOT NULL,secret TEXT NOT NULL,tools TEXT NOT NULL,listed INTEGER,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS mcp_states(id TEXT PRIMARY KEY,session TEXT NOT NULL,tenant TEXT NOT NULL,expires INTEGER NOT NULL,envelope TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mcp_handoffs(id TEXT PRIMARY KEY,state TEXT NOT NULL,expires INTEGER NOT NULL,envelope TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS mcp_grants(grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,digest TEXT NOT NULL,ask INTEGER NOT NULL,daily_cap INTEGER NOT NULL,PRIMARY KEY(grant_id,server,tool));
     CREATE TABLE IF NOT EXISTS mcp_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,arguments TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,UNIQUE(grant_id,idem));
     CREATE TABLE IF NOT EXISTS mcp_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(grant_id,server));
+    CREATE TABLE IF NOT EXISTS mcp_call_reasons(call TEXT PRIMARY KEY,reason TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mcp_call_keys(grant_id TEXT NOT NULL,idem TEXT NOT NULL,call TEXT NOT NULL,PRIMARY KEY(grant_id,idem));
     CREATE TABLE IF NOT EXISTS mcp_budget_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,amount_microusd INTEGER,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,PRIMARY KEY(grant_id,server))`)
   const spend = spendLedger(db)
   // A call that was on its way when the broker stopped has no known outcome. Its reservation stays.
@@ -713,7 +720,10 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
         const unpriced =
           spend.live(spend.latest(String(grant_id), String(c.server_id))) &&
           quote(String(url), String(c.tool), args, spend.rate(String(c.server_id)), Date.now()) === null
-        return same ? [{ ...c, id: String(c.id), server_id: String(c.server_id), arguments: args, ...(unpriced ? { unpriced } : {}) }] : []
+        // A call that was waiting before reasons were asked for has none.
+        const said = db.prepare('SELECT reason FROM mcp_call_reasons WHERE call=?').get(String(c.id))
+        const reason = said ? String(open(String(said.reason), String(c.id) + '/reason')) : undefined
+        return same ? [{ ...c, id: String(c.id), server_id: String(c.server_id), arguments: args, ...(reason ? { reason } : {}), ...(unpriced ? { unpriced } : {}) }] : []
       })
   }
   api.post('/admin/mcp/:id/asks/:grant/refuse', async (r) => {
@@ -759,6 +769,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
           tool: z.string().min(1).max(128),
           arguments: z.record(z.string(), z.unknown()),
           idempotency_key: z.string().min(1).max(200),
+          reason: z.string().max(2000).optional(),
         })
         .strict()
         .parse(r.body)
@@ -766,20 +777,39 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     const { row, given } = granted(g, b.server_id, b.tool)
     const hash = hashed(canonical([b.server_id, b.tool, given.digest, b.arguments]))
     const find = () =>
-      db.prepare('SELECT * FROM mcp_calls WHERE grant_id=? AND idem=?').get(g.id, b.idempotency_key) as
+      db
+        .prepare('SELECT * FROM mcp_calls WHERE grant_id=? AND (idem=? OR id IN (SELECT call FROM mcp_call_keys WHERE grant_id=? AND idem=?))')
+        .get(g.id, b.idempotency_key, g.id, b.idempotency_key) as
         | Record<string, any>
         | undefined
     let call = find()
     if (call && call.hash !== hash) fail(409, 'This key was used for another request')
     const now = () => terms(g.id, b.server_id, String(row.url), b.tool, b.arguments, granted(g, b.server_id, b.tool).given.ask)
     const asks = now().ask
+    // The key lives in the memory of the computer's process, and a restart loses it. The same call asked again under a
+    // new key takes over the one not yet sent, so the owner's approval of it is used. The claim below still sends it once.
+    if (!call && asks) {
+      const earlier = db
+        .prepare(
+          "SELECT id FROM mcp_calls WHERE grant_id=? AND hash=? AND state IN ('approved','pending') ORDER BY state,created DESC LIMIT 1",
+        )
+        .get(g.id, hash)
+      if (earlier) {
+        // Both keys stand for the call from here on, so a late retry under the first one asks for nothing new.
+        db.prepare('INSERT INTO mcp_call_keys VALUES(?,?,?)').run(g.id, b.idempotency_key, String(earlier.id))
+        call = find()
+      }
+    }
     if (!call) {
       const waiting = db
         .prepare("SELECT count(*) AS n FROM mcp_calls WHERE grant_id=? AND state='pending'")
         .get(g.id)!.n
       if (asks && Number(waiting) >= PENDING_MAX) fail(429, 'Too many calls wait for the owner')
       const id = 'mcpcall_' + randomUUID()
+      // Checked before anything is recorded: a call without a reason never reaches the owner.
+      const reason = asks ? approvalReason(b.reason) : undefined
       tx(() => {
+        if (reason !== undefined) db.prepare('INSERT INTO mcp_call_reasons VALUES(?,?)').run(id, seal(reason, id + '/reason'))
         db.prepare('INSERT INTO mcp_calls VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL)').run(
           id,
           g.tenant,
@@ -802,7 +832,12 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     if (call.state === 'pending') return reply.code(202).send(done('pending'))
     // Asking is now required of a call recorded before it was.
     if (call.state === 'new' && asks) {
-      db.prepare("UPDATE mcp_calls SET state='pending' WHERE id=? AND state='new'").run(String(call.id))
+      const id = String(call.id),
+        reason = approvalReason(b.reason)
+      tx(() => {
+        db.prepare('INSERT OR REPLACE INTO mcp_call_reasons VALUES(?,?)').run(id, seal(reason, id + '/reason'))
+        db.prepare("UPDATE mcp_calls SET state='pending' WHERE id=? AND state='new'").run(id)
+      })
       return reply.code(202).send(done('pending'))
     }
     if (!sendable()) return done(String(call.state))
@@ -1139,21 +1174,23 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     return { url: url.href }
   })
 
-  api.get('/oauth/mcp/callback', async (r, reply) => {
-    const s = owner(r)
-    const q = z
-      .object({
-        code: z.string().min(1).max(4000),
-        state: z.string().min(1).max(200),
-        iss: z.string().max(2000).optional(),
-      })
-      .parse(r.query)
+  const answered = z.object({
+    code: z.string().min(1).max(4000),
+    state: z.string().min(1).max(200),
+    iss: z.string().max(2000).optional(),
+  })
+  type Answer = z.infer<typeof answered>
+  const purge = () => db.prepare('DELETE FROM mcp_handoffs WHERE expires<=?').run(Date.now())
+
+  // Redeems a sign-in answer for the session that started it, once, and stores the connection.
+  async function redeem(r: FastifyRequest, s: ReturnType<typeof owner>, q: Answer) {
     const key = hashed(q.state)
     const row = db
       .prepare('SELECT * FROM mcp_states WHERE id=? AND session=? AND tenant=? AND expires>?')
       .get(key, s.token, s.tenant, Date.now())
     if (!row || !db.prepare('DELETE FROM mcp_states WHERE id=?').run(key).changes)
       fail(400, 'Authorization expired')
+    db.prepare('DELETE FROM mcp_handoffs WHERE state=?').run(key)
     const b = open(String(row!.envelope), key)
     if (q.iss === undefined ? b.iss_required : q.iss !== b.issuer)
       fail(400, 'The answer came from another authorization server')
@@ -1187,7 +1224,86 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     })
     // The connection stands if the list cannot be read now: it can be read again from the console.
     await snapshot(id).catch(() => r.log.warn('Remote MCP tool list not read'))
+    return id
+  }
+
+  // A browser is at the other end of the callback, so what it gets is a page.
+  const page = (reply: FastifyReply, status: number, sent: { html: string; policy: string }) =>
+    reply
+      .code(status)
+      .type('text/html; charset=utf-8')
+      .header('Content-Security-Policy', sent.policy)
+      .header('Referrer-Policy', 'no-referrer')
+      .send(sent.html)
+
+  // The sign-in may end in a browser that is not unlocked, or unlocked as someone else: another profile, another
+  // computer. That browser cannot finish it. It is given a short code to carry to where it was started, which is
+  // worth nothing without that session.
+  function handoff(q: Answer, state: string, expires: number) {
+    purge()
+    db.prepare('DELETE FROM mcp_handoffs WHERE state=?').run(state)
+    const until = Math.min(Date.now() + HANDOFF_FOR, expires)
+    for (;;) {
+      const code = randomBytes(3).toString('hex'),
+        id = hashed(code)
+      const taken = db
+        .prepare('INSERT OR IGNORE INTO mcp_handoffs VALUES(?,?,?,?)')
+        .run(id, state, until, seal(q, 'mcp-handoff/' + id + '/' + state))
+      if (taken.changes) return code
+    }
+  }
+
+  api.get('/oauth/mcp/callback', async (r, reply) => {
+    const q = answered.safeParse(r.query)
+    const started =
+      q.success &&
+      db.prepare('SELECT session,tenant,expires FROM mcp_states WHERE id=? AND expires>?').get(hashed(q.data.state), Date.now())
+    if (!q.success || !started) return page(reply, 400, stoppedPage())
+    let s: ReturnType<typeof owner> | undefined
+    try {
+      s = owner(r)
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+    }
+    if (!s || s.token !== started.session || s.tenant !== started.tenant)
+      return page(reply, 200, handoffPage(handoff(q.data, hashed(q.data.state), Number(started.expires))))
+    let id: string
+    try {
+      id = await redeem(r, s, q.data)
+    } catch (error) {
+      const status = error instanceof Refusal ? error.statusCode : 500
+      r.log.warn('Remote MCP sign-in not finished (' + status + ')')
+      return page(reply, status, stoppedPage())
+    }
     return reply.redirect(origin + '/vault/' + encodeURIComponent(id))
+  })
+
+  // What the person brings back from the other browser: the short code, or the whole address it ended on.
+  api.post('/admin/mcp/complete', async (r) => {
+    const s = owner(r),
+      given = z.object({ answer: z.string().trim().min(1).max(8000) }).strict().parse(r.body).answer
+    purge()
+    let q: Answer
+    if (/^[0-9a-f]{6}$/i.test(given)) {
+      const id = hashed(given.toLowerCase())
+      // Only the session that started the sign-in may spend its code.
+      const row = db
+        .prepare(
+          'SELECT h.state,h.envelope FROM mcp_handoffs h JOIN mcp_states m ON m.id=h.state WHERE h.id=? AND m.session=? AND m.tenant=? AND m.expires>?',
+        )
+        .get(id, s.token, s.tenant, Date.now())
+      if (!row || !db.prepare('DELETE FROM mcp_handoffs WHERE id=?').run(id).changes)
+        fail(400, 'That code has expired, was used, or belongs to a sign-in started elsewhere')
+      q = answered.parse(open(String(row!.envelope), 'mcp-handoff/' + id + '/' + String(row!.state)))
+    } else {
+      const url = URL.canParse(given) ? new URL(given) : undefined
+      const parsed = answered.safeParse(Object.fromEntries(url?.searchParams ?? []))
+      if (!url || url.origin + url.pathname !== callback || !parsed.success)
+        fail(400, 'Paste the 6-character code, or the whole address the sign-in ended on')
+      q = parsed.data!
+    }
+    const id = await redeem(r, s, q)
+    return { id, redirect: '/vault/' + encodeURIComponent(id) }
   })
 
   const target = (r: FastifyRequest) => (r.params as { id: string }).id
@@ -1202,6 +1318,8 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     tx(() => {
       // A call the ledger names stays, without its arguments: what is held or recorded for it can still be resolved.
       db.prepare("UPDATE mcp_calls SET arguments='' WHERE server=?").run(String(row.id))
+      db.prepare('DELETE FROM mcp_call_reasons WHERE call IN (SELECT id FROM mcp_calls WHERE server=?)').run(String(row.id))
+      db.prepare('DELETE FROM mcp_call_keys WHERE call IN (SELECT id FROM mcp_calls WHERE server=?)').run(String(row.id))
       db.prepare('DELETE FROM mcp_calls WHERE server=? AND id NOT IN (SELECT call_id FROM mcp_spend WHERE call_id IS NOT NULL)').run(String(row.id))
       for (const table of ['mcp_grants', 'mcp_asks', 'mcp_budget_asks', 'mcp_budgets', 'mcp_rates'])
         db.prepare('DELETE FROM ' + table + ' WHERE server=?').run(String(row.id))

@@ -289,13 +289,9 @@ export function ConsoleLogin({
                 >
                   {member ? 'Administrator sign-in' : 'Use a workspace access token'}
                 </button>
-                <details>
-                  <summary>Forgot your password?</summary>
-                  <p>
-                    Sign in with a passkey or a connected account if you set one up. There is no reset by
-                    email. A workspace member can ask the owner for a new access token.
-                  </p>
-                </details>
+                <a className="quietLink" href="/login/reset">
+                  Forgot your password?
+                </a>
               </div>
             )}
           </>
@@ -669,6 +665,30 @@ export function Profile({ request }: { request: Request }) {
             {!!linked && only && <small>Add a password or another account first.</small>}
           </div>
         ))}
+        {profile?.username && (
+          <form
+            key={profile.username}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = e.currentTarget,
+                data = Object.fromEntries(new FormData(form))
+              void act(async () => {
+                await request('profile/username', data)
+                form.reset()
+              }, 'Username changed.')
+            }}
+          >
+            <label>
+              Change username
+              <input name="username" defaultValue={profile.username} required maxLength={80} autoComplete="username" />
+            </label>
+            <label>
+              Current password
+              <input name="current_password" type="password" required autoComplete="current-password" />
+            </label>
+            <button disabled={busy}>Change username</button>
+          </form>
+        )}
         <p>A password is optional. Nothing here needs one.</p>
         <form
           onSubmit={(e) => {

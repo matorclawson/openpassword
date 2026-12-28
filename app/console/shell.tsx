@@ -81,6 +81,8 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const given = said.tenant === w?.tenant ? said.text : ''
   // A caller that ran before this page had a workspace names the one it just read.
   const GV = (text: string, tenant = w?.tenant ?? '') => setSaid({ tenant, text })
+  // The sign-in link of a connected service being added.
+  const [signIn, setSignIn] = useState('')
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null)
@@ -335,7 +337,16 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       }
       if (modal === 'item' && form.get('category') === 'connected_service') {
         const a = await request('admin/mcp', { label: f.label, url: f.url })
-        location.assign(a.url)
+        // Not followed at once: the account to sign in with may be in another browser.
+        setSignIn(a.url)
+        M('mcpSignin')
+        return
+      }
+      if (modal === 'mcpSignin') {
+        const a = await request('admin/mcp/complete', { answer: f.answer })
+        await load()
+        close()
+        router.push(a.redirect)
         return
       }
       if (modal === 'item') {
@@ -675,7 +686,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
       <Keys search={openSearch} />
       <Search w={w} />
       <ConsoleDialog
-        {...{ w, dialog, modal, selected, grantId, tokens, checked, asked, sourceItem, active }}
+        {...{ w, dialog, modal, signIn, selected, grantId, tokens, checked, asked, sourceItem, active }}
         {...{ busy, error, close, submit, M, S, G, C, AQ, setSourceItem }}
       />
     </div>

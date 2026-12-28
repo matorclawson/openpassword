@@ -317,6 +317,37 @@ export async function reconnect(origin: string, label: string, wait = delay) {
   }
   console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
+// The server answers at a new address. The computer's identity is filed under the address but not tied to it by the
+// server, so it is re-filed. Tokens follow it, so the new address has to be vouched for by the old one, which this
+// computer already trusts; only the operator can say that the old name no longer answers. Then the new address has to
+// know the computer. The old file is set aside, not deleted. Returns false when there was no file left to move.
+export async function moveHost(from: string, to: string, oldGone = false) {
+  if (!oldGone) {
+    const said = await new OpenPassword(from).request<{ origin?: string }>('/v1/origin').catch((e: Error) => {
+      throw Error(
+        from + ' did not say where the server is now (' + e.message + '). Nothing was moved. If that name no longer ' +
+          'answers and you know ' + to + ' is the same server, add --old-address-gone.',
+      )
+    })
+    if (said.origin !== to) throw Error(from + ' says the server is at ' + said.origin + ', not ' + to + '. Nothing was moved.')
+  }
+  const old = file(from),
+    path = file(to)
+  // Through a bridge, or on a computer already moved, there is no file of the old address: the signer in use has to be
+  // known at the new one all the same, before any token follows it there.
+  if (!existsSync(old)) {
+    await hostStatus(to)
+    return false
+  }
+  const identity = readIdentity(from)
+  const self = await new OpenPassword(to, undefined, identitySigner(identity)).request<{ host_id?: string }>('/v1/hosts/self')
+  if (self.host_id !== identity.id) throw Error(to + ' did not answer as the server that knows this computer. Nothing was moved.')
+  if (existsSync(path)) {
+    if (readIdentity(to).id !== identity.id) throw Error('This computer already has another identity for ' + to + '. Nothing was moved.')
+  } else writeFileSync(path, JSON.stringify({ id: identity.id, origin: to, key: identity.key }), { mode: 0o600, flag: 'wx', flush: true })
+  renameSync(old, old + '.moved-' + Date.now())
+  return true
+}
 // Connecting by a fleet key, with no owner's act for this computer: it writes what it asks, the holder of the fleet key
 // signs that, and the computer hands the signed statement in.
 type FleetRequest = { label: string; key: string }
@@ -425,13 +456,31 @@ export function serveHost(origin: string, socket: string) {
       server.listen(socket)
     })
   })
-  server.listen(socket, () => {
+  server.on('listening', () => {
     chmodSync(socket, 0o660)
     console.error('Host bridge ready:', socket)
   })
+  server.listen(socket)
+  // A cleaner of temporary folders can delete the socket under a running bridge, which then listens where no client can
+  // reach it. It listens again at the path. Only a missing path is acted on: whatever else is there stays.
+  const watch = setInterval(() => {
+    if (!server.listening) return
+    try {
+      lstatSync(socket)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      console.error('Host bridge socket was removed; listening again.')
+      server.close(() => {
+        if (!stopping) server.listen(socket)
+      })
+      server.closeAllConnections()
+    }
+  }, 2000)
+  watch.unref()
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {
       stopping = true
+      clearInterval(watch)
       server.close()
     })
 }

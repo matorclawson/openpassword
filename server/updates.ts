@@ -15,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { Refusal } from './refusal.ts'
@@ -265,6 +265,29 @@ export function updates(options: {
       return null
     }
   }
+  // Beside the last outcome, written by the same root unit. Absent until a release that keeps it has upgraded once.
+  function history() {
+    try {
+      const read = JSON.parse(readFileSync(join(dirname(outcome), 'upgrade-history.json'), 'utf8'))
+      // Only entries the page can show: one that is not an outcome is skipped, so it cannot take the page down.
+      const shown = (o: unknown): o is Record<string, unknown> =>
+        !!o && typeof o === 'object' && typeof (o as { state?: unknown }).state === 'string' &&
+        ['version', 'from', 'code', 'message', 'at'].every((k) => ['string', 'undefined'].includes(typeof (o as Record<string, unknown>)[k]) || (o as Record<string, unknown>)[k] === null)
+      return Array.isArray(read) ? read.filter(shown).slice(0, 20) : []
+    } catch {
+      return []
+    }
+  }
+  // The release the host's `--rollback` returns to, as the installer last published it. Said only while the release it
+  // was published with is the one running: an activation by an older installer leaves the file behind.
+  function previous(running: string | undefined) {
+    try {
+      const read = JSON.parse(readFileSync(join(dirname(outcome), 'activation.json'), 'utf8'))
+      return read.running === running && typeof read.previous === 'string' && semver.test(read.previous) ? (read.previous as string) : null
+    } catch {
+      return null
+    }
+  }
   // An outcome of `installing` older than the installer's own time limit is a worker that died, not one still at work.
   const installing = (state: Record<string, unknown> | null) =>
     state?.state === 'installing' &&
@@ -302,6 +325,8 @@ export function updates(options: {
         newer: isNewer,
         problem,
         last: state,
+        history: history(),
+        previous: previous(run.version),
         busy: staging || waiting() > 0 || installing(state),
       }
     },
