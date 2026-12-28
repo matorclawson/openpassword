@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **State moves to `ac.zeo` places.** A personal installation now keeps its command settings in `~/.config/ac.zeo/openpassword` and the rest under `~/Library/Application Support/ac.zeo.openpassword` (Linux: `~/.local/share/ac.zeo/openpassword`). Existing state keeps being used where it is, with a one-line notice, until you run `openpassword migrate-paths` with the bridge, MCP servers and server stopped; it keeps the originals under `backups/` and leaves links at the old places for older releases. Service installations are unchanged.
+
 ## 0.5.17 · 2026-12-28
 
 - **An approval is used when the agent asks again.** A call asked again after the agent's process restarted made a second request and left the approved one unused. The same call by the same agent now takes over the one not yet sent, and is still sent once.

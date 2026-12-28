@@ -31,7 +31,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { OpenPassword } from '@openpassword/client'
 import { hostProof } from '@openpassword/client/host-proof'
-import { stateDir } from '@openpassword/client/paths'
+import { personalPlace, stateDir } from '@openpassword/client/paths'
 import { reservedName, secretWaitExit } from './secret-exec.js'
 
 export const secretAccessUsage = [
@@ -212,10 +212,10 @@ type Entry = {
 const stagingLimitMs = 60000
 // Each account keeps its own, even where a whole host shares one ZEO_ROOT: a key another account could use would not
 // be an agent's own key.
-const accountDir = (env: NodeJS.ProcessEnv, tool: string) =>
-  stateDir(tool + '-' + process.getuid!(), join(homedir(), '.config/openpassword', tool), env)
-const keeperDir = (env: NodeJS.ProcessEnv) => env.OPENPASSWORD_KEEPER_HOME || accountDir(env, 'openpassword-keeper')
-const agentsDir = (env: NodeJS.ProcessEnv) => env.OPENPASSWORD_AGENT_HOME || accountDir(env, 'openpassword-agents')
+const accountDir = (env: NodeJS.ProcessEnv, place: 'keeper' | 'agents') =>
+  stateDir('openpassword-' + place + '-' + process.getuid!(), personalPlace(place, homedir()), env)
+const keeperDir = (env: NodeJS.ProcessEnv) => env.OPENPASSWORD_KEEPER_HOME || accountDir(env, 'keeper')
+const agentsDir = (env: NodeJS.ProcessEnv) => env.OPENPASSWORD_AGENT_HOME || accountDir(env, 'agents')
 
 function ledger(env: NodeJS.ProcessEnv) {
   const dir = keeperDir(env)

@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 // Whether a place already holds state: anything there but an empty directory, or entries named in `others` (which
@@ -66,4 +66,68 @@ export function stateDir(
         'or name the place explicitly',
     )
   return inEarlier ? earlier : place
+}
+
+// The places a person's own installation keeps state: the ac.zeo ones, and where earlier releases kept it. Service
+// installations name their places with OPENPASSWORD_HOME and the like, and are not moved by this.
+export type Place = 'cli' | 'hosts' | 'keeper' | 'agents' | 'server'
+export function places(home: string, platform: string = process.platform) {
+  const config = join(home, '.config/ac.zeo/openpassword'),
+    state =
+      platform === 'darwin'
+        ? join(home, 'Library/Application Support/ac.zeo.openpassword')
+        : join(home, '.local/share/ac.zeo/openpassword'),
+    old = join(home, '.config/openpassword')
+  // In the order they are moved: what sits inside the CLI's earlier place goes before the CLI's own.
+  const all: Record<Place, { now: string; earlier: string }> = {
+    hosts: { now: join(state, 'hosts'), earlier: join(old, 'hosts') },
+    keeper: { now: join(state, 'openpassword-keeper'), earlier: join(old, 'openpassword-keeper') },
+    agents: { now: join(state, 'openpassword-agents'), earlier: join(old, 'openpassword-agents') },
+    cli: { now: config, earlier: old },
+    server: { now: join(state, 'server'), earlier: join(home, '.openpassword') },
+  }
+  return { config, state, all }
+}
+
+// What in a place is not its state: the other tools' folders inside the CLI's, and a bridge's socket and lock.
+export const notState = (place: Place, entry: string) =>
+  /\.sock(\.lock)?$/.test(entry) || (place === 'cli' && /^(hosts|openpassword-keeper|openpassword-agents)$/.test(entry))
+
+export const holds = (place: Place, path: string) => {
+  try {
+    return readdirSync(path).some((entry) => !notState(place, entry))
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ENOENT'
+  }
+}
+
+const same = (a: string, b: string) => {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
+}
+
+// Which of the two places to use. State only in the earlier one is used where it is, with a word about moving it; state
+// in both cannot be told apart and is refused. A link left by `migrate-paths` makes them one place.
+let told = false
+export function personalPlace(
+  place: Place,
+  home: string,
+  platform: string = process.platform,
+  say: (line: string) => void = (line) => {
+    if (!told) console.error(line)
+    told = true
+  },
+): string {
+  const { now, earlier } = places(home, platform).all[place]
+  if (!holds(place, earlier) || same(earlier, now)) return now
+  if (holds(place, now))
+    throw Error(
+      `openpassword state exists in both ${earlier} and ${now}; keep one of them (move or remove the other), ` +
+        'or name the place explicitly',
+    )
+  say('openpassword: state is still in ' + earlier + '. Move it with `openpassword migrate-paths`.')
+  return earlier
 }
