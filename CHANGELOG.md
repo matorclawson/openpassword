@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **State moves to `ac.zeo` places.** A personal installation now keeps its command settings in `~/.config/ac.zeo/openpassword` and the rest under `~/Library/Application Support/ac.zeo.openpassword` (Linux: `~/.local/share/ac.zeo/openpassword`). Existing state keeps being used where it is, with a one-line notice, until you run `openpassword migrate-paths` with the bridge, MCP servers and server stopped; it keeps the originals under `backups/` and leaves links at the old places for older releases. Service installations are unchanged.
+- **State moves to `ac.zeo` places.** A personal installation now keeps its command settings in `~/.config/ac.zeo/openpassword` and the rest under `~/Library/Application Support/ac.zeo.openpassword` (Linux: `~/.local/share/ac.zeo/openpassword`). Existing state keeps being used where it is, with a one-line notice, until you run `openpassword migrate-paths` with the bridge, MCP servers and server stopped. It first keeps a checked copy under `backups/`, then moves each folder and leaves a link at its old place, so older releases still find it. Service installations are unchanged.
 
 ## 0.5.17 · 2026-12-28
 

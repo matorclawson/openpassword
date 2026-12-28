@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { personalPlace, places } from '../packages/client/paths.ts'
 import { migratePaths } from '../packages/cli/migrate-paths.ts'
 import { claimEngineOwner } from '../server/engines.ts'
@@ -54,7 +55,12 @@ test('nothing moves while something uses the state, or when both places hold it'
     { all } = places(h)
   put(join(all.server.earlier, 'master.key'), 'key')
   put(join(all.cli.earlier, 'devices.sqlite'), 'tokens')
-  for (const command of ['node /home/a/.local/bin/openpassword host serve', 'node /opt/openpassword-cli.cjs mcp'])
+  for (const command of [
+    'node /home/a/.local/bin/openpassword host serve',
+    'node /opt/openpassword-cli.cjs mcp',
+    'node packages/cli/dist/index.js host serve',
+    'node dist/index.js secret keeper',
+  ])
     assert.throws(() => migratePaths(h, {}, [command]), /Stop this first/)
   const lock = claimEngineOwner(all.server.earlier)
   assert.throws(() => migratePaths(h, {}, []), /server is running/)
@@ -67,4 +73,64 @@ test('nothing moves while something uses the state, or when both places hold it'
   rmSync(all.cli.now, { recursive: true })
   migratePaths(h, { OPENPASSWORD_HOME: all.server.earlier }, [])
   assert.ok(!lstatSync(all.server.earlier).isSymbolicLink())
+})
+
+test('a lock held in any moved folder stops the move', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.keeper.earlier, 'files.sqlite'), '')
+  const lock = new DatabaseSync(join(all.keeper.earlier, 'keeper.lock'))
+  lock.exec('BEGIN EXCLUSIVE')
+  assert.throws(() => migratePaths(h, {}, []), /keeper\.lock is in use/)
+  lock.close()
+  assert.equal(migratePaths(h, {}, []).length, 1)
+})
+
+test('a file opened before the move is still the live one after it', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.cli.earlier, 'log'), 'before')
+  const open = openSync(join(all.cli.earlier, 'log'), 'a')
+  migratePaths(h, {}, [])
+  writeSync(open, ' after')
+  closeSync(open)
+  assert.equal(readFileSync(join(all.cli.now, 'log'), 'utf8'), 'before after')
+})
+
+test('a folder named by its variable inside the CLI place stays reachable under that name', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.cli.earlier, 'devices.sqlite'), '')
+  put(join(all.keeper.earlier, 'ledger'), 'kept')
+  migratePaths(h, { OPENPASSWORD_KEEPER_HOME: all.keeper.earlier }, [])
+  assert.equal(readFileSync(join(all.keeper.earlier, 'ledger'), 'utf8'), 'kept')
+})
+
+test('a move that cannot finish leaves the one live copy where it was', (t) => {
+  const h = home(t),
+    { all, state } = places(h)
+  put(join(all.server.earlier, 'master.key'), 'key')
+  mkdirSync(join(state, 'backups'), { recursive: true })
+  chmodSync(h, 0o500)
+  try {
+    assert.throws(() => migratePaths(h, {}, []), /was not moved/)
+  } finally {
+    chmodSync(h, 0o700)
+  }
+  assert.ok(!existsSync(all.server.now))
+  assert.deepEqual(readdirSync(join(state, 'backups')), [])
+  assert.equal(personalPlace('server', h, process.platform, quiet), all.server.earlier)
+})
+
+test('a relative link out of its folder is refused; one inside it keeps working', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.server.earlier, 'master.key'), 'key')
+  put(join(h, 'elsewhere'), 'other')
+  symlinkSync('../elsewhere', join(all.server.earlier, 'out'))
+  assert.throws(() => migratePaths(h, {}, []), /relative link out of its folder/)
+  rmSync(join(all.server.earlier, 'out'))
+  symlinkSync('master.key', join(all.server.earlier, 'in'))
+  migratePaths(h, {}, [])
+  assert.equal(readFileSync(join(all.server.now, 'in'), 'utf8'), 'key')
 })

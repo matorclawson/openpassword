@@ -1,11 +1,13 @@
-// `openpassword migrate-paths`: moves a person's own state to the ac.zeo places. Each place is copied, the copy checked
-// file by file, the original kept under backups, and a link left where it was, so an older release still finds it.
+// `openpassword migrate-paths`: moves a person's own state to the ac.zeo places. Each place is first copied under
+// backups and the copy checked file by file; then the folder itself is renamed to its new place and a link left where
+// it was, so an older release still finds it. The files are never duplicated as live state: a process that opened one
+// before the rename goes on writing to the same file.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { holds, notState, places, type Place } from '@openpassword/client/paths'
+import { holds, places, type Place } from '@openpassword/client/paths'
 
 // The commands of other openpassword processes of this account that keep state open.
 export function runningNow(): string[] {
@@ -16,40 +18,68 @@ export function runningNow(): string[] {
       return pid && Number(pid) !== process.pid ? [command] : []
     })
 }
-const busy = /openpassword\S*\s+(host\s+(serve|proxy)|mcp|secret\s+keeper)\b/
+// The installed command, and the workspace's own entry point.
+const busy = /(openpassword\S*|cli\/(dist\/)?index\.[jt]s|(^|\s)(\.\/)?dist\/index\.js)\s+(host\s+(serve|proxy)|mcp|secret\s+keeper)\b/
 
-// Whether a broker holds the vault in this folder.
-function brokerOn(dir: string) {
-  if (!existsSync(join(dir, 'engine-owner.sqlite'))) return false
-  const lock = new DatabaseSync(join(dir, 'engine-owner.sqlite'))
+const at = (path: string) => {
   try {
-    lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; ROLLBACK')
-    return false
+    return lstatSync(path)
   } catch {
-    return true
-  } finally {
-    lock.close()
+    return undefined
   }
 }
 
-// Every file under a folder with its digest, to tell that a copy is whole. Sockets and locks are not state.
-function contents(place: Place, root: string, under = ''): string[] {
+// Every entry under a folder, folders before what they hold, leaving out the folders in `skip`.
+function walk(root: string, skip: string[] = [], under = ''): string[] {
   return readdirSync(join(root, under))
-    .filter((entry) => under || !notState(place, entry))
     .sort()
     .flatMap((entry) => {
-      const path = join(under, entry),
-        is = lstatSync(join(root, path))
-      if (is.isDirectory()) return contents(place, root, path)
-      return is.isFile() ? [path + ' ' + createHash('sha256').update(readFileSync(join(root, path))).digest('hex')] : []
+      const path = join(under, entry)
+      if (skip.includes(path)) return []
+      return lstatSync(join(root, path)).isDirectory() ? [path, ...walk(root, skip, path)] : [path]
     })
 }
 
-const linked = (path: string) => {
+// What a folder holds, to tell that a copy is whole: each file with its digest, each link with its target.
+const contents = (root: string) =>
+  walk(root).flatMap((path) => {
+    const full = join(root, path),
+      is = lstatSync(full)
+    if (is.isDirectory()) return [path + '/']
+    if (is.isSymbolicLink()) return [path + ' -> ' + readlinkSync(full)]
+    return is.isFile() ? [path + ' ' + createHash('sha256').update(readFileSync(full)).digest('hex')] : []
+  })
+
+// Whether another process holds this database or lock file. A file that is neither is held by nobody.
+function held(path: string) {
+  let lock: DatabaseSync | undefined
   try {
-    return lstatSync(path).isSymbolicLink()
-  } catch {
+    lock = new DatabaseSync(path)
+    lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; ROLLBACK')
     return false
+  } catch (e) {
+    const { errcode } = e as { errcode?: number }
+    return errcode !== undefined && [5, 6].includes(errcode & 255)
+  } finally {
+    lock?.close()
+  }
+}
+
+// What stands against moving a folder: a link that would lead elsewhere from the new place, or a file in use.
+function check(root: string, skip: string[]) {
+  for (const path of walk(root, skip)) {
+    const full = join(root, path),
+      is = lstatSync(full)
+    if (is.isSymbolicLink()) {
+      const target = readlinkSync(full),
+        leads = resolve(dirname(full), target)
+      if (!isAbsolute(target) && leads !== root && !leads.startsWith(root + sep))
+        throw Error(full + ' is a relative link out of its folder and would break. Make it absolute first. Nothing was moved.')
+    } else if (is.isFile() && /\.(sqlite|lock)$/.test(path) && held(full))
+      throw Error(
+        (path === 'engine-owner.sqlite' ? 'The server is running on ' + root : full + ' is in use') +
+          '. Stop what is using it first. Nothing was moved.',
+      )
   }
 }
 
@@ -64,42 +94,55 @@ export function migratePaths(home: string, env: Record<string, string | undefine
   // Everything is checked before anything moves.
   const move = (Object.keys(all) as Place[]).filter((place) => {
     const { now, earlier } = all[place]
-    if (named[place] || linked(earlier) || !holds(place, earlier)) return false
+    if (named[place] || at(earlier)?.isSymbolicLink() || !holds(place, earlier)) return false
     if (holds(place, now)) throw Error(`State exists in both ${earlier} and ${now}. Nothing was moved; keep one of them.`)
+    if (at(now) && (!at(now)!.isDirectory() || readdirSync(now).length))
+      throw Error(now + ' is in the way. Remove it first. Nothing was moved.')
     return true
   })
   if (!move.length) return ['Nothing to move.']
   const open = running.find((command) => busy.test(command))
   if (open) throw Error('Stop this first, then run migrate-paths again: ' + open + '\nNothing was moved.')
-  if (move.includes('server') && brokerOn(all.server.earlier))
-    throw Error('The server is running on ' + all.server.earlier + '. Stop it first. Nothing was moved.')
+  // A folder inside the CLI's that moves by itself is checked by itself.
+  for (const place of move)
+    check(
+      all[place].earlier,
+      place === 'cli' ? move.filter((p) => p !== 'cli' && p !== 'server').map((p) => all[p].earlier.slice(all.cli.earlier.length + 1)) : [],
+    )
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const said: string[] = []
   for (const place of move) {
     const { now, earlier } = all[place],
       backup = join(state, 'backups', place + '-' + stamp)
-    mkdirSync(dirname(now), { recursive: true, mode: 0o700 })
-    mkdirSync(dirname(backup), { recursive: true, mode: 0o700 })
-    cpSync(earlier, now, {
-      recursive: true,
-      preserveTimestamps: true,
-      verbatimSymlinks: true,
-      filter: (from) =>
-        !(dirname(from) === earlier && notState(place, from.slice(earlier.length + 1))) && !lstatSync(from).isSocket(),
-    })
-    if (contents(place, earlier).join('\n') !== contents(place, now).join('\n')) {
-      rmSync(now, { recursive: true, force: true })
-      throw Error('The copy of ' + earlier + ' did not match it. It was left where it is.')
+    try {
+      mkdirSync(dirname(now), { recursive: true, mode: 0o700 })
+      mkdirSync(dirname(backup), { recursive: true, mode: 0o700 })
+      cpSync(earlier, backup, {
+        recursive: true,
+        preserveTimestamps: true,
+        verbatimSymlinks: true,
+        filter: (from) => !lstatSync(from).isSocket(),
+      })
+      if (contents(earlier).join('\n') !== contents(backup).join('\n')) throw Error('it changed while it was copied')
+      renameSync(earlier, now)
+      try {
+        symlinkSync(now, earlier)
+      } catch (e) {
+        renameSync(now, earlier)
+        throw e
+      }
+    } catch (e) {
+      // The copy is kept only when the folder itself could not be put back.
+      if (at(earlier)) rmSync(backup, { recursive: true, force: true })
+      throw Error([...said, earlier + ' was not moved: ' + (e as Error).message].join('\n'))
     }
-    renameSync(earlier, backup)
-    symlinkSync(now, earlier)
-    said.push('Moved ' + earlier + ' to ' + now + ' (the original is in ' + backup + ').')
+    said.push('Moved ' + earlier + ' to ' + now + ' (a copy as it was is in ' + backup + ').')
   }
   // The folders that sat inside the CLI's earlier place are reached through its link.
   if (move.includes('cli'))
     for (const place of ['hosts', 'keeper', 'agents'] as const) {
       const inside = join(all.cli.now, place === 'hosts' ? 'hosts' : 'openpassword-' + place)
-      if (existsSync(all[place].now) && !linked(inside) && !existsSync(inside)) symlinkSync(all[place].now, inside)
+      if (at(all[place].now) && !at(inside)) symlinkSync(all[place].now, inside)
     }
   return said
 }
