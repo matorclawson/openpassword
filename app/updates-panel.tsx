@@ -21,16 +21,18 @@ type Check = {
   } | null
   newer: boolean
   problem: string
-  last: {
-    state: string
-    version?: string | null
-    from?: string
-    signed?: boolean
-    code?: string
-    message?: string
-    at?: string
-  } | null
+  last: Outcome | null
+  history?: Outcome[]
   busy: boolean
+}
+type Outcome = {
+  state: string
+  version?: string | null
+  from?: string
+  signed?: boolean
+  code?: string
+  message?: string
+  at?: string
 }
 const states: Record<string, string> = {
   installing: 'Installing',
@@ -49,6 +51,20 @@ const reasons: Record<string, string> = {
   trust: 'the trust key file is not protected',
   installer: 'the installer stopped',
   error: 'an unexpected error',
+}
+
+function Line({ of }: { of: Outcome }) {
+  return (
+    <>
+      {states[of.state] ?? of.state}
+      {of.version ? ' · v' + of.version : ''}
+      {of.from ? ' from v' + of.from : ''}
+      {of.signed === false ? ' · unsigned' : ''}
+      {of.code ? ' · ' + (reasons[of.code] ?? of.code) : ''}
+      {of.at ? ' · ' + of.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
+      {of.state === 'failed' && of.message ? <small> · {of.message}</small> : null}
+    </>
+  )
 }
 
 export function UpdatesPanel({ request, owner }: { request: Request; owner: boolean }) {
@@ -153,6 +169,8 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
     }
   }
   const last = check.last
+  // The newest entry is the last upgrade, shown above; while one installs, every entry is earlier.
+  const earlier = (check.history ?? []).filter((o) => o.at !== last?.at)
   return (
     <>
       {heading}
@@ -225,16 +243,22 @@ export function UpdatesPanel({ request, owner }: { request: Request; owner: bool
         <h2>Last upgrade</h2>
         {last ? (
           <p>
-            {states[last.state] ?? last.state}
-            {last.version ? ' · v' + last.version : ''}
-            {last.from ? ' from v' + last.from : ''}
-            {last.signed === false ? ' · unsigned' : ''}
-            {last.code ? ' · ' + (reasons[last.code] ?? last.code) : ''}
-            {last.at ? ' · ' + last.at.slice(0, 16).replace('T', ' ') + ' UTC' : ''}
-            {last.state === 'failed' && last.message ? <small> · {last.message}</small> : null}
+            <Line of={last} />
           </p>
         ) : (
           <p>None yet.</p>
+        )}
+        {earlier.length > 0 && (
+          <details>
+            <summary>Earlier upgrades</summary>
+            <ul>
+              {earlier.map((o, i) => (
+                <li key={i}>
+                  <Line of={o} />
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </section>
     </>

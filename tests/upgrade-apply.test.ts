@@ -345,3 +345,16 @@ test('the spool is opened without following a link, and its owner is read from w
   symlinkSync(w.paths.spool, link)
   assert.throws(() => openSpool(link), /not a plain directory/)
 })
+
+test('finished upgrades are kept newest first, at most twenty, and a damaged history stops nothing', (t) => {
+  const w = world(t)
+  const history = () => JSON.parse(readFileSync(join(w.paths.state, 'upgrade-history.json'), 'utf8'))
+  mkdirSync(w.paths.state, { recursive: true })
+  writeFileSync(join(w.paths.state, 'upgrade-history.json'), 'not json')
+  assert.equal(apply(w.paths, w.request('0.6.0')).state, 'installed')
+  assert.deepEqual(history().map((o: { state: string; version: string }) => [o.state, o.version]), [['installed', '0.6.0']])
+  for (let i = 0; i < 21; i++) apply(w.paths, w.request('0.5.' + i, {}, 'old.json'))
+  assert.equal(history().length, 20)
+  assert.equal(history()[0].version, '0.5.20')
+  assert.ok(history().every((o: { state: string }) => o.state !== 'installing'))
+})

@@ -15,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { Refusal } from './refusal.ts'
@@ -265,6 +265,15 @@ export function updates(options: {
       return null
     }
   }
+  // Beside the last outcome, written by the same root unit. Absent until a release that keeps it has upgraded once.
+  function history() {
+    try {
+      const read = JSON.parse(readFileSync(join(dirname(outcome), 'upgrade-history.json'), 'utf8'))
+      return Array.isArray(read) ? (read as Record<string, unknown>[]).slice(0, 20) : []
+    } catch {
+      return []
+    }
+  }
   // An outcome of `installing` older than the installer's own time limit is a worker that died, not one still at work.
   const installing = (state: Record<string, unknown> | null) =>
     state?.state === 'installing' &&
@@ -302,6 +311,7 @@ export function updates(options: {
         newer: isNewer,
         problem,
         last: state,
+        history: history(),
         busy: staging || waiting() > 0 || installing(state),
       }
     },
