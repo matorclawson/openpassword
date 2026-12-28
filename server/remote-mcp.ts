@@ -158,6 +158,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     CREATE TABLE IF NOT EXISTS mcp_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,server TEXT NOT NULL,tool TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,arguments TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,UNIQUE(grant_id,idem));
     CREATE TABLE IF NOT EXISTS mcp_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(grant_id,server));
     CREATE TABLE IF NOT EXISTS mcp_call_reasons(call TEXT PRIMARY KEY,reason TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mcp_call_keys(grant_id TEXT NOT NULL,idem TEXT NOT NULL,call TEXT NOT NULL,PRIMARY KEY(grant_id,idem));
     CREATE TABLE IF NOT EXISTS mcp_budget_asks(grant_id TEXT NOT NULL,server TEXT NOT NULL,amount_microusd INTEGER,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,PRIMARY KEY(grant_id,server))`)
   const spend = spendLedger(db)
   // A call that was on its way when the broker stopped has no known outcome. Its reservation stays.
@@ -772,13 +773,29 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     const { row, given } = granted(g, b.server_id, b.tool)
     const hash = hashed(canonical([b.server_id, b.tool, given.digest, b.arguments]))
     const find = () =>
-      db.prepare('SELECT * FROM mcp_calls WHERE grant_id=? AND idem=?').get(g.id, b.idempotency_key) as
+      db
+        .prepare('SELECT * FROM mcp_calls WHERE grant_id=? AND (idem=? OR id IN (SELECT call FROM mcp_call_keys WHERE grant_id=? AND idem=?))')
+        .get(g.id, b.idempotency_key, g.id, b.idempotency_key) as
         | Record<string, any>
         | undefined
     let call = find()
     if (call && call.hash !== hash) fail(409, 'This key was used for another request')
     const now = () => terms(g.id, b.server_id, String(row.url), b.tool, b.arguments, granted(g, b.server_id, b.tool).given.ask)
     const asks = now().ask
+    // The key lives in the memory of the computer's process, and a restart loses it. The same call asked again under a
+    // new key takes over the one not yet sent, so the owner's approval of it is used. The claim below still sends it once.
+    if (!call && asks) {
+      const earlier = db
+        .prepare(
+          "SELECT id FROM mcp_calls WHERE grant_id=? AND hash=? AND state IN ('approved','pending') ORDER BY state,created DESC LIMIT 1",
+        )
+        .get(g.id, hash)
+      if (earlier) {
+        // Both keys stand for the call from here on, so a late retry under the first one asks for nothing new.
+        db.prepare('INSERT INTO mcp_call_keys VALUES(?,?,?)').run(g.id, b.idempotency_key, String(earlier.id))
+        call = find()
+      }
+    }
     if (!call) {
       const waiting = db
         .prepare("SELECT count(*) AS n FROM mcp_calls WHERE grant_id=? AND state='pending'")
@@ -1217,6 +1234,7 @@ export function remoteMcp(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       // A call the ledger names stays, without its arguments: what is held or recorded for it can still be resolved.
       db.prepare("UPDATE mcp_calls SET arguments='' WHERE server=?").run(String(row.id))
       db.prepare('DELETE FROM mcp_call_reasons WHERE call IN (SELECT id FROM mcp_calls WHERE server=?)').run(String(row.id))
+      db.prepare('DELETE FROM mcp_call_keys WHERE call IN (SELECT id FROM mcp_calls WHERE server=?)').run(String(row.id))
       db.prepare('DELETE FROM mcp_calls WHERE server=? AND id NOT IN (SELECT call_id FROM mcp_spend WHERE call_id IS NOT NULL)').run(String(row.id))
       for (const table of ['mcp_grants', 'mcp_asks', 'mcp_budget_asks', 'mcp_budgets', 'mcp_rates'])
         db.prepare('DELETE FROM ' + table + ' WHERE server=?').run(String(row.id))
