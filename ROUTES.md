@@ -71,7 +71,6 @@ In `next.config.ts`: the path on the web server, and the path the broker receive
 | `/.well-known/openpassword-delegation-keys.json` | `/.well-known/openpassword-delegation-keys.json` |
 
 ## Broker endpoints
-
 The paths as the broker registers them: `/admin/items` below is `/api/admin/items` in a browser.
 
 | Method | Path | Handler |
@@ -83,6 +82,10 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | GET | `/admin/activity` | `server/service.ts` |
 | DELETE | `/admin/activity-token` | `server/activity-feed.ts` |
 | POST | `/admin/activity-token` | `server/activity-feed.ts` |
+| GET | `/admin/apis` | `server/http-api.ts` |
+| POST | `/admin/apis` | `server/http-api.ts` |
+| DELETE | `/admin/apis/:id` | `server/http-api.ts` |
+| POST | `/admin/apis/:id` | `server/http-api.ts` |
 | POST | `/admin/approvals/:id` | `server/service.ts` |
 | GET | `/admin/apps` | `server/delegation.ts` |
 | POST | `/admin/apps` | `server/delegation.ts` |
