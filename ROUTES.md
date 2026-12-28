@@ -265,6 +265,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/v1/hosts/enrollments` | `server/hosts.ts` |
 | POST | `/v1/hosts/enrollments/:id/status` | `server/hosts.ts` |
 | POST | `/v1/hosts/fleet-enroll` | `server/hosts.ts` |
+| GET | `/v1/origin` | `server/hosts.ts` |
 | GET | `/v1/hosts/self` | `server/hosts.ts` |
 | POST | `/v1/hubspot/issue-assets` | `server/service.ts` |
 | GET | `/v1/hubspot/issues/:id` | `server/service.ts` |

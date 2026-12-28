@@ -318,9 +318,19 @@ export async function reconnect(origin: string, label: string, wait = delay) {
   console.log('This computer is still connected to ' + origin + '. Nothing to reconnect.')
 }
 // The server answers at a new address. The computer's identity is filed under the address but not tied to it by the
-// server, so it is re-filed once the server at the new address has answered to it. The old file is kept beside, set
-// aside, and nothing is written unless that answer came. Returns false when there was nothing left to move.
-export async function moveHost(from: string, to: string) {
+// server, so it is re-filed. Tokens follow it, so the new address has to be vouched for by the old one, which this
+// computer already trusts; only the operator can say that the old name no longer answers. Then the new address has to
+// know the computer. The old file is set aside, not deleted. Returns false when there was no file left to move.
+export async function moveHost(from: string, to: string, oldGone = false) {
+  if (!oldGone) {
+    const said = await new OpenPassword(from).request<{ origin?: string }>('/v1/origin').catch((e: Error) => {
+      throw Error(
+        from + ' did not say where the server is now (' + e.message + '). Nothing was moved. If that name no longer ' +
+          'answers and you know ' + to + ' is the same server, add --old-address-gone.',
+      )
+    })
+    if (said.origin !== to) throw Error(from + ' says the server is at ' + said.origin + ', not ' + to + '. Nothing was moved.')
+  }
   const old = file(from),
     path = file(to)
   // Through a bridge, or on a computer already moved, there is no file of the old address: the signer in use has to be
@@ -330,7 +340,8 @@ export async function moveHost(from: string, to: string) {
     return false
   }
   const identity = readIdentity(from)
-  await new OpenPassword(to, undefined, identitySigner(identity)).request('/v1/hosts/self')
+  const self = await new OpenPassword(to, undefined, identitySigner(identity)).request<{ host_id?: string }>('/v1/hosts/self')
+  if (self.host_id !== identity.id) throw Error(to + ' did not answer as the server that knows this computer. Nothing was moved.')
   if (existsSync(path)) {
     if (readIdentity(to).id !== identity.id) throw Error('This computer already has another identity for ' + to + '. Nothing was moved.')
   } else writeFileSync(path, JSON.stringify({ id: identity.id, origin: to, key: identity.key }), { mode: 0o600, flag: 'wx', flush: true })

@@ -104,6 +104,12 @@ test(
     // The server moves to another address: the computer and its agent access follow without pairing again.
     // Agents sign through the bridge, which signs what it is handed; the move itself reads the identity file.
     const moved = { ...env, OPENPASSWORD_BROKER: 'http://localhost:' + port }
+    // While the old address says the server is there, nothing follows to another.
+    const early = spawn(process.execPath, ['packages/cli/dist/index.js', 'host', 'move', origin], { env: moved })
+    let refused = ''
+    early.stderr.on('data', (chunk) => (refused += chunk))
+    assert.equal((await once(early, 'close'))[0], 1)
+    assert.match(refused, /says the server is at .* Nothing was moved/)
     await api.close()
     const there = service(dir, moved.OPENPASSWORD_BROKER)
     await there.listen({ port, host: '127.0.0.1' })

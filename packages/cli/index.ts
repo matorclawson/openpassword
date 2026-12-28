@@ -3,7 +3,7 @@ import { enroll, requestConnection, reconnect, serveHost, proof, fleetRequest, f
 import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
-import { mkdirSync, existsSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, linkSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
@@ -87,9 +87,16 @@ function moveTokens(from: string, to: string) {
   }
   // The file an earlier release kept for the default profile.
   const legacy = (address: string) => join(dir, Buffer.from(address).toString('base64url') + '.json')
-  if (existsSync(legacy(from)) && !existsSync(legacy(to))) {
-    renameSync(legacy(from), legacy(to))
-    moved++
+  if (existsSync(legacy(from))) {
+    try {
+      // A link never replaces a file written meanwhile, as a rename would.
+      linkSync(legacy(from), legacy(to))
+      unlinkSync(legacy(from))
+      moved++
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      kept++
+    }
   }
   return { moved, kept }
 }
@@ -379,11 +386,11 @@ async function main() {
     }
     throw Error('The deposit expired. Nothing was added.')
   }
-  if (cmd === 'host' && args.length === 2 && args[0] === 'move') {
+  if (cmd === 'host' && args[0] === 'move' && (args.length === 2 || (args.length === 3 && args[2] === '--old-address-gone'))) {
     const from = new URL(args[1]).origin,
       to = new URL(client.origin).origin
-    if (from === to) throw Error('Set OPENPASSWORD_BROKER to the new address and name the old one: openpassword host move OLD')
-    const identity = await moveHost(from, to)
+    if (from === to) throw Error('Set OPENPASSWORD_BROKER to the new address and name the old one: openpassword host move OLD [--old-address-gone]')
+    const identity = await moveHost(from, to, args.length === 3)
     const { moved, kept } = moveTokens(from, to)
     console.error(
       (identity ? 'This computer’s identity is now filed under ' + to + '. ' : 'This computer is known at ' + to + '. ') +
@@ -677,7 +684,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host move OLD_ADDRESS | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host move OLD_ADDRESS [--old-address-gone] | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

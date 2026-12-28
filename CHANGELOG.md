@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A computer can follow the server to a new address.** With `OPENPASSWORD_BROKER` set to the new address, `openpassword host move OLD_ADDRESS` re-files the computer's identity and the agent access kept there, once the server at the new address has answered to that identity. No grant has to be given again.
+- **A computer can follow the server to a new address.** With `OPENPASSWORD_BROKER` set to the new address, `openpassword host move OLD_ADDRESS` re-files the computer's identity and the agent access kept there, once the old address confirms that the server moved there and the server at the new one knows the computer. No grant has to be given again.
 - **Updates has its own page.** **Settings → Updates** (`/settings/updates`) holds the running and latest versions and the Upgrade button; **About** keeps the version, source and API links. A browser that had followed the old redirect may keep opening About at that address until its cached redirects are cleared; the **Updates** tab works either way.
 
 ## 0.5.17 · 2026-12-28
