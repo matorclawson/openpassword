@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Parameters read as rows.** A waiting tool call shows each parameter by name, with the exact payload under **Raw payload**.
+
 - **A tool call that waits for you now says why.** An agent must give a plain-sentence reason for a call you approve; without one it is refused before it reaches you. The card shows the reason first, then the tool and its parameters. A command line older than this release cannot send a reason, so its ask-first calls are refused until it is upgraded.
 
 ## 0.5.17 · 2026-12-28

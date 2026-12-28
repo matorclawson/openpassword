@@ -4376,3 +4376,13 @@ html[data-zeo-theme='dark'] .login .spindle {
   font-size: 1.05rem;
   overflow-wrap: anywhere;
 }
+dl.arguments dd > ol {
+  margin: 0;
+  padding-left: 1.4em;
+}
+dl.arguments dd > dl.arguments {
+  margin: 0;
+}
+p.quiet {
+  color: var(--quiet);
+}
