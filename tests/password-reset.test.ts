@@ -98,3 +98,24 @@ test('an owner with no password chooses a username while resetting', async (t) =
   assert.equal((await finish({ username: 'boss' })).statusCode, 200)
   assert.equal(await b.signIn('boss', 'the-new-password'), 200)
 })
+
+test('a reset ends every other code for that account, however it was named, and a code stays with its account', async (t) => {
+  const b = await broker(t)
+  const blank = await b.begin(''),
+    named = await b.begin('boss')
+  const first = await b.reset(blank.challenge),
+    second = await b.reset(named.challenge)
+  const spend = (code: string, cookie: string, password = 'the-new-password') => b.post('/auth/reset/finish', { code, password }, cookie)
+  assert.equal((await spend(first.code, blank.cookie)).statusCode, 200)
+  assert.equal((await spend(second.code, named.cookie, 'a-third-password')).statusCode, 403)
+
+  // The name passes to someone else between the code and its use: the code still sets the account the command named.
+  const late = await b.begin('boss'),
+    code = (await b.reset(late.challenge)).code
+  const db = new DatabaseSync(b.database)
+  db.prepare("UPDATE profile_password SET username='renamed' WHERE id='owner'").run()
+  db.prepare("INSERT INTO profile_password VALUES('other','boss','00','00')").run()
+  db.close()
+  assert.equal((await spend(code, late.cookie, 'a-third-password')).statusCode, 200)
+  assert.equal(await b.signIn('renamed', 'a-third-password'), 200)
+})

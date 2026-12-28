@@ -29,18 +29,20 @@ export function recovery(
   event: (tenant: string, action: string, subject: string) => void,
 ) {
   db.exec(
-    'CREATE TABLE IF NOT EXISTS password_resets(challenge TEXT PRIMARY KEY,browser TEXT NOT NULL,username TEXT NOT NULL,code TEXT,expires INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS password_resets(challenge TEXT PRIMARY KEY,browser TEXT NOT NULL,username TEXT NOT NULL,code TEXT,account TEXT,expires INTEGER NOT NULL)',
   )
   const cookie = (value: string, age: number) =>
     'op_reset=' + value + '; Path=/api/auth/reset; HttpOnly; SameSite=Strict; Max-Age=' + age +
     (origin.startsWith('https:') ? '; Secure' : '')
-  // No name means the owner. A member who was removed has no account to recover.
-  function account(name: string) {
+  // No name means the owner.
+  function named(name: string) {
     const found = name
       ? db.prepare('SELECT id FROM profile_password WHERE username=?').get(name)
       : db.prepare("SELECT 'owner' AS id FROM console_owner WHERE id=1").get()
-    if (!found) return
-    const id = String(found.id)
+    return found ? String(found.id) : undefined
+  }
+  // A member who was removed has no account to recover.
+  function account(id: string) {
     const password = db.prepare('SELECT username,hash FROM profile_password WHERE id=?').get(id)
     if (id === 'owner') return { id, password, tenant: 'default', role: 'owner' }
     const member = db.prepare('SELECT tenant,role FROM members WHERE id=? AND active=1').get(id)
@@ -57,7 +59,7 @@ export function recovery(
       refuse(429, 'Try again in ten minutes')
     const challenge = randomBytes(16).toString('hex'),
       browser = randomBytes(32).toString('base64url')
-    db.prepare('INSERT INTO password_resets VALUES(?,?,?,NULL,?)').run(challenge, digest(browser), b.username, Date.now() + LASTS)
+    db.prepare('INSERT INTO password_resets VALUES(?,?,?,NULL,NULL,?)').run(challenge, digest(browser), b.username, Date.now() + LASTS)
     reply.header('Set-Cookie', cookie(browser, LASTS / 1000))
     return { challenge, help }
   })
@@ -77,10 +79,12 @@ export function recovery(
     const row = db.prepare('SELECT username,code FROM password_resets WHERE challenge=?').get(b.challenge)
     if (!row) refuse(404, 'No such challenge, or it has expired')
     if (row.code) refuse(409, 'This challenge already has a code: start again in the browser')
-    const who = account(String(row.username))
+    const id = named(String(row.username))
+    const who = id ? account(id) : undefined
     if (!who) refuse(404, 'No account has that username')
     const code = randomBytes(16).toString('hex')
-    db.prepare('UPDATE password_resets SET code=? WHERE challenge=?').run(digest(code), b.challenge)
+    // The code is for this account from here on, whoever holds the name when it is spent.
+    db.prepare('UPDATE password_resets SET code=?,account=? WHERE challenge=?').run(digest(code), who.id, b.challenge)
     return {
       origin,
       username: who.password ? String(who.password.username) : null,
@@ -103,8 +107,8 @@ export function recovery(
     try {
       expire()
       const row =
-        db.prepare('SELECT challenge,username FROM password_resets WHERE browser=? AND code=?').get(digest(browser!), digest(b.code)) ?? ended()
-      const who = account(String(row.username)) ?? ended()
+        db.prepare('SELECT challenge,account FROM password_resets WHERE browser=? AND code=?').get(digest(browser!), digest(b.code)) ?? ended()
+      const who = account(String(row.account)) ?? ended()
       if (who.password) {
         db.prepare('UPDATE profile_password SET salt=?,hash=? WHERE id=?').run(salt, hash, who.id)
       } else {
@@ -117,7 +121,7 @@ export function recovery(
       discardPending(db, who.id)
       if (who.id === 'owner') db.prepare('DELETE FROM sessions WHERE token NOT IN (SELECT session FROM session_members)').run()
       else db.prepare('DELETE FROM sessions WHERE token IN (SELECT session FROM session_members WHERE member=?)').run(who.id)
-      db.prepare('DELETE FROM password_resets WHERE challenge=? OR username=?').run(String(row.challenge), String(row.username))
+      db.prepare('DELETE FROM password_resets WHERE account=?').run(who.id)
       event(who.tenant, 'Password reset from the host', who.id)
       db.exec('COMMIT')
     } catch (error) {
