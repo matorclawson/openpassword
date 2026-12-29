@@ -122,9 +122,10 @@ export function unreachable(path: string, home: string): string | undefined {
   }
 }
 
-// Held shared by every process that uses a folder at its earlier place, for as long as that process lives, and
-// exclusively by `migrate-paths` while it moves folders. So nothing moves under a process that chose the earlier place,
-// and one that starts during a move waits and then chooses again. The system lets go however a process ends.
+// Held exclusively by `migrate-paths` while it moves folders. Every other process holds it shared while it chooses a
+// place, and one that chose an earlier place keeps it for as long as it lives. So nothing moves under a process using
+// an earlier place, and one that starts during a move waits for the move to finish before it chooses. The system lets
+// go however a process ends.
 export const migrationLock = (state: string) => join(state, 'migrate.lock')
 const kept = new Map<string, DatabaseSync>()
 function keepPlaces(state: string, wait: number) {
@@ -177,11 +178,23 @@ export function personalPlace(
       )
     return earlier
   }
-  let chosen = choose()
-  if (chosen === earlier) {
-    // Choose again once held: a move may have finished while this waited.
-    keepPlaces(state, wait)
+  const held = kept.has(state),
+    begun = () => existsSync(migrationLock(state))
+  let chosen: string | undefined
+  try {
+    // Where a move has ever begun, hold before looking: half way through one, the new place looks like the answer.
+    if (begun()) keepPlaces(state, wait)
     chosen = choose()
+    // Look again once held, if it was not: a move may have begun or finished since.
+    if (!kept.has(state) && (chosen === earlier || begun())) {
+      keepPlaces(state, wait)
+      chosen = choose()
+    }
+  } finally {
+    if (chosen !== earlier && !held) {
+      kept.get(state)?.close()
+      kept.delete(state)
+    }
   }
   if (chosen === earlier) say('openpassword: state is still in ' + earlier + '. Move it with `openpassword migrate-paths`.')
   return chosen

@@ -198,3 +198,28 @@ test('a link whose target is away is refused, not taken for no state', (t) => {
   for (const place of ['cli', 'hosts'] as const)
     assert.throws(() => personalPlace(place, h, process.platform, quiet), /cannot be reached/)
 })
+
+test('nothing is chosen half way through a move, and choosing the new place holds nothing', (t) => {
+  const h = home(t),
+    { all, state } = places(h)
+  put(join(all.server.earlier, 'master.key'), 'key')
+  const link: typeof symlinkSync = (target, path) => {
+    // Renamed, not yet linked: the new place is the only one there is, and it may still be put back.
+    assert.throws(() => personalPlace('server', h, process.platform, quiet, 0), /is moving the state/)
+    symlinkSync(target, path)
+  }
+  migratePaths(h, {}, [], process.platform, link)
+  assert.equal(personalPlace('server', h, process.platform, quiet), all.server.now)
+  const lock = new DatabaseSync(migrationLock(state))
+  lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE')
+  lock.close()
+})
+
+test('a new place reached through a parent link with no target is refused before anything moves', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.cli.earlier, 'devices.sqlite'), '')
+  symlinkSync(join(h, 'away'), join(h, '.config/ac.zeo'))
+  assert.throws(() => migratePaths(h, {}, []), /cannot be reached/)
+  assert.ok(!lstatSync(all.cli.earlier).isSymbolicLink())
+})

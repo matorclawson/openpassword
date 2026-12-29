@@ -141,7 +141,7 @@ function moveState(
   // Everything is checked before anything moves.
   const move = (Object.keys(all) as Place[]).filter((place) => {
     const { now, earlier } = all[place]
-    const lost = unreachable(earlier, home)
+    const lost = unreachable(earlier, home) ?? unreachable(now, home)
     if (lost && !named[place])
       throw Error(lost + ' is a link to a place that cannot be reached. Nothing was moved.')
     if (named[place] || at(earlier)?.isSymbolicLink() || !holds(place, earlier)) return false
