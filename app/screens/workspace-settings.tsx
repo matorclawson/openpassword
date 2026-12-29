@@ -191,7 +191,7 @@ export function WorkspaceSettings({
 
               return (
                 <div key={a.id}>
-                  <article>
+                  <article className="appRow">
                     <div className="grow">
                       <strong>{a.label}</strong>
                       <small>{a.audience}</small>

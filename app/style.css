@@ -4389,7 +4389,11 @@ p.quiet {
 
 /* Connecting an application: the public ones by name, then what it claimed, to compare. */
 .appPresets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--zeo-space-3); }
-.appOther { display: flex; flex-wrap: wrap; gap: var(--zeo-space-3); margin-top: var(--zeo-space-3); }
+.appOther { display: flex; flex-wrap: wrap; gap: var(--zeo-space-3); margin-block: var(--zeo-space-3); }
+@media (max-width: 520px) {
+  .appRow { flex-wrap: wrap; }
+  .appRow > .grow { flex-basis: 100%; }
+}
 .claim { display: grid; gap: var(--zeo-space-3); margin: 0; }
 .claim dt { color: var(--zeo-ink-3); }
 .claim dd { margin: 0; overflow-wrap: anywhere; }
