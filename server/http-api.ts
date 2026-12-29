@@ -38,7 +38,7 @@ const auth = z.discriminatedUnion('type', [
         .string()
         .max(100)
         .regex(/^[A-Za-z0-9-]+$/)
-        .refine((name) => !/^(host|content-length|transfer-encoding|connection|cookie|upgrade)$/i.test(name), 'That header cannot carry a secret'),
+        .refine((name) => !/^(host|content-length|content-type|accept|accept-encoding|transfer-encoding|connection|cookie|upgrade)$/i.test(name), 'That header cannot carry a secret'),
     })
     .strict(),
 ])

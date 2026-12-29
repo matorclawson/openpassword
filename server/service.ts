@@ -2708,8 +2708,9 @@ function createService(
     grant,
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
     // Resolved and checked at the moment of sending, like a stored-key call; a test's transport is used after the check.
-    outbound: async (url, init) => {
+    outbound: async (url, init, still) => {
       const target = await vetDestination(url.hostname, resolveHost, egressHosts, ownAddresses())
+      still()
       return (transport === fetch ? pinnedFetch(target) : transport)(url, init)
     },
   })

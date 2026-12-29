@@ -17,7 +17,8 @@ type Deps = {
   tx: <T>(f: () => T) => T
   grant: (r: FastifyRequest) => Record<string, any>
   paused: (tenant: string) => boolean
-  outbound: (url: URL, init: RequestInit) => Promise<Response>
+  // `still` runs once the destination is resolved, with no wait between it and the send; what it throws stops the send.
+  outbound: (url: URL, init: RequestInit, still: () => void) => Promise<Response>
 }
 
 export const REQUEST_MAX = 256 * 1024
@@ -29,18 +30,17 @@ const PENDING_MAX = 20
 // What a query may be written with. It is sent as given and shown to the owner as given.
 const query = z.string().max(4000).regex(/^[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*$/)
 // An agent chooses how its body reads and what it wants back, and no other header: none can carry a second credential.
-const headers = z
-  .object({ 'content-type': z.string().max(200), accept: z.string().max(200) })
-  .partial()
-  .strict()
-  .refine((h) => Object.values(h).every((v) => /^[\x20-\x7e]*$/.test(v!)), 'A header is printable characters')
+// No space at either end, which sending would drop: the owner reads exactly what is sent.
+const header = z.string().max(200).regex(/^[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?$/, 'A header is printable characters')
+const headers = z.object({ 'content-type': header, accept: header }).partial().strict()
 const call = z
   .object({
     method: z.enum(methods),
     path: z.string().max(2000),
     query: query.optional(),
     headers: headers.optional(),
-    body: z.string().max(REQUEST_MAX).optional(),
+    // Text that encodes to the bytes it reads as.
+    body: z.string().max(REQUEST_MAX).refine((b) => b.isWellFormed(), 'A body is well-formed text').optional(),
     idempotency_key: z.string().min(1).max(200),
     reason: z.string().max(2000).optional(),
   })
@@ -90,7 +90,7 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     return url
   }
 
-  async function send(row: Record<string, any>, url: URL, request: Request) {
+  async function send(row: Record<string, any>, url: URL, request: Request, still: () => void) {
     const auth = JSON.parse(String(row.auth)) as { type: string; name?: string; username?: string }
     const secret = String(open(String(row.secret), String(row.id)))
     const sent = new Headers(request.headers as Record<string, string> | undefined)
@@ -99,13 +99,11 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     sent.set(auth.type === 'header' ? auth.name! : 'authorization', credential)
     // Not to be compressed: what comes back is checked for the key as it reads.
     sent.set('accept-encoding', 'identity')
-    const res = await outbound(url, {
-      method: request.method,
-      headers: sent,
-      body: request.body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(30000),
-    })
+    const res = await outbound(
+      url,
+      { method: request.method, headers: sent, body: request.body, redirect: 'manual', signal: AbortSignal.timeout(30000) },
+      still,
+    )
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of (res.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
@@ -116,8 +114,9 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     const body = Buffer.concat(chunks)
     const answered = Object.fromEntries([...res.headers].filter(([name]) => passed.test(name)))
     // An API that repeats the key back would hand it to the agent.
-    const spoken = body.toString('latin1') + JSON.stringify(answered)
-    if ([secret, credential.replace(/^(Bearer|Basic) /, '')].some((s) => spoken.includes(s)))
+    // Each value as it is, not as a serialization would spell it.
+    const spoken = [body.toString('latin1'), ...Object.values(answered)]
+    if ([secret, credential.replace(/^(Bearer|Basic) /, '')].some((s) => spoken.some((text) => text.includes(s))))
       return { status: res.status, withheld: 'The answer repeated the key' }
     return { status: res.status, headers: answered, body: body.toString('base64') }
   }
@@ -159,6 +158,10 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     const asks = ruling(row, request) === 'ask'
     // Before anything is recorded or the owner is asked.
     const url = address(row, request)
+    // The key's own header is not one the agent or this broker also writes: one would replace the other.
+    const auth = JSON.parse(String(row.auth)) as { type: string; name?: string }
+    if (auth.type === 'header' && /^(content-type|accept|accept-encoding)$/i.test(auth.name!))
+      throw new Refusal(409, 'This API sends its key in a header a call also uses; the owner has to connect it again')
     if (!held) {
       if (asks && Number(db.prepare("SELECT count(*) AS n FROM http_api_calls WHERE grant_id=? AND state='pending'").get(g.id)!.n) >= PENDING_MAX)
         throw new Refusal(429, 'Too many calls wait for the owner')
@@ -191,10 +194,28 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     )
     if (!claimed) return done(String(find()!.state))
     let answer: Awaited<ReturnType<typeof send>> | undefined
+    let stopped: unknown
+    // Resolving the address takes time: access, the pause and the API's own settings are read again before the send.
+    const still = () => {
+      try {
+        const now = agent(r)
+        if (given(now, id).revision !== row.revision) throw new Refusal(409, 'The API changed: ask again')
+      } catch (error) {
+        stopped = error
+        throw error
+      }
+    }
     try {
-      answer = await send(row, url, request)
+      answer = await send(row, url, request, still)
     } catch {
       // It may have reached the API, so it is not sent again.
+    }
+    if (stopped) {
+      tx(() => {
+        db.prepare("UPDATE http_api_calls SET state='refused' WHERE id=?").run(callId)
+        event(g.tenant, 'HTTP API call refused', callId)
+      })
+      throw stopped
     }
     const state = answer ? 'answered' : 'unknown'
     tx(() => {
