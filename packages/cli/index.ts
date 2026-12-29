@@ -610,7 +610,7 @@ async function main() {
     throw Error('Nobody answered')
   }
   if (cmd === 'api') {
-    const { apiCommand } = await import('./api.js')
+    const { apiCommand, bodyText } = await import('./api.js')
     process.exitCode = await apiCommand(args, {
       // Signed in again for each request: a wait for the owner can outlast a token.
       send: async (path, body) => agentClient((await tokens()).access_token).request(path, body),
@@ -619,7 +619,7 @@ async function main() {
         if (process.stdin.isTTY) return undefined
         const chunks: Buffer[] = []
         for await (const chunk of process.stdin) chunks.push(chunk)
-        return Buffer.concat(chunks).toString('utf8') || undefined
+        return bodyText(Buffer.concat(chunks))
       },
     })
     return

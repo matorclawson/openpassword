@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apiCommand, parseApiCall } from '../packages/cli/api.ts'
+import { apiCommand, bodyText, parseApiCall } from '../packages/cli/api.ts'
 
 const id = 'api_0b9d7c1e-0000-4000-8000-000000000001'
 
@@ -49,6 +49,37 @@ test('a refusal, a lost call, a withheld answer and an error status all fail', a
     { state: 'answered', status: 404, body: '' },
   ])
     assert.equal((await run([id, 'GET', '/v1/x'], [answer])).status, 1, JSON.stringify(answer))
+})
+
+test('a call left without an answer names its key, and a refusal does not', async () => {
+  for (const [error, named] of [
+    [Error('connection lost'), true],
+    [Object.assign(Error('bad gateway'), { status: 502 }), true],
+    [Object.assign(Error('not allowed'), { status: 403 }), false],
+  ] as const) {
+    const notes: string[] = []
+    let key = ''
+    await assert.rejects(
+      apiCommand([id, 'POST', '/v1/x'], {
+        send: async (_path, request: any) => {
+          key = request.idempotency_key
+          throw error
+        },
+        out: { write: () => {}, note: (text) => notes.push(text) },
+        body: async () => undefined,
+      }),
+      error,
+    )
+    assert.equal(notes.some((note) => note.includes('--key ' + key)), named, error.message)
+  }
+  const unknown = await run([id, 'GET', '/v1/x', '--key', 'k-1'], [{ state: 'unknown' }])
+  assert.match(unknown.notes[0], /k-1/)
+})
+
+test('a body is sent as the bytes given, or not at all', () => {
+  assert.equal(bodyText(Buffer.from('\ufeff{"a":"é"}')), '\ufeff{"a":"é"}')
+  assert.equal(bodyText(Buffer.alloc(0)), undefined)
+  assert.throws(() => bodyText(Buffer.from([0x61, 0xff])), /not UTF-8/)
 })
 
 test('with no arguments it lists what may be called', async () => {
