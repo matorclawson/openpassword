@@ -341,8 +341,7 @@ try {
             await route.fulfill({ response: answer, json: { ...(await answer.json()), api_calls: [call] } })
           })
           await p.reload()
-          await p.getByRole('group', { name: 'studio-raster asks to call Example cloud' }).waitFor()
-          await p.unroute('**/api/admin/workspace?*')
+          await p.getByRole('group', { name: 'studio-raster asks to call Example cloud' }).scrollIntoViewIfNeeded()
         }],
       ]
       // A page without the signed-in session, kept open for the whole run.
@@ -371,6 +370,8 @@ try {
             await delay(500)
             const over = await shown.locator('dialog[open]').count()
             await shown.screenshot({ path: join(out, file), fullPage: !over, animations: 'disabled' })
+            // The waiting call was made up for its own picture only.
+            if (name === 'http-api-approval') await shown.unroute('**/api/admin/workspace?*')
             console.log(file, await shown.evaluate(() => document.documentElement.scrollHeight))
           }
         }
