@@ -4,7 +4,7 @@
 // After `make build` (the console reaches the broker on port 4141): node --import tsx scripts/ui-review.ts OUTPUT_DIR
 import { chromium, type Page } from 'playwright-core'
 import { spawn, execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -74,6 +74,25 @@ async function agent(token: string, path: string, body: object, key?: string) {
   const text = await response.text()
   assert.equal(response.status, 200, path + ' ' + text)
   return JSON.parse(text)
+}
+
+async function invite(page: Page) {
+  await page.getByRole('button', { name: 'Connect OpenAgentInbox' }).click()
+  await page.getByRole('button', { name: 'Make token' }).click()
+  await page.getByText('Waiting for OpenAgentInbox').waitFor()
+}
+// What the application does with the pasted token: claim it with its return address and a fresh key.
+async function claim(page: Page) {
+  await invite(page)
+  const token = await page.getByLabel('Invite token').inputValue()
+  const { pid, t } = JSON.parse(Buffer.from(token.slice(4), 'base64url').toString())
+  const key = generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x
+  const answer = await page.request.post(origin + '/oidc/pair/claim', {
+    data: { pid, t, app_name: 'OpenAgentInbox', redirect_uri: 'https://inbox.example.com/auth/callback', client_type: 'server', public_key: key },
+  })
+  assert.equal(answer.status(), 200, await answer.text())
+  await page.getByText((await answer.json()).code, { exact: true }).waitFor()
+  return { pid, t }
 }
 
 // The first write left waiting, for the picture of one approval opened by its link.
@@ -332,6 +351,17 @@ try {
         }],
         // The same sign-in ending in a browser that is not unlocked.
         ['sign-in-handoff', '/api/oauth/mcp/callback?code=example&state=ui-review'],
+        // Connecting an application, with this script standing in for the application.
+        ['connect-app-token', '/settings/applications', async (p) => { await invite(p) }],
+        ['connect-app-claimed', '/settings/applications', async (p) => { await claim(p) }],
+        ['connect-app-approved', '/settings/applications', async (p) => {
+          const { pid, t } = await claim(p)
+          await p.getByRole('button', { name: 'Approve and connect' }).click()
+          await p.getByText('Approved.', { exact: false }).waitFor()
+          const got = await p.request.post(origin + '/oidc/pair/finalize', { data: { pid, t } })
+          assert.equal(got.status(), 200, await got.text())
+          assert.ok((await got.json()).client_secret_sealed, 'no sealed client secret')
+        }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
