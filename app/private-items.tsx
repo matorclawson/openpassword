@@ -238,8 +238,16 @@ function NewPrivate({ vault, request }: Shared) {
 function Record({ vault, request, providers, delegated, item }: Shared & { item: PrivateItem }) {
   const [value, setValue] = useState<string>(),
     [editing, setEditing] = useState<string>(),
-    [mode, setMode] = useState<'' | 'delegate' | 'delete'>('')
+    [mode, setMode] = useState<'' | 'delegate' | 'delete'>(''),
+    // A gateway copy was made and the screen has not been read again since.
+    [unread, setUnread] = useState(false)
   const { busy, act, form, say, messages } = useAction()
+  // Only reads, so it can be tried again. The workspace comes first: the copy's link must have somewhere to lead.
+  async function readCopy() {
+    await delegated()
+    await vault.turn()
+    setUnread(false)
+  }
   // A revealed value hides itself, and never outlives the key.
   useEffect(() => {
     if (value === undefined) return
@@ -360,10 +368,11 @@ function Record({ vault, request, providers, delegated, item }: Shared & { item:
                   external_identity: f.get('account'),
                   sealed,
                 })
-                await vault.turn()
-                await delegated()
+                // Made: nothing after this may offer to make it again.
                 setMode('')
+                setUnread(true)
                 say('Gateway copy created. Give each agent its own agent access.')
+                await readCopy()
               })}
             >
               <h2>Delegate {item.title}</h2>
@@ -398,6 +407,10 @@ function Record({ vault, request, providers, delegated, item }: Shared & { item:
                 Cancel
               </button>
             </form>
+          ) : unread ? (
+            <button disabled={busy} onClick={() => act(readCopy)}>
+              Show the new copy
+            </button>
           ) : (
             <button onClick={() => setMode('delegate')}>Delegate to gateway</button>
           )}
