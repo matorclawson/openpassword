@@ -17,7 +17,12 @@ test(
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'op-socket-')),
       socket = join(dir, 'host.sock')
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    // The bridge stops before its folder goes; left running it puts its socket back and the removal fails.
+    let stop = async () => {}
+    t.after(async () => {
+      await stop()
+      rmSync(dir, { recursive: true, force: true })
+    })
     const probe = createServer()
     const listen = once(probe, 'listening')
     probe.listen(socket)
@@ -61,9 +66,12 @@ test(
     enroll.stdin.end(ticket + '\n')
     assert.equal((await enrolled)[0], 0)
     const bridge = cli('host', 'serve')
-    t.after(() => {
+    stop = async () => {
+      if (bridge.exitCode !== null || bridge.signalCode !== null) return
+      const gone = once(bridge, 'exit')
       bridge.kill()
-    })
+      await gone
+    }
     await once(bridge.stderr, 'data')
     // The socket is deleted under the running bridge, as a cleaner of temporary folders does: it comes back.
     rmSync(socket)
