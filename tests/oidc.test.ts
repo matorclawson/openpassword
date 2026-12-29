@@ -214,3 +214,26 @@ test('only an application marked local may use an address on the own computer', 
   assert.equal((await register({ client: 'native', local: true }, local)).http, 200)
   assert.equal((await register({ client: 'native', local: true }, 'http://example.invalid/callback')).http, 422)
 })
+
+test('a request for a fresher sign-in than there is gets an error, and the token says when the person signed in', async (t) => {
+  const { register, authorize, consent, exchange, owner, api } = await setup(t)
+  const app = await register({ client: 'server' })
+  const refused = async (extra: Record<string, string>) =>
+    new URL(String((await authorize(app.id, extra)).headers.location)).searchParams.get('error')
+  assert.equal(await refused({ prompt: 'login' }), 'login_required')
+  assert.equal(await refused({ max_age: '0' }), 'login_required')
+  assert.equal(await refused({ max_age: 'soon' }), 'invalid_request')
+
+  const before = Math.floor(Date.now() / 1000)
+  const code = (await consent(app.id, owner, { max_age: '3600' })).searchParams.get('code')!
+  const answer = await exchange(grant(code), basic(app.id, app.client_secret!))
+  assert.equal(answer.headers.pragma, 'no-cache')
+  assert.equal(answer.headers['cache-control'], 'no-store')
+  const claims = JSON.parse(Buffer.from(answer.json().id_token.split('.')[1], 'base64url').toString())
+  assert.ok(claims.auth_time <= before && claims.auth_time > before - 60, 'auth_time is when the owner signed in')
+
+  await new Promise((ok) => setTimeout(ok, 2100))
+  const jump = new URL(String((await authorize(app.id, { max_age: '1' })).headers.location))
+  const page = await api.inject({ url: jump.pathname + jump.search, headers: owner })
+  assert.equal(new URL(String(page.headers.location)).searchParams.get('error'), 'login_required')
+})

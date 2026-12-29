@@ -65,7 +65,8 @@ Under **Workspace → Register app**, enter the application's exact HTTPS callba
 
 An application can use this workspace to sign people in with any OpenID Connect client library. The issuer is this
 installation's address (`OPENPASSWORD_ORIGIN`); discovery is at `/.well-known/openid-configuration`. Only the
-authorization code flow with PKCE (S256) is offered.
+authorization code flow with PKCE (S256) is offered. The ID token carries `auth_time`. `max_age` is honoured: an older
+sign-in, `max_age=0` or `prompt=login` is answered `login_required`, and the person signs out and in again.
 
 The owner registers the application with `POST /api/admin/apps` and `"oidc": {"client": "server"}` for a server that can
 keep a secret (returned once as `client_secret`), or `"native"` for a command-line or desktop program, which uses PKCE
