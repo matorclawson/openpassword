@@ -275,7 +275,7 @@ try {
         ['vault', '/vault'],
         ['vault-item', '/vault', async (p) => { await p.locator('.vaultRow', { hasText: 'Example mail login' }).click() }],
         ['new-item', '/vault', async (p) => { await p.getByRole('button', { name: /New item/ }).first().click() }],
-        ['private-vault', '/vault/private'],
+        ['private-new', '/vault/private-new'],
         ['agent-access', '/agents'],
         ['give-access', '/agents', async (p) => { await p.getByRole('button', { name: 'Give access' }).first().click() }],
         null,

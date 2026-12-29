@@ -298,7 +298,7 @@ try {
       await p.goto(origin + '/?from=browser-check')
       await p.waitForURL(origin + '/activity?from=browser-check')
       await p.setViewportSize({ width: 1280, height: 900 })
-      await p.goto(origin + '/vault/private')
+      await p.goto(origin + '/settings/security')
       let recovery: string
       const legacy = process.env.OPENPASSWORD_TEST_LEGACY === '1'
       if (legacy) {
@@ -315,22 +315,35 @@ try {
           200,
         )
         await p.reload()
-        await p.getByLabel('Private vault key', { exact: true }).fill(recovery)
       } else {
         await p.getByRole('button', { name: 'Create my private vault' }).click()
         recovery = await copyableAfter(p, 'Save this private vault key')
         await p.getByLabel('Confirm your saved key').fill(recovery)
         await p.getByLabel('Vault passphrase').fill('synthetic browser passphrase')
+        await p.getByRole('button', { name: 'Unlock private vault' }).click()
+        await p.getByRole('button', { name: 'Lock private vault', exact: true }).waitFor()
       }
-      await p.getByRole('button', { name: 'Unlock private vault' }).click()
-      await p.getByRole('button', { name: 'Add private item' }).click()
+      // The key is held by the screen that unlocked it, so each load unlocks again with the bar.
+      const bar = p.getByRole('form', { name: 'Unlock private items' })
+      const unlock = async (key: string, passphrase = true) => {
+        await bar.getByLabel('Private vault key', { exact: true }).fill(key)
+        if (passphrase)
+          await bar.getByLabel('Vault passphrase', { exact: true }).fill('synthetic browser passphrase')
+        await bar.getByRole('button', { name: 'Unlock' }).click()
+      }
+      await p.goto(origin + '/vault/private-new')
+      await unlock(recovery, !legacy)
       await p.getByLabel('Item name', { exact: true }).fill('Private synthetic credential')
       await p.getByLabel('Secret', { exact: true }).fill('synthetic-private-value')
       await p.getByRole('button', { name: 'Save private item' }).click()
-      await p.getByRole('button', { name: 'Private synthetic credential' }).click()
-      await p.getByRole('button', { name: 'Reveal secret' }).click()
+      await p.getByRole('heading', { name: 'Private synthetic credential' }).waitFor()
+      const itemPath = new URL(p.url()).pathname
+      await p.getByRole('button', { name: 'Reveal' }).click()
       await p.getByText('synthetic-private-value', { exact: true }).waitFor()
-      await p.getByRole('button', { name: 'Hide secret' }).click()
+      await p.getByRole('button', { name: 'Hide' }).click()
+      await p.getByRole('button', { name: 'Edit item' }).click()
+      await p.getByRole('button', { name: 'Save private item' }).click()
+      await p.getByText('Private item saved').waitFor()
       await p.getByRole('button', { name: 'Delegate to gateway' }).click()
       await p.getByLabel('Provider', { exact: true }).selectOption('github_read')
       await p.getByLabel('Gateway connection name').fill('Delegated fixture')
@@ -338,6 +351,8 @@ try {
       await p.getByRole('button', { name: 'Authorize gateway copy' }).click()
       await p.getByText(/Gateway copy created/).waitFor()
       if (legacy) {
+        await p.goto(origin + '/settings/security')
+        await unlock(recovery, false)
         await p.getByRole('button', { name: 'Upgrade vault protection' }).click()
         recovery = await copyableAfter(p, 'New private vault key')
         await p.getByLabel('Confirm saved new key').fill(recovery)
@@ -345,17 +360,78 @@ try {
         await p.getByLabel('Confirm new passphrase').fill('synthetic browser passphrase')
         await p.getByRole('button', { name: 'Upgrade and lock vault' }).click()
         await p.getByLabel('Private vault key', { exact: true }).waitFor()
-        await p.reload()
+        await p.goto(origin + itemPath)
       } else {
-        await p.getByRole('button', { name: 'Lock private vault' }).click()
+        await p.getByRole('button', { name: 'Lock', exact: true }).click()
       }
-      await p.getByLabel('Private vault key', { exact: true }).fill(recovery)
-      await p.getByLabel('Vault passphrase').fill('synthetic browser passphrase')
-      await p.getByRole('button', { name: 'Unlock private vault' }).click()
-      await p.getByRole('button', { name: 'Private synthetic credential' }).click()
-      await p.getByRole('link', { name: 'Delegated fixture' }).waitFor()
-      await p.getByRole('button', { name: 'Reveal secret' }).click()
+      await unlock(recovery)
+      await p.locator('.whoCanUse').getByRole('link', { name: 'Delegated fixture' }).waitFor()
+      await p.getByRole('button', { name: 'Reveal' }).click()
       await p.getByText('synthetic-private-value', { exact: true }).waitFor()
+      // The same item in the one vault: unlocked there, listed beside everything else, and gone again when locked.
+      await p.goto(origin + '/vault')
+      await unlock(recovery)
+      await p.getByLabel('Vault', { exact: true }).selectOption('private')
+      await p.getByRole('link', { name: /Private synthetic credential/ }).click()
+      await p.getByRole('button', { name: 'Reveal' }).click()
+      await p.getByText('synthetic-private-value', { exact: true }).waitFor()
+      await p.getByRole('button', { name: 'Hide' }).click()
+      await captureBoth(p, 'vault-private-item', false)
+      await p.getByRole('button', { name: 'Lock', exact: true }).click()
+      await p.getByText('Unlock your private vault to open this item.').waitFor()
+      assert.equal(await p.getByRole('link', { name: /Private synthetic credential/ }).count(), 0)
+      // A save whose directory refresh is still in flight when the vault locks leaves it locked.
+      await p.goto(origin + '/vault')
+      await unlock(recovery)
+      await p.getByRole('link', { name: /Private synthetic credential/ }).click()
+      await p.getByRole('button', { name: 'Edit item' }).click()
+      let release!: () => void, refreshAsked!: () => void
+      const held = new Promise<void>((done) => (release = done)),
+        reached = new Promise<void>((done) => (refreshAsked = done))
+      await p.route('**/api/profile/vault', async (route) => {
+        if (route.request().method() === 'GET') {
+          refreshAsked()
+          await held
+        }
+        await route.continue()
+      })
+      await p.getByRole('button', { name: 'Save private item' }).click()
+      await reached
+      await p.getByRole('button', { name: 'Lock', exact: true }).click()
+      const refreshed = p.waitForResponse((r) => r.url().endsWith('/api/profile/vault') && r.request().method() === 'GET')
+      release()
+      await (await refreshed).finished()
+      // Long enough for the rows to be opened and drawn, were they going to be.
+      await p.waitForTimeout(1000)
+      await p.getByText('Unlock your private vault to open this item.').waitFor()
+      assert.equal(await p.getByRole('button', { name: 'Lock', exact: true }).count(), 0)
+      assert.equal(await p.getByRole('link', { name: /Private synthetic credential/ }).count(), 0)
+      await p.unroute('**/api/profile/vault')
+      // A tab hidden while an unlock is on its way stays locked, even once it is shown again.
+      await p.goto(origin + '/vault')
+      await bar.getByLabel('Private vault key', { exact: true }).waitFor()
+      let answer!: () => void, waiting!: () => void
+      const holding = new Promise<void>((done) => (answer = done)),
+        under = new Promise<void>((done) => (waiting = done))
+      await p.route('**/api/profile/vault', async (route) => {
+        waiting()
+        await holding
+        await route.continue()
+      })
+      await unlock(recovery)
+      await under
+      await p.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        delete (document as { hidden?: boolean }).hidden
+      })
+      const read = p.waitForResponse((r) => r.url().endsWith('/api/profile/vault'))
+      answer()
+      await (await read).finished()
+      await p.waitForTimeout(1000)
+      await bar.getByRole('button', { name: 'Unlock' }).waitFor()
+      assert.equal(await p.getByRole('button', { name: 'Lock', exact: true }).count(), 0)
+      await p.unroute('**/api/profile/vault')
       const ownerCookies = await p.context().cookies()
       const member = await p.request.post(origin + '/api/admin/members', {
         data: { label: 'Jane', role: 'viewer' },
@@ -365,7 +441,7 @@ try {
         data: { token: (await member.json()).token },
       })
       const memberCookies = await p.context().cookies()
-      await p.goto(origin + '/vault/private')
+      await p.goto(origin + '/settings/security')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
       const janeKey = await copyableAfter(p, 'Save this private vault key')
       // A value converted to the copy box, captured in both color schemes.
@@ -375,27 +451,21 @@ try {
           .locator('xpath=following-sibling::div[@class="copyable"][1]'),
         'copyable-vault-key',
       )
-      const unlock = async (key: string, creating = false) => {
-        await p
-          .getByLabel(creating ? 'Confirm your saved key' : 'Private vault key', { exact: true })
-          .fill(key)
-        await p.getByLabel('Vault passphrase', { exact: true }).fill('synthetic browser passphrase')
-        await p.getByRole('button', { name: 'Unlock private vault' }).click()
-      }
-      await unlock(janeKey, true)
+      await p.getByLabel('Confirm your saved key').fill(janeKey)
+      await p.getByLabel('Vault passphrase', { exact: true }).fill('synthetic browser passphrase')
+      await p.getByRole('button', { name: 'Unlock private vault' }).click()
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByRole('button', { name: 'Show my recipient card' }).click()
       const card = await copyableAfter(p, 'Give this card to the owner')
       await p.context().addCookies(ownerCookies)
-      await p.reload()
+      await p.goto(origin + itemPath)
       await unlock(recovery)
-      await p.getByRole('button', { name: 'Private synthetic credential' }).click()
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByLabel('Verified recipient card', { exact: true }).fill(card)
       await p.getByRole('button', { name: 'Give read access' }).click()
       await p.getByText('Read access granted.').waitFor()
       await p.context().addCookies(memberCookies)
-      await p.reload()
+      await p.goto(origin + '/settings/security')
       await unlock(janeKey)
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByRole('button', { name: 'List shared items' }).click()
@@ -404,13 +474,14 @@ try {
         .getByText('Private synthetic credential — synthetic-private-value', { exact: true })
         .waitFor()
       await p.context().addCookies(ownerCookies)
-      await p.reload()
+      await p.goto(origin + '/settings/security')
       await unlock(recovery)
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByRole('button', { name: 'List shared items' }).click()
       await p.getByRole('button', { name: 'Revoke read access' }).click()
       await p.getByText('Future reads revoked.').waitFor()
-      await p.getByRole('button', { name: 'Private synthetic credential' }).click()
+      await p.goto(origin + itemPath)
+      await unlock(recovery)
       await p.getByText('Human read access', { exact: true }).click()
       await p.getByText('Read groups', { exact: true }).click()
       await p.getByLabel('Group name', { exact: true }).fill('Review team')
@@ -422,6 +493,8 @@ try {
       await p.getByText('Read access granted to every group member.').waitFor()
       await p.getByRole('button', { name: 'Remove group and revoke its shares' }).click()
       await p.getByText('Group removed and future delivery revoked.').waitFor()
+      await p.goto(origin + '/settings/security')
+      await unlock(recovery)
       await p.getByText('Recovery and device unlock', { exact: true }).click()
       await p.getByLabel('Confirm saved vault key').fill(recovery)
       await p.getByLabel('Confirm vault passphrase').fill('synthetic browser passphrase')
@@ -430,12 +503,15 @@ try {
       const kit = join(dir, 'synthetic-recovery.json')
       await (await download).saveAs(kit)
       const code = await copyableAfter(p, 'Save this recovery code separately')
-      await p.getByRole('button', { name: 'Lock private vault' }).click()
+      await p.goto(origin + itemPath)
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByLabel('Recovery file', { exact: true }).setInputFiles(kit)
       await p.getByLabel('Offline recovery code').fill(code)
       await p.getByRole('button', { name: 'Unlock with recovery kit' }).click()
-      await p.getByRole('button', { name: 'Private synthetic credential' }).waitFor()
+      await p.getByRole('heading', { name: 'Private synthetic credential' }).waitFor()
+      // Loaded before the authenticator exists, so the passkey offer does not cover the page.
+      await p.goto(origin + '/settings/security')
+      await unlock(recovery)
       const cdp = await p.context().newCDPSession(p)
       await cdp.send('WebAuthn.enable')
       await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -456,15 +532,14 @@ try {
       await p.getByLabel('Device name').fill('Synthetic device')
       await p.getByRole('button', { name: 'Enable 30-day device unlock' }).click()
       await p.getByText('Authenticator enabled on this browser for 30 days.').waitFor()
-      await p.getByRole('button', { name: 'Lock private vault' }).click()
+      await p.getByRole('button', { name: 'Lock private vault', exact: true }).click()
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
-      await p.getByRole('button', { name: 'Private synthetic credential' }).waitFor()
       await p.getByText('Recovery and device unlock', { exact: true }).click()
       await p.getByRole('button', { name: 'Manage enrolled devices' }).click()
       await p.getByRole('button', { name: 'Revoke device' }).click()
       await p.getByText('Device revoked for future online unlocks.').waitFor()
-      await p.getByRole('button', { name: 'Lock private vault' }).click()
+      await p.getByRole('button', { name: 'Lock private vault', exact: true }).click()
       await p.getByText('Other ways to unlock', { exact: true }).click()
       await p.getByRole('button', { name: 'Unlock with enrolled authenticator' }).click()
       await p.getByText(/Could not verify unlock material/).waitFor()

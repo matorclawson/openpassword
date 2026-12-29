@@ -3,11 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
 import { templates, revealedSecrets } from './item-templates'
+import { ItemMark } from './item-mark'
 import { ItemAccess } from './item-access'
 import { isAccount } from './accounts'
 import type { Connection } from './console/types'
 import { HttpApiDetail, HttpApiRow, NewHttpApi, isApi, newApi, useHttpApis } from './http-apis'
 import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
+import { PrivateDetail, PrivateRow, PrivateUnlock, go, newPrivate, privatePrefix } from './private-items'
+import { usePrivateSession } from './private-session'
 import {
   ArrowLeft,
   ArrowRight,
@@ -57,8 +60,9 @@ type Props = {
   revision: number
   request: Request
   open: (modal: string, id?: string) => void
+  // Where a private item can be delegated to.
+  providers: Record<string, { name: string }>
 }
-// A visual bookmark derived solely from the public record ID.
 function CopyReference({
   title,
   id,
@@ -108,25 +112,6 @@ const typeOf = (category?: string) => templates.find((t) => t.category === categ
 // Whether the vault shows one pane at a time (the stylesheet's 900px rule).
 const narrow = () =>
   typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches
-function ItemMark({ id }: { id: string }) {
-  let hash = 0
-  for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
-  return (
-    <span
-      aria-hidden="true"
-      className={'recordMark tone' + (hash % 4)}
-      data-shape={(hash >>> 3) % 3}
-    >
-      {[0, 1, 2, 3].map((n) => (
-        <i
-          key={n}
-          style={{ transform: 'rotate(' + ((hash % 60) + n * (18 + ((hash >>> 8) % 14))) + 'deg)' }}
-        />
-      ))}
-      <b />
-    </span>
-  )
-}
 function when(at: number) {
   const d = new Date(at),
     now = new Date()
@@ -165,8 +150,12 @@ export function VaultReader({
   accountRow,
   accountPage,
   answered,
+  providers,
 }: Props) {
   const [, , id, section] = path.split('/')
+  // Which vault is listed: everything, what agents can be given, or what only this person can open.
+  const [scope, setScope] = useState<'all' | 'agent' | 'private'>('all')
+  const secrets = usePrivateSession(request, true)
   const [category, setCategory] = useState(''),
     [q, Q] = useState(''),
     [page, P] = useState(1),
@@ -178,21 +167,28 @@ export function VaultReader({
   const writable = role !== 'viewer'
   const services = useServices(request, role === 'owner', revision)
   const apis = useHttpApis(request, role === 'owner', revision)
+  const agentSide = scope !== 'private'
+  // Private items have a name and a value, no category.
+  const mine =
+    scope !== 'agent' && category === ''
+      ? secrets.items.filter((i) => i.title.toLowerCase().includes(q.toLowerCase()))
+      : []
   const listed =
-    category === '' || category === 'provider_account'
+    agentSide && (category === '' || category === 'provider_account')
       ? accounts.filter((c) => accountSearchText(c).toLowerCase().includes(q.toLowerCase()))
       : []
   const connected =
-    category === '' || category === 'connected_service'
+    agentSide && (category === '' || category === 'connected_service')
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
       : []
   const httpApis =
-    category === '' || category === 'http_api'
+    agentSide && (category === '' || category === 'http_api')
       ? (apis.apis ?? []).filter((a) => (a.label + ' ' + a.origin).toLowerCase().includes(q.toLowerCase()))
       : []
   // Services, APIs and provider accounts are not stored items, so their categories ask the item list for nothing.
   const apart = ['connected_service', 'http_api', 'provider_account'].includes(category)
-  const shownCount = httpApis.length + connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
+  const stored = apart || !agentSide ? 0 : (list?.total ?? 0)
+  const shownCount = httpApis.length + connected.length + listed.length + mine.length + stored
   const account = id && isAccount(id) ? accounts.find((c) => c.id === id) : undefined
   const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
@@ -248,13 +244,27 @@ export function VaultReader({
           <div>
             <h1>Vault items</h1>
           </div>
-          {writable && (
-            <button className="primary" onClick={() => open('item')}>
-              <Plus size={17} /> New item
-            </button>
-          )}
+          {/* A viewer adds only to their own private vault. */}
+          <button
+            className="primary"
+            onClick={() => (writable && scope !== 'private' ? open('item') : go('/vault/' + newPrivate))}
+          >
+            <Plus size={17} /> New item
+          </button>
         </div>
         <div className="vaultFilter">
+          <select
+            aria-label="Vault"
+            value={scope}
+            onChange={(e) => {
+              setScope(e.target.value as typeof scope)
+              P(1)
+            }}
+          >
+            <option value="all">All vaults</option>
+            <option value="agent">Agent vault</option>
+            <option value="private">Private vault</option>
+          </select>
           <select
             aria-label="Category"
             value={category}
@@ -318,6 +328,11 @@ export function VaultReader({
               {list && shownCount.toLocaleString() + ' ' + (shownCount === 1 ? 'item' : 'items')}
             </span>
           </div>
+          {/* A locked private item asks in its own pane. */}
+          {scope !== 'agent' && (secrets.key || !id?.startsWith(privatePrefix)) && (
+            <PrivateUnlock vault={secrets} request={request} />
+          )}
+          {page === 1 && mine.map((i) => <PrivateRow key={i.id} item={i} current={privatePrefix + i.id === id} />)}
           {services.error && <p role="alert">{services.error}</p>}
           {page === 1 && connected.map((s) => (
             <ServiceRow key={s.id} service={s} current={s.id === id} />
@@ -329,13 +344,15 @@ export function VaultReader({
           {page === 1 && listed.map((c) => (
             <div key={c.id}>{accountRow(c, c.id === id)}</div>
           ))}
-          {error ? (
+          {!agentSide ? (
+            secrets.key && !mine.length ? <p className="vaultNotice">{q ? 'No matching items' : 'No private items yet.'}</p> : null
+          ) : error ? (
             <Notice message={error} retry={() => A(attempt + 1)} />
           ) : !list ? (
             <p className="vaultNotice" role="status">
               Loading items…
             </p>
-          ) : apart ? null : !list.total && !connected.length && !httpApis.length && !listed.length ? (
+          ) : apart || !agentSide ? null : !list.total && !connected.length && !httpApis.length && !listed.length && !mine.length ? (
             <div className="vaultNotice">
               <img width="72" src="/brand/mator-searching.webp" alt="" />
               <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
@@ -391,7 +408,10 @@ export function VaultReader({
                     <ItemMark id={i.id} />
                     <span className="rowText">
                       <strong>{i.title}</strong>
-                      <small>{i.username || workspace}</small>
+                      <small>
+                        {i.username || workspace}
+                        {scope === 'all' && secrets.key && <span className="tag">Agents</span>}
+                      </small>
                     </span>
                     <Time at={i.updated} />
                     <ChevronRight size={17} />
@@ -425,7 +445,9 @@ export function VaultReader({
         </section>
       </div>
       <div className="vaultPane">
-        {id && isAccount(id) ? (
+        {id?.startsWith(privatePrefix) ? (
+          <PrivateDetail key={id} vault={secrets} id={id} request={request} providers={providers} />
+        ) : id && isAccount(id) ? (
           account ? (
             <div key={id}>{accountPage(account)}</div>
           ) : (

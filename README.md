@@ -76,7 +76,7 @@ To connect an application or agent, add a **connection**, a named provider accou
 
 ## Personal vault and approved agent hosts
 
-For a personal password or API key, open **Private vault**, generate and confirm your saved key, choose a separate vault passphrase, and add the item there. **Delegate to gateway** creates a separate provider connection only when you authorize a copy.
+For a personal password or API key, open **Settings → Security**, create your private vault, confirm your saved key and choose a separate vault passphrase. Then choose **New item → Private item** in the vault. **Delegate to gateway** creates a separate provider connection only when you authorize a copy.
 
 Run `openpassword host connect` as the dedicated host service account on the agent machine, and `openpassword pair` as each agent's own account; the [host instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents) say which steps need sudo. For a machine that runs several agents, create a **connection code** under Settings → Computers, then run `openpassword host connect` on that machine and start its signing bridge. Each agent runs `openpassword pair` through the bridge. Approve each request under Agent access with its own connection, operations and expiry. New workspaces require host approval. Existing standalone workspaces switch when their first host enrolls. Follow the [host installation and agent enrollment instructions](docs/operations.md#enroll-an-agent-host-and-approve-its-agents).
 

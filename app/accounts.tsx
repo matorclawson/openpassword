@@ -116,7 +116,7 @@ export function AccountDetail({
               {c.vault_item ? (
                 <a href={'/vault/' + c.vault_item.id}>{c.vault_item.title}</a>
               ) : c.private_source ? (
-                <a href="/vault/private">Copy delegated from your private vault</a>
+                <a href="/vault">Copy delegated from your private vault</a>
               ) : (
                 'Stored with this account'
               )}

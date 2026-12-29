@@ -23,6 +23,7 @@ export function VaultScreen() {
           await load()
         }}
         open={show}
+        providers={w.providers}
         agents={w.grants.filter((g) => grantState(w, g) === 'Active' && g.host)}
         accounts={w.connections}
         accountSearchText={(c) =>

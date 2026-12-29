@@ -25,10 +25,9 @@ export async function checkShortcuts(page: Page, origin: string) {
   await palette.waitFor({ state: 'hidden' })
   await page.keyboard.press('Control+k')
   await palette.waitFor()
-  await page.keyboard.type('private vault')
+  await page.keyboard.type('approvals')
   await palette
-  await palette
-    .getByRole('option', { name: /Private vault/, selected: true })
+    .getByRole('option', { name: /Approvals/, selected: true })
     .waitFor()
     .catch(async (error) => {
       console.log('search showed: ' + JSON.stringify(await palette.innerText()))
@@ -36,7 +35,7 @@ export async function checkShortcuts(page: Page, origin: string) {
       throw error
     })
   await page.keyboard.press('Enter')
-  await page.waitForURL(origin + '/vault/private')
+  await page.waitForURL(origin + '/approvals')
 
   // Esc asks before it throws away typed input, and keeps the dialog when the answer is no.
   await page.goto(origin + '/settings/people')

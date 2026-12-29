@@ -16,7 +16,8 @@ const config: NextConfig = {
       '/workspace': '/settings',
       '/team': '/settings/team',
       '/updates': '/settings/updates',
-      '/private-vault': '/vault/private',
+      '/private-vault': '/vault',
+      '/vault/private': '/vault',
       '/connections': '/vault',
       '/integrations': '/vault',
     }).map(([source, destination]) => ({ source, destination, permanent: true }))

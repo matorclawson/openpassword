@@ -4,7 +4,6 @@ export const tabs = [
   ['Overview', House],
   ['Team', Building2],
   ['Vault items', LockKeyhole],
-  ['Private vault', LockKeyhole],
   ['Agent access', KeyRound],
   ['Approvals', ShieldCheck],
   ['Usage', Activity],
@@ -22,7 +21,7 @@ export type Tab = (typeof tabs)[number][0]
 export const spaces: { name: string; home: Tab; pages: Tab[] }[] = [
   { name: 'Activity', home: 'Activity', pages: ['Activity', 'Usage'] },
   { name: 'Overview', home: 'Overview', pages: ['Overview'] },
-  { name: 'Vault', home: 'Vault items', pages: ['Vault items', 'Private vault'] },
+  { name: 'Vault', home: 'Vault items', pages: ['Vault items'] },
   { name: 'Approvals', home: 'Approvals', pages: ['Approvals'] },
   {
     name: 'Agents & Access',
@@ -41,7 +40,6 @@ export const paths: Record<Tab, string> = {
   Usage: '/activity/usage',
   Activity: '/activity',
   'Vault items': '/vault',
-  'Private vault': '/vault/private',
   Workspace: '/settings',
   People: '/settings/people',
   Computers: '/settings/computers',
