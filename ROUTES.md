@@ -67,6 +67,8 @@ In `next.config.ts`: the path on the web server, and the path the broker receive
 | `/delegate/confirm` | `/delegate/confirm` |
 | `/delegate/exchange` | `/delegate/exchange` |
 | `/delegate/status` | `/delegate/status` |
+| `/oidc/:path*` | `/oidc/:path*` |
+| `/.well-known/openid-configuration` | `/.well-known/openid-configuration` |
 | `/.well-known/openpassword-jwks.json` | `/.well-known/openpassword-jwks.json` |
 | `/.well-known/openpassword-delegation-keys.json` | `/.well-known/openpassword-delegation-keys.json` |
 
@@ -76,6 +78,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | Method | Path | Handler |
 | --- | --- | --- |
 | GET | `/.well-known/openpassword-delegation-keys.json` | `server/delegation.ts` |
+| GET | `/.well-known/openid-configuration` | `server/oidc.ts` |
 | GET | `/.well-known/openpassword-jwks.json` | `server/delegation.ts` |
 | GET | `/activity` | `server/activity-feed.ts` |
 | GET | `/activity/stream` | `server/activity-feed.ts` |
@@ -217,6 +220,12 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | GET | `/oauth/mcp/callback` | `server/remote-mcp.ts` |
 | GET | `/oauth/mcp/client.json` | `server/remote-mcp.ts` |
 | GET | `/oauth/notion/callback` | `server/service.ts` |
+| GET | `/oidc/authorize` | `server/oidc.ts` |
+| GET | `/oidc/confirm` | `server/oidc.ts` |
+| POST | `/oidc/confirm` | `server/oidc.ts` |
+| GET | `/oidc/jwks` | `server/oidc.ts` |
+| POST | `/oidc/token` | `server/oidc.ts` |
+| GET | `/oidc/userinfo` | `server/oidc.ts` |
 | GET | `/profile` | `server/console-auth.ts` |
 | DELETE | `/profile/:method` | `server/console-auth.ts` |
 | GET | `/profile/passkeys` | `server/passkeys.ts` |

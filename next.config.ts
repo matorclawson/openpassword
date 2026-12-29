@@ -37,6 +37,8 @@ const config: NextConfig = {
         '/delegate/confirm',
         '/delegate/exchange',
         '/delegate/status',
+        '/oidc/:path*',
+        '/.well-known/openid-configuration',
         '/.well-known/openpassword-jwks.json',
         '/.well-known/openpassword-delegation-keys.json',
       ].map((source) => ({

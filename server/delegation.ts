@@ -23,13 +23,13 @@ const strictCode = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
   appId = z.string().regex(/^app_[0-9a-f-]{36}$/)
 const iso = (t: number) => new Date(t).toISOString(),
   enc = (v: object) => Buffer.from(JSON.stringify(v, Object.keys(v).sort())).toString('base64url')
-const esc = (v: string) =>
+export const esc = (v: string) =>
   v.replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   )
 // Asks the authenticator when the form is submitted, then posts the same form with the assertion in it.
-const approvalScript = (nonce: string, options: unknown) =>
+export const approvalScript = (nonce: string, options: unknown) =>
   '<script nonce="' +
   nonce +
   '">const o=' +
@@ -40,7 +40,10 @@ const approvalScript = (nonce: string, options: unknown) =>
 // the directive, or is an IP literal in brackets) adds nothing.
 export function formTarget(callback: string) {
   const { origin } = new URL(callback)
-  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.?(:\d{1,5})?$/.test(origin) ? ' ' + origin : ''
+  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.?(:\d{1,5})?$/.test(origin) ||
+    /^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/.test(origin)
+    ? ' ' + origin
+    : ''
 }
 export function delegation(
   api: FastifyInstance,
@@ -66,6 +69,7 @@ export function delegation(
   CREATE INDEX IF NOT EXISTS delegation_session ON delegation_codes(session);
   CREATE TABLE IF NOT EXISTS delegation_owner(id INTEGER PRIMARY KEY,subject TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS delegation_refresh(hash TEXT PRIMARY KEY,gid TEXT NOT NULL,used INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS oidc_clients(app TEXT PRIMARY KEY,secret_hash TEXT,local INTEGER NOT NULL);
   CREATE TRIGGER IF NOT EXISTS delegation_logout AFTER DELETE ON sessions BEGIN UPDATE delegation_codes SET revoked=1 WHERE session=OLD.token; END;`)
   const policy = (id: string) =>
     get('SELECT * FROM delegation_policies WHERE app=?', id) ?? {
@@ -157,7 +161,9 @@ export function delegation(
     const s = session(r)
     return db
       .prepare(
-        'SELECT id,label,callback,audience,expires,active FROM delegation_apps WHERE tenant=? ORDER BY label',
+        `SELECT a.id,a.label,a.callback,a.audience,a.expires,a.active,
+          CASE WHEN c.app IS NULL THEN NULL WHEN c.secret_hash IS NULL THEN 'native' ELSE 'server' END AS oidc
+          FROM delegation_apps a LEFT JOIN oidc_clients c ON c.app=a.id WHERE a.tenant=? ORDER BY a.label`,
       )
       .all(s.tenant)
   })
@@ -172,13 +178,21 @@ export function delegation(
         days: z.number().int().min(1).max(365),
         classes: classList.default([]),
         member_write_allowed: z.boolean().default(false),
+        // OpenID Connect sign-in. A server keeps a secret; a command-line or desktop program cannot, and uses PKCE
+        // alone. `local` allows an address on the person's own computer.
+        oidc: z
+          .object({ client: z.enum(['server', 'native']), local: z.boolean().default(false) })
+          .strict()
+          .optional(),
       })
       .strict()
       .parse(r.body)
     const uri = new URL(b.callback)
     // A host the confirmation page cannot name as a form target could never complete a sign-in.
+    const loopback = uri.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(uri.hostname)
+    if (b.oidc && b.classes.length) return reply.code(422).send({ error: 'invalid_request' })
     if (
-      uri.protocol !== 'https:' ||
+      (uri.protocol !== 'https:' && !(loopback && b.oidc?.local)) ||
       uri.username ||
       uri.password ||
       uri.hash ||
@@ -204,8 +218,10 @@ export function delegation(
       Number(b.member_write_allowed),
       check ? digest(check) : null,
     )
+    const secret = b.oidc?.client === 'server' ? opaque() : null
+    if (b.oidc) run('INSERT INTO oidc_clients VALUES(?,?,?)', id, secret ? digest(secret) : null, Number(b.oidc.local))
     event(s.tenant, 'Identity application registered', id)
-    return { id, ...(check ? { check_credential: check } : {}) }
+    return { id, ...(check ? { check_credential: check } : {}), ...(secret ? { client_secret: secret } : {}) }
   })
   api.post('/admin/apps/:id', async (r, reply) => {
     const s = session(r),
@@ -269,7 +285,8 @@ export function delegation(
     if (!q.success) return reply.code(400).send({ error: 'invalid_request' })
     const b = q.data,
       a = current(b.application_id)
-    if (!a || a.callback !== b.redirect_uri)
+    // An application that signs in with OpenID Connect does so there only.
+    if (!a || a.callback !== b.redirect_uri || get('SELECT app FROM oidc_clients WHERE app=?', a.id))
       return reply.code(403).send({ error: 'application_refused' })
     const classes = classList.safeParse(b.classes ? b.classes.split(' ') : []),
       registered: string[] = JSON.parse(policy(a.id).classes)

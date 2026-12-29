@@ -61,6 +61,22 @@ Copyright 2026 Dreamhuggers. The service is AGPL-3.0-only. Each reusable package
 
 Under **Workspace → Register app**, enter the application's exact HTTPS callback and audience. Activate its registration. A signed-in workspace member can confirm an identity-only handoff at `/delegate` with a one-use S256 challenge. The confirmation page may redirect only to the registered callback's origin, whose host must be a domain name or IPv4 address (letters, digits, hyphens and dots); registration refuses any other. Have the callback answer on that origin: the browser can block a further redirect from it to another origin. The application backend exchanges the returned code at `/delegate/exchange` and verifies the Ed25519 signature against its pinned key. The public key document is available at `/.well-known/openpassword-jwks.json`. Identity-only grants expire within ten minutes. Applications can also register action classes. The owner receives a one-time checker credential. The application exchanges a code, rotates the refresh credential and checks each action against POST /v1/delegation/check. A repeated refresh revokes its grant. POST /delegate/status checks identity-only delegations, including those issued by a recently retired key. Owners rotate the signing key with POST /admin/delegation/signing-key/rotate.
 
+## Sign in with OpenPassword (OpenID Connect)
+
+An application can use this workspace to sign people in with any OpenID Connect client library. The issuer is this
+installation's address (`OPENPASSWORD_ORIGIN`); discovery is at `/.well-known/openid-configuration`. Only the
+authorization code flow with PKCE (S256) is offered.
+
+The owner registers the application with `POST /api/admin/apps` and `"oidc": {"client": "server"}` for a server that can
+keep a secret (returned once as `client_secret`), or `"native"` for a command-line or desktop program, which uses PKCE
+alone. The application ID is the `client_id`, the callback is the one `redirect_uri`, and the registration is activated
+like any other. `"local": true` also allows an `http://127.0.0.1` or `http://localhost` callback.
+
+Members of the application's workspace may sign in, after confirming (with a passkey where they have one). The ID token
+is RS256 and lasts ten minutes, with `sub` (stable for each person), `preferred_username`, `name` and `role`; there is
+no email and no refresh token, so an application keeps its own session. If the installation's address changes, the
+issuer changes with it, and each application maps the old issuer to the new one.
+
 ## Browser acceptance
 
 After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, a grant bundle from submission to stop and refusal, mobile search and source download.

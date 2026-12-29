@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Sign in with OpenPassword.** Applications can sign people in with OpenID Connect (authorization code with PKCE). The owner registers them through the admin API; see Operations.
+
 ## 0.5.17 · 2026-12-28
 
 - **An approval is used when the agent asks again.** A call asked again after the agent's process restarted made a second request and left the approved one unused. The same call by the same agent now takes over the one not yet sent, and is still sent once.
