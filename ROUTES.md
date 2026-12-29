@@ -168,6 +168,10 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | DELETE | `/admin/members/:id` | `server/service.ts` |
 | POST | `/admin/oauth/google` | `server/service.ts` |
 | POST | `/admin/oauth/notion` | `server/service.ts` |
+| POST | `/admin/pairings` | `server/oidc-pairing.ts` |
+| DELETE | `/admin/pairings/:id` | `server/oidc-pairing.ts` |
+| GET | `/admin/pairings/:id` | `server/oidc-pairing.ts` |
+| POST | `/admin/pairings/:id/approve` | `server/oidc-pairing.ts` |
 | GET | `/admin/secret-access` | `server/secret-access.ts` |
 | POST | `/admin/secret-access/:id/approve` | `server/secret-access.ts` |
 | POST | `/admin/secret-access/:id/deny` | `server/secret-access.ts` |
@@ -226,6 +230,8 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | GET | `/oidc/confirm` | `server/oidc.ts` |
 | POST | `/oidc/confirm` | `server/oidc.ts` |
 | GET | `/oidc/jwks` | `server/oidc.ts` |
+| POST | `/oidc/pair/claim` | `server/oidc-pairing.ts` |
+| POST | `/oidc/pair/finalize` | `server/oidc-pairing.ts` |
 | POST | `/oidc/token` | `server/oidc.ts` |
 | GET | `/oidc/userinfo` | `server/oidc.ts` |
 | GET | `/profile` | `server/console-auth.ts` |
