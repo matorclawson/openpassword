@@ -160,18 +160,19 @@ export function WorkspaceSettings({
         (w.role === 'owner' ? (
         <section className="authentication">
           <h2 className="srOnly">Identity applications</h2>
-          <p>Let another app use this workspace to sign people in.</p>
           <div className="appPresets">
             {presets.map((name) => (
               <button type="button" key={name} onClick={() => setConnecting(name)}>
                 Connect {name}
               </button>
             ))}
+          </div>
+          <div className="appOther">
             <button type="button" className="primary" onClick={() => setConnecting('')}>
               Connect another app
             </button>
+            {btn('Custom OIDC (manual)', () => show('app'))}
           </div>
-          {btn('Custom OIDC (manual)', () => show('app'))}
           {connecting !== undefined && (
             <ConnectApplication
               key={w.tenant + ':' + connecting}
