@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **One vault screen.** Private items are added, edited, shared, delegated and deleted in the vault, beside everything else, after unlocking in place. Setting up, recovering and upgrading the private vault is under Settings → Security. `/vault/private` now opens the vault.
 - **State moves to `ac.zeo` places.** A personal installation now keeps its command settings in `~/.config/ac.zeo/openpassword` and the rest under `~/Library/Application Support/ac.zeo.openpassword` (Linux: `~/.local/share/ac.zeo/openpassword`). Existing state keeps being used where it is, with a one-line notice, until you run `openpassword migrate-paths` with the bridge, MCP servers and server stopped. It first keeps a checked copy under `backups/`, then moves each folder and leaves a link at its old place, so older releases still find it. Service installations are unchanged.
 - **Your sign-in settings are under Settings → Security.** Passkeys, username, password and linked accounts moved there from the general settings page, which keeps the sign-in providers and model spending. `/login` is now the sign-in page's address. Each setting is one row, changed in its own small dialog; renaming yourself no longer asks for your password, and the console no longer offers to remove a password.
 
