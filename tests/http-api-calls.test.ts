@@ -18,6 +18,8 @@ async function broker(t: TestContext) {
   const state = {
     paused: false,
     grant: 'grant-1',
+    // What happens while the destination is being resolved.
+    resolving: () => {},
     answer: async (): Promise<Response> => new Response('{"ok":true}', { headers: { 'content-type': 'application/json', 'set-cookie': 'a=b' } }),
   }
   const deps = {
@@ -36,7 +38,9 @@ async function broker(t: TestContext) {
     ...deps,
     grant: () => ({ ...(db.prepare('SELECT * FROM grants WHERE id=?').get(state.grant) as object) }),
     paused: () => state.paused,
-    outbound: async (url, init) => {
+    outbound: async (url, init, still) => {
+      state.resolving()
+      still()
       sent.push({ url: url.href, init })
       return state.answer()
     },
@@ -140,4 +144,44 @@ test('an answer that repeats the key or runs too long is withheld, and a lost on
   assert.equal((await get('3')).json().state, 'unknown')
   assert.equal((await get('3')).json().state, 'unknown')
   assert.equal(b.sent.length, 3)
+})
+
+test('access, the pause and the API are read again after the address is resolved', async (t) => {
+  for (const change of [
+    (b: Awaited<ReturnType<typeof broker>>) => (b.state.paused = true),
+    (b: Awaited<ReturnType<typeof broker>>) => b.db.exec('DELETE FROM http_api_grants'),
+    (b: Awaited<ReturnType<typeof broker>>) => b.db.exec('UPDATE grants SET id=id||id'),
+    (b: Awaited<ReturnType<typeof broker>>) => b.db.exec('UPDATE http_apis SET revision=revision+1'),
+  ]) {
+    const b = await broker(t)
+    await b.allow(['grant-1'])
+    b.state.resolving = () => void change(b)
+    const get = { method: 'GET', path: '/v1/x', idempotency_key: 'late' }
+    assert.ok((await b.post(b.calls, get)).statusCode >= 400, String(change))
+    assert.equal(b.sent.length, 0, String(change))
+    assert.equal(b.db.prepare('SELECT state FROM http_api_calls').get()!.state, 'refused')
+  }
+})
+
+test('the key header and an agent header never collide, and a header is sent as read', async (t) => {
+  const b = await broker(t)
+  await b.allow(['grant-1'])
+  const made = { label: 'Odd', origin: 'https://odd.example.com', auth: { type: 'header', name: 'Accept' }, secret: 's', rules: [] }
+  assert.notEqual((await b.post('/admin/apis', made)).statusCode, 200)
+  for (const [n, accept] of [' text/plain', 'text/plain '].entries())
+    assert.ok((await b.post(b.calls, { method: 'GET', path: '/v1/x', headers: { accept }, idempotency_key: 'h' + n })).statusCode >= 400)
+  // One connected before the rule is refused at the call.
+  b.db.prepare('UPDATE http_apis SET auth=?').run(JSON.stringify({ type: 'header', name: 'Content-Type' }))
+  assert.equal((await b.post(b.calls, { method: 'GET', path: '/v1/x', idempotency_key: 'old' })).statusCode, 409)
+  assert.equal(b.sent.length, 0)
+})
+
+test('a key with quotes is found in a returned header', async (t) => {
+  const b = await broker(t)
+  await b.allow(['grant-1'])
+  const secret = 'a"b\\c-secret'
+  assert.equal((await b.post('/admin/apis/' + b.id, { secret })).statusCode, 200)
+  b.state.answer = async () => new Response('', { headers: { etag: secret } })
+  const answer = await b.post(b.calls, { method: 'GET', path: '/v1/x', idempotency_key: 'q' })
+  assert.equal(answer.json().withheld, 'The answer repeated the key')
 })
