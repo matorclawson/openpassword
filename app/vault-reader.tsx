@@ -9,7 +9,7 @@ import { isAccount } from './accounts'
 import type { Connection } from './console/types'
 import { HttpApiDetail, HttpApiRow, NewHttpApi, isApi, newApi, useHttpApis } from './http-apis'
 import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
-import { PrivateDetail, PrivateRow, PrivateUnlock, privatePrefix } from './private-items'
+import { PrivateDetail, PrivateRow, PrivateUnlock, go, newPrivate, privatePrefix } from './private-items'
 import { usePrivateSession } from './private-session'
 import {
   ArrowLeft,
@@ -60,6 +60,8 @@ type Props = {
   revision: number
   request: Request
   open: (modal: string, id?: string) => void
+  // Where a private item can be delegated to.
+  providers: Record<string, { name: string }>
 }
 function CopyReference({
   title,
@@ -148,6 +150,7 @@ export function VaultReader({
   accountRow,
   accountPage,
   answered,
+  providers,
 }: Props) {
   const [, , id, section] = path.split('/')
   // Which vault is listed: everything, what agents can be given, or what only this person can open.
@@ -241,11 +244,13 @@ export function VaultReader({
           <div>
             <h1>Vault items</h1>
           </div>
-          {writable && (
-            <button className="primary" onClick={() => open('item')}>
-              <Plus size={17} /> New item
-            </button>
-          )}
+          {/* A viewer adds only to their own private vault. */}
+          <button
+            className="primary"
+            onClick={() => (writable && scope !== 'private' ? open('item') : go('/vault/' + newPrivate))}
+          >
+            <Plus size={17} /> New item
+          </button>
         </div>
         <div className="vaultFilter">
           <select
@@ -323,7 +328,7 @@ export function VaultReader({
               {list && shownCount.toLocaleString() + ' ' + (shownCount === 1 ? 'item' : 'items')}
             </span>
           </div>
-          {scope !== 'agent' && <PrivateUnlock vault={secrets} />}
+          {scope !== 'agent' && <PrivateUnlock vault={secrets} request={request} />}
           {page === 1 && mine.map((i) => <PrivateRow key={i.id} item={i} current={privatePrefix + i.id === id} />)}
           {services.error && <p role="alert">{services.error}</p>}
           {page === 1 && connected.map((s) => (
@@ -438,7 +443,7 @@ export function VaultReader({
       </div>
       <div className="vaultPane">
         {id?.startsWith(privatePrefix) ? (
-          <PrivateDetail key={id} vault={secrets} id={id} />
+          <PrivateDetail key={id} vault={secrets} id={id} request={request} providers={providers} />
         ) : id && isAccount(id) ? (
           account ? (
             <div key={id}>{accountPage(account)}</div>

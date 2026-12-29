@@ -215,7 +215,6 @@ try {
         ['agents', '/agents'], ['activity', '/activity'], ['usage', '/activity/usage'], ['settings', '/settings'],
         ['settings-people', '/settings/people'], ['settings-computers', '/settings/computers'], ['settings-security', '/settings/security'],
         ['settings-applications', '/settings/applications'], ['settings-team', '/settings/team'], ['settings-about', '/settings/about'], ['settings-updates', '/settings/updates'],
-        ['private-vault', '/vault/private'],
       ]
       const timing: Record<string, number> = {}
       for (const [width, height] of [[1440, 900], [1024, 768]] as const)

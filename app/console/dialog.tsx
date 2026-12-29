@@ -439,6 +439,10 @@ export function ConsoleDialog({
                   close()
                   history.pushState(null, '', '/vault/api_new')
                 }}
+                personal={() => {
+                  close()
+                  history.pushState(null, '', '/vault/private-new')
+                }}
                 account={() => {
                   S(Object.keys(w.providers)[0])
                   M('connection')

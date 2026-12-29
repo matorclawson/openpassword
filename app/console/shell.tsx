@@ -48,7 +48,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     ? pathname.slice('/computers/approve/'.length)
     : ''
   const tab =
-    (pathname.startsWith('/vault/') && pathname !== '/vault/private') ||
+    pathname.startsWith('/vault/') ||
     (pathname === '/settings/team' && w && w.role !== 'owner')
       ? 'Vault items'
       : pathname === '/'

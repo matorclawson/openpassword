@@ -7,6 +7,7 @@ import { Globe,
   Database,
   FileText,
   KeyRound,
+  LockKeyhole,
   LogIn,
   NotebookPen,
   Plug,
@@ -39,6 +40,7 @@ export function NewItem({
   owner,
   account,
   api,
+  personal,
 }: {
   preset?: string
   owner?: boolean
@@ -46,6 +48,8 @@ export function NewItem({
   account?: () => void
   // An HTTP API has its own page.
   api?: () => void
+  // Private items are sealed in the vault screen, not by this form.
+  personal: () => void
 }) {
   const [chosen, setChosen] = useState<Template | undefined>(
     templates.find((t) => t.category === preset),
@@ -112,9 +116,11 @@ export function NewItem({
             </button>
           )
         })}
-        <p className="note">
-          A credential only you can unlock goes in <a href="/vault/private">your private vault</a>.
-        </p>
+        <button type="button" className="templateCard" onClick={personal}>
+          <LockKeyhole size={22} aria-hidden="true" />
+          <strong>Private item</strong>
+          <small>A secret only you can unlock</small>
+        </button>
       </div>
     )
   return (
@@ -196,7 +202,9 @@ export function NewItem({
       </label>
       <div className="vaultPill" role="group" aria-label="Which vault">
         <span aria-current="true">Shared</span>
-        <a href="/vault/private">Private</a>
+        <button type="button" onClick={personal}>
+          Private
+        </button>
       </div>
     </>
   )
