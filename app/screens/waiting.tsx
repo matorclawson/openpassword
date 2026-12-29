@@ -13,6 +13,7 @@ export const waitingCount = (w: Workspace) =>
       (w.key_requests?.length ?? 0) +
       (w.service_requests?.length ?? 0) +
       (w.mcp_calls?.length ?? 0) +
+      (w.api_calls?.length ?? 0) +
       (w.budget_requests?.length ?? 0) +
       (w.host_requests?.length ?? 0)
 
@@ -58,6 +59,9 @@ export function Waiting({ w }: { w: Workspace }) {
       )}
       {(w.mcp_calls ?? []).map((c) =>
         row(c.id, c.agent + ' → ' + c.server, ['Call ' + c.tool, c.reason].filter(Boolean).join(' · '), '/approvals'),
+      )}
+      {(w.api_calls ?? []).map((c) =>
+        row(c.id, c.agent + ' → ' + c.api, [c.method + ' ' + c.path, c.reason].filter(Boolean).join(' · '), '/approvals'),
       )}
       {w.approvals.map((a) =>
         row(

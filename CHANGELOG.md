@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Agents can call connected HTTP APIs** through the broker (`/v1/apis`), when an owner allows their access to an API. The broker attaches the key; a call a rule asks about waits for approval. Choose the agents on the API's page; waiting calls show on Approvals. The command for agents comes next.
 - **One vault screen.** Private items are added, edited, shared, delegated and deleted in the vault, beside everything else, after unlocking in place. Setting up, recovering and upgrading the private vault is under Settings → Security. `/vault/private` now opens the vault.
 - **Connect an application with one token.** `op-app-handshake/v1` (docs/specs) lets an application set itself up for sign-in: the owner makes an invite, the application claims it, and the owner compares a six-character code and approves. No address or secret is typed.
 

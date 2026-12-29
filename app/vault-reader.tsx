@@ -459,7 +459,7 @@ export function VaultReader({
           ) : id === newApi ? (
             <NewHttpApi request={request} reload={apis.load} />
           ) : apis.apis?.some((a) => a.id === id) ? (
-            <HttpApiDetail key={id} api={apis.apis.find((a) => a.id === id)!} request={request} reload={apis.load} />
+            <HttpApiDetail key={id} api={apis.apis.find((a) => a.id === id)!} agents={agents} request={request} reload={apis.load} />
           ) : (
             <p role="status">{apis.apis ? 'This API is not here.' : 'Loading…'}</p>
           )
