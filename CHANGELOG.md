@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.18 · 2026-12-29
+
 - **`openpassword api`** lists the HTTP APIs an agent may call and calls one: `openpassword api API_ID POST /v1/servers --reason "..." < body.json`. It waits for the owner when a rule asks and prints the answer.
 - **Agents can call connected HTTP APIs** through the broker (`/v1/apis`), when an owner allows their access to an API. The broker attaches the key; a call a rule asks about waits for approval. Choose the agents on the API's page; waiting calls show on Approvals. The command for agents comes next.
 - **One vault screen.** Private items are added, edited, shared, delegated and deleted in the vault, beside everything else, after unlocking in place. Setting up, recovering and upgrading the private vault is under Settings → Security. `/vault/private` now opens the vault.
