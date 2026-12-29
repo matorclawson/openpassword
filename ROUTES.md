@@ -79,8 +79,8 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 
 | Method | Path | Handler |
 | --- | --- | --- |
-| GET | `/.well-known/openpassword-delegation-keys.json` | `server/delegation.ts` |
 | GET | `/.well-known/openid-configuration` | `server/oidc.ts` |
+| GET | `/.well-known/openpassword-delegation-keys.json` | `server/delegation.ts` |
 | GET | `/.well-known/openpassword-jwks.json` | `server/delegation.ts` |
 | GET | `/activity` | `server/activity-feed.ts` |
 | GET | `/activity/stream` | `server/activity-feed.ts` |
@@ -91,6 +91,9 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/admin/apis` | `server/http-api.ts` |
 | DELETE | `/admin/apis/:id` | `server/http-api.ts` |
 | POST | `/admin/apis/:id` | `server/http-api.ts` |
+| POST | `/admin/apis/:id/grants` | `server/http-api-calls.ts` |
+| POST | `/admin/apis/calls/:id/approve` | `server/http-api-calls.ts` |
+| POST | `/admin/apis/calls/:id/deny` | `server/http-api-calls.ts` |
 | POST | `/admin/approvals/:id` | `server/service.ts` |
 | GET | `/admin/apps` | `server/delegation.ts` |
 | POST | `/admin/apps` | `server/delegation.ts` |
@@ -159,11 +162,11 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/admin/mcp/:id/grants` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/:id/rate` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/:id/tools` | `server/remote-mcp.ts` |
-| POST | `/admin/mcp/complete` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/approve` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/correct` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/deny` | `server/remote-mcp.ts` |
 | POST | `/admin/mcp/calls/:id/spend` | `server/remote-mcp.ts` |
+| POST | `/admin/mcp/complete` | `server/remote-mcp.ts` |
 | POST | `/admin/members` | `server/service.ts` |
 | DELETE | `/admin/members/:id` | `server/service.ts` |
 | POST | `/admin/oauth/google` | `server/service.ts` |
@@ -268,6 +271,8 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/profile/vault/upgrade/:id/commit` | `server/private-migration.ts` |
 | POST | `/profile/vault/upgrade/:id/item` | `server/private-migration.ts` |
 | GET | `/v1/activity` | `server/service.ts` |
+| GET | `/v1/apis` | `server/http-api-calls.ts` |
+| POST | `/v1/apis/:id/calls` | `server/http-api-calls.ts` |
 | GET | `/v1/approvals` | `server/service.ts` |
 | GET | `/v1/artifacts/:id` | `server/service.ts` |
 | POST | `/v1/bundles` | `server/bundles.ts` |
@@ -290,7 +295,6 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/v1/hosts/enrollments` | `server/hosts.ts` |
 | POST | `/v1/hosts/enrollments/:id/status` | `server/hosts.ts` |
 | POST | `/v1/hosts/fleet-enroll` | `server/hosts.ts` |
-| GET | `/v1/origin` | `server/hosts.ts` |
 | GET | `/v1/hosts/self` | `server/hosts.ts` |
 | POST | `/v1/hubspot/issue-assets` | `server/service.ts` |
 | GET | `/v1/hubspot/issues/:id` | `server/service.ts` |
@@ -313,6 +317,7 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | POST | `/v1/operations/github.pr.update::invoke` | `server/keymaster.ts` |
 | POST | `/v1/operations/github.ref.read::invoke` | `server/keymaster.ts` |
 | POST | `/v1/operations/stored_secret.call::invoke` | `server/service.ts` |
+| GET | `/v1/origin` | `server/hosts.ts` |
 | POST | `/v1/secrets/requests` | `server/secret-access.ts` |
 | POST | `/v1/secrets/requests/:id/issue` | `server/secret-access.ts` |
 | POST | `/v1/secrets/requests/:id/receipt` | `server/secret-access.ts` |
