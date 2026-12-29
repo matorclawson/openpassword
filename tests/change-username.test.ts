@@ -30,6 +30,10 @@ test('a signed-in person changes their username without the password, and never 
   assert.equal((await change('second')).statusCode, 200)
   assert.notEqual((await post('/auth/password', { username: 'first', password: 'a-long-password' })).statusCode, 200)
   assert.equal((await post('/auth/password', { username: 'second', password: 'a-long-password' })).statusCode, 200)
+  // A password form opened before the rename still sends the old name.
+  const stale = { username: 'first', password: 'a-newer-password', current_password: 'a-long-password' }
+  assert.equal((await post('/profile/password', stale, owner)).statusCode, 200)
+  assert.equal((await post('/auth/password', { username: 'second', password: 'a-newer-password' })).statusCode, 200)
   // Only the owner of the name may change the case of it.
   assert.equal((await change('Second')).statusCode, 200)
 })

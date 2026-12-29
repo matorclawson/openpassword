@@ -199,14 +199,13 @@ export function consoleAuth(
     const salt = randomBytes(16).toString('hex'),
       hash = (await derive(b.password, salt, 64)) as Buffer
     if (profile(r) !== id) refuse(403, 'Session changed')
-    if (
-      db.prepare('SELECT id FROM profile_password WHERE username=? AND id!=?').get(b.username, id)
-    )
+    if (!previous && db.prepare('SELECT id FROM profile_password WHERE username=? AND id!=?').get(b.username, id))
       refuse(409, 'Username unavailable')
+    // A password change leaves the name alone: the form may still hold one from before a rename.
     const updated = previous
       ? db
-          .prepare('UPDATE profile_password SET username=?,salt=?,hash=? WHERE id=? AND hash=?')
-          .run(b.username, salt, hash.toString('hex'), id, previous.hash)
+          .prepare('UPDATE profile_password SET salt=?,hash=? WHERE id=? AND hash=?')
+          .run(salt, hash.toString('hex'), id, previous.hash)
       : db
           .prepare('INSERT OR IGNORE INTO profile_password VALUES(?,?,?,?)')
           .run(id, b.username, salt, hash.toString('hex'))

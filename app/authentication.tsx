@@ -657,6 +657,7 @@ export function Profile({ request }: { request: Request }) {
           <strong>{labels[provider]}</strong>
           <span>{linked ? 'Connected' : 'Not connected'}</span>
           <button
+            aria-label={(linked ? 'Disconnect ' : 'Connect ') + labels[provider]}
             disabled={busy || (!!linked && only)}
             title={linked && only ? 'This is the only way you can sign in.' : undefined}
             onClick={() =>
