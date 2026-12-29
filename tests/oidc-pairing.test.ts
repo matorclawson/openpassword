@@ -126,3 +126,13 @@ test('a collection that fails part way leaves the invite and the client as they 
   assert.equal(got.headers.pragma, 'no-cache')
   assert.notEqual(stored(), before)
 })
+
+test('a key the secret cannot be sealed to is refused, and the invite can still be claimed', async (t) => {
+  const { invite, claim, state } = await setup(t)
+  const i = await invite()
+  const refused = await claim(i, { public_key: 'A'.repeat(43) })
+  assert.equal(refused.statusCode, 400)
+  assert.equal(refused.json().error, 'invalid_request')
+  assert.equal((await state(i.id)).json().state, 'invited')
+  assert.equal((await claim(i)).statusCode, 200)
+})

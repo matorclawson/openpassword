@@ -39,6 +39,16 @@ function sealTo(publicKey: string, id: string, clientId: string, secret: string)
   }
 }
 
+// Whether the secret can be sealed to this key: not every 32 bytes are one the library will agree with.
+const usable = (publicKey: string) => {
+  try {
+    sealTo(publicKey, '', '', '')
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function oidcPairing(
   api: FastifyInstance,
   db: DatabaseSync,
@@ -149,7 +159,8 @@ export function oidcPairing(
       })
       .strict()
       .safeParse(r.body)
-    if (!b.success) return reply.code(400).send({ error: 'invalid_request' })
+    // Checked before the claim is recorded: an invite takes one claim, so a bad key must not use it up.
+    if (!b.success || !usable(b.data.public_key)) return reply.code(400).send({ error: 'invalid_request' })
     const c = b.data,
       p = holder(c.pid, c.t)
     if (!p) return reply.code(401).send({ error: 'invalid_invite' })
