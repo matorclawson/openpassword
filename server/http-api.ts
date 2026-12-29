@@ -113,6 +113,9 @@ export function httpApis(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       id = mine(tenant, r)
     tx(() => {
       db.prepare('DELETE FROM http_apis WHERE id=?').run(id)
+      // Access to a removed API, and what waits to be sent to it, go with it.
+      db.exec('CREATE TABLE IF NOT EXISTS http_api_grants(grant_id TEXT NOT NULL,api TEXT NOT NULL,PRIMARY KEY(grant_id,api))')
+      db.prepare('DELETE FROM http_api_grants WHERE api=?').run(id)
       event(tenant, 'HTTP API removed', id)
     })
     return { ok: true }

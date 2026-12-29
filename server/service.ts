@@ -1,6 +1,7 @@
 import { engines, claimEngineOwner } from './engines.ts'
 import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
 import { updates } from './updates.ts'
+import { httpApiCalls } from './http-api-calls.ts'
 import { httpApis } from './http-api.ts'
 import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
@@ -2693,6 +2694,20 @@ function createService(
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
   })
   httpApis(api, db, { session, seal, event, tx })
+  httpApiCalls(api, db, {
+    session,
+    seal,
+    open,
+    event,
+    tx,
+    grant,
+    paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
+    // Resolved and checked at the moment of sending, like a stored-key call; a test's transport is used after the check.
+    outbound: async (url, init) => {
+      const target = await vetDestination(url.hostname, resolveHost, egressHosts, ownAddresses())
+      return (transport === fetch ? pinnedFetch(target) : transport)(url, init)
+    },
+  })
   const keyAccess = secretAccess(api, db, {
     origin,
     host: hostAccess.identity,
