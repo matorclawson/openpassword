@@ -102,7 +102,8 @@ export function PrivateRow({ item, current }: { item: PrivateItem; current: bool
   )
 }
 
-type Shared = { vault: Vault; request: Api; providers: Providers }
+// `delegated` reads the workspace again, so that a new gateway copy can be opened.
+type Shared = { vault: Vault; request: Api; providers: Providers; delegated: () => Promise<unknown> }
 
 export function PrivateDetail({ id, ...shared }: Shared & { id: string }) {
   const { vault } = shared
@@ -234,7 +235,7 @@ function NewPrivate({ vault, request }: Shared) {
   )
 }
 
-function Record({ vault, request, providers, item }: Shared & { item: PrivateItem }) {
+function Record({ vault, request, providers, delegated, item }: Shared & { item: PrivateItem }) {
   const [value, setValue] = useState<string>(),
     [editing, setEditing] = useState<string>(),
     [mode, setMode] = useState<'' | 'delegate' | 'delete'>('')
@@ -360,6 +361,7 @@ function Record({ vault, request, providers, item }: Shared & { item: PrivateIte
                   sealed,
                 })
                 await vault.turn()
+                await delegated()
                 setMode('')
                 say('Gateway copy created. Give each agent its own agent access.')
               })}

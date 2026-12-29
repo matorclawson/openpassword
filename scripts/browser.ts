@@ -350,6 +350,11 @@ try {
       await p.getByLabel('Provider account identity').fill('synthetic-account')
       await p.getByRole('button', { name: 'Authorize gateway copy' }).click()
       await p.getByText(/Gateway copy created/).waitFor()
+      // The copy opens at once: the workspace was read again.
+      await p.locator('.whoCanUse').getByRole('link', { name: 'Delegated fixture' }).click()
+      await p.getByRole('heading', { name: 'Delegated fixture' }).waitFor()
+      await p.goBack()
+      await p.getByRole('button', { name: 'Reveal' }).waitFor()
       if (legacy) {
         await p.goto(origin + '/settings/security')
         await unlock(recovery, false)
