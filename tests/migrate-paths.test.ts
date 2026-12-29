@@ -241,3 +241,19 @@ test('running again after a move stopped between the rename and the link leaves 
   assert.equal(readFileSync(join(all.hosts.earlier, 'identity.json'), 'utf8'), 'identity')
   assert.deepEqual(migratePaths(h, {}, []), ['Nothing to move.'])
 })
+
+test('an empty folder made again at the old place gives way to the link; one with anything in it stays', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.server.earlier, 'master.key'), 'key')
+  migratePaths(h, {}, [])
+  unlinkSync(all.server.earlier)
+  mkdirSync(join(all.server.earlier, 'engines'), { recursive: true })
+  assert.match(migratePaths(h, {}, [])[0], /^Restored the link/)
+  assert.equal(readFileSync(join(all.server.earlier, 'master.key'), 'utf8'), 'key')
+  unlinkSync(all.server.earlier)
+  mkdirSync(all.server.earlier)
+  symlinkSync('/nowhere', join(all.server.earlier, 'kept'))
+  assert.throws(() => migratePaths(h, {}, []), /both/)
+  assert.ok(lstatSync(join(all.server.earlier, 'kept')).isSymbolicLink())
+})

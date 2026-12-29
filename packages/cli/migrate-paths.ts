@@ -110,7 +110,10 @@ function restoreLinks(state: string, all: ReturnType<typeof places>['all'], name
   const said: string[] = []
   for (const place of ['cli', 'hosts', 'keeper', 'agents', 'server'] as const) {
     const { now, earlier } = all[place]
-    if (named[place] || !begun(place) || at(earlier) || !holds(place, now)) continue
+    // A folder made again at the old place is replaced only if it holds nothing but folders, as during a move.
+    const found = at(earlier)
+    const empty = !found || (found.isDirectory() && walk(earlier).every((path) => lstatSync(join(earlier, path)).isDirectory()))
+    if (named[place] || !begun(place) || !empty || !holds(place, now)) continue
     mkdirSync(dirname(earlier), { recursive: true, mode: 0o700 })
     leaveLink(now, earlier, link)
     said.push('Restored the link from ' + earlier + ' to ' + now + ', which an interrupted move had not left.')
