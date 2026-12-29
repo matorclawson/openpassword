@@ -1,29 +1,13 @@
 'use client'
 import { CopyableValue } from './copyable'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import {
-  newVaultKey,
-  importVaultKey,
-  encryptPrivate,
-  decryptPrivate,
-  sealPrivateItem,
-  openPrivateValue,
-  derivePrivateKey,
-  privateScheme,
-} from './private-crypto'
+import { newVaultKey, privateScheme } from './private-crypto'
+import { usePrivateSession, type PrivateItem as Item } from './private-session'
 import { upgradePrivateVault } from './upgrade-private-vault'
 import { VaultAccess } from './vault-access'
 import { ReadSharing } from './read-sharing'
 import { sealInput } from './intake'
 type Api = (path: string, body?: unknown, method?: string) => Promise<any>
-type Item = {
-  id: string
-  revision: number
-  title: string
-  itemKey?: string
-  protectedValue: string
-  connections: { id: string; label: string }[]
-}
 type Props = { request: Api; providers: Record<string, { name: string }> }
 export function PrivateVault(props: Props) {
   const [epoch, setEpoch] = useState(0)
@@ -63,40 +47,27 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
   const [count, setCount] = useState(0)
   const [ticket, setTicket] = useState('')
   const [revealed, showSecret] = useState('')
-  const [page, P] = useState<any>(),
-    [key, K] = useState<CryptoKey>(),
-    [recovery, R] = useState(''),
-    [items, I] = useState<Item[]>([]),
+  const vault = usePrivateSession(request),
+    { page, key, items } = vault
+  const [recovery, R] = useState(''),
     [selected, S] = useState<Item>(),
     [mode, M] = useState(''),
     [error, E] = useState(''),
     [busy, B] = useState(false),
     [notice, N] = useState('')
   useEffect(() => {
-    request('profile/vault')
-      .then(P)
-      .catch(() => E('Could not load your private vault.'))
-  }, [request])
-  const context = (p: any, id: string) =>
-    JSON.stringify(['OpenPassword.private.v1', p.tenant, p.profile, id])
-  async function show(k: CryptoKey, p: any) {
-    if ((await decryptPrivate(k, context(p, 'unlock'), p.check)) !== 'OpenPassword private vault')
-      throw Error('Unlock failed')
-    const rows = await Promise.all(
-      p.items.map(async (i: any) => ({
-        ...JSON.parse(await decryptPrivate(k, context(p, i.id), i.value)),
-        id: i.id,
-        revision: i.revision,
-        connections: i.connections,
-      })),
-    )
+    if (vault.failed) E('Could not load your private vault.')
+  }, [vault.failed])
+  // Whatever was open or revealed belongs to the listing just replaced.
+  const reset = () => {
     showSecret('')
-    P(p)
-    I(rows)
-    K(k)
     R('')
     S(undefined)
     M('')
+  }
+  const turn = async (after?: string) => {
+    await vault.turn(after)
+    reset()
   }
   async function act(fn: () => Promise<void>) {
     B(true)
@@ -131,7 +102,10 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
           key={key ? 'open' : 'locked'}
           page={page}
           locked={!key}
-          open={async (k) => show(k, await request('profile/vault'))}
+          open={async (k) => {
+            await vault.open(k)
+            reset()
+          }}
         />
       )}
       {!key ? (
@@ -156,30 +130,8 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
           {page && (page.check || recovery) && (
             <form
               onSubmit={form(async (f) => {
-                if (page.check && page.scheme && !['raw-v1', privateScheme].includes(page.scheme))
-                  throw Error('Update the client to open this vault format')
-                const entered = String(f.get('key')).trim(),
-                  k =
-                    !page.check || page.scheme === privateScheme
-                      ? await derivePrivateKey(
-                          entered,
-                          String(f.get('passphrase')),
-                          page.tenant,
-                          page.profile,
-                        )
-                      : await importVaultKey(entered)
-                if (!page.check) {
-                  if (entered !== recovery) throw Error('Enter the key you saved')
-                  await request('profile/vault', {
-                    scheme: privateScheme,
-                    check: await encryptPrivate(
-                      k,
-                      context(page, 'unlock'),
-                      'OpenPassword private vault',
-                    ),
-                  })
-                }
-                await show(k, await request('profile/vault'))
+                await vault.unlock(String(f.get('key')).trim(), String(f.get('passphrase')), recovery)
+                reset()
               })}
             >
               <label>
@@ -221,7 +173,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
               item={selected}
               secret={async () => {
                 if (!selected) throw Error()
-                return openPrivateValue(key, context(page, 'value/' + selected.id), selected)
+                return vault.value(selected)
               }}
             />
           )}
@@ -332,7 +284,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                 <button
                   disabled={busy}
                   onClick={() =>
-                    act(async () => show(key, await request('profile/vault?after=' + page.next)))
+                    act(() => turn(page.next))
                   }
                 >
                   Next page
@@ -341,7 +293,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
               {items.length > 0 && (
                 <button
                   disabled={busy}
-                  onClick={() => act(async () => show(key, await request('profile/vault')))}
+                  onClick={() => act(() => turn())}
                 >
                   First page
                 </button>
@@ -354,13 +306,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                     disabled={busy}
                     onClick={() =>
                       act(async () => {
-                        showSecret(
-                          await openPrivateValue(
-                            key,
-                            context(page, 'value/' + selected.id),
-                            selected,
-                          ),
-                        )
+                        showSecret(await vault.value(selected))
                         M('reveal')
                       })
                     }
@@ -371,13 +317,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                     disabled={busy}
                     onClick={() =>
                       act(async () => {
-                        showSecret(
-                          await openPrivateValue(
-                            key,
-                            context(page, 'value/' + selected.id),
-                            selected,
-                          ),
-                        )
+                        showSecret(await vault.value(selected))
                         M('edit')
                       })
                     }
@@ -409,7 +349,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                           undefined,
                           'DELETE',
                         )
-                        await show(key, await request('profile/vault'))
+                        await turn()
                       })
                     }
                   >
@@ -446,13 +386,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                   key={selected?.id || 'new'}
                   onSubmit={form(async (f) => {
                     const id = selected?.id || crypto.randomUUID()
-                    const value = await sealPrivateItem(
-                      key,
-                      context(page, id),
-                      context(page, 'value/' + id),
-                      String(f.get('title')),
-                      String(f.get('secret')),
-                    )
+                    const value = await vault.seal(id, String(f.get('title')), String(f.get('secret')))
                     if (!selected && f.get('delivery') === 'cli') {
                       const prepared = await request('profile/vault/deposits', {
                         id,
@@ -469,7 +403,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                       revision: selected?.revision || 0,
                       generation: page.generation,
                     })
-                    await show(key, await request('profile/vault'))
+                    await turn()
                     N('Private item saved')
                   })}
                 >
@@ -501,7 +435,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                 <form
                   onSubmit={form(async (f) => {
                     const sealed = await sealInput(
-                      await openPrivateValue(key, context(page, 'value/' + selected.id), selected),
+                      await vault.value(selected),
                       await request('admin/intake', {}),
                     )
                     await request('admin/connections', {
@@ -512,7 +446,7 @@ function PrivateSession({ request, providers, lock }: Props & { lock: () => void
                       external_identity: f.get('account'),
                       sealed,
                     })
-                    await show(key, await request('profile/vault'))
+                    await turn()
                     N('Gateway copy created. Give each agent its own agent access.')
                   })}
                 >
