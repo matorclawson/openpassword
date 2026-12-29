@@ -8,6 +8,8 @@ import { isAccount } from './accounts'
 import type { Connection } from './console/types'
 import { HttpApiDetail, HttpApiRow, NewHttpApi, isApi, newApi, useHttpApis } from './http-apis'
 import { ServiceDetail, ServiceRow, isService, useServices, type Agent } from './services'
+import { PrivateDetail, PrivateRow, PrivateUnlock, privatePrefix } from './private-items'
+import { usePrivateSession } from './private-session'
 import {
   ArrowLeft,
   ArrowRight,
@@ -167,6 +169,9 @@ export function VaultReader({
   answered,
 }: Props) {
   const [, , id, section] = path.split('/')
+  // Which vault is listed: everything, what agents can be given, or what only this person can open.
+  const [scope, setScope] = useState<'all' | 'agent' | 'private'>('all')
+  const secrets = usePrivateSession(request, true)
   const [category, setCategory] = useState(''),
     [q, Q] = useState(''),
     [page, P] = useState(1),
@@ -178,21 +183,28 @@ export function VaultReader({
   const writable = role !== 'viewer'
   const services = useServices(request, role === 'owner', revision)
   const apis = useHttpApis(request, role === 'owner', revision)
+  const agentSide = scope !== 'private'
+  // Private items have a name and a value, no category.
+  const mine =
+    scope !== 'agent' && category === ''
+      ? secrets.items.filter((i) => i.title.toLowerCase().includes(q.toLowerCase()))
+      : []
   const listed =
-    category === '' || category === 'provider_account'
+    agentSide && (category === '' || category === 'provider_account')
       ? accounts.filter((c) => accountSearchText(c).toLowerCase().includes(q.toLowerCase()))
       : []
   const connected =
-    category === '' || category === 'connected_service'
+    agentSide && (category === '' || category === 'connected_service')
       ? (services.servers ?? []).filter((s) => (s.label + ' ' + s.url).toLowerCase().includes(q.toLowerCase()))
       : []
   const httpApis =
-    category === '' || category === 'http_api'
+    agentSide && (category === '' || category === 'http_api')
       ? (apis.apis ?? []).filter((a) => (a.label + ' ' + a.origin).toLowerCase().includes(q.toLowerCase()))
       : []
   // Services, APIs and provider accounts are not stored items, so their categories ask the item list for nothing.
   const apart = ['connected_service', 'http_api', 'provider_account'].includes(category)
-  const shownCount = httpApis.length + connected.length + listed.length + (apart ? 0 : (list?.total ?? 0))
+  const stored = apart || !agentSide ? 0 : (list?.total ?? 0)
+  const shownCount = httpApis.length + connected.length + listed.length + mine.length + stored
   const account = id && isAccount(id) ? accounts.find((c) => c.id === id) : undefined
   const service = id && isService(id) ? services.servers?.find((s) => s.id === id) : undefined
   useEffect(() => {
@@ -256,6 +268,18 @@ export function VaultReader({
         </div>
         <div className="vaultFilter">
           <select
+            aria-label="Vault"
+            value={scope}
+            onChange={(e) => {
+              setScope(e.target.value as typeof scope)
+              P(1)
+            }}
+          >
+            <option value="all">All vaults</option>
+            <option value="agent">Agent vault</option>
+            <option value="private">Private vault</option>
+          </select>
+          <select
             aria-label="Category"
             value={category}
             onChange={(e) => {
@@ -318,6 +342,8 @@ export function VaultReader({
               {list && shownCount.toLocaleString() + ' ' + (shownCount === 1 ? 'item' : 'items')}
             </span>
           </div>
+          {scope !== 'agent' && <PrivateUnlock vault={secrets} />}
+          {page === 1 && mine.map((i) => <PrivateRow key={i.id} item={i} current={privatePrefix + i.id === id} />)}
           {services.error && <p role="alert">{services.error}</p>}
           {page === 1 && connected.map((s) => (
             <ServiceRow key={s.id} service={s} current={s.id === id} />
@@ -329,13 +355,15 @@ export function VaultReader({
           {page === 1 && listed.map((c) => (
             <div key={c.id}>{accountRow(c, c.id === id)}</div>
           ))}
-          {error ? (
+          {!agentSide ? (
+            secrets.key && !mine.length ? <p className="vaultNotice">{q ? 'No matching items' : 'No private items yet.'}</p> : null
+          ) : error ? (
             <Notice message={error} retry={() => A(attempt + 1)} />
           ) : !list ? (
             <p className="vaultNotice" role="status">
               Loading items…
             </p>
-          ) : apart ? null : !list.total && !connected.length && !httpApis.length && !listed.length ? (
+          ) : apart || !agentSide ? null : !list.total && !connected.length && !httpApis.length && !listed.length && !mine.length ? (
             <div className="vaultNotice">
               <img width="72" src="/brand/mator-searching.webp" alt="" />
               <h2>{q ? 'No matching items' : 'Your vault is ready'}</h2>
@@ -391,7 +419,10 @@ export function VaultReader({
                     <ItemMark id={i.id} />
                     <span className="rowText">
                       <strong>{i.title}</strong>
-                      <small>{i.username || workspace}</small>
+                      <small>
+                        {i.username || workspace}
+                        {scope === 'all' && secrets.key && <span className="tag">Agents</span>}
+                      </small>
                     </span>
                     <Time at={i.updated} />
                     <ChevronRight size={17} />
@@ -425,7 +456,9 @@ export function VaultReader({
         </section>
       </div>
       <div className="vaultPane">
-        {id && isAccount(id) ? (
+        {id?.startsWith(privatePrefix) ? (
+          <PrivateDetail key={id} vault={secrets} id={id} />
+        ) : id && isAccount(id) ? (
           account ? (
             <div key={id}>{accountPage(account)}</div>
           ) : (

@@ -356,6 +356,21 @@ try {
       await p.getByRole('link', { name: 'Delegated fixture' }).waitFor()
       await p.getByRole('button', { name: 'Reveal secret' }).click()
       await p.getByText('synthetic-private-value', { exact: true }).waitFor()
+      // The same item in the one vault: unlocked there, listed beside everything else, and gone again when locked.
+      await p.goto(origin + '/vault')
+      const bar = p.getByRole('form', { name: 'Unlock private items' })
+      await bar.getByLabel('Private vault key', { exact: true }).fill(recovery)
+      await bar.getByLabel('Vault passphrase', { exact: true }).fill('synthetic browser passphrase')
+      await bar.getByRole('button', { name: 'Unlock' }).click()
+      await p.getByLabel('Vault', { exact: true }).selectOption('private')
+      await p.getByRole('link', { name: /Private synthetic credential/ }).click()
+      await p.getByRole('button', { name: 'Reveal' }).click()
+      await p.getByText('synthetic-private-value', { exact: true }).waitFor()
+      await p.getByRole('button', { name: 'Hide' }).click()
+      await captureBoth(p, 'vault-private-item', false)
+      await p.getByRole('button', { name: 'Lock', exact: true }).click()
+      await p.getByText('Unlock your private vault to open this item.').waitFor()
+      assert.equal(await p.getByRole('link', { name: /Private synthetic credential/ }).count(), 0)
       const ownerCookies = await p.context().cookies()
       const member = await p.request.post(origin + '/api/admin/members', {
         data: { label: 'Jane', role: 'viewer' },

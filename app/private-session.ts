@@ -24,7 +24,9 @@ export type PrivateItem = {
 const context = (p: any, id: string) => JSON.stringify(['OpenPassword.private.v1', p.tenant, p.profile, id])
 const proof = 'OpenPassword private vault'
 
-export function usePrivateSession(request: Api) {
+// With `every`, all of the directory is loaded, so one search covers it, and the vault locks itself after five idle
+// minutes, when the tab is hidden and on leaving.
+export function usePrivateSession(request: Api, every = false) {
   const [page, setPage] = useState<any>(),
     [key, setKey] = useState<CryptoKey>(),
     [items, setItems] = useState<PrivateItem[]>([]),
@@ -35,11 +37,46 @@ export function usePrivateSession(request: Api) {
       .catch(() => setFailed(true))
   }, [request])
 
+  function lock() {
+    setKey(undefined)
+    setItems([])
+  }
+  const open = !!key
+  useEffect(() => {
+    if (!every || !open) return
+    let timer: ReturnType<typeof setTimeout>
+    const idle = () => {
+      clearTimeout(timer)
+      timer = setTimeout(lock, 300000)
+    }
+    const hidden = () => {
+      if (document.hidden) lock()
+    }
+    idle()
+    window.addEventListener('pointerdown', idle)
+    window.addEventListener('keydown', idle)
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', lock)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pointerdown', idle)
+      window.removeEventListener('keydown', idle)
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', lock)
+    }
+  }, [every, open])
+
   // Shows one page of the directory with a key that opens the vault's proof; any other key changes nothing.
   async function show(k: CryptoKey, p: any) {
     if ((await decryptPrivate(k, context(p, 'unlock'), p.check)) !== proof) throw Error('Unlock failed')
+    const listed = [...p.items]
+    for (let next = p.next; every && next; ) {
+      const more = await read(next)
+      listed.push(...more.items)
+      next = more.next
+    }
     const rows: PrivateItem[] = await Promise.all(
-      p.items.map(async (i: any) => ({
+      listed.map(async (i: any) => ({
         ...JSON.parse(await decryptPrivate(k, context(p, i.id), i.value)),
         id: i.id,
         revision: i.revision,
@@ -76,6 +113,7 @@ export function usePrivateSession(request: Api) {
     items,
     failed,
     unlock,
+    lock,
     value,
     seal,
     open: async (k: CryptoKey) => show(k, await read()),

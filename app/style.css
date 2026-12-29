@@ -4389,3 +4389,7 @@ p.quiet {
 
 .signinRow > button:first-of-type { margin-left: auto; }
 .signinChange { display: grid; gap: var(--zeo-space-4); }
+
+/* Private items in the one vault: unlocking is a line above the list. */
+.privateBar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zeo-space-3); padding: var(--zeo-space-3) var(--zeo-space-4); border-bottom: 1px solid var(--zeo-border-hair); }
+.privateBar input { flex: 1 1 10rem; min-width: 0; }
