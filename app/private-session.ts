@@ -1,7 +1,7 @@
 'use client'
 // An open private vault: the key stays in this browser, and what the server holds is read and written through it.
 // Every screen that shows private items goes through here.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   decryptPrivate,
   derivePrivateKey,
@@ -37,7 +37,12 @@ export function usePrivateSession(request: Api, every = false) {
       .catch(() => setFailed(true))
   }, [request])
 
+  // Locking ends a session. Whatever was still being read or unlocked for it is dropped when it arrives, so a slow
+  // answer cannot open the vault again. `began` is the session this screen was drawn in.
+  const session = useRef(0)
+  const began = session.current
   function lock() {
+    session.current++
     setKey(undefined)
     setItems([])
   }
@@ -67,7 +72,7 @@ export function usePrivateSession(request: Api, every = false) {
   }, [every, open])
 
   // Shows one page of the directory with a key that opens the vault's proof; any other key changes nothing.
-  async function show(k: CryptoKey, p: any) {
+  async function show(k: CryptoKey, p: any, during: number) {
     if ((await decryptPrivate(k, context(p, 'unlock'), p.check)) !== proof) throw Error('Unlock failed')
     const listed = [...p.items]
     for (let next = p.next; every && next; ) {
@@ -83,6 +88,7 @@ export function usePrivateSession(request: Api, every = false) {
         connections: i.connections,
       })),
     )
+    if (during !== session.current) return
     setPage(p)
     setItems(rows)
     setKey(k)
@@ -92,6 +98,7 @@ export function usePrivateSession(request: Api, every = false) {
   async function unlock(entered: string, passphrase: string, created: string) {
     if (page.check && page.scheme && !['raw-v1', privateScheme].includes(page.scheme))
       throw Error('Update the client to open this vault format')
+    const during = session.current
     const k =
       !page.check || page.scheme === privateScheme
         ? await derivePrivateKey(entered, passphrase, page.tenant, page.profile)
@@ -100,7 +107,7 @@ export function usePrivateSession(request: Api, every = false) {
       if (entered !== created) throw Error('Enter the key you saved')
       await request('profile/vault', { scheme: privateScheme, check: await encryptPrivate(k, context(page, 'unlock'), proof) })
     }
-    await show(k, await read())
+    await show(k, await read(), during)
   }
   // An item's secret, opened only when asked for.
   const value = (item: PrivateItem) => openPrivateValue(key!, context(page, 'value/' + item.id), item)
@@ -116,7 +123,10 @@ export function usePrivateSession(request: Api, every = false) {
     lock,
     value,
     seal,
-    open: async (k: CryptoKey) => show(k, await read()),
-    turn: async (after?: string) => show(key!, await read(after)),
+    open: async (k: CryptoKey) => {
+      const during = session.current
+      await show(k, await read(), during)
+    },
+    turn: async (after?: string) => show(key!, await read(after), began),
   }
 }

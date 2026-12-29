@@ -380,6 +380,33 @@ try {
       await p.getByRole('button', { name: 'Lock', exact: true }).click()
       await p.getByText('Unlock your private vault to open this item.').waitFor()
       assert.equal(await p.getByRole('link', { name: /Private synthetic credential/ }).count(), 0)
+      // A save whose directory refresh is still in flight when the vault locks leaves it locked.
+      await p.goto(origin + '/vault')
+      await unlock(recovery)
+      await p.getByRole('link', { name: /Private synthetic credential/ }).click()
+      await p.getByRole('button', { name: 'Edit item' }).click()
+      let release!: () => void, asked!: () => void
+      const held = new Promise<void>((done) => (release = done)),
+        reached = new Promise<void>((done) => (asked = done))
+      await p.route('**/api/profile/vault', async (route) => {
+        if (route.request().method() === 'GET') {
+          asked()
+          await held
+        }
+        await route.continue()
+      })
+      await p.getByRole('button', { name: 'Save private item' }).click()
+      await reached
+      await p.getByRole('button', { name: 'Lock', exact: true }).click()
+      const refreshed = p.waitForResponse((r) => r.url().endsWith('/api/profile/vault') && r.request().method() === 'GET')
+      release()
+      await (await refreshed).finished()
+      // Long enough for the rows to be opened and drawn, were they going to be.
+      await p.waitForTimeout(1000)
+      await p.getByText('Unlock your private vault to open this item.').waitFor()
+      assert.equal(await p.getByRole('button', { name: 'Lock', exact: true }).count(), 0)
+      assert.equal(await p.getByRole('link', { name: /Private synthetic credential/ }).count(), 0)
+      await p.unroute('**/api/profile/vault')
       const ownerCookies = await p.context().cookies()
       const member = await p.request.post(origin + '/api/admin/members', {
         data: { label: 'Jane', role: 'viewer' },
