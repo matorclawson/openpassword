@@ -82,7 +82,15 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     return verdict
   }
 
-  async function send(row: Record<string, any>, request: Request) {
+  // The rules matched this path and the owner reads this query: a URL that would spell either differently is refused.
+  function address(row: Record<string, any>, request: Request) {
+    const url = new URL(String(row.origin) + request.path + (request.query ? '?' + request.query : ''))
+    if (url.pathname !== request.path || url.search !== (request.query ? '?' + request.query : ''))
+      throw new Refusal(403, 'That path or query cannot be sent as written; percent-encode it')
+    return url
+  }
+
+  async function send(row: Record<string, any>, url: URL, request: Request) {
     const auth = JSON.parse(String(row.auth)) as { type: string; name?: string; username?: string }
     const secret = String(open(String(row.secret), String(row.id)))
     const sent = new Headers(request.headers as Record<string, string> | undefined)
@@ -91,9 +99,6 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     sent.set(auth.type === 'header' ? auth.name! : 'authorization', credential)
     // Not to be compressed: what comes back is checked for the key as it reads.
     sent.set('accept-encoding', 'identity')
-    const url = new URL(String(row.origin) + request.path + (request.query ? '?' + request.query : ''))
-    // The rules matched these characters; a URL that reads back differently is not sent.
-    if (url.pathname !== request.path) throw new Refusal(403, 'That path cannot be sent as written')
     const res = await outbound(url, {
       method: request.method,
       headers: sent,
@@ -152,6 +157,8 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     let held = find()
     if (held && held.hash !== hash) throw new Refusal(409, 'This key was used for another request')
     const asks = ruling(row, request) === 'ask'
+    // Before anything is recorded or the owner is asked.
+    const url = address(row, request)
     if (!held) {
       if (asks && Number(db.prepare("SELECT count(*) AS n FROM http_api_calls WHERE grant_id=? AND state='pending'").get(g.id)!.n) >= PENDING_MAX)
         throw new Refusal(429, 'Too many calls wait for the owner')
@@ -185,7 +192,7 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     if (!claimed) return done(String(find()!.state))
     let answer: Awaited<ReturnType<typeof send>> | undefined
     try {
-      answer = await send(row, request)
+      answer = await send(row, url, request)
     } catch {
       // It may have reached the API, so it is not sent again.
     }
