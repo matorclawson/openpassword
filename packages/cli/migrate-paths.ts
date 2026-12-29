@@ -101,6 +101,32 @@ function leaveLink(now: string, earlier: string, link: typeof symlinkSync) {
     }
 }
 
+// A move that stopped between the rename and the link leaves state only at the new place, where an older release does
+// not look. The copy under backups shows the move was begun, so the link is left now. The CLI's place goes first: the
+// others sit inside it.
+function restoreLinks(state: string, all: ReturnType<typeof places>['all'], named: Partial<Record<Place, string | undefined>>, link: typeof symlinkSync) {
+  const copies = at(join(state, 'backups')) ? readdirSync(join(state, 'backups')) : []
+  const begun = (place: Place) => copies.some((copy) => copy.startsWith(place + '-'))
+  const said: string[] = []
+  for (const place of ['cli', 'hosts', 'keeper', 'agents', 'server'] as const) {
+    const { now, earlier } = all[place]
+    if (named[place] || !begun(place) || at(earlier) || !holds(place, now)) continue
+    mkdirSync(dirname(earlier), { recursive: true, mode: 0o700 })
+    leaveLink(now, earlier, link)
+    said.push('Restored the link from ' + earlier + ' to ' + now + ', which an interrupted move had not left.')
+  }
+  // The same for the links to the folders that sat inside the CLI's earlier place.
+  if (begun('cli') && at(all.cli.earlier)?.isSymbolicLink()) linkInside(all)
+  return said
+}
+
+function linkInside(all: ReturnType<typeof places>['all']) {
+  for (const place of ['hosts', 'keeper', 'agents'] as const) {
+    const inside = join(all.cli.now, place === 'hosts' ? 'hosts' : 'openpassword-' + place)
+    if (at(all[place].now) && !at(inside)) symlinkSync(all[place].now, inside)
+  }
+}
+
 export function migratePaths(
   home: string,
   env: Record<string, string | undefined>,
@@ -138,6 +164,7 @@ function moveState(
     agents: env.OPENPASSWORD_AGENT_HOME,
     server: env.OPENPASSWORD_HOME,
   }
+  const restored = restoreLinks(state, all, named, link)
   // Everything is checked before anything moves.
   const move = (Object.keys(all) as Place[]).filter((place) => {
     const { now, earlier } = all[place]
@@ -150,7 +177,7 @@ function moveState(
       throw Error(now + ' is in the way. Remove it first. Nothing was moved.')
     return true
   })
-  if (!move.length) return ['Nothing to move.']
+  if (!move.length) return restored.length ? restored : ['Nothing to move.']
   const open = running.find((command) => busy.test(command))
   if (open) throw Error('Stop this first, then run migrate-paths again: ' + open + '\nNothing was moved.')
   // A folder inside the CLI's that moves by itself is checked by itself.
@@ -160,7 +187,7 @@ function moveState(
       place === 'cli' ? move.filter((p) => p !== 'cli' && p !== 'server').map((p) => all[p].earlier.slice(all.cli.earlier.length + 1)) : [],
     )
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const said: string[] = []
+  const said: string[] = [...restored]
   for (const place of move) {
     const { now, earlier } = all[place],
       backup = join(state, 'backups', place + '-' + stamp)
@@ -198,10 +225,6 @@ function moveState(
     said.push('Moved ' + earlier + ' to ' + now + ' (a copy as it was is in ' + backup + ').')
   }
   // The folders that sat inside the CLI's earlier place are reached through its link.
-  if (move.includes('cli'))
-    for (const place of ['hosts', 'keeper', 'agents'] as const) {
-      const inside = join(all.cli.now, place === 'hosts' ? 'hosts' : 'openpassword-' + place)
-      if (at(all[place].now) && !at(inside)) symlinkSync(all[place].now, inside)
-    }
+  if (move.includes('cli')) linkInside(all)
   return said
 }

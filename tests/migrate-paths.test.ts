@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -222,4 +222,22 @@ test('a new place reached through a parent link with no target is refused before
   symlinkSync(join(h, 'away'), join(h, '.config/ac.zeo'))
   assert.throws(() => migratePaths(h, {}, []), /cannot be reached/)
   assert.ok(!lstatSync(all.cli.earlier).isSymbolicLink())
+})
+
+test('running again after a move stopped between the rename and the link leaves the link', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.cli.earlier, 'devices.sqlite'), '')
+  put(join(all.cli.earlier, 'hosts/identity.json'), 'identity')
+  put(join(all.server.earlier, 'master.key'), 'key')
+  migratePaths(h, {}, [])
+  // As they would be had the process stopped right after each rename.
+  unlinkSync(all.server.earlier)
+  unlinkSync(all.cli.earlier)
+  unlinkSync(join(all.cli.now, 'hosts'))
+  const said = migratePaths(h, {}, [])
+  assert.equal(said.length, 3, said.join('\n'))
+  assert.equal(readFileSync(join(all.server.earlier, 'master.key'), 'utf8'), 'key')
+  assert.equal(readFileSync(join(all.hosts.earlier, 'identity.json'), 'utf8'), 'identity')
+  assert.deepEqual(migratePaths(h, {}, []), ['Nothing to move.'])
 })
