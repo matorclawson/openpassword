@@ -49,7 +49,10 @@ export function oidc(
   // Whether the sign-in is older than the application accepts.
   const stale = (attempt: Row, session: string) => {
     const at = signedIn(session)
-    return attempt.max_age !== null && (at === undefined || Math.floor(Date.now() / 1000) - at > attempt.max_age)
+    if (attempt.max_age === null) return false
+    // A time ahead of the clock says nothing about how long ago it was.
+    const age = at === undefined ? -1 : Math.floor(Date.now() / 1000) - at
+    return age < 0 || age > attempt.max_age
   }
   const signingKey = () => {
     if (!get('SELECT id FROM oidc_signer WHERE id=1'))
@@ -119,8 +122,10 @@ export function oidc(
       return refuse('invalid_request')
     // Consent is always asked here, so a request to answer without showing anything cannot be met.
     if (one('prompt').split(' ').includes('none')) return refuse('interaction_required')
+    // RFC 6749 section 3.1: a parameter is given once. A repeated one would otherwise read as absent.
+    if (Object.values(q).some((v) => typeof v !== 'string')) return refuse('invalid_request')
     const maxAge = one('max_age')
-    if (maxAge && !/^\d{1,9}$/.test(maxAge)) return refuse('invalid_request')
+    if (q.max_age !== undefined && !/^\d{1,9}$/.test(maxAge)) return refuse('invalid_request')
     // Signing in again from here is not offered, so a request that insists on it is refused, not passed over.
     if (one('prompt').split(' ').includes('login') || (maxAge && Number(maxAge) === 0)) return refuse('login_required')
     const id = 'oidc_' + opaque()
