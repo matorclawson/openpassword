@@ -126,8 +126,15 @@ export function PrivateDetail({ id, ...shared }: Shared & { id: string }) {
         <NewPrivate {...shared} />
       ) : item ? (
         <Record {...shared} item={item} />
+      ) : vault.key ? (
+        <p role="status">This item is not here.</p>
       ) : (
-        <p role="status">{vault.key ? 'This item is not here.' : 'Unlock your private vault to open this item.'}</p>
+        // Unlocking is here too: on a narrow screen the list and its bar are not shown beside an item.
+        <>
+          <h1>{id === newPrivate ? 'New private item' : 'Private item'}</h1>
+          <p role="status">Unlock your private vault to open this item.</p>
+          <PrivateUnlock vault={vault} request={shared.request} />
+        </>
       )}
     </div>
   )

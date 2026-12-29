@@ -328,7 +328,10 @@ export function VaultReader({
               {list && shownCount.toLocaleString() + ' ' + (shownCount === 1 ? 'item' : 'items')}
             </span>
           </div>
-          {scope !== 'agent' && <PrivateUnlock vault={secrets} request={request} />}
+          {/* A locked private item asks in its own pane. */}
+          {scope !== 'agent' && (secrets.key || !id?.startsWith(privatePrefix)) && (
+            <PrivateUnlock vault={secrets} request={request} />
+          )}
           {page === 1 && mine.map((i) => <PrivateRow key={i.id} item={i} current={privatePrefix + i.id === id} />)}
           {services.error && <p role="alert">{services.error}</p>}
           {page === 1 && connected.map((s) => (
