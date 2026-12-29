@@ -385,12 +385,12 @@ try {
       await unlock(recovery)
       await p.getByRole('link', { name: /Private synthetic credential/ }).click()
       await p.getByRole('button', { name: 'Edit item' }).click()
-      let release!: () => void, asked!: () => void
+      let release!: () => void, refreshAsked!: () => void
       const held = new Promise<void>((done) => (release = done)),
-        reached = new Promise<void>((done) => (asked = done))
+        reached = new Promise<void>((done) => (refreshAsked = done))
       await p.route('**/api/profile/vault', async (route) => {
         if (route.request().method() === 'GET') {
-          asked()
+          refreshAsked()
           await held
         }
         await route.continue()
