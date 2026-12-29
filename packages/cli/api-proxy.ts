@@ -20,9 +20,11 @@ export function serveApiProxy(
   send: Send,
   { wait = () => new Promise((done) => setTimeout(done, 3000)), patience = 90000, now = Date.now }: Options = {},
 ) {
-  // The request key of a call that is waiting or whose outcome is not clear, by what was asked. A program that tries
-  // again asks about that call, so it is neither put to the owner twice nor sent twice.
-  const kept = new Map<string, { key: string; until: number }>()
+  // The request key of each call whose answer has not reached its caller, by what was asked. It is taken before the
+  // broker is first asked, so a program that gives up and tries again asks about that call: it is neither put to the
+  // owner twice nor sent twice.
+  const kept = new Map<string, { key: string; until: number }>(),
+    busy = new Set<string>()
   async function forward(request: IncomingMessage, response: ServerResponse) {
     const method = String(request.method),
       target = String(request.url),
@@ -50,13 +52,29 @@ export function serveApiProxy(
     const same = createHash('sha256').update(JSON.stringify(asked)).digest('hex')
     for (const [what, held] of kept) if (held.until <= now()) kept.delete(what)
     const given = request.headers['idempotency-key']
+    // One at a time: the first may yet fail to deliver its answer, and this one would then have to ask about it.
+    if (typeof given !== 'string' && busy.has(same)) {
+      response.setHeader('Retry-After', '5')
+      return refuse(response, 409, 'The same request is being made. Send it again shortly')
+    }
     const requestKey = typeof given === 'string' ? given : (kept.get(same)?.key ?? randomUUID())
     const keep = (ms: number) => {
       if (typeof given !== 'string') kept.set(same, { key: requestKey, until: now() + ms })
     }
     const call = { ...asked, ...(typeof reason === 'string' ? { reason } : {}), idempotency_key: requestKey }
-    let gone = false
+    let gone = response.destroyed
     response.once('close', () => (gone = true))
+    keep(600000)
+    if (typeof given === 'string') return ask(response, same, call, keep, () => gone)
+    busy.add(same)
+    try {
+      await ask(response, same, call, keep, () => gone)
+    } finally {
+      busy.delete(same)
+    }
+  }
+
+  async function ask(response: ServerResponse, same: string, call: object, keep: (ms: number) => void, gone: () => boolean) {
     const until = now() + patience
     let answer: any
     try {
@@ -66,7 +84,7 @@ export function serveApiProxy(
         if (now() >= until) break
         await wait()
         // Asking again is what sends an approved call: not for a caller that has left and would never read the answer.
-        if (gone) return
+        if (gone()) return
         answer = await send('/v1/apis/' + api + '/calls', call)
       }
     } catch (error) {
@@ -83,8 +101,13 @@ export function serveApiProxy(
       response.setHeader('Retry-After', '30')
       return refuse(response, 409, 'This call waits for the owner on the Approvals page. Send the same request again to resume it')
     }
+    if (answer.state === 'sending') {
+      response.setHeader('Retry-After', '5')
+      return refuse(response, 409, 'This call is being made. Send the same request again shortly')
+    }
     if (answer.state === 'answered' && typeof answer.body === 'string') {
-      kept.delete(same)
+      // Forgotten only once its caller can have it: one that left will try again, and must not send it anew.
+      if (!gone()) kept.delete(same)
       response.writeHead(answer.status, { ...answer.headers, 'cache-control': 'no-store' })
       return response.end(Buffer.from(answer.body, 'base64'))
     }

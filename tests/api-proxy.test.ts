@@ -79,6 +79,25 @@ test('a program that changes its base address makes the brokered call, once', as
   assert.equal((await ask('/v1/pay', { method: 'POST' })).status, 502)
   assert.equal(sent.at(-1)[1].idempotency_key, sent.at(-2)[1].idempotency_key)
 
+  // A program that gives up before the first answer, and tries again while it is still coming and after it.
+  let release!: (answer: unknown) => void
+  answers = [new Promise((done) => (release = done)), { state: 'answered', status: 201 }]
+  const start = sent.length,
+    leaving = new AbortController()
+  const first = ask('/v1/servers', { method: 'POST', signal: leaving.signal }).catch(() => 'gave up')
+  while (sent.length === start) await new Promise((done) => setTimeout(done, 5))
+  assert.equal((await ask('/v1/servers', { method: 'POST' })).status, 409)
+  leaving.abort()
+  assert.equal(await first, 'gave up')
+  await new Promise((done) => setTimeout(done, 50))
+  release(answered('made', 201))
+  await new Promise((done) => setTimeout(done, 50))
+  const again = await ask('/v1/servers', { method: 'POST' })
+  assert.equal(again.status, 502)
+  assert.match(await again.text(), /already made/)
+  assert.equal(sent.length, start + 2)
+  assert.equal(sent[start][1].idempotency_key, sent[start + 1][1].idempotency_key)
+
   answers = [Object.assign(Error('No rule allows this call'), { status: 403 })]
   const refused = await ask('/v1/other')
   assert.equal(refused.status, 403)

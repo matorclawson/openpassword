@@ -365,7 +365,7 @@ Without a port it takes a free one and prints it. A program in a container canno
 
 `openpassword host proxy --api API_ID` is the same loopback door for one [connected HTTP API](http-api.md) that the agent may call (`openpassword api` lists them). Point the program's base address at what the proxy prints, without `/v1`, and give it the proxy's key as its token. The broker attaches the API's key, sends only what a rule allows, and asks the owner where a rule says to; set the header `OpenPassword-Reason` for those, which the owner reads. Only `content-type` and `accept` go on with the request, bodies are UTF-8 text up to 256 KiB, and answers over 1 MiB are withheld.
 
-A call that waits for the owner is held for up to 90 seconds and then answered 409: send the same request again to resume it. A program that retries by itself asks about the same call and does not send it twice, for as long as the proxy runs.
+A call that waits for the owner is held for up to 90 seconds and then answered 409: send the same request again to resume it. A program that retries by itself asks about the same call and does not send it twice, for as long as the proxy runs. Identical requests are made one at a time (a second is answered 409 while the first is under way) unless each carries its own `Idempotency-Key`.
 
 ## Personal private vault
 
