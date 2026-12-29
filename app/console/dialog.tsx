@@ -1,7 +1,7 @@
 'use client'
 // The one dialog every screen opens: what it asks for follows the `modal` chosen.
 import type { Dispatch, FormEvent, ReactNode, RefObject, SetStateAction } from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { describeAction } from '../action-words'
 import { Choice } from '../choice'
@@ -64,8 +64,11 @@ export function ConsoleDialog({
   setSourceItem: Dispatch<SetStateAction<SourceItem>>
 }) {
   const typed = useRef(false)
+  // Whether a new application uses OpenPassword's own delegation in place of standard sign-in.
+  const [delegated, setDelegated] = useState(false)
   useEffect(() => {
     typed.current = false
+    setDelegated(false)
   }, [modal])
   // The close button asks what Esc asks, when something was typed.
   const dismiss = () => {
@@ -98,7 +101,7 @@ export function ConsoleDialog({
                 item: 'New item',
                 mcpSignin: 'Sign in to the service',
                 deleteItem: 'Delete vault item',
-                app: 'Register identity application',
+                app: 'Register sign-in app (SSO)',
                 member: tokens ? 'Member access token' : 'Add workspace member',
                 oauth:
                   selected === 'notion'
@@ -148,7 +151,9 @@ export function ConsoleDialog({
             {modal === 'member'
               ? 'Send the sign-in address and token through a private channel. The token gives workspace access until you revoke the member.'
               : modal === 'app'
-                ? 'Copy the action-check credential now and provide it to the registered application.'
+                ? tokens.startsWith('{')
+                  ? 'Give these to the application, then activate it under Settings → Applications. A client secret is shown only now.'
+                  : 'Copy the action-check credential now and provide it to the registered application.'
                 : modal === 'grant' && !tokens.startsWith('{')
                   ? 'On the client machine, set OPENPASSWORD_BROKER to this server, run openpassword connect and paste this single-use token. It expires within 10 minutes.'
                   : 'Copy these credentials now. The access token expires in 15 minutes or when the agent access ends.'}
@@ -466,44 +471,70 @@ export function ConsoleDialog({
           )}
           {modal === 'app' && (
             <>
+              <p>Lets another app offer “Sign in with OpenPassword”.</p>
+              {!delegated && (
+                <Choice
+                  name="client"
+                  legend="Kind of app"
+                  defaultValue="server"
+                  options={[
+                    { value: 'server', label: 'Web app', hint: 'Keeps a secret on its server' },
+                    { value: 'native', label: 'Desktop or command-line app', hint: 'Cannot keep a secret' },
+                  ]}
+                />
+              )}
               <label>
                 App name
                 <input name="label" required />
               </label>
               <label>
-                Return address, https
-                <input name="callback" type="url" required />
+                Return address
+                <input name="callback" type="url" required placeholder="https://app.example.com/callback" />
                 <small>Where the app receives the sign-in.</small>
               </label>
-              <label>
-                App ID or domain
-                <input name="audience" required placeholder="app.example.com" />
-                <small>The name the app expects to be called.</small>
-              </label>
-              <label>
-                Valid for, in days
-                <input name="days" type="number" min="1" max="365" defaultValue="30" required />
-              </label>
-            </>
-          )}
-          {modal === 'app' && (
-            <fieldset>
-              <legend>Let the app act for you (Optional)</legend>
-              {[
-                ['conversation.read', 'Read conversations'],
-                ['conversation.write', 'Write in conversations'],
-                ['attention.write', 'Ask for your attention'],
-              ].map(([c, words]) => (
-                <label key={c}>
-                  <input type="checkbox" name="classes" value={c} />
-                  {words} (Optional)
+              {!delegated && (
+                <label className="check">
+                  <input type="checkbox" name="local" /> The address is on this computer, http://127.0.0.1 (Optional)
                 </label>
-              ))}
-              <label>
-                <input type="checkbox" name="member_write_allowed" />
-                Let editors approve actions that write (Optional)
-              </label>
-            </fieldset>
+              )}
+              <details>
+                <summary>Advanced</summary>
+                <label>
+                  Valid for, in days
+                  <input name="days" type="number" min="1" max="365" defaultValue="365" required />
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={delegated} onChange={(e) => setDelegated(e.target.checked)} /> Let the app act
+                  for you, using OpenPassword delegation (Optional)
+                </label>
+              </details>
+              {delegated && (
+                <>
+                  <label>
+                    App ID or domain
+                    <input name="audience" required placeholder="app.example.com" />
+                    <small>The name the app expects to be called.</small>
+                  </label>
+                  <fieldset>
+                    <legend>What the app may do for you (Optional)</legend>
+                    {[
+                      ['conversation.read', 'Read conversations'],
+                      ['conversation.write', 'Write in conversations'],
+                      ['attention.write', 'Ask for your attention'],
+                    ].map(([c, words]) => (
+                      <label key={c} className="check">
+                        <input type="checkbox" name="classes" value={c} />
+                        {words} (Optional)
+                      </label>
+                    ))}
+                    <label className="check">
+                      <input type="checkbox" name="member_write_allowed" />
+                      Let editors approve actions that write (Optional)
+                    </label>
+                  </fieldset>
+                </>
+              )}
+            </>
           )}
           {modal === 'member' && (
             <>
