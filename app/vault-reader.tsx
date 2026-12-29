@@ -258,6 +258,8 @@ export function VaultReader({
             value={scope}
             onChange={(e) => {
               setScope(e.target.value as typeof scope)
+              // Private items have no category, so one left chosen would hide them all.
+              if (e.target.value === 'private') setCategory('')
               P(1)
             }}
           >
@@ -268,6 +270,7 @@ export function VaultReader({
           <select
             aria-label="Category"
             value={category}
+            disabled={scope === 'private'}
             onChange={(e) => {
               setCategory(e.target.value)
               P(1)
@@ -446,7 +449,7 @@ export function VaultReader({
       </div>
       <div className="vaultPane">
         {id?.startsWith(privatePrefix) ? (
-          <PrivateDetail key={id} vault={secrets} id={id} request={request} providers={providers} />
+          <PrivateDetail key={id} vault={secrets} id={id} request={request} providers={providers} delegated={() => answered('')} />
         ) : id && isAccount(id) ? (
           account ? (
             <div key={id}>{accountPage(account)}</div>
