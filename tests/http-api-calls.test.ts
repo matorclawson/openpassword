@@ -32,7 +32,7 @@ async function broker(t: TestContext) {
     tx: <T>(f: () => T) => f(),
   }
   httpApis(api, db, deps)
-  httpApiCalls(api, db, {
+  const { pending } = httpApiCalls(api, db, {
     ...deps,
     grant: () => ({ ...(db.prepare('SELECT * FROM grants WHERE id=?').get(state.grant) as object) }),
     paused: () => state.paused,
@@ -57,7 +57,7 @@ async function broker(t: TestContext) {
   const calls = '/v1/apis/' + id + '/calls'
   const allow = (grant_ids: string[]) => post('/admin/apis/' + id + '/grants', { grant_ids })
   const reboot = { method: 'POST', path: '/v1/servers/7/reboot', body: '{}', idempotency_key: 'k1', reason: 'Restart the stuck build server' }
-  return { api, db, id, post, calls, allow, reboot, sent, events, state }
+  return { api, db, id, post, calls, allow, reboot, sent, events, state, pending: () => pending('team') }
 }
 
 test('a granted agent gets an allowed call, with the key attached by the broker only', async (t) => {
@@ -106,7 +106,7 @@ test('a call the rules ask about waits for the owner, then is sent once', async 
   assert.equal((await b.post(b.calls, { ...b.reboot, reason: 'test' })).statusCode, 400)
   assert.equal((await b.post(b.calls, b.reboot)).statusCode, 202)
   assert.equal(b.sent.length, 0)
-  const [waiting] = (await b.api.inject('/admin/apis/calls')).json().calls
+  const [waiting] = b.pending()
   assert.deepEqual([waiting.agent, waiting.method, waiting.path, waiting.body, waiting.reason], ['Builder', 'POST', b.reboot.path, '{}', b.reboot.reason])
   assert.equal((await b.post('/admin/apis/calls/' + waiting.id + '/approve', { shown_sha256: '0'.repeat(64) })).statusCode, 409)
   assert.equal((await b.post('/admin/apis/calls/' + waiting.id + '/approve', { shown_sha256: waiting.hash })).statusCode, 200)
@@ -115,7 +115,7 @@ test('a call the rules ask about waits for the owner, then is sent once', async 
   assert.equal(b.sent.length, 1)
   const denied = { ...b.reboot, idempotency_key: 'k2' }
   await b.post(b.calls, denied)
-  const [next] = (await b.api.inject('/admin/apis/calls')).json().calls
+  const [next] = b.pending()
   await b.post('/admin/apis/calls/' + next.id + '/deny', { shown_sha256: next.hash })
   assert.equal((await b.post(b.calls, denied)).json().state, 'denied')
   assert.equal(b.sent.length, 1)

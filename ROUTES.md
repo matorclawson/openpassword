@@ -92,7 +92,6 @@ The paths as the broker registers them: `/admin/items` below is `/api/admin/item
 | DELETE | `/admin/apis/:id` | `server/http-api.ts` |
 | POST | `/admin/apis/:id` | `server/http-api.ts` |
 | POST | `/admin/apis/:id/grants` | `server/http-api-calls.ts` |
-| GET | `/admin/apis/calls` | `server/http-api-calls.ts` |
 | POST | `/admin/apis/calls/:id/approve` | `server/http-api-calls.ts` |
 | POST | `/admin/apis/calls/:id/deny` | `server/http-api-calls.ts` |
 | POST | `/admin/approvals/:id` | `server/service.ts` |

@@ -51,8 +51,7 @@ const passed = /^(content-type|etag|last-modified|retry-after|link|x-ratelimit-[
 
 export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   const { session, seal, open, event, tx, grant, paused, outbound } = deps
-  db.exec(`CREATE TABLE IF NOT EXISTS http_api_grants(grant_id TEXT NOT NULL,api TEXT NOT NULL,PRIMARY KEY(grant_id,api));
-    CREATE TABLE IF NOT EXISTS http_api_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,api TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,request TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,status INTEGER,UNIQUE(grant_id,idem))`)
+  db.exec(`CREATE TABLE IF NOT EXISTS http_api_calls(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,api TEXT NOT NULL,idem TEXT NOT NULL,hash TEXT NOT NULL,request TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,decided INTEGER,sent INTEGER,status INTEGER,UNIQUE(grant_id,idem))`)
   // A call that was on its way when the broker stopped has no known outcome, and is not sent again.
   db.exec("UPDATE http_api_calls SET state='unknown' WHERE state='sending'")
 
@@ -116,6 +115,20 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     if ([secret, credential.replace(/^(Bearer|Basic) /, '')].some((s) => spoken.includes(s)))
       return { status: res.status, withheld: 'The answer repeated the key' }
     return { status: res.status, headers: answered, body: body.toString('base64') }
+  }
+
+  // The calls waiting for this workspace's owner, each with exactly what would be sent.
+  const pending = (tenant: string) => {
+    expire()
+    return db
+      .prepare(
+        "SELECT c.id,c.hash,c.request,c.created,a.label AS api,a.origin,g.label AS agent FROM http_api_calls c JOIN http_apis a ON a.id=c.api JOIN grants g ON g.id=c.grant_id JOIN http_api_grants m ON m.grant_id=c.grant_id AND m.api=c.api WHERE c.tenant=? AND c.state='pending' AND g.active=1 ORDER BY c.created,c.id",
+      )
+      .all(tenant)
+      .map(({ request, ...row }) => ({
+        ...(open(String(request), String(row.id)) as Request & { reason?: string }),
+        ...(row as { id: string; hash: string; created: number; api: string; origin: string; agent: string }),
+      }))
   }
 
   api.get('/v1/apis', async (r) => {
@@ -189,20 +202,6 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     if (s.role !== 'owner') throw new Refusal(403, 'Only the owner manages HTTP APIs')
     return s.tenant
   }
-  // The calls waiting for this owner, each with exactly what would be sent.
-  api.get('/admin/apis/calls', async (r) => {
-    const tenant = owner(r)
-    expire()
-    return {
-      calls: db
-        .prepare(
-          "SELECT c.id,c.hash,c.request,c.created,a.label AS api,a.origin,g.label AS agent FROM http_api_calls c JOIN http_apis a ON a.id=c.api JOIN grants g ON g.id=c.grant_id WHERE c.tenant=? AND c.state='pending' AND g.active=1 ORDER BY c.created",
-        )
-        .all(tenant)
-        .map(({ request, ...row }) => ({ ...row, ...(open(String(request), String(row.id)) as object) })),
-    }
-  })
-
   api.post('/admin/apis/:id/grants', async (r) => {
     const tenant = owner(r),
       id = (r.params as { id: string }).id,
@@ -239,4 +238,5 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
       })
       return { ok: true }
     })
+  return { pending }
 }

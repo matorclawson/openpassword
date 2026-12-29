@@ -186,7 +186,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     return () => controller.abort()
   }, [following, w?.tenant])
   // A request expires without an event, so while the badge counts one there the workspace is also read on a timer.
-  const counting = following && pathname !== '/approvals' && !!(w?.requests.length || w?.mcp_calls?.length || w?.budget_requests?.length)
+  const counting = following && pathname !== '/approvals' && !!(w?.requests.length || w?.mcp_calls?.length || w?.api_calls?.length || w?.budget_requests?.length)
   useEffect(() => {
     if (!counting) return
     const timer = setInterval(() => {

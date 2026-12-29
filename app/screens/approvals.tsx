@@ -12,6 +12,7 @@ import { ServiceAsk } from '../service-asks'
 import { BudgetAskCard } from '../service-budget'
 import { useServices } from '../services'
 import { McpCallCard } from '../service-calls'
+import { ApiCallCard } from '../api-calls'
 
 export function Approvals({
   w,
@@ -42,6 +43,7 @@ export function Approvals({
   const pairing = w.role === 'viewer' ? [] : w.requests
   const asked = w.service_requests ?? []
   const calls = w.mcp_calls ?? []
+  const apiCalls = w.api_calls ?? []
   const money = w.budget_requests ?? []
   // The services are read for their tools, and again whenever what is asked changes.
   const services = useServices(request, asked.length > 0, asked.map((a) => a.server_id + a.grant_id).join())
@@ -99,6 +101,17 @@ export function Approvals({
           }}
         />
       ))}
+      {apiCalls.map((c) => (
+        <ApiCallCard
+          key={c.id}
+          call={c}
+          request={request}
+          done={async (text) => {
+            said(text)
+            await load()
+          }}
+        />
+      ))}
       {pairing.map((r) => (
         <article key={r.id} id={requestAnchor(r.id)}>
           <div className="grow">
@@ -130,7 +143,7 @@ export function Approvals({
             .filter((a) => a.id === linked || includes(a.op, a.id, describeAction(a.op)))
             .sort((a, b) => Number(b.id === linked) - Number(a.id === linked))
             .map(approvalCard)
-        ) : w.key_requests?.length || w.host_requests?.length || pairing.length || asked.length || calls.length || money.length ? null : (
+        ) : w.key_requests?.length || w.host_requests?.length || pairing.length || asked.length || calls.length || apiCalls.length || money.length ? null : (
           <div className="empty">
             <ShieldCheck />
             <h3>No pending requests</h3>
