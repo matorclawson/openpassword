@@ -13,9 +13,10 @@
 
 export type Digests = { installer: string; cli: string }
 
-// The bridge socket sits in the CLI's own host folder, which `host connect` creates private to this account, so the
-// command runs as it stands on a fresh computer. Agents on the computer need these same two settings.
-const socket = '"$HOME/.config/openpassword/hosts/bridge.sock"'
+// The bridge socket sits in the command's own state folder, which differs between systems, so the command says where.
+// `host connect` creates it private to this account, so the block runs as it stands on a fresh computer. Agents on the
+// computer need these same two settings.
+const socket = '"$(openpassword host socket-path)"'
 
 const check =
   'node -e \'const [f, h] = process.argv.slice(1); if (require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex") !== h) { console.error("This installer is not the one OpenPassword released; nothing was installed."); process.exit(1) }\''
