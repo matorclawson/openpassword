@@ -10,6 +10,7 @@ export type HttpApi = {
   origin: string
   auth: { type: 'bearer' } | { type: 'basic'; username: string } | { type: 'header'; name: string }
   rules: Rule[]
+  grant_ids: string[]
 }
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 
@@ -170,7 +171,18 @@ export function NewHttpApi({ request, reload }: { request: Request; reload: () =
   )
 }
 
-export function HttpApiDetail({ api, request, reload }: { api: HttpApi; request: Request; reload: () => Promise<void> }) {
+export function HttpApiDetail({
+  api,
+  agents,
+  request,
+  reload,
+}: {
+  api: HttpApi
+  // Agent access that a connected computer holds.
+  agents: { id: string; label: string }[]
+  request: Request
+  reload: () => Promise<void>
+}) {
   const { error, busy, saved, work } = useSubmit(reload)
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -195,7 +207,36 @@ export function HttpApiDetail({ api, request, reload }: { api: HttpApi; request:
           <small>{hostOf(api.origin)}</small>
         </div>
       </div>
-      <p>Agents cannot call this API yet.</p>
+      <form
+        className="serviceCard"
+        aria-label="Which agents may call"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const grant_ids = new FormData(e.currentTarget).getAll('agent')
+          void work(() => request('admin/apis/' + api.id + '/grants', { grant_ids }))
+        }}
+      >
+        <h2>Who can call it</h2>
+        {agents.length ? (
+          <>
+            <div className="agentPicks">
+              {agents.map((a) => (
+                <label key={a.id}>
+                  <input type="checkbox" name="agent" value={a.id} defaultChecked={api.grant_ids.includes(a.id)} />
+                  {a.label}
+                </label>
+              ))}
+            </div>
+            <div className="actions">
+              <button disabled={busy}>Save agents</button>
+            </div>
+          </>
+        ) : (
+          <p>
+            No agent access is on a connected computer yet. <a href="/agents">Give access</a> first.
+          </p>
+        )}
+      </form>
       <form className="serviceCard" onSubmit={save} autoComplete="off">
         <RuleFields rules={api.rules} />
         <label>

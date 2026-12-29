@@ -170,7 +170,8 @@ export function pinnedFetch(target: { address: string; family: number }): typeof
           port: url.port ? Number(url.port) : 443,
           path: url.pathname + url.search,
           method: init?.method ?? 'GET',
-          headers: Object.fromEntries(new Headers(init?.headers)),
+          // The length is stated: Node frames no body of its own for methods such as DELETE.
+          headers: { ...Object.fromEntries(new Headers(init?.headers)), ...(body ? { 'content-length': String(body.length) } : {}) },
           servername: isIP(host) ? undefined : host,
           agent: false,
           signal: init?.signal ?? undefined,

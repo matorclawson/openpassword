@@ -38,7 +38,7 @@ const auth = z.discriminatedUnion('type', [
         .string()
         .max(100)
         .regex(/^[A-Za-z0-9-]+$/)
-        .refine((name) => !/^(host|content-length|transfer-encoding|connection|cookie|upgrade)$/i.test(name), 'That header cannot carry a secret'),
+        .refine((name) => !/^(host|content-length|content-type|accept|accept-encoding|transfer-encoding|connection|cookie|upgrade)$/i.test(name), 'That header cannot carry a secret'),
     })
     .strict(),
 ])
@@ -62,6 +62,8 @@ export function httpApis(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS http_apis(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,label TEXT NOT NULL,origin TEXT NOT NULL,auth TEXT NOT NULL,secret TEXT NOT NULL,rules TEXT NOT NULL,revision INTEGER NOT NULL,created INTEGER NOT NULL)',
   )
+  // Which agent access may call which API; server/http-api-calls.ts reads it.
+  db.exec('CREATE TABLE IF NOT EXISTS http_api_grants(grant_id TEXT NOT NULL,api TEXT NOT NULL,PRIMARY KEY(grant_id,api))')
   const owner = (r: FastifyRequest) => {
     const s = session(r)
     if (s.role !== 'owner') throw new Refusal(403, 'Only the owner manages HTTP APIs')
@@ -78,7 +80,12 @@ export function httpApis(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
     apis: db
       .prepare('SELECT id,label,origin,auth,rules,created FROM http_apis WHERE tenant=? ORDER BY created')
       .all(owner(r))
-      .map((row) => ({ ...row, auth: JSON.parse(String(row.auth)), rules: JSON.parse(String(row.rules)) })),
+      .map((row) => ({
+        ...row,
+        auth: JSON.parse(String(row.auth)),
+        rules: JSON.parse(String(row.rules)),
+        grant_ids: db.prepare('SELECT grant_id FROM http_api_grants WHERE api=?').all(String(row.id)).map((g) => g.grant_id),
+      })),
   }))
 
   api.post('/admin/apis', async (r) => {
@@ -113,6 +120,8 @@ export function httpApis(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
       id = mine(tenant, r)
     tx(() => {
       db.prepare('DELETE FROM http_apis WHERE id=?').run(id)
+      // Access to a removed API, and what waits to be sent to it, go with it.
+      db.prepare('DELETE FROM http_api_grants WHERE api=?').run(id)
       event(tenant, 'HTTP API removed', id)
     })
     return { ok: true }

@@ -1,6 +1,7 @@
 import { engines, claimEngineOwner } from './engines.ts'
 import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
 import { updates } from './updates.ts'
+import { httpApiCalls } from './http-api-calls.ts'
 import { httpApis } from './http-api.ts'
 import { messagesToChat, chatToMessage, chatToMessageStream } from './messages.ts'
 import { heldClose } from './held-close.ts'
@@ -1438,6 +1439,7 @@ function createService(
       service_requests: s.role === 'owner' ? mcp.asks(t) : [],
       budget_requests: s.role === 'owner' ? mcp.budgetAsks(t) : [],
       mcp_calls: s.role === 'owner' ? mcp.pending(t) : [],
+      api_calls: s.role === 'owner' ? apiCalls.pending(t) : [],
       host_requests: s.role === 'owner' ? hostAccess.returning(t) : [],
       activity_feed: s.role === 'owner' ? notifications.created(t) : null,
       version: releasePackage.version,
@@ -2697,6 +2699,21 @@ function createService(
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
   })
   httpApis(api, db, { session, seal, event, tx })
+  const apiCalls = httpApiCalls(api, db, {
+    session,
+    seal,
+    open,
+    event,
+    tx,
+    grant,
+    paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
+    // Resolved and checked at the moment of sending, like a stored-key call; a test's transport is used after the check.
+    outbound: async (url, init, still) => {
+      const target = await vetDestination(url.hostname, resolveHost, egressHosts, ownAddresses())
+      still()
+      return (transport === fetch ? pinnedFetch(target) : transport)(url, init)
+    },
+  })
   const keyAccess = secretAccess(api, db, {
     origin,
     host: hostAccess.identity,
@@ -2729,6 +2746,7 @@ function createService(
         ...mcp.asks(tenant).map((a) => ({ kind: 'approval' as const, key: ['service', String(a.grant_id), String(a.server_id), Number(a.created)], title: a.agent + ' asks to use ' + a.server, at: Number(a.created) })),
         ...mcp.budgetAsks(tenant).map((a: any) => ({ kind: 'budget' as const, key: ['budget', String(a.grant_id), String(a.server_id), Number(a.created)], title: a.agent + ' asks for budget on ' + a.server, at: Number(a.created) })),
         ...mcp.pending(tenant).map((c: any) => ({ kind: 'approval' as const, key: ['call', c.id], title: c.agent + ' asks to call ' + c.server, at: Number(c.created) })),
+        ...apiCalls.pending(tenant).map((c) => ({ kind: 'approval' as const, key: ['call', c.id], title: c.agent + ' asks to call ' + c.api, at: Number(c.created) })),
         ...pendingRuns(owner).map((x) => ({ kind: 'approval' as const, key: ['write', String(x.id)], title: name('grants', x.actor, 'An agent') + ' asks to write to ' + name('connections', x.conn, 'a service'), at: Number(x.created) })),
       ]
       return { list, truncated: pairs.length === 100 }

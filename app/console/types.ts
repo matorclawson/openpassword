@@ -3,6 +3,7 @@ import type { BudgetAsk } from '../services'
 import type { Provider } from '../../packages/connectors'
 import type { DepositView } from '../../server/deposits'
 import type { McpCall } from '../service-calls'
+import type { ApiCall } from '../api-calls'
 export type Connection = {
   private_source: boolean
   vault_item: { id: string; title: string } | null
@@ -66,6 +67,7 @@ export type Workspace = {
   budget_requests?: BudgetAsk[]
   // Tool calls on connected services that wait for the owner.
   mcp_calls?: McpCall[]
+  api_calls?: ApiCall[]
   // Computers this workspace removed that ask again, proven by their old key.
   host_requests?: { id: string; label: string; code: string; replaces: string; expires: number }[]
   events: { action: string; subject: string; at: number; actor: string }[]
