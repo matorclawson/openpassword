@@ -609,6 +609,21 @@ async function main() {
     }
     throw Error('Nobody answered')
   }
+  if (cmd === 'api') {
+    const { apiCommand } = await import('./api.js')
+    process.exitCode = await apiCommand(args, {
+      // Signed in again for each request: a wait for the owner can outlast a token.
+      send: async (path, body) => agentClient((await tokens()).access_token).request(path, body),
+      out: { write: (text) => process.stdout.write(text), note: (text) => console.error(text) },
+      body: async () => {
+        if (process.stdin.isTTY) return undefined
+        const chunks: Buffer[] = []
+        for await (const chunk of process.stdin) chunks.push(chunk)
+        return Buffer.concat(chunks).toString('utf8') || undefined
+      },
+    })
+    return
+  }
   if (cmd === 'mcp') {
     const { serve } = await import('./mcp.js')
     // Serialize refreshes in this process before acquiring the cross-process SQLite lock.
@@ -750,7 +765,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host move OLD_ADDRESS [--old-address-gone] | host socket-path | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke | migrate-paths',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host move OLD_ADDRESS [--old-address-gone] | host socket-path | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | api [API_ID METHOD PATH [--reason TEXT]] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke | migrate-paths',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined
