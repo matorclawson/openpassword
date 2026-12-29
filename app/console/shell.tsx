@@ -326,9 +326,15 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           callback: f.callback,
           audience: f.audience,
           days: Number(f.days),
-          classes: form.getAll('classes'),
-          member_write_allowed: f.member_write_allowed === 'on',
+          ...(f.kind === 'delegate'
+            ? { classes: form.getAll('classes'), member_write_allowed: f.member_write_allowed === 'on' }
+            : { oidc: { client: f.kind, local: f.local === 'on' } }),
         })
+        if (f.kind !== 'delegate') {
+          K(JSON.stringify({ issuer: location.origin, client_id: a.id, client_secret: a.client_secret }, null, 2))
+          await load()
+          return
+        }
         if (a.check_credential) {
           K(a.check_credential)
           await load()

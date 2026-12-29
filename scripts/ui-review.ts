@@ -278,6 +278,7 @@ try {
         ['settings-security', '/settings/security'],
         ['change-username', '/settings', async (p) => { await p.getByText('Other options').click(); await p.getByRole('button', { name: 'Change username' }).waitFor() }],
         ['settings-applications', '/settings/applications'],
+        ['register-app', '/settings/applications', async (p) => { await p.getByRole('button', { name: 'Register app', exact: true }).click(); await p.getByRole('dialog').getByText('Web app', { exact: true }).waitFor() }],
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],

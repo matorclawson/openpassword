@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Sign in with OpenPassword.** Applications can sign people in with OpenID Connect (authorization code with PKCE). The owner registers them through the admin API; see Operations.
+- **Sign in with OpenPassword.** Applications can sign people in with OpenID Connect (authorization code with PKCE). The owner registers them under Settings → Applications.
 
 ## 0.5.17 · 2026-12-28
 

@@ -67,9 +67,9 @@ An application can use this workspace to sign people in with any OpenID Connect 
 installation's address (`OPENPASSWORD_ORIGIN`); discovery is at `/.well-known/openid-configuration`. Only the
 authorization code flow with PKCE (S256) is offered.
 
-The owner registers the application with `POST /api/admin/apps` and `"oidc": {"client": "server"}` for a server that can
-keep a secret (returned once as `client_secret`), or `"native"` for a command-line or desktop program, which uses PKCE
-alone. The application ID is the `client_id`, the callback is the one `redirect_uri`, and the registration is activated
+The owner registers the application under **Settings → Applications**: **Web app** for a server that can keep a secret
+(shown once), or **Desktop or command-line app**, which uses PKCE alone. The API takes the same as
+`POST /api/admin/apps` with `"oidc": {"client": "server"}` or `"native"`. The application ID is the `client_id`, the callback is the one `redirect_uri`, and the registration is activated
 like any other. `"local": true` also allows an `http://127.0.0.1` or `http://localhost` callback.
 
 Members of the application's workspace may sign in, after confirming (with a passkey where they have one). The ID token

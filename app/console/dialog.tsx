@@ -1,7 +1,7 @@
 'use client'
 // The one dialog every screen opens: what it asks for follows the `modal` chosen.
 import type { Dispatch, FormEvent, ReactNode, RefObject, SetStateAction } from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { describeAction } from '../action-words'
 import { Choice } from '../choice'
@@ -64,8 +64,11 @@ export function ConsoleDialog({
   setSourceItem: Dispatch<SetStateAction<SourceItem>>
 }) {
   const typed = useRef(false)
+  // How a new application signs people in; it decides which fields the form has.
+  const [appKind, setAppKind] = useState('server')
   useEffect(() => {
     typed.current = false
+    setAppKind('server')
   }, [modal])
   // The close button asks what Esc asks, when something was typed.
   const dismiss = () => {
@@ -148,7 +151,9 @@ export function ConsoleDialog({
             {modal === 'member'
               ? 'Send the sign-in address and token through a private channel. The token gives workspace access until you revoke the member.'
               : modal === 'app'
-                ? 'Copy the action-check credential now and provide it to the registered application.'
+                ? tokens.startsWith('{')
+                  ? 'Give these to the application, then activate it under Settings → Applications. A client secret is shown only now.'
+                  : 'Copy the action-check credential now and provide it to the registered application.'
                 : modal === 'grant' && !tokens.startsWith('{')
                   ? 'On the client machine, set OPENPASSWORD_BROKER to this server, run openpassword connect and paste this single-use token. It expires within 10 minutes.'
                   : 'Copy these credentials now. The access token expires in 15 minutes or when the agent access ends.'}
@@ -462,15 +467,32 @@ export function ConsoleDialog({
           )}
           {modal === 'app' && (
             <>
+              <div onChange={(e) => setAppKind((e.target as HTMLInputElement).value)}>
+                <Choice
+                  name="kind"
+                  legend="Sign-in"
+                  defaultValue="server"
+                  options={[
+                    { value: 'server', label: 'Web app', hint: 'OpenID Connect, with a client secret' },
+                    { value: 'native', label: 'Desktop or command-line app', hint: 'OpenID Connect, without a secret' },
+                    { value: 'delegate', label: 'Acts for you', hint: 'OpenPassword delegation' },
+                  ]}
+                />
+              </div>
               <label>
                 App name
                 <input name="label" required />
               </label>
               <label>
-                Return address, https
+                Return address
                 <input name="callback" type="url" required />
-                <small>Where the app receives the sign-in.</small>
+                <small>Where the app receives the sign-in: an https address.</small>
               </label>
+              {appKind !== 'delegate' && (
+                <label className="check">
+                  <input type="checkbox" name="local" /> It is on the person’s own computer, http://127.0.0.1 (Optional)
+                </label>
+              )}
               <label>
                 App ID or domain
                 <input name="audience" required placeholder="app.example.com" />
@@ -482,7 +504,7 @@ export function ConsoleDialog({
               </label>
             </>
           )}
-          {modal === 'app' && (
+          {modal === 'app' && appKind === 'delegate' && (
             <fieldset>
               <legend>Let the app act for you (Optional)</legend>
               {[
