@@ -104,7 +104,7 @@ export function httpApiCalls(api: FastifyInstance, db: DatabaseSync, deps: Deps)
     })
     const chunks: Buffer[] = []
     let size = 0
-    for await (const chunk of res.body ?? []) {
+    for await (const chunk of (res.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
       size += chunk.length
       if (size > ANSWER_MAX) return { status: res.status, withheld: 'The answer is larger than 1 MiB' }
       chunks.push(Buffer.from(chunk))
