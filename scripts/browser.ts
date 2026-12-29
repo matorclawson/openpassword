@@ -348,8 +348,22 @@ try {
       await p.getByLabel('Provider', { exact: true }).selectOption('github_read')
       await p.getByLabel('Gateway connection name').fill('Delegated fixture')
       await p.getByLabel('Provider account identity').fill('synthetic-account')
+      // The copy is made and the screen cannot be read again: it is not offered a second time, only reading it is.
+      await p.route('**/api/admin/workspace?*', (route) =>
+        route.fulfill({ status: 400, json: { detail: 'Refused for this check' } }),
+      )
       await p.getByRole('button', { name: 'Authorize gateway copy' }).click()
       await p.getByText(/Gateway copy created/).waitFor()
+      const again = p.getByRole('button', { name: 'Show the new copy' })
+      await again.waitFor()
+      assert.equal(await p.getByRole('button', { name: /Delegate to gateway|Authorize gateway copy/ }).count(), 0)
+      await p.unroute('**/api/admin/workspace?*')
+      await again.click()
+      // The copy opens at once: the workspace was read again.
+      await p.locator('.whoCanUse').getByRole('link', { name: 'Delegated fixture' }).click()
+      await p.getByRole('heading', { name: 'Delegated fixture' }).waitFor()
+      await p.goBack()
+      await p.getByRole('button', { name: 'Reveal' }).waitFor()
       if (legacy) {
         await p.goto(origin + '/settings/security')
         await unlock(recovery, false)
