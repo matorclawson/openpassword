@@ -85,6 +85,8 @@ export function oidc(
     token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
     code_challenge_methods_supported: ['S256'],
     authorization_response_iss_parameter_supported: true,
+    op_pairing_claim_endpoint: origin + '/oidc/pair/claim',
+    op_pairing_finalize_endpoint: origin + '/oidc/pair/finalize',
   }))
   api.get('/oidc/jwks', async () => ({ keys: [publicJwk()] }))
 

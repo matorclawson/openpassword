@@ -44,6 +44,7 @@ import { billing, StreamUsage } from './billing.ts'
 import { keymaster } from './keymaster.ts'
 import { delegation } from './delegation.ts'
 import { oidc } from './oidc.ts'
+import { oidcPairing } from './oidc-pairing.ts'
 import { scopedToken } from './provider-auth.ts'
 import { consumption } from './consumption.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -898,6 +899,8 @@ function createService(
         '/v1/delegation/check',
         '/oidc/authorize',
         '/oidc/token',
+        '/oidc/pair/claim',
+        '/oidc/pair/finalize',
         '/admin/mcp/complete',
       ].includes(r.url.split('?')[0])
     ) {
@@ -1014,6 +1017,7 @@ function createService(
   )
   delegation(api, db, origin, session, seal, open, event)
   oidc(api, db, origin, session, seal, open, event)
+  oidcPairing(api, db, origin, session, event)
   api.get('/health', async () => ({
     status:
       update.phase() !== 'serving'
