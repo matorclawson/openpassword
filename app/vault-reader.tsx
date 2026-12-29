@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CopyableValue } from './copyable'
 import { itemReference } from './item-reference'
 import { templates, revealedSecrets } from './item-templates'
+import { ItemMark } from './item-mark'
 import { ItemAccess } from './item-access'
 import { isAccount } from './accounts'
 import type { Connection } from './console/types'
@@ -60,7 +61,6 @@ type Props = {
   request: Request
   open: (modal: string, id?: string) => void
 }
-// A visual bookmark derived solely from the public record ID.
 function CopyReference({
   title,
   id,
@@ -110,25 +110,6 @@ const typeOf = (category?: string) => templates.find((t) => t.category === categ
 // Whether the vault shows one pane at a time (the stylesheet's 900px rule).
 const narrow = () =>
   typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches
-function ItemMark({ id }: { id: string }) {
-  let hash = 0
-  for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
-  return (
-    <span
-      aria-hidden="true"
-      className={'recordMark tone' + (hash % 4)}
-      data-shape={(hash >>> 3) % 3}
-    >
-      {[0, 1, 2, 3].map((n) => (
-        <i
-          key={n}
-          style={{ transform: 'rotate(' + ((hash % 60) + n * (18 + ((hash >>> 8) % 14))) + 'deg)' }}
-        />
-      ))}
-      <b />
-    </span>
-  )
-}
 function when(at: number) {
   const d = new Date(at),
     now = new Date()

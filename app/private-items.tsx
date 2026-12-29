@@ -1,7 +1,8 @@
 'use client'
 // Private items as the vault screen shows them: the same rows and pane as any item, opened by a key that stays here.
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ChevronRight, Copy, Eye, EyeOff, KeyRound, LockKeyhole } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Copy, Eye, EyeOff, KeyRound } from 'lucide-react'
+import { ItemMark } from './item-mark'
 import type { PrivateItem, usePrivateSession } from './private-session'
 
 type Vault = ReturnType<typeof usePrivateSession>
@@ -70,14 +71,15 @@ export function PrivateRow({ item, current }: { item: PrivateItem; current: bool
           history.pushState(null, '', e.currentTarget.href)
         }}
       >
-        <LockKeyhole size={20} aria-hidden="true" />
+        <ItemMark id={item.id} />
         <span className="rowText">
           <strong>{item.title}</strong>
           <small>
             <span className="tag">Private</span>
           </small>
         </span>
-        <span />
+        {/* The column other rows give to their date. */}
+        <time />
         <ChevronRight size={17} />
       </a>
     </div>
@@ -124,7 +126,7 @@ export function PrivateDetail({ vault, id }: { vault: Vault; id: string }) {
       ) : (
         <>
           <div className="vaultIntro recordHeader">
-            <LockKeyhole size={28} aria-hidden="true" />
+            <ItemMark id={item.id} />
             <div>
               <div className="vaultTab">
                 <KeyRound size={16} />
@@ -154,7 +156,9 @@ export function PrivateDetail({ vault, id }: { vault: Vault; id: string }) {
               <span role="status">{said}</span>
             </div>
           </section>
-          <a href="/vault/private">Edit, share or delete</a>
+          <a className="auditLink" href="/vault/private">
+            Edit, share or delete
+          </a>
         </>
       )}
     </div>
