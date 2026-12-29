@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { ApplicationDetails } from '../application-details'
+import { ConnectApplication, presets } from '../connect-application'
 import { Authentication, Profile } from '../authentication'
 import { HostDirectory } from '../host-directory'
 import { FeedToken } from '../feed-token'
@@ -28,6 +29,8 @@ export function WorkspaceSettings({
   section?: 'general' | 'people' | 'computers' | 'security' | 'applications'
 }) {
   const [applicationDetail, setApplicationDetail] = useState<{ tenant: string; id: string } | null>(null)
+  // The app being connected: a preset's name, '' for any other, nothing when no dialog is open.
+  const [connecting, setConnecting] = useState<string>()
   return (
     <>
       {section === 'general' && (
@@ -158,7 +161,25 @@ export function WorkspaceSettings({
         <section className="authentication">
           <h2 className="srOnly">Identity applications</h2>
           <p>Let another app use this workspace to sign people in.</p>
-          {btn('Register app', () => show('app'))}
+          <div className="appPresets">
+            {presets.map((name) => (
+              <button type="button" key={name} onClick={() => setConnecting(name)}>
+                Connect {name}
+              </button>
+            ))}
+            <button type="button" className="primary" onClick={() => setConnecting('')}>
+              Connect another app
+            </button>
+          </div>
+          {btn('Custom OIDC (manual)', () => show('app'))}
+          {connecting !== undefined && (
+            <ConnectApplication
+              key={w.tenant + ':' + connecting}
+              name={connecting || undefined}
+              close={() => setConnecting(undefined)}
+              connected={load}
+            />
+          )}
           {w.apps
             .filter((a) => includes(a.label, a.audience))
             .map((a) => {

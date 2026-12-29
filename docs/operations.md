@@ -59,7 +59,7 @@ Copyright 2026 Dreamhuggers. The service is AGPL-3.0-only. Each reusable package
 
 ## Sign in to another application
 
-Under **Workspace → Register app**, enter the application's exact HTTPS callback and audience. Activate its registration. A signed-in workspace member can confirm an identity-only handoff at `/delegate` with a one-use S256 challenge. The confirmation page may redirect only to the registered callback's origin, whose host must be a domain name or IPv4 address (letters, digits, hyphens and dots); registration refuses any other. Have the callback answer on that origin: the browser can block a further redirect from it to another origin. The application backend exchanges the returned code at `/delegate/exchange` and verifies the Ed25519 signature against its pinned key. The public key document is available at `/.well-known/openpassword-jwks.json`. Identity-only grants expire within ten minutes. Applications can also register action classes. The owner receives a one-time checker credential. The application exchanges a code, rotates the refresh credential and checks each action against POST /v1/delegation/check. A repeated refresh revokes its grant. POST /delegate/status checks identity-only delegations, including those issued by a recently retired key. Owners rotate the signing key with POST /admin/delegation/signing-key/rotate.
+Under **Settings → Applications → Custom OIDC (manual)**, enter the application's exact HTTPS callback and audience. Activate its registration. A signed-in workspace member can confirm an identity-only handoff at `/delegate` with a one-use S256 challenge. The confirmation page may redirect only to the registered callback's origin, whose host must be a domain name or IPv4 address (letters, digits, hyphens and dots); registration refuses any other. Have the callback answer on that origin: the browser can block a further redirect from it to another origin. The application backend exchanges the returned code at `/delegate/exchange` and verifies the Ed25519 signature against its pinned key. The public key document is available at `/.well-known/openpassword-jwks.json`. Identity-only grants expire within ten minutes. Applications can also register action classes. The owner receives a one-time checker credential. The application exchanges a code, rotates the refresh credential and checks each action against POST /v1/delegation/check. A repeated refresh revokes its grant. POST /delegate/status checks identity-only delegations, including those issued by a recently retired key. Owners rotate the signing key with POST /admin/delegation/signing-key/rotate.
 
 ## Sign in with OpenPassword (OpenID Connect)
 
@@ -67,9 +67,11 @@ An application can use this workspace to sign people in with any OpenID Connect 
 installation's address (`OPENPASSWORD_ORIGIN`); discovery is at `/.well-known/openid-configuration`. Only the
 authorization code flow with PKCE (S256) is offered.
 
-The owner registers the application with `POST /api/admin/apps` and `"oidc": {"client": "server"}` for a server that can
-keep a secret (returned once as `client_secret`), or `"native"` for a command-line or desktop program, which uses PKCE
-alone. The application ID is the `client_id`, the callback is the one `redirect_uri`, and the registration is activated
+Under **Settings → Applications**, **Connect another app** (or an app listed by name) makes a token to paste into an
+application that speaks [op-app-handshake/v1](specs/op-app-handshake-v1.md); compare the address and code it claims,
+then approve. Any other application is registered under **Custom OIDC (manual)**: **Web app** for a server that can keep a secret
+(shown once; delegation is under **Advanced**), or **Desktop or command-line app**, which uses PKCE alone. The API takes the same as
+`POST /api/admin/apps` with `"oidc": {"client": "server"}` or `"native"`. The application ID is the `client_id`, the callback is the one `redirect_uri`, and the registration is activated
 like any other. `"local": true` also allows an `http://127.0.0.1` or `http://localhost` callback.
 
 Members of the application's workspace may sign in, after confirming (with a passkey where they have one). The ID token
