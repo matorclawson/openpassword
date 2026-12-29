@@ -3,9 +3,9 @@
 ## Unreleased
 
 - **Agents can call connected HTTP APIs** through the broker (`/v1/apis`), when an owner allows their access to an API. The broker attaches the key; a call a rule asks about waits for approval. Choose the agents on the API's page; waiting calls show on Approvals. The command for agents comes next.
-- **Connect an application with one token.** `op-app-handshake/v1` (docs/specs) lets an application set itself up for sign-in: the owner makes an invite, the application claims it, and the owner compares a six-character code and approves. No address or secret is typed.
+- **Connect an application with one token.** Under Settings → Applications, the owner makes a token, pastes it into the application, compares the address and six-character code it claims, and approves (`op-app-handshake/v1`, docs/specs). No address or secret is typed.
 
-- **Sign in with OpenPassword.** Applications can sign people in with OpenID Connect (authorization code with PKCE). The owner registers them through the admin API; see Operations.
+- **Sign in with OpenPassword.** Applications can sign people in with OpenID Connect (authorization code with PKCE). Others are registered by hand under Settings → Applications → Custom OIDC.
 - **State moves to `ac.zeo` places.** A personal installation now keeps its command settings in `~/.config/ac.zeo/openpassword` and the rest under `~/Library/Application Support/ac.zeo.openpassword` (Linux: `~/.local/share/ac.zeo/openpassword`). Existing state keeps being used where it is, with a one-line notice, until you run `openpassword migrate-paths` with the bridge, MCP servers and server stopped. It first keeps a checked copy under `backups/`, then moves each folder and leaves a link at its old place, so older releases still find it. Service installations are unchanged.
 - **Your sign-in settings are under Settings → Security.** Passkeys, username, password and linked accounts moved there from the general settings page, which keeps the sign-in providers and model spending. `/login` is now the sign-in page's address. Each setting is one row, changed in its own small dialog; renaming yourself no longer asks for your password, and the console no longer offers to remove a password.
 

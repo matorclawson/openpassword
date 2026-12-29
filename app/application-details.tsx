@@ -8,7 +8,7 @@ type Application = {
   active: number
 }
 
-type Detail = Application & { callback: string; expires: number }
+type Detail = Application & { callback: string; expires: number; oidc?: 'server' | 'native' | null }
 type DetailsState = { kind: 'loading' | 'unavailable' } | { kind: 'ready'; app: Detail }
 
 export function ApplicationDetails({
@@ -52,6 +52,16 @@ export function ApplicationDetails({
       <div>
         <dt>Status</dt>
         <dd>{status}</dd>
+      </div>
+      <div>
+        <dt>Sign-in</dt>
+        <dd>
+          {app.oidc === 'server'
+            ? 'OpenID Connect, with a client secret'
+            : app.oidc === 'native'
+              ? 'OpenID Connect, without a secret'
+              : 'OpenPassword delegation'}
+        </dd>
       </div>
       <div>
         <dt>Application ID</dt>
