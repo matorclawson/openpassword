@@ -457,6 +457,9 @@ try {
       await p.getByLabel('Offline recovery code').fill(code)
       await p.getByRole('button', { name: 'Unlock with recovery kit' }).click()
       await p.getByRole('heading', { name: 'Private synthetic credential' }).waitFor()
+      // Loaded before the authenticator exists, so the passkey offer does not cover the page.
+      await p.goto(origin + '/settings/security')
+      await unlock(recovery)
       const cdp = await p.context().newCDPSession(p)
       await cdp.send('WebAuthn.enable')
       await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -471,8 +474,6 @@ try {
           automaticPresenceSimulation: true,
         },
       })
-      await p.goto(origin + '/settings/security')
-      await unlock(recovery)
       await p.getByText('Recovery and device unlock', { exact: true }).click()
       await p.getByLabel('Confirm saved vault key').fill(recovery)
       await p.getByLabel('Confirm vault passphrase').fill('synthetic browser passphrase')
