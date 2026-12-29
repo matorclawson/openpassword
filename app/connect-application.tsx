@@ -78,10 +78,33 @@ export function ConnectApplication({
       await connected()
     })
 
+  // Leaving before the application has finished revokes the invite, so a copied token stops working. While a token is
+  // being made or approved the dialog stays, so that it can say what happened.
+  const cancel = () => {
+    if (busy) return
+    if (step.at !== 'invited' && step.at !== 'claimed') return close()
+    const { id } = step
+    void act(async () => {
+      try {
+        await request('admin/pairings/' + id, undefined, 'DELETE')
+      } catch (x) {
+        if ((x as { status?: number }).status !== 404) throw x
+      }
+      close()
+    })
+  }
+
   const title = 'Connect ' + (name ?? 'another app')
   const app = name ?? 'the app'
+  // Escape is taken at the key: a browser may close a dialog on a second Escape whatever the cancel event says.
   return (
-    <dialog ref={dialog} className="allowSheet" aria-label={title} onCancel={(e) => (e.preventDefault(), close())}>
+    <dialog
+      ref={dialog}
+      className="allowSheet"
+      aria-label={title}
+      onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), cancel())}
+      onCancel={(e) => (e.preventDefault(), cancel())}
+    >
       <h2>{title}</h2>
       {step.at === 'start' && (
         <>
@@ -122,7 +145,7 @@ export function ConnectApplication({
       {step.at === 'ended' && <p role="alert">This invite has ended.</p>}
       {error && <p role="alert">{error}</p>}
       <div className="sheetActions">
-        <button type="button" onClick={close}>
+        <button type="button" disabled={busy} onClick={cancel}>
           {step.at === 'approved' || step.at === 'ended' ? 'Close' : 'Cancel'}
         </button>
         {step.at === 'start' && (

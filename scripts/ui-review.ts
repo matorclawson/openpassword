@@ -406,6 +406,17 @@ try {
             console.log(file, await shown.evaluate(() => document.documentElement.scrollHeight))
           }
         }
+      // Leaving the dialog revokes the invite, so the token the application holds stops working.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      for (const leave of ['Escape', 'Cancel']) {
+        await page.goto(origin + '/settings/applications')
+        const { pid, t } = await claim(page)
+        if (leave === 'Escape') await page.keyboard.press('Escape')
+        else await page.getByRole('button', { name: 'Cancel' }).click()
+        await page.getByRole('dialog').waitFor({ state: 'detached' })
+        const after = await page.request.post(origin + '/oidc/pair/finalize', { data: { pid, t } })
+        assert.equal(after.status(), 401, leave + ' left the invite usable: ' + (await after.text()))
+      }
       // After a save that only partly worked, a retry sends the agents still in the sheet and no one else.
       await page.setViewportSize({ width: 1440, height: 900 })
       const sent: string[] = []

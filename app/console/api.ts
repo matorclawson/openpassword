@@ -36,6 +36,8 @@ async function answered(sent: Promise<Response>): Promise<[Response, any]> {
   } catch {
     throw Object.assign(Error(unreachable), { away: true })
   }
+  // A change with nothing to say answers with no body.
+  if (r.status === 204) return [r, {}]
   try {
     return [r, await r.json()]
   } catch {
