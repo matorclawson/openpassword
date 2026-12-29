@@ -112,7 +112,8 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       .getByRole('status')
       .filter({ hasText: /^Pinned reviewer on .+ now has access to .+ for 24 hours\./ })
       .waitFor()
-    assert.equal(await pinned.getByText('Pinned reviewer asks for access').count(), 0)
+    // The message is shown before the list is read again, so wait for the card to leave.
+    await pinned.getByText('Pinned reviewer asks for access').waitFor({ state: 'detached' })
     // The agent's own `openpassword pair` ends by itself once the owner says yes.
     const [code] = (await Promise.race([
       finished,
