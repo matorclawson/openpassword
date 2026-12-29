@@ -2335,6 +2335,11 @@ a.brand {
   grid-template-columns: 44px minmax(0, 1fr);
   padding: 12px 16px;
 }
+/* Without the date and chevron a third child would wrap into the icon's column. */
+.vaultSplit .vaultRow > .pill {
+  grid-column: 2;
+  justify-self: start;
+}
 .vaultSplit .vaultRow[aria-current='page'] {
   background: color-mix(in srgb, var(--zeo-ink) 16%, var(--surface));
 }
@@ -3239,10 +3244,13 @@ button.quietDanger {
   color: var(--quiet);
 }
 .vaultFilter select {
-  width: 100%;
+  /* Each filter is sized by its longest choice, so the narrow list does not clip the wider one. */
+  flex: auto;
+  min-width: 0;
+  max-width: none;
   margin-left: 0;
   min-height: 34px;
-  padding: 4px 10px;
+  padding: 4px 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
