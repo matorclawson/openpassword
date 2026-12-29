@@ -43,6 +43,7 @@ import { loopsPacer } from './loops-pacing.ts'
 import { billing, StreamUsage } from './billing.ts'
 import { keymaster } from './keymaster.ts'
 import { delegation } from './delegation.ts'
+import { oidc } from './oidc.ts'
 import { scopedToken } from './provider-auth.ts'
 import { consumption } from './consumption.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -511,7 +512,7 @@ function createService(
     if (
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
-      !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
+      !['/admin/logout', '/delegate/confirm', '/oidc/confirm'].includes(r.url) &&
       !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh|oauth-reconnect|call-policy|reveal))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
@@ -854,7 +855,7 @@ function createService(
       fail(403, 'Cross-site request refused')
     if (r.headers.origin && r.headers.origin !== origin) fail(403, 'Origin refused')
     if (
-      !['/v1/youtube/uploads:relay', '/delegate/confirm'].includes(r.url) &&
+      !['/v1/youtube/uploads:relay', '/delegate/confirm', '/oidc/confirm', '/oidc/token'].includes(r.url) &&
       !r.url.startsWith('/hooks/') &&
       !['/v1/hubspot/issue-assets', '/v1/gemini/references'].includes(r.url.split('?')[0]) &&
       ['POST', 'PATCH', 'PUT'].includes(r.method) &&
@@ -895,6 +896,8 @@ function createService(
         '/v1/device/authorizations',
         '/v1/device/token',
         '/v1/delegation/check',
+        '/oidc/authorize',
+        '/oidc/token',
         '/admin/mcp/complete',
       ].includes(r.url.split('?')[0])
     ) {
@@ -1010,6 +1013,7 @@ function createService(
     (t) => !!get('SELECT paused FROM stops WHERE tenant=?', t)?.paused,
   )
   delegation(api, db, origin, session, seal, open, event)
+  oidc(api, db, origin, session, seal, open, event)
   api.get('/health', async () => ({
     status:
       update.phase() !== 'serving'
