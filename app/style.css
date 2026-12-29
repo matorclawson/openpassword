@@ -4398,3 +4398,5 @@ p.quiet {
 .claim dt { color: var(--zeo-ink-3); }
 .claim dd { margin: 0; overflow-wrap: anywhere; }
 .claim .claimCode { font-family: var(--zeo-font-mono); font-size: 1.5rem; letter-spacing: 0.15em; }
+.signinRow > button:first-of-type { margin-left: auto; }
+.signinChange { display: grid; gap: var(--zeo-space-4); }

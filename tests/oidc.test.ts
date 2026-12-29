@@ -2,6 +2,7 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLocalJWKSet, jwtVerify } from 'jose'
@@ -65,7 +66,7 @@ async function setup(t: TestContext) {
       headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
     })
   const userinfo = (token: string) => api.inject({ url: '/oidc/userinfo', headers: { authorization: 'Bearer ' + token } })
-  return { api, post, owner, register, authorize, consent, exchange, userinfo }
+  return { api, dir, post, owner, register, authorize, consent, exchange, userinfo }
 }
 const basic = (id: string, secret: string) => ({ authorization: 'Basic ' + Buffer.from(id + ':' + secret).toString('base64') })
 const grant = (code: string, extra: Record<string, string> = {}) => ({
@@ -213,4 +214,42 @@ test('only an application marked local may use an address on the own computer', 
   assert.equal((await register({ client: 'native' }, local)).http, 422)
   assert.equal((await register({ client: 'native', local: true }, local)).http, 200)
   assert.equal((await register({ client: 'native', local: true }, 'http://example.invalid/callback')).http, 422)
+})
+
+test('a request for a fresher sign-in than there is gets an error, and the token says when the person signed in', async (t) => {
+  const { register, authorize, consent, exchange, owner, api, dir } = await setup(t)
+  const app = await register({ client: 'server' })
+  const refused = async (extra: Record<string, string>) =>
+    new URL(String((await authorize(app.id, extra)).headers.location)).searchParams.get('error')
+  assert.equal(await refused({ prompt: 'login' }), 'login_required')
+  assert.equal(await refused({ max_age: '0' }), 'login_required')
+  for (const bad of ['soon', '', '-1', '1.5']) assert.equal(await refused({ max_age: bad }), 'invalid_request', bad)
+  for (const name of ['max_age', 'prompt']) {
+    const url =
+      '/oidc/authorize?' +
+      new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: callback, scope: 'openid', state: 'st', code_challenge: challenge, code_challenge_method: 'S256' }) +
+      '&' + name + '=1&' + name + '=1'
+    assert.equal(new URL(String((await api.inject({ url })).headers.location)).searchParams.get('error'), 'invalid_request', name)
+  }
+
+  const before = Math.floor(Date.now() / 1000)
+  const code = (await consent(app.id, owner, { max_age: '3600' })).searchParams.get('code')!
+  const answer = await exchange(grant(code), basic(app.id, app.client_secret!))
+  assert.equal(answer.headers.pragma, 'no-cache')
+  assert.equal(answer.headers['cache-control'], 'no-store')
+  const claims = JSON.parse(Buffer.from(answer.json().id_token.split('.')[1], 'base64url').toString())
+  assert.ok(claims.auth_time <= before && claims.auth_time > before - 60, 'auth_time is when the owner signed in')
+
+  await new Promise((ok) => setTimeout(ok, 2100))
+  const jump = new URL(String((await authorize(app.id, { max_age: '1' })).headers.location))
+  const page = await api.inject({ url: jump.pathname + jump.search, headers: owner })
+  assert.equal(new URL(String(page.headers.location)).searchParams.get('error'), 'login_required')
+
+  // A sign-in recorded ahead of the clock is not a fresh one.
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  db.prepare('UPDATE oidc_signins SET at=?').run(Math.floor(Date.now() / 1000) + 3600)
+  db.close()
+  const early = new URL(String((await authorize(app.id, { max_age: '3600' })).headers.location))
+  const refusal = await api.inject({ url: early.pathname + early.search, headers: owner })
+  assert.equal(new URL(String(refusal.headers.location)).searchParams.get('error'), 'login_required')
 })

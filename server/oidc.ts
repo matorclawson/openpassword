@@ -24,10 +24,14 @@ export function oidc(
   event: (t: string, a: string, s: string) => unknown,
 ) {
   db.exec(`CREATE TABLE IF NOT EXISTS oidc_signer(id INTEGER PRIMARY KEY,envelope TEXT);
-  CREATE TABLE IF NOT EXISTS oidc_attempts(id TEXT PRIMARY KEY,app TEXT,version INTEGER,state TEXT,nonce TEXT,challenge TEXT,expires INTEGER,session TEXT,csrf TEXT);
+  CREATE TABLE IF NOT EXISTS oidc_attempts(id TEXT PRIMARY KEY,app TEXT,version INTEGER,state TEXT,nonce TEXT,challenge TEXT,expires INTEGER,session TEXT,csrf TEXT,max_age INTEGER);
   CREATE TABLE IF NOT EXISTS oidc_codes(hash TEXT PRIMARY KEY,app TEXT,version INTEGER,nonce TEXT,challenge TEXT,session TEXT,tenant TEXT,member TEXT,expires INTEGER,used INTEGER);
   CREATE TABLE IF NOT EXISTS oidc_tokens(hash TEXT PRIMARY KEY,code TEXT,app TEXT,version INTEGER,session TEXT,tenant TEXT,member TEXT,expires INTEGER);
+  CREATE TABLE IF NOT EXISTS oidc_signins(session TEXT PRIMARY KEY,at INTEGER NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS oidc_login AFTER INSERT ON sessions BEGIN
+    INSERT OR REPLACE INTO oidc_signins VALUES(NEW.token,CAST(strftime('%s','now') AS INTEGER)); END;
   CREATE TRIGGER IF NOT EXISTS oidc_logout AFTER DELETE ON sessions BEGIN
+    DELETE FROM oidc_signins WHERE session=OLD.token;
     DELETE FROM oidc_codes WHERE session=OLD.token;
     DELETE FROM oidc_tokens WHERE session=OLD.token; END;`)
   const run = (sql: string, ...p: (string | number | null)[]) => db.prepare(sql).run(...p)
@@ -40,6 +44,16 @@ export function oidc(
       id,
       Date.now(),
     )
+  // When this session's person signed in, in seconds; unknown for a session made before this was recorded.
+  const signedIn = (session: string) => get('SELECT at FROM oidc_signins WHERE session=?', session)?.at as number | undefined
+  // Whether the sign-in is older than the application accepts.
+  const stale = (attempt: Row, session: string) => {
+    const at = signedIn(session)
+    if (attempt.max_age === null) return false
+    // A time ahead of the clock says nothing about how long ago it was.
+    const age = at === undefined ? -1 : Math.floor(Date.now() / 1000) - at
+    return age < 0 || age > attempt.max_age
+  }
   const signingKey = () => {
     if (!get('SELECT id FROM oidc_signer WHERE id=1'))
       run(
@@ -81,7 +95,7 @@ export function oidc(
     subject_types_supported: ['public'],
     id_token_signing_alg_values_supported: ['RS256'],
     scopes_supported: ['openid', 'profile'],
-    claims_supported: ['sub', 'preferred_username', 'name', 'role'],
+    claims_supported: ['sub', 'preferred_username', 'name', 'role', 'auth_time'],
     token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
     code_challenge_methods_supported: ['S256'],
     authorization_response_iss_parameter_supported: true,
@@ -110,10 +124,16 @@ export function oidc(
       return refuse('invalid_request')
     // Consent is always asked here, so a request to answer without showing anything cannot be met.
     if (one('prompt').split(' ').includes('none')) return refuse('interaction_required')
+    // RFC 6749 section 3.1: a parameter is given once. A repeated one would otherwise read as absent.
+    if (Object.values(q).some((v) => typeof v !== 'string')) return refuse('invalid_request')
+    const maxAge = one('max_age')
+    if (q.max_age !== undefined && !/^\d{1,9}$/.test(maxAge)) return refuse('invalid_request')
+    // Signing in again from here is not offered, so a request that insists on it is refused, not passed over.
+    if (one('prompt').split(' ').includes('login') || (maxAge && Number(maxAge) === 0)) return refuse('login_required')
     const id = 'oidc_' + opaque()
     run('DELETE FROM oidc_attempts WHERE expires<=?', Date.now())
     run(
-      'INSERT INTO oidc_attempts VALUES(?,?,?,?,?,?,?,NULL,NULL)',
+      'INSERT INTO oidc_attempts VALUES(?,?,?,?,?,?,?,NULL,NULL,?)',
       id,
       a.id,
       a.version,
@@ -121,6 +141,7 @@ export function oidc(
       nonce,
       one('code_challenge'),
       Date.now() + 600000,
+      maxAge ? Number(maxAge) : null,
     )
     return reply.redirect(origin + '/oidc/confirm?attempt=' + id, 303)
   })
@@ -167,6 +188,7 @@ export function oidc(
           esc(a.label) +
           ' belongs to a workspace you are not in now. Switch to it in OpenPassword, then start again.</p>',
       )
+    if (stale(t, s.token)) return answer(reply, a.callback, t.state, { error: 'login_required' })
     const csrf = opaque()
     run('UPDATE oidc_attempts SET session=?,csrf=? WHERE id=?', s.token, digest(csrf), attempt)
     const approval = await api.getDecorator<StepUp>('stepUp').offer(s.member || 'owner', s.token, 'oidc:' + attempt)
@@ -218,6 +240,7 @@ export function oidc(
       return reply.code(403).send({ error: 'access_denied' })
     if (!run('DELETE FROM oidc_attempts WHERE id=?', attempt).changes)
       return reply.code(403).send({ error: 'access_denied' })
+    if (stale(t, s.token)) return answer(reply, a.callback, t.state, { error: 'login_required' })
     const code = opaque()
     run(
       'INSERT INTO oidc_codes VALUES(?,?,?,?,?,?,?,?,?,0)',
@@ -254,6 +277,8 @@ export function oidc(
   }
   const form = z.record(z.string(), z.string().max(2048))
   api.post('/oidc/token', { bodyLimit: 4096 }, async (r, reply) => {
+    // RFC 6749 section 5.1, beside the Cache-Control every answer carries.
+    reply.header('Pragma', 'no-cache')
     const refuse = (status: number, error: string) => {
       if (status === 401) reply.header('WWW-Authenticate', 'Basic realm="openpassword"')
       return reply.code(status).send({ error })
@@ -307,11 +332,12 @@ export function oidc(
       g.member,
       Date.now() + tokenSeconds * 1000,
     )
+    const authTime = signedIn(g.session)
     const part = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url')
     const unsigned =
       part({ alg: 'RS256', typ: 'JWT', kid: publicJwk().kid }) +
       '.' +
-      part({ iss: origin, aud: a.id, iat: now, exp: now + tokenSeconds, ...(g.nonce ? { nonce: g.nonce } : {}), ...who })
+      part({ iss: origin, aud: a.id, iat: now, exp: now + tokenSeconds, ...(g.nonce ? { nonce: g.nonce } : {}), ...(authTime ? { auth_time: authTime } : {}), ...who })
     return {
       access_token: access,
       token_type: 'Bearer',

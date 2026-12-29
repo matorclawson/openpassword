@@ -1,4 +1,5 @@
-// Settings: the signed-in person and sign-in, people, computers, safety, model spending and identity applications.
+// Settings: sign-in providers and model spending, people, computers, the signed-in person's sign-in and safety, and
+// identity applications.
 import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { ApplicationDetails } from '../application-details'
@@ -35,8 +36,12 @@ export function WorkspaceSettings({
     <>
       {section === 'general' && (
         <>
-          <Profile request={request} />
           {w.role === 'owner' && <Authentication request={request} />}
+          {w.role !== 'owner' && w.billing.length === 0 && (
+            <p>
+              Your passkeys, username and password are under <a href="/settings/security">Security</a>.
+            </p>
+          )}
           {w.billing.length > 0 && (
             <section className="authentication">
               <h2>Model spending</h2>
@@ -93,9 +98,10 @@ export function WorkspaceSettings({
         ) : (
           <p>Only the owner manages computers.</p>
         ))}
+      {section === 'security' && <Profile request={request} />}
       {section === 'security' && (
         <section className="authentication">
-          <h2 className="srOnly">Pause switches</h2>
+          <h2>Pause switches</h2>
           <article>
             <ShieldCheck />
             <div className="grow">

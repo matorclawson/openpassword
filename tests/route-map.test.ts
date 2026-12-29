@@ -34,6 +34,11 @@ test('ROUTES.md names every page, and files that exist', () => {
   const handlers = readdirSync('app', { recursive: true, encoding: 'utf8' })
     .filter((file) => /(^|\/)route\.ts$/.test(file))
     .map((file) => ['/' + file.replace(/\/?route\.ts$/, ''), 'app/' + file])
+  // Pages outside the console have no shell; they are listed with the other routes.
+  const outside = readdirSync('app', { recursive: true, encoding: 'utf8' })
+    .filter((file) => /(^|\/)page\.tsx$/.test(file) && !file.startsWith('(console)'))
+    .map((file) => ['/' + file.replace(/\/?page\.tsx$/, ''), 'app/' + file])
+  handlers.push(...outside)
   assert.deepEqual(table('Other web routes').sort(), handlers.sort())
 })
 
