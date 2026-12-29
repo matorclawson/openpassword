@@ -131,8 +131,8 @@ export function PrivateDetail({ id, ...shared }: Shared & { id: string }) {
       ) : (
         // Unlocking is here too: on a narrow screen the list and its bar are not shown beside an item.
         <>
-          <h1>{id === newPrivate ? 'New private item' : 'Private item'}</h1>
-          <p role="status">Unlock your private vault to open this item.</p>
+          <h2>{id === newPrivate ? 'New private item' : 'Private item'}</h2>
+          {vault.page?.check && <p role="status">Unlock your private vault to open this item.</p>}
           <PrivateUnlock vault={vault} request={shared.request} />
         </>
       )}
@@ -207,7 +207,7 @@ function NewPrivate({ vault, request }: Shared) {
     )
   return (
     <section className="readerCard">
-      <h1>New private item</h1>
+      <h2>New private item</h2>
       <form
         onSubmit={form(async (f) => {
           const id = crypto.randomUUID()
