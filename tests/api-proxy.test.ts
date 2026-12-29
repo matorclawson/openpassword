@@ -98,6 +98,18 @@ test('a program that changes its base address makes the brokered call, once', as
   assert.equal(sent.length, start + 2)
   assert.equal(sent[start][1].idempotency_key, sent[start + 1][1].idempotency_key)
 
+  // A request with its own key, answered or refused, leaves the key of the same waiting request without one.
+  for (const reply of [answered('mine'), Object.assign(Error('refused'), { status: 403 })]) {
+    const path = reply instanceof Error ? '/v1/b' : '/v1/a'
+    answers = [{ state: 'pending' }, reply, { state: 'pending' }]
+    const from = sent.length
+    await ask(path, { method: 'POST' })
+    await ask(path, { method: 'POST', headers: { 'idempotency-key': 'own' } })
+    await ask(path, { method: 'POST' })
+    assert.equal(sent[from + 1][1].idempotency_key, 'own')
+    assert.equal(sent[from + 2][1].idempotency_key, sent[from][1].idempotency_key)
+  }
+
   answers = [Object.assign(Error('No rule allows this call'), { status: 403 })]
   const refused = await ask('/v1/other')
   assert.equal(refused.status, 403)

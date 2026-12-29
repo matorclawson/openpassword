@@ -10,6 +10,7 @@ const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
 // The most the broker takes as a call's body.
 const largest = 262144
 type Send = (path: string, body?: unknown) => Promise<any>
+type Keys = { keep: (ms: number) => void; forget: () => void }
 type Options = { wait?: () => Promise<unknown>; patience?: number; now?: () => number }
 
 export function serveApiProxy(
@@ -58,23 +59,32 @@ export function serveApiProxy(
       return refuse(response, 409, 'The same request is being made. Send it again shortly')
     }
     const requestKey = typeof given === 'string' ? given : (kept.get(same)?.key ?? randomUUID())
-    const keep = (ms: number) => {
-      if (typeof given !== 'string') kept.set(same, { key: requestKey, until: now() + ms })
+    // A request with its own key leaves alone what is remembered for the same request without one.
+    const mine = () => kept.get(same)?.key === requestKey
+    const keys: Keys = {
+      // Never shortened: a call that may still be waiting for the owner stays remembered.
+      keep: (ms) => {
+        if (typeof given !== 'string')
+          kept.set(same, { key: requestKey, until: Math.max(now() + ms, mine() ? kept.get(same)!.until : 0) })
+      },
+      forget: () => {
+        if (typeof given !== 'string' && mine()) kept.delete(same)
+      },
     }
     const call = { ...asked, ...(typeof reason === 'string' ? { reason } : {}), idempotency_key: requestKey }
     let gone = response.destroyed
     response.once('close', () => (gone = true))
-    keep(600000)
-    if (typeof given === 'string') return ask(response, same, call, keep, () => gone)
+    keys.keep(600000)
+    if (typeof given === 'string') return ask(response, call, keys, () => gone)
     busy.add(same)
     try {
-      await ask(response, same, call, keep, () => gone)
+      await ask(response, call, keys, () => gone)
     } finally {
       busy.delete(same)
     }
   }
 
-  async function ask(response: ServerResponse, same: string, call: object, keep: (ms: number) => void, gone: () => boolean) {
+  async function ask(response: ServerResponse, call: object, { keep, forget }: Keys, gone: () => boolean) {
     const until = now() + patience
     let answer: any
     try {
@@ -91,7 +101,7 @@ export function serveApiProxy(
       const { status, message } = error as { status?: number; message: string }
       // A refusal is an answer: nothing is in doubt.
       if (status && status < 500) {
-        kept.delete(same)
+        forget()
         return refuse(response, status, message)
       }
       keep(600000)
@@ -107,7 +117,8 @@ export function serveApiProxy(
     }
     if (answer.state === 'answered' && typeof answer.body === 'string') {
       // Forgotten only once its caller can have it: one that left will try again, and must not send it anew.
-      if (!gone()) kept.delete(same)
+      if (gone()) keep(600000)
+      else forget()
       response.writeHead(answer.status, { ...answer.headers, 'cache-control': 'no-store' })
       return response.end(Buffer.from(answer.body, 'base64'))
     }
