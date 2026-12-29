@@ -2,7 +2,8 @@
 import { enroll, requestConnection, reconnect, serveHost, proof, fleetRequest, fleetSign, fleetEnroll, hostStatus, moveHost } from './host.js'
 import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
-import { stateDir } from '@openpassword/client/paths'
+import { personalPlace, places, releasePlaces, stateDir } from '@openpassword/client/paths'
+import { migratePaths, runningNow } from './migrate-paths.js'
 import { mkdirSync, existsSync, readFileSync, linkSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -15,7 +16,7 @@ import { join } from 'node:path'
 const [cmd, ...args] = process.argv.slice(2)
 const origin = process.env.OPENPASSWORD_BROKER || 'http://127.0.0.1:4141'
 // The host bridge's earlier place, `hosts/`, sits inside the CLI's; an enrolled host is not CLI state.
-const dir = stateDir('openpassword-cli', join(homedir(), '.config/openpassword'), process.env, ['hosts']),
+const dir = stateDir('openpassword-cli', personalPlace('cli', homedir()), process.env, ['hosts']),
   file = join(dir, Buffer.from(new URL(origin).origin).toString('base64url') + '.json')
 process.umask(0o077)
 const agentClient = (token?: string) => new OpenPassword(origin, token, proof)
@@ -226,7 +227,7 @@ function operatorToken(fromStdin: boolean) {
   if (fromStdin) token = readFileSync(0, 'utf8').trim()
   else {
     const tokenFile = join(
-      process.env.OPENPASSWORD_HOME || stateDir('openpassword', join(homedir(), '.openpassword')),
+      process.env.OPENPASSWORD_HOME || stateDir('openpassword', personalPlace('server', homedir())),
       'operator.token',
     )
     try {
@@ -279,6 +280,18 @@ async function main() {
   }
   if (cmd === 'version' || cmd === '--version' || cmd === '-V') {
     console.log('OpenPassword CLI 0.5.17 · protocol 1')
+    return
+  }
+  if (cmd === 'migrate-paths') {
+    if (args.length) throw Error('Usage: openpassword migrate-paths')
+    releasePlaces()
+    for (const line of migratePaths(homedir(), process.env, runningNow())) console.log(line)
+    return
+  }
+  if (cmd === 'host' && args.length === 1 && args[0] === 'socket-path') {
+    // The folder is made too: a computer connected under an earlier release has none yet.
+    mkdirSync(places(homedir()).state, { recursive: true, mode: 0o700 })
+    console.log(join(places(homedir()).state, 'bridge.sock'))
     return
   }
   if (cmd === 'auth') {
@@ -737,7 +750,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host move OLD_ADDRESS [--old-address-gone] | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host move OLD_ADDRESS [--old-address-gone] | host socket-path | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke | migrate-paths',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

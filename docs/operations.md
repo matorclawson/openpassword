@@ -65,7 +65,8 @@ Under **Settings → Applications → Custom OIDC (manual)**, enter the applicat
 
 An application can use this workspace to sign people in with any OpenID Connect client library. The issuer is this
 installation's address (`OPENPASSWORD_ORIGIN`); discovery is at `/.well-known/openid-configuration`. Only the
-authorization code flow with PKCE (S256) is offered. The ID token carries `auth_time`. A positive `max_age` is
+authorization code flow with PKCE (S256) is offered. The ID token carries `auth_time`, the time of sign-in; a session that began before this release has none
+until the person signs in again. A positive `max_age` is
 honoured: an older sign-in is answered `login_required`, and the person signs out and in again. `max_age=0` and
 `prompt=login` are not supported in this release and are always answered `login_required`.
 

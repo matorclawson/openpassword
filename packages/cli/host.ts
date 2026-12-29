@@ -24,14 +24,14 @@ import {
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { OpenPassword } from '@openpassword/client'
-import { stateDir } from '@openpassword/client/paths'
+import { personalPlace, stateDir } from '@openpassword/client/paths'
 import { hostProof } from '@openpassword/client/host-proof'
 
 const hash = (x: string | Uint8Array) => createHash('sha256').update(x).digest('hex')
 type Identity = { origin: string; id: string; key: string }
 const home =
   process.env.OPENPASSWORD_HOST_HOME ||
-  stateDir('openpassword-host', join(homedir(), '.config/openpassword/hosts'), process.env, [], {
+  stateDir('openpassword-host', personalPlace('hosts', homedir()), process.env, [], {
     // An identity file, against what a request that has ended leaves behind. One still waiting is state: `host connect`
     // for its server must find it, so two places are then refused rather than chosen between.
     active: /^[a-f0-9]{64}\.json$/,
