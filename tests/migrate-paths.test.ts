@@ -257,3 +257,17 @@ test('an empty folder made again at the old place gives way to the link; one wit
   assert.throws(() => migratePaths(h, {}, []), /both/)
   assert.ok(lstatSync(join(all.server.earlier, 'kept')).isSymbolicLink())
 })
+
+test('an old folder that cannot be read does not stop a move when its place is named', (t) => {
+  const h = home(t),
+    { all } = places(h)
+  put(join(all.server.earlier, 'master.key'), 'key')
+  migratePaths(h, {}, [])
+  unlinkSync(all.server.earlier)
+  mkdirSync(all.server.earlier, { mode: 0o000 })
+  try {
+    assert.deepEqual(migratePaths(h, { OPENPASSWORD_HOME: all.server.now }, []), ['Nothing to move.'])
+  } finally {
+    chmodSync(all.server.earlier, 0o700)
+  }
+})
