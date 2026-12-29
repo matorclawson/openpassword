@@ -110,7 +110,7 @@ test('a server application signs the owner in, with a token any client can verif
 })
 
 test('a native application uses PKCE alone, and suspending it or removing the member ends access', async (t) => {
-  const { register, consent, exchange, userinfo, post, owner } = await setup(t)
+  const { api, register, consent, exchange, userinfo, post, owner } = await setup(t)
   const app = await register({ client: 'native' })
   assert.equal(app.client_secret, undefined)
   const invite = await post('/admin/members', { label: 'Sam', role: 'viewer' }, owner)
@@ -126,6 +126,61 @@ test('a native application uses PKCE alone, and suspending it or removing the me
   assert.equal((await userinfo(issued.access_token)).statusCode, 401)
   await post('/admin/apps/' + app.id, { active: true }, owner)
   assert.equal((await userinfo(issued.access_token)).statusCode, 401, 'what was issued before stays ended')
+  const fresh = (await exchange(grant((await consent(app.id, sam)).searchParams.get('code')!, { client_id: app.id }))).json()
+  assert.equal((await userinfo(fresh.access_token)).statusCode, 200)
+  const unused = (await consent(app.id, sam)).searchParams.get('code')!
+  const gone = await api.inject({ method: 'DELETE', url: '/admin/members/' + invite.json().member_id, headers: { ...owner, origin } })
+  assert.ok(gone.statusCode < 300, gone.body)
+  assert.equal((await userinfo(fresh.access_token)).statusCode, 401)
+  assert.equal((await exchange(grant(unused, { client_id: app.id }))).statusCode, 400)
+})
+
+test('a code presented again withdraws what it gave, however late and whatever comes with it', async (t) => {
+  const { register, consent, exchange, userinfo, owner } = await setup(t)
+  const app = await register({ client: 'native' })
+  const late = Date.now() + 120000
+  const others: Record<string, string>[] = [{}, { code_verifier: 'w'.repeat(43) }, { redirect_uri: 'https://other.example.invalid/' }]
+  for (const again of others) {
+    const code = (await consent(app.id, owner)).searchParams.get('code')!
+    const issued = (await exchange(grant(code, { client_id: app.id }))).json()
+    assert.equal((await userinfo(issued.access_token)).statusCode, 200)
+    const clock = t.mock.method(Date, 'now', () => late)
+    assert.equal((await exchange(grant(code, { client_id: app.id, ...again }))).statusCode, 400)
+    clock.mock.restore()
+    assert.equal((await userinfo(issued.access_token)).statusCode, 401)
+  }
+})
+
+test('client authentication is one method, well formed, and only for a client that has a secret', async (t) => {
+  const { api, register, exchange } = await setup(t)
+  const server = await register({ client: 'server' }),
+    native = await register({ client: 'native' })
+  const secret = server.client_secret!
+  for (const [body, headers] of [
+    [{ client_secret: secret }, basic(server.id, secret)],
+    [{ client_id: native.id }, basic(server.id, secret)],
+    [{ client_id: server.id, client_secret: secret }, { authorization: 'Bearer x' }],
+    [{}, basic(native.id, '')],
+  ] as [Record<string, string>, Record<string, string>][])
+    assert.equal((await exchange(grant('x', body), headers)).statusCode, 401)
+  for (const payload of [{ client_id: { a: 1 } }, { client_id: server.id, client_secret: ['x'] }, { grant_type: 1 }]) {
+    const odd = await api.inject({ method: 'POST', url: '/oidc/token', payload })
+    assert.equal(odd.statusCode, 400)
+    assert.equal(odd.json().error, 'invalid_request')
+  }
+})
+
+test('a session in another workspace is not asked to confirm', async (t) => {
+  const { api, post, owner, register, authorize } = await setup(t)
+  const app = await register({ client: 'server' })
+  const jump = new URL(String((await authorize(app.id)).headers.location))
+  const other = await post('/admin/workspaces', { label: 'Other' }, { ...owner, origin })
+  assert.equal(other.statusCode, 200, other.body)
+  const moved = await post('/admin/switch', { id: other.json().id }, { ...owner, origin })
+  assert.equal(moved.statusCode, 200, moved.body)
+  const page = await api.inject({ url: jump.pathname + jump.search, headers: owner })
+  assert.equal(page.statusCode, 403)
+  assert.match(page.body, /Another workspace/)
 })
 
 test('requests that cannot be trusted are answered without sending the browser anywhere', async (t) => {

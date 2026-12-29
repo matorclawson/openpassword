@@ -233,38 +233,53 @@ export function oidc(
     return answer(reply, a.callback, t.state, { code })
   })
 
-  // RFC 6749 section 2.3: the secret by HTTP Basic or in the form; an application without one sends neither.
-  function presented(r: FastifyRequest, body: Record<string, string>) {
-    const basic = /^Basic ([A-Za-z0-9+/=]+)$/.exec(r.headers.authorization || '')?.[1]
-    if (!basic) return { id: body.client_id || '', secret: body.client_secret || '' }
-    const [id, ...secret] = Buffer.from(basic, 'base64').toString().split(':')
+  // RFC 6749 section 2.3: the secret by HTTP Basic or in the form, never both; an application without a secret sends
+  // neither. Anything else in the Authorization header is refused, not passed over.
+  function presented(header: string | undefined, body: Record<string, string>) {
+    if (header === undefined) return { id: body.client_id || '', secret: body.client_secret || '', basic: false }
+    const encoded = /^Basic ([A-Za-z0-9+/]+={0,2})$/.exec(header)?.[1]
+    const pair = encoded ? Buffer.from(encoded, 'base64').toString() : ''
+    const colon = pair.indexOf(':')
+    if (colon < 0 || body.client_secret !== undefined) return
     try {
-      return { id: decodeURIComponent(id), secret: decodeURIComponent(secret.join(':')) }
+      const id = decodeURIComponent(pair.slice(0, colon)),
+        secret = decodeURIComponent(pair.slice(colon + 1))
+      if (body.client_id !== undefined && body.client_id !== id) return
+      return { id, secret, basic: true }
     } catch {
-      return { id: '', secret: '' }
+      return
     }
   }
+  const form = z.record(z.string(), z.string().max(2048))
   api.post('/oidc/token', { bodyLimit: 4096 }, async (r, reply) => {
     const refuse = (status: number, error: string) => {
       if (status === 401) reply.header('WWW-Authenticate', 'Basic realm="openpassword"')
       return reply.code(status).send({ error })
     }
-    const body = (r.body ?? {}) as Record<string, string>
-    const { id, secret } = presented(r, body)
-    const a = client(id)
+    const parsed = form.safeParse(r.body ?? {})
+    if (!parsed.success) return refuse(400, 'invalid_request')
+    const body = parsed.data,
+      sent = presented(r.headers.authorization, body)
+    if (!sent) return refuse(401, 'invalid_client')
+    const a = client(sent.id)
     const proven =
       a &&
       (a.secret_hash
-        ? !!secret && timingSafeEqual(Buffer.from(digest(secret)), Buffer.from(String(a.secret_hash)))
-        : !secret)
+        ? !!sent.secret && timingSafeEqual(Buffer.from(digest(sent.secret)), Buffer.from(String(a.secret_hash)))
+        : !sent.secret && !sent.basic)
     if (!a || !proven) return refuse(401, 'invalid_client')
     if (body.grant_type !== 'authorization_code') return refuse(400, 'unsupported_grant_type')
-    const hash = digest(String(body.code || '')),
+    const hash = digest(body.code || ''),
       g = get('SELECT * FROM oidc_codes WHERE hash=?', hash),
-      verifier = String(body.code_verifier || '')
+      verifier = body.code_verifier || ''
+    if (!g || g.app !== a.id) return refuse(400, 'invalid_grant')
+    // A code works once. Presented again, however late and whatever comes with it, what it issued is withdrawn.
+    const replayed = () => {
+      run('DELETE FROM oidc_tokens WHERE code=?', hash)
+      return refuse(400, 'invalid_grant')
+    }
+    if (g.used) return replayed()
     if (
-      !g ||
-      g.app !== a.id ||
       g.version !== a.version ||
       g.expires <= Date.now() ||
       body.redirect_uri !== a.callback ||
@@ -272,11 +287,7 @@ export function oidc(
       createHash('sha256').update(verifier).digest('base64url') !== g.challenge
     )
       return refuse(400, 'invalid_grant')
-    // A code works once. Presented again, what it issued is withdrawn.
-    if (!run('UPDATE oidc_codes SET used=1 WHERE hash=? AND used=0', hash).changes) {
-      run('DELETE FROM oidc_tokens WHERE code=?', hash)
-      return refuse(400, 'invalid_grant')
-    }
+    if (!run('UPDATE oidc_codes SET used=1 WHERE hash=? AND used=0', hash).changes) return replayed()
     const who = person(g)
     if (!who) return refuse(400, 'invalid_grant')
     const access = opaque(),
