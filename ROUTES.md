@@ -18,8 +18,9 @@ Each page is `app/(console)<path>/page.tsx`, inside `app/(console)/layout.tsx`. 
 | `/computers/approve/[id]` | `app/(console)/computers/approve/[id]/page.tsx`<br>`app/host-request-page.tsx` | `server/hosts.ts` |
 | `/deposits/[id]` | `app/(console)/deposits/[id]/page.tsx`<br>`app/deposit-page.tsx` | `server/deposits.ts` |
 | `/device` | `app/(console)/device/page.tsx`<br>`app/screens/agent-access.tsx` | `server/service.ts` |
+| `/login` | `app/(console)/login/page.tsx`<br>`app/authentication.tsx` | `server/console-auth.ts`<br>`server/passkeys.ts` |
 | `/overview` | `app/(console)/overview/page.tsx`<br>`app/screens/overview.tsx` | `server/service.ts` |
-| `/settings` | `app/(console)/settings/page.tsx`<br>`app/screens/workspace-settings.tsx` | `server/service.ts` |
+| `/settings` | `app/(console)/settings/page.tsx`<br>`app/screens/workspace-settings.tsx`<br>`app/authentication.tsx` | `server/service.ts`<br>`server/console-auth.ts` |
 | `/settings/about` | `app/(console)/settings/about/page.tsx` | `server/service.ts` |
 | `/settings/applications` | `app/(console)/settings/applications/page.tsx`<br>`app/screens/workspace-settings.tsx`<br>`app/application-details.tsx` | `server/delegation.ts` |
 | `/settings/computers` | `app/(console)/settings/computers/page.tsx`<br>`app/screens/workspace-settings.tsx`<br>`app/host-directory.tsx` | `server/hosts.ts`<br>`server/ssh-broker.ts` |
@@ -37,6 +38,7 @@ Each page is `app/(console)<path>/page.tsx`, inside `app/(console)/layout.tsx`. 
 | Path | Handler |
 | --- | --- |
 | `/health` | `app/health/route.ts` |
+| `/login/reset` | `app/login/reset/page.tsx` |
 
 ## Redirects
 

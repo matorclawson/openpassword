@@ -124,7 +124,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         if (e.status !== 401) E(e.message)
       })
     if (new URLSearchParams(location.search).has('signin')) {
-      router.replace('/settings' + location.search)
+      router.replace('/settings/security' + location.search)
       if (location.search.includes('signin=failed'))
         E('Social sign-in failed. Check the callback URL and try linking again.')
     }

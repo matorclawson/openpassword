@@ -4386,3 +4386,6 @@ dl.arguments dd > dl.arguments {
 p.quiet {
   color: var(--quiet);
 }
+
+.signinRow > button:first-of-type { margin-left: auto; }
+.signinChange { display: grid; gap: var(--zeo-space-4); }
