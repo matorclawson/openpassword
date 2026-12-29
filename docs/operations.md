@@ -68,7 +68,7 @@ installation's address (`OPENPASSWORD_ORIGIN`); discovery is at `/.well-known/op
 authorization code flow with PKCE (S256) is offered.
 
 The owner registers the application under **Settings → Applications**: **Web app** for a server that can keep a secret
-(shown once), or **Desktop or command-line app**, which uses PKCE alone. The API takes the same as
+(shown once; delegation is under **Advanced**), or **Desktop or command-line app**, which uses PKCE alone. The API takes the same as
 `POST /api/admin/apps` with `"oidc": {"client": "server"}` or `"native"`. The application ID is the `client_id`, the callback is the one `redirect_uri`, and the registration is activated
 like any other. `"local": true` also allows an `http://127.0.0.1` or `http://localhost` callback.
 

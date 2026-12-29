@@ -321,16 +321,19 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         return
       }
       if (modal === 'app') {
+        // Only delegation's form has a name to ask for.
+        const delegated = f.audience !== undefined
         const a = await request('admin/apps', {
           label: f.label,
           callback: f.callback,
-          audience: f.audience,
+          // A standard sign-in app is known by the host it is on; delegation asks for the name.
+          audience: delegated ? f.audience : new URL(String(f.callback)).hostname,
           days: Number(f.days),
-          ...(f.kind === 'delegate'
+          ...(delegated
             ? { classes: form.getAll('classes'), member_write_allowed: f.member_write_allowed === 'on' }
-            : { oidc: { client: f.kind, local: f.local === 'on' } }),
+            : { oidc: { client: f.client, local: f.local === 'on' } }),
         })
-        if (f.kind !== 'delegate') {
+        if (!delegated) {
           K(JSON.stringify({ issuer: location.origin, client_id: a.id, client_secret: a.client_secret }, null, 2))
           await load()
           return

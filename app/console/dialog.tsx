@@ -64,11 +64,11 @@ export function ConsoleDialog({
   setSourceItem: Dispatch<SetStateAction<SourceItem>>
 }) {
   const typed = useRef(false)
-  // How a new application signs people in; it decides which fields the form has.
-  const [appKind, setAppKind] = useState('server')
+  // Whether a new application uses OpenPassword's own delegation in place of standard sign-in.
+  const [delegated, setDelegated] = useState(false)
   useEffect(() => {
     typed.current = false
-    setAppKind('server')
+    setDelegated(false)
   }, [modal])
   // The close button asks what Esc asks, when something was typed.
   const dismiss = () => {
@@ -101,7 +101,7 @@ export function ConsoleDialog({
                 item: 'New item',
                 mcpSignin: 'Sign in to the service',
                 deleteItem: 'Delete vault item',
-                app: 'Register identity application',
+                app: 'Register sign-in app (SSO)',
                 member: tokens ? 'Member access token' : 'Add workspace member',
                 oauth:
                   selected === 'notion'
@@ -467,61 +467,70 @@ export function ConsoleDialog({
           )}
           {modal === 'app' && (
             <>
-              <div onChange={(e) => setAppKind((e.target as HTMLInputElement).value)}>
+              <p>Lets another app offer “Sign in with OpenPassword”.</p>
+              {!delegated && (
                 <Choice
-                  name="kind"
-                  legend="Sign-in"
+                  name="client"
+                  legend="Kind of app"
                   defaultValue="server"
                   options={[
-                    { value: 'server', label: 'Web app', hint: 'OpenID Connect, with a client secret' },
-                    { value: 'native', label: 'Desktop or command-line app', hint: 'OpenID Connect, without a secret' },
-                    { value: 'delegate', label: 'Acts for you', hint: 'OpenPassword delegation' },
+                    { value: 'server', label: 'Web app', hint: 'Keeps a secret on its server' },
+                    { value: 'native', label: 'Desktop or command-line app', hint: 'Cannot keep a secret' },
                   ]}
                 />
-              </div>
+              )}
               <label>
                 App name
                 <input name="label" required />
               </label>
               <label>
                 Return address
-                <input name="callback" type="url" required />
-                <small>Where the app receives the sign-in: an https address.</small>
+                <input name="callback" type="url" required placeholder="https://app.example.com/callback" />
+                <small>Where the app receives the sign-in.</small>
               </label>
-              {appKind !== 'delegate' && (
+              {!delegated && (
                 <label className="check">
-                  <input type="checkbox" name="local" /> It is on the person’s own computer, http://127.0.0.1 (Optional)
+                  <input type="checkbox" name="local" /> The address is on this computer, http://127.0.0.1 (Optional)
                 </label>
               )}
-              <label>
-                App ID or domain
-                <input name="audience" required placeholder="app.example.com" />
-                <small>The name the app expects to be called.</small>
-              </label>
-              <label>
-                Valid for, in days
-                <input name="days" type="number" min="1" max="365" defaultValue="30" required />
-              </label>
-            </>
-          )}
-          {modal === 'app' && appKind === 'delegate' && (
-            <fieldset>
-              <legend>Let the app act for you (Optional)</legend>
-              {[
-                ['conversation.read', 'Read conversations'],
-                ['conversation.write', 'Write in conversations'],
-                ['attention.write', 'Ask for your attention'],
-              ].map(([c, words]) => (
-                <label key={c}>
-                  <input type="checkbox" name="classes" value={c} />
-                  {words} (Optional)
+              <details>
+                <summary>Advanced</summary>
+                <label>
+                  Valid for, in days
+                  <input name="days" type="number" min="1" max="365" defaultValue="365" required />
                 </label>
-              ))}
-              <label>
-                <input type="checkbox" name="member_write_allowed" />
-                Let editors approve actions that write (Optional)
-              </label>
-            </fieldset>
+                <label className="check">
+                  <input type="checkbox" checked={delegated} onChange={(e) => setDelegated(e.target.checked)} /> Let the app act
+                  for you, using OpenPassword delegation (Optional)
+                </label>
+              </details>
+              {delegated && (
+                <>
+                  <label>
+                    App ID or domain
+                    <input name="audience" required placeholder="app.example.com" />
+                    <small>The name the app expects to be called.</small>
+                  </label>
+                  <fieldset>
+                    <legend>What the app may do for you (Optional)</legend>
+                    {[
+                      ['conversation.read', 'Read conversations'],
+                      ['conversation.write', 'Write in conversations'],
+                      ['attention.write', 'Ask for your attention'],
+                    ].map(([c, words]) => (
+                      <label key={c} className="check">
+                        <input type="checkbox" name="classes" value={c} />
+                        {words} (Optional)
+                      </label>
+                    ))}
+                    <label className="check">
+                      <input type="checkbox" name="member_write_allowed" />
+                      Let editors approve actions that write (Optional)
+                    </label>
+                  </fieldset>
+                </>
+              )}
+            </>
           )}
           {modal === 'member' && (
             <>
