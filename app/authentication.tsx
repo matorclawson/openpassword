@@ -10,7 +10,7 @@ import {
   passkeyProblem,
   type Attempt,
 } from './fingerprint'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 const labels: Record<string, string> = { google: 'Google', github: 'GitHub', apple: 'Apple' }
 // One command for each way of installing; the broker says which applies.
@@ -505,6 +505,7 @@ export function Profile({ request }: { request: Request }) {
     [adding, setAdding] = useState(false),
     [approved, setApproved] = useState<Attempt>(),
     [renaming, setRenaming] = useState(''),
+    [editing, setEditing] = useState<'username' | 'password'>(),
     [busy, setBusy] = useState(false)
   async function load() {
     P(await request('profile'))
@@ -594,20 +595,18 @@ export function Profile({ request }: { request: Request }) {
           )}
         </div>
       ))}
-      {profile?.providers
-        .filter((p) => p.linked)
-        .map(({ provider }) => (
-          <div className="signinRow" key={provider}>
-            <strong>{labels[provider]}</strong>
-            <span>Connected</span>
-          </div>
-        ))}
       {!keys.length ? (
-        <button className="primary" disabled={busy} onClick={() => act(setUpFirst, 'Done.')}>
-          Set up a passkey
-        </button>
+        <div className="signinRow">
+          <strong>Passkeys</strong>
+          <span>None</span>
+          <button className="primary" disabled={busy} onClick={() => act(setUpFirst, 'Done.')}>
+            Set up a passkey
+          </button>
+        </div>
       ) : !adding ? (
-        <button onClick={() => setAdding(true)}>Add a passkey on another device</button>
+        <div className="signinRow">
+          <button onClick={() => setAdding(true)}>Add a passkey on another device</button>
+        </div>
       ) : (
         <div>
           <p>
@@ -643,102 +642,125 @@ export function Profile({ request }: { request: Request }) {
           </button>
         </div>
       )}
-      <details>
-        <summary>Other options</summary>
-        {profile?.providers.map(({ provider, linked }) => (
-          <div className="signinRow" key={provider}>
-            <strong>{labels[provider]}</strong>
-            <button
-              disabled={busy || (!!linked && only)}
-              onClick={() =>
-                act(async () => {
-                  if (linked) await request('profile/' + provider, undefined, 'DELETE')
-                  else
-                    location.assign(
-                      (await request('auth/' + provider + '/start', { link: true })).url,
-                    )
-                })
-              }
-            >
-              {linked ? 'Disconnect' : 'Connect'} {labels[provider]}
-            </button>
-            {!!linked && only && <small>Add a password or another account first.</small>}
-          </div>
-        ))}
-        {profile?.username && (
-          <form
-            key={profile.username}
-            onSubmit={(e) => {
-              e.preventDefault()
-              const form = e.currentTarget,
-                data = Object.fromEntries(new FormData(form))
-              void act(async () => {
-                await request('profile/username', data)
-                form.reset()
-              }, 'Username changed.')
-            }}
-          >
-            <label>
-              Change username
-              <input name="username" defaultValue={profile.username} required maxLength={80} autoComplete="username" />
-            </label>
-            <label>
-              Current password
-              <input name="current_password" type="password" required autoComplete="current-password" />
-            </label>
-            <button disabled={busy}>Change username</button>
-          </form>
-        )}
-        <p>A password is optional. Nothing here needs one.</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            const form = e.currentTarget,
-              data = Object.fromEntries(new FormData(form))
-            void act(async () => {
-              await request('profile/password', data)
-              form.reset()
-            })
-          }}
-        >
-          <label>
-            Username
-            <input name="username" defaultValue={profile?.username} required />
-          </label>
-          {profile?.username && (
-            <label>
-              Current password
-              <input
-                name="current_password"
-                type="password"
-                required
-                autoComplete="current-password"
-              />
-            </label>
-          )}
-          <label>
-            New password, at least 12 characters
-            <input
-              name="password"
-              type="password"
-              minLength={12}
-              autoComplete="new-password"
-              required
-            />
-          </label>
-          <button disabled={busy}>{profile?.username ? 'Change password' : 'Add password'}</button>
-        </form>
-        {profile?.username && (
+      <div className="signinRow">
+        <strong>Username</strong>
+        <span>{profile?.username ?? 'None'}</span>
+        {profile?.username && <button onClick={() => setEditing('username')}>Edit</button>}
+      </div>
+      <div className="signinRow">
+        <strong>Password</strong>
+        <span>{profile?.username ? 'Set' : 'Not set'}</span>
+        <button onClick={() => setEditing('password')}>{profile?.username ? 'Change password' : 'Add password'}</button>
+      </div>
+      {profile?.providers.map(({ provider, linked }) => (
+        <div className="signinRow" key={provider}>
+          <strong>{labels[provider]}</strong>
+          <span>{linked ? 'Connected' : 'Not connected'}</span>
           <button
-            disabled={busy || only}
-            onClick={() => act(() => request('profile/password', undefined, 'DELETE'))}
+            disabled={busy || (!!linked && only)}
+            title={linked && only ? 'This is the only way you can sign in.' : undefined}
+            onClick={() =>
+              act(async () => {
+                if (linked) await request('profile/' + provider, undefined, 'DELETE')
+                else location.assign((await request('auth/' + provider + '/start', { link: true })).url)
+              })
+            }
           >
-            Remove password
+            {linked ? 'Disconnect' : 'Connect'}
           </button>
-        )}
-        {profile?.username && only && <small>Connect an account before removing it.</small>}
-      </details>
+        </div>
+      ))}
+      {editing && (
+        <SignInChange
+          what={editing}
+          username={profile?.username}
+          close={() => setEditing(undefined)}
+          save={async (data) => {
+            await request('profile/' + editing, data)
+            await load()
+            M(editing === 'username' ? 'Username changed.' : 'Password saved.')
+          }}
+        />
+      )}
       {message && <p role="status">{message}</p>}
     </section>
+  )
+}
+
+// One change to how you sign in, in its own small dialog. A rename asks for the new name alone.
+function SignInChange({
+  what,
+  username,
+  save,
+  close,
+}: {
+  what: 'username' | 'password'
+  username?: string
+  save: (data: Record<string, FormDataEntryValue>) => Promise<void>
+  close: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  useEffect(() => dialog.current?.showModal(), [])
+  const title = what === 'username' ? 'Change username' : username ? 'Change password' : 'Add password'
+  return (
+    <dialog ref={dialog} className="allowSheet" aria-label={title} onCancel={(e) => (e.preventDefault(), close())}>
+      <h2>{title}</h2>
+      <form
+        className="signinChange"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError('')
+          try {
+            await save(Object.fromEntries(new FormData(e.currentTarget)))
+            close()
+          } catch (x) {
+            setError(passkeyProblem(x))
+            setBusy(false)
+          }
+        }}
+      >
+        {what === 'username' && (
+          <label>
+            New username
+            <input name="username" defaultValue={username} required maxLength={80} autoComplete="username" autoFocus />
+          </label>
+        )}
+        {what === 'password' && (
+          <>
+            {username ? (
+              <>
+                {/* For password managers: which account this password is for. */}
+                <input type="hidden" name="username" value={username} autoComplete="username" />
+                <label>
+                  Current password
+                  <input name="current_password" type="password" required autoComplete="current-password" autoFocus />
+                </label>
+              </>
+            ) : (
+              <label>
+                Username
+                <input name="username" required maxLength={80} autoComplete="username" autoFocus />
+              </label>
+            )}
+            <label>
+              New password, at least 12 characters
+              <input name="password" type="password" minLength={12} required autoComplete="new-password" />
+            </label>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="sheetActions">
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </form>
+    </dialog>
   )
 }

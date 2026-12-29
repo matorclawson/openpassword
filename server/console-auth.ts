@@ -215,24 +215,12 @@ export function consoleAuth(
   })
   // The name alone: the password, its salt and every session stay as they are.
   api.post('/profile/username', async (r) => {
+    // A signed-in person renames themself without the password; a profile with a passkey approves it, as any change.
     const id = profile(r),
-      b = z
-        .object({
-          username,
-          current_password: z.string().max(256),
-        })
-        .strict()
-        .parse(r.body)
+      b = z.object({ username }).strict().parse(r.body)
     const previous =
       db.prepare('SELECT username,salt,hash FROM profile_password WHERE id=?').get(id) ??
       refuse(409, 'Add a password first')
-    if (
-      !timingSafeEqual(
-        (await derive(b.current_password, String(previous.salt), 64)) as Buffer,
-        Buffer.from(String(previous.hash), 'hex'),
-      )
-    )
-      refuse(403, 'Current sign-in password required')
     if (profile(r) !== id) refuse(403, 'Session changed')
     if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => foldedName(other.username) === foldedName(b.username)))
       refuse(409, 'Username unavailable')

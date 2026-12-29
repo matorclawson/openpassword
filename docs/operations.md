@@ -109,7 +109,7 @@ Workspace owners can pause a single operation under **Workspace → Safety → P
 
 At first launch, after entering the setup code, you can also expand **Use Google, GitHub or Apple instead**. Enter the installation setup code and the provider's OAuth web application credentials. Successful authorization creates the owner profile. A password is optional.
 
-Under **Settings → Security**, owners, editors and viewers can add or change their username and password, link a configured Google, GitHub or Apple account, and remove individual methods. Each identity belongs to one profile. Linking requires a signed-in session. A workspace member can use their issued access token to enroll. The owner's **Sign-in options** configure the provider applications for the installation. Removing a provider is blocked if a profile depends exclusively on it.
+Under **Settings → Security**, owners, editors and viewers can add or change their username and password, and connect or disconnect a configured Google, GitHub or Apple account. A username is changed without the password (with a passkey approval where one is enrolled). Each identity belongs to one profile. Linking requires a signed-in session. A workspace member can use their issued access token to enroll. The owner's **Sign-in options** configure the provider applications for the installation. Removing a provider is blocked if a profile depends exclusively on it.
 
 For Apple, configure a Services ID, register the HTTPS domain and the displayed return URL in Apple Developer, and enter a signed Apple client-secret JWT. Rotate the JWT before expiry using the same Services ID. Local installations need a registered HTTPS domain for Apple. Password sign-in works on loopback.
 

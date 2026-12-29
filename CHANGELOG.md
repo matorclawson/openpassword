@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Your sign-in settings are under Settings → Security.** Passkeys, username, password and linked accounts moved there from the general settings page, which keeps the sign-in providers and model spending. `/login` is now the sign-in page's address.
+- **Your sign-in settings are under Settings → Security.** Passkeys, username, password and linked accounts moved there from the general settings page, which keeps the sign-in providers and model spending. `/login` is now the sign-in page's address. Each setting is one row, changed in its own small dialog; renaming yourself no longer asks for your password, and the console no longer offers to remove a password.
 
 ## 0.5.17 · 2026-12-28
 
