@@ -252,7 +252,7 @@ test('an unmodified client uses a host-bound grant through the loopback proxy', 
   assert.equal(upstream.length, spent)
 
   // The broker itself, with a proof from the same bridge: good once, for exactly what it covers.
-  const profiles = new DatabaseSync(join(dir, '.config/openpassword/devices.sqlite'))
+  const profiles = new DatabaseSync(join(dir, '.config/ac.zeo/openpassword/devices.sqlite'))
   t.after(() => profiles.close())
   const key = JSON.stringify([origin, 'writer'])
   const stored = () =>
