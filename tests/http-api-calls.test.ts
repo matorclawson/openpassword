@@ -92,6 +92,9 @@ test('what no rule allows, a second credential and another spelling are never se
     [{ method: 'GET', path: '/v1/x', query: 'a=1#b' }, 500],
   ] as const)
     assert.ok((await b.post(b.calls, { ...bad, idempotency_key: 'x' })).statusCode >= 400, JSON.stringify(bad) + status)
+  // A query the URL would rewrite is refused rather than sent as something other than what was asked.
+  for (const query of ["q='x'", 'q="x"'])
+    assert.ok((await b.post(b.calls, { method: 'GET', path: '/v1/x', query, idempotency_key: 'q' })).statusCode >= 400, query)
   b.state.grant = 'grant-loose'
   assert.equal((await b.post(b.calls, { method: 'GET', path: '/v1/x', idempotency_key: 'y' })).statusCode, 403)
   b.state.grant = 'grant-1'
