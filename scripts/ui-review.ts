@@ -4,7 +4,7 @@
 // After `make build` (the console reaches the broker on port 4141): node --import tsx scripts/ui-review.ts OUTPUT_DIR
 import { chromium, type Page } from 'playwright-core'
 import { spawn, execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -74,6 +74,25 @@ async function agent(token: string, path: string, body: object, key?: string) {
   const text = await response.text()
   assert.equal(response.status, 200, path + ' ' + text)
   return JSON.parse(text)
+}
+
+async function invite(page: Page) {
+  await page.getByRole('button', { name: 'Connect OpenAgentInbox' }).click()
+  await page.getByRole('button', { name: 'Make token' }).click()
+  await page.getByText('Waiting for OpenAgentInbox').waitFor()
+}
+// What the application does with the pasted token: claim it with its return address and a fresh key.
+async function claim(page: Page) {
+  await invite(page)
+  const token = await page.getByLabel('Invite token').inputValue()
+  const { pid, t } = JSON.parse(Buffer.from(token.slice(4), 'base64url').toString())
+  const key = generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x
+  const answer = await page.request.post(origin + '/oidc/pair/claim', {
+    data: { pid, t, app_name: 'OpenAgentInbox', redirect_uri: 'https://inbox.example.com/auth/callback', client_type: 'server', public_key: key },
+  })
+  assert.equal(answer.status(), 200, await answer.text())
+  await page.getByText((await answer.json()).code, { exact: true }).waitFor()
+  return { pid, t }
 }
 
 // The first write left waiting, for the picture of one approval opened by its link.
@@ -279,6 +298,7 @@ try {
         ['change-username', '/settings/security', async (p) => { await p.getByRole('button', { name: 'Edit', exact: true }).click(); await p.getByRole('dialog').getByLabel('New username').waitFor() }],
         ['change-password', '/settings/security', async (p) => { await p.getByRole('button', { name: 'Change password', exact: true }).click(); await p.getByRole('dialog').getByLabel('Current password').waitFor() }],
         ['settings-applications', '/settings/applications'],
+        ['register-app', '/settings/applications', async (p) => { await p.getByRole('button', { name: 'Custom OIDC (manual)', exact: true }).click(); await p.getByRole('dialog').getByText('Web app', { exact: true }).waitFor() }],
         ['settings-people', '/settings/people'],
         ['settings-computers', '/settings/computers'],
         ['approval-detail', '/approvals/' + waitingApproval],
@@ -332,6 +352,17 @@ try {
         }],
         // The same sign-in ending in a browser that is not unlocked.
         ['sign-in-handoff', '/api/oauth/mcp/callback?code=example&state=ui-review'],
+        // Connecting an application, with this script standing in for the application.
+        ['connect-app-token', '/settings/applications', async (p) => { await invite(p) }],
+        ['connect-app-claimed', '/settings/applications', async (p) => { await claim(p) }],
+        ['connect-app-approved', '/settings/applications', async (p) => {
+          const { pid, t } = await claim(p)
+          await p.getByRole('button', { name: 'Approve and connect' }).click()
+          await p.getByText('Approved.', { exact: false }).waitFor()
+          const got = await p.request.post(origin + '/oidc/pair/finalize', { data: { pid, t } })
+          assert.equal(got.status(), 200, await got.text())
+          assert.ok((await got.json()).client_secret_sealed, 'no sealed client secret')
+        }],
         // Which agents may call an HTTP API, and a call of theirs that waits.
         ['http-api-agents', '/vault', async (p) => { await p.locator('.vaultRow', { hasText: 'Example cloud' }).first().click(); await p.getByRole('form', { name: 'Which agents may call' }).waitFor() }],
         ['http-api-approval', '/approvals', async (p) => {
@@ -375,6 +406,17 @@ try {
             console.log(file, await shown.evaluate(() => document.documentElement.scrollHeight))
           }
         }
+      // Leaving the dialog revokes the invite, so the token the application holds stops working.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      for (const leave of ['Escape', 'Cancel']) {
+        await page.goto(origin + '/settings/applications')
+        const { pid, t } = await claim(page)
+        if (leave === 'Escape') await page.keyboard.press('Escape')
+        else await page.getByRole('button', { name: 'Cancel' }).click()
+        await page.getByRole('dialog').waitFor({ state: 'detached' })
+        const after = await page.request.post(origin + '/oidc/pair/finalize', { data: { pid, t } })
+        assert.equal(after.status(), 401, leave + ' left the invite usable: ' + (await after.text()))
+      }
       // After a save that only partly worked, a retry sends the agents still in the sheet and no one else.
       await page.setViewportSize({ width: 1440, height: 900 })
       const sent: string[] = []
