@@ -102,7 +102,7 @@ test('a program that changes its base address makes the brokered call, once', as
   for (const reply of [answered('mine'), Object.assign(Error('refused'), { status: 403 })]) {
     const path = reply instanceof Error ? '/v1/b' : '/v1/a'
     answers = [{ state: 'pending' }, reply, { state: 'pending' }]
-    const from = sent.length
+    const from: number = sent.length
     await ask(path, { method: 'POST' })
     await ask(path, { method: 'POST', headers: { 'idempotency-key': 'own' } })
     await ask(path, { method: 'POST' })
