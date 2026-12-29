@@ -4,6 +4,7 @@ import { createDecipheriv, createHash, createPublicKey, diffieHellman, generateK
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 
 const origin = 'http://localhost:3000',
@@ -31,7 +32,7 @@ async function setup(t: TestContext) {
     post('/oidc/pair/claim', { pid: i.pid, t: i.t, app_name: 'Inbox', redirect_uri: redirect, client_type: 'server', public_key: publicKey, ...extra })
   const state = (id: string) => api.inject({ url: '/admin/pairings/' + id, headers: owner })
   const finalize = (i: { pid: string; t: string }) => post('/oidc/pair/finalize', { pid: i.pid, t: i.t })
-  return { api, post, owner, invite, claim, state, finalize, keys, publicKey }
+  return { api, dir, post, owner, invite, claim, state, finalize, keys, publicKey }
 }
 
 test('one token and one matching code give the application a client only it can read, which signs in', async (t) => {
@@ -104,4 +105,24 @@ test('an invite ends after ten minutes, and only the owner makes or approves one
   assert.equal((await post('/admin/pairings/' + i.id + '/approve', { code: 'abcdef' }, sam)).statusCode, 403)
   assert.equal((await post('/admin/pairings', {})).statusCode, 401)
   assert.equal((await state(i.id)).statusCode, 200)
+})
+
+test('a collection that fails part way leaves the invite and the client as they were', async (t) => {
+  const { dir, post, owner, invite, claim, state, finalize } = await setup(t)
+  const i = await invite()
+  const { code } = (await claim(i)).json()
+  assert.equal((await post('/admin/pairings/' + i.id + '/approve', { code }, owner)).statusCode, 200)
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  t.after(() => db.close())
+  const stored = () => db.prepare('SELECT secret_hash FROM oidc_clients').get()!.secret_hash
+  const before = stored()
+  db.exec("CREATE TRIGGER fail_collect BEFORE UPDATE ON oidc_clients BEGIN SELECT RAISE(ABORT, 'no'); END")
+  assert.equal((await finalize(i)).statusCode, 500)
+  assert.equal(stored(), before)
+  assert.equal((await state(i.id)).json().state, 'approved')
+  db.exec('DROP TRIGGER fail_collect')
+  const got = await finalize(i)
+  assert.equal(got.statusCode, 200)
+  assert.equal(got.headers.pragma, 'no-cache')
+  assert.notEqual(stored(), before)
 })

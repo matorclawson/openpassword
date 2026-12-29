@@ -178,13 +178,27 @@ export function oidcPairing(
     if (!p || !p.public_key) return reply.code(401).send({ error: 'invalid_invite' })
     if (!p.app) return reply.code(202).send({ status: 'pending' })
     const secret = p.client === 'server' ? opaque() : null
-    // Collected once: the invite goes with it.
-    if (!run('DELETE FROM oidc_pairings WHERE id=?', p.id).changes) return reply.code(401).send({ error: 'invalid_invite' })
-    if (secret) run('UPDATE oidc_clients SET secret_hash=? WHERE app=?', digest(secret), p.app)
-    return {
+    // The whole answer is made before anything changes, so a failure leaves the invite to be collected.
+    const answer = {
       issuer: origin,
       client_id: p.app,
       ...(secret ? { client_secret_sealed: sealTo(p.public_key, p.id, p.app, secret) } : {}),
     }
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      // Collected once: the invite goes with it.
+      if (!run('DELETE FROM oidc_pairings WHERE id=?', p.id).changes) {
+        db.exec('ROLLBACK')
+        return reply.code(401).send({ error: 'invalid_invite' })
+      }
+      if (secret && !run('UPDATE oidc_clients SET secret_hash=? WHERE app=?', digest(secret), p.app).changes)
+        throw Error('The application is no longer registered')
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+    reply.header('Pragma', 'no-cache')
+    return answer
   })
 }
