@@ -332,6 +332,18 @@ try {
         }],
         // The same sign-in ending in a browser that is not unlocked.
         ['sign-in-handoff', '/api/oauth/mcp/callback?code=example&state=ui-review'],
+        // Which agents may call an HTTP API, and a call of theirs that waits.
+        ['http-api-agents', '/vault', async (p) => { await p.locator('.vaultRow', { hasText: 'Example cloud' }).first().click(); await p.getByRole('form', { name: 'Which agents may call' }).waitFor() }],
+        ['http-api-approval', '/approvals', async (p) => {
+          const call = { id: 'apicall_fixture', hash: '0'.repeat(64), api: 'Example cloud', origin: 'https://api.example.com', agent: 'studio-raster', method: 'POST', path: '/v1/servers', query: 'dry_run=false', headers: { 'content-type': 'application/json' }, body: '{"name":"render-02","type":"small"}', reason: 'Start a second render server for episode two', created: Date.now() }
+          await p.route('**/api/admin/workspace?*', async (route) => {
+            const answer = await route.fetch()
+            await route.fulfill({ response: answer, json: { ...(await answer.json()), api_calls: [call] } })
+          })
+          await p.reload()
+          await p.getByRole('group', { name: 'studio-raster asks to call Example cloud' }).waitFor()
+          await p.unroute('**/api/admin/workspace?*')
+        }],
       ]
       // A page without the signed-in session, kept open for the whole run.
       const stranger = await (await browser.newContext()).newPage()
