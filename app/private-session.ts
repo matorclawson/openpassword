@@ -54,22 +54,28 @@ export function usePrivateSession(request: Api, every = false) {
       clearTimeout(timer)
       timer = setTimeout(lock, 300000)
     }
-    const hidden = () => {
-      if (document.hidden) lock()
-    }
     idle()
     window.addEventListener('pointerdown', idle)
     window.addEventListener('keydown', idle)
-    document.addEventListener('visibilitychange', hidden)
-    window.addEventListener('pagehide', lock)
     return () => {
       clearTimeout(timer)
       window.removeEventListener('pointerdown', idle)
       window.removeEventListener('keydown', idle)
+    }
+  }, [every, open])
+  // Hiding the tab or leaving locks, also while an unlock is still on its way.
+  useEffect(() => {
+    if (!every) return
+    const hidden = () => {
+      if (document.hidden) lock()
+    }
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', lock)
+    return () => {
       document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('pagehide', lock)
     }
-  }, [every, open])
+  }, [every])
 
   // Shows one page of the directory with a key that opens the vault's proof; any other key changes nothing.
   async function show(k: CryptoKey, p: any, during: number) {
@@ -88,7 +94,8 @@ export function usePrivateSession(request: Api, every = false) {
         connections: i.connections,
       })),
     )
-    if (during !== session.current) return
+    // A tab already hidden when the unlock began sends no further event.
+    if (during !== session.current || (every && document.hidden)) return
     setPage(p)
     setItems(rows)
     setKey(k)

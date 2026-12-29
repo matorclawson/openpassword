@@ -407,6 +407,31 @@ try {
       assert.equal(await p.getByRole('button', { name: 'Lock', exact: true }).count(), 0)
       assert.equal(await p.getByRole('link', { name: /Private synthetic credential/ }).count(), 0)
       await p.unroute('**/api/profile/vault')
+      // A tab hidden while an unlock is on its way stays locked, even once it is shown again.
+      await p.goto(origin + '/vault')
+      await bar.getByLabel('Private vault key', { exact: true }).waitFor()
+      let answer!: () => void, waiting!: () => void
+      const holding = new Promise<void>((done) => (answer = done)),
+        under = new Promise<void>((done) => (waiting = done))
+      await p.route('**/api/profile/vault', async (route) => {
+        waiting()
+        await holding
+        await route.continue()
+      })
+      await unlock(recovery)
+      await under
+      await p.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        delete (document as { hidden?: boolean }).hidden
+      })
+      const read = p.waitForResponse((r) => r.url().endsWith('/api/profile/vault'))
+      answer()
+      await (await read).finished()
+      await p.waitForTimeout(1000)
+      await bar.getByRole('button', { name: 'Unlock' }).waitFor()
+      assert.equal(await p.getByRole('button', { name: 'Lock', exact: true }).count(), 0)
+      await p.unroute('**/api/profile/vault')
       const ownerCookies = await p.context().cookies()
       const member = await p.request.post(origin + '/api/admin/members', {
         data: { label: 'Jane', role: 'viewer' },
