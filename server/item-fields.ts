@@ -53,7 +53,9 @@ export function itemFields(
       return (categories as readonly string[]).includes(c) ? (c as Category) : 'password'
     },
     setCategory(item: string, category: Category) {
-      if (category !== 'password') db.prepare('INSERT OR REPLACE INTO item_meta VALUES(?,?)').run(item, category)
+      // A password is the absence of a row, so choosing it removes the one there.
+      if (category === 'password') db.prepare('DELETE FROM item_meta WHERE item=?').run(item)
+      else db.prepare('INSERT OR REPLACE INTO item_meta VALUES(?,?)').run(item, category)
     },
     // The document in force at a version, with its secret fields opened or not.
     read(item: string, version: number, withSecrets: boolean): Doc {

@@ -513,14 +513,28 @@ export function secretAccess(
       .map(view),
     rules: db.prepare('SELECT * FROM secret_rules WHERE tenant=? ORDER BY created').all(tenant).map(ruleView),
     items: db
-      .prepare('SELECT id,title,username FROM items WHERE tenant=? ORDER BY title')
+      .prepare(
+        'SELECT i.id,i.title,i.username,i.envelope,m.category FROM items i LEFT JOIN item_meta m ON m.item=i.id WHERE i.tenant=? ORDER BY i.title',
+      )
       .all(tenant)
-      .map((i) => ({
-        id: String(i.id),
-        title: String(i.title),
-        username: String(i.username),
-        release_rules: releaseRuleView(tenant, i.id),
-      })),
+      .map((i) => {
+        const release_rules = releaseRuleView(tenant, i.id)
+        // Signing rules and signing documents, however they were stored, outrank the stored label.
+        const value = broker.open(String(i.envelope), String(i.id))
+        const signingKey = !!release_rules || (typeof value === 'string' && holdsSigningKey(value))
+        return {
+          id: String(i.id),
+          title: String(i.title),
+          username: String(i.username),
+          // The stored signing key label alone says nothing: an earlier release let the value change under it.
+          category: signingKey
+            ? 'release_signing_key'
+            : i.category === 'release_signing_key'
+              ? 'password'
+              : String(i.category ?? 'password'),
+          release_rules,
+        }
+      }),
   })
   function releaseRuleView(tenant: string, item: unknown): ReleaseRuleView | null {
     const rules = releaseRules(item)

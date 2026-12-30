@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The owner can change an item’s category** through the item’s API (`category` on `POST /admin/items/:id`), and the approvals listing now names each item’s category. A release signing key keeps its category. There is no console control for this yet.
+
 ## 0.5.19 · 2026-12-30
 
 - **A LaunchAgent for the host bridge on macOS.** `deploy/macos/ac.zeo.openpassword.host-bridge.plist` runs `openpassword host serve` in your login session; the guide says how to replace an `org.openpassword.host-bridge` one.
