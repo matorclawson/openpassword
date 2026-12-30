@@ -144,3 +144,39 @@ test('the owner changes an item’s category, and the approvals listing names it
   assert.equal(listing.items.find((i: { id: string }) => i.id === legacy).category, 'release_signing_key')
   assert.ok(!JSON.stringify(listing).includes(releaseSigningSchema), 'no value is listed')
 })
+
+test('neither a new value nor a restore leaves the signing key label on an ordinary value', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-stale-')),
+    api = service(dir)
+  t.after(async () => {
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const post = (url: string, payload: object, cookie = '') => api.inject({ method: 'POST', url, payload, headers: { cookie } })
+  const get = (url: string, cookie = '') => api.inject({ url, headers: { cookie } })
+  const owner = String(
+    (await post('/admin/login', { token: readFileSync(join(dir, 'operator.token'), 'utf8') })).headers['set-cookie'],
+  ).split(';')[0]
+  const document = JSON.stringify({ schema: releaseSigningSchema })
+  const id = (await post('/admin/items', { title: 'Key', username: '', value: 'sk-ordinary-0001' }, owner)).json().id
+  const listed = async () => (await get('/admin/secret-access', owner)).json().items[0].category
+  const edit = (body: object, expected_version: number) => post('/admin/items/' + id, { ...body, expected_version }, owner)
+
+  assert.equal((await edit({ value: document, category: 'release_signing_key' }, 1)).statusCode, 200)
+  const alone = await edit({ value: 'sk-ordinary-0002' }, 2)
+  assert.equal(alone.statusCode, 422, alone.body)
+  assert.equal(await listed(), 'release_signing_key')
+
+  // Back to the ordinary value from before it was a signing key.
+  const restored = await post('/admin/items/' + id + '/restore', { version: 1, expected_version: 2 }, owner)
+  assert.equal(restored.statusCode, 200, restored.body)
+  assert.equal(await listed(), 'password')
+  assert.equal((await get('/admin/items/' + id, owner)).json().category, 'password')
+
+  // Forward to the document again, then away from it, naming the new category in the same edit.
+  assert.equal((await post('/admin/items/' + id + '/restore', { version: 2, expected_version: 3 }, owner)).statusCode, 200)
+  assert.equal(await listed(), 'release_signing_key')
+  assert.equal((await edit({ category: 'release_signing_key' }, 4)).statusCode, 200)
+  assert.equal((await edit({ value: 'sk-ordinary-0003', category: 'api_credentials' }, 5)).statusCode, 200)
+  assert.equal(await listed(), 'api_credentials')
+})

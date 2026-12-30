@@ -1315,6 +1315,14 @@ function createService(
         if (b.category !== 'release_signing_key' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(value)))
           fail(409, 'This item is a release signing key, so it keeps that category')
       }
+      // A new value alone must not leave the signing key label on something that is not one.
+      if (
+        b.value !== undefined &&
+        b.category === undefined &&
+        itemDocs.category(key) === 'release_signing_key' &&
+        !keyAccess.holdsSigningKey(b.value)
+      )
+        fail(422, 'A release signing key item holds the signing key document. Change its category in the same edit')
       const version = itemVersion(key)
       if (version !== b.expected_version)
         fail(409, 'This item changed since you opened it. Reload it and edit again (now version ' + version + ')')
@@ -1382,6 +1390,10 @@ function createService(
       if (!run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant).changes)
         fail(404, 'Item unavailable')
       itemDocs.write(key, current + 1, itemDocs.read(key, b.version, true))
+      // Categories are not versioned: an earlier value that is no signing document does not keep that label. Refusing
+      // instead would leave a signing key, which keeps its category, unable to return to any earlier value.
+      if (itemDocs.category(key) === 'release_signing_key' && !keyAccess.holdsSigningKey(open(old.envelope, key)))
+        itemDocs.setCategory(key, 'password')
       event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
       return { id: key, version: current + 1 }
     })

@@ -526,7 +526,12 @@ export function secretAccess(
           id: String(i.id),
           title: String(i.title),
           username: String(i.username),
-          category: signingKey ? 'release_signing_key' : String(i.category ?? 'password'),
+          // The stored signing key label alone says nothing: an earlier release let the value change under it.
+          category: signingKey
+            ? 'release_signing_key'
+            : i.category === 'release_signing_key'
+              ? 'password'
+              : String(i.category ?? 'password'),
           release_rules,
         }
       }),
