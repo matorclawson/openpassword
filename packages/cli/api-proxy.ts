@@ -53,6 +53,8 @@ export function serveApiProxy(
     const same = createHash('sha256').update(JSON.stringify(asked)).digest('hex')
     for (const [what, held] of kept) if (held.until <= now()) kept.delete(what)
     const given = request.headers['idempotency-key']
+    // An earlier attempt under the remembered key may have reached the broker, or the API.
+    const open = typeof given !== 'string' && kept.has(same)
     // One at a time: the first may yet fail to deliver its answer, and this one would then have to ask about it.
     if (typeof given !== 'string' && busy.has(same)) {
       response.setHeader('Retry-After', '5')
@@ -75,21 +77,22 @@ export function serveApiProxy(
     let gone = response.destroyed
     response.once('close', () => (gone = true))
     keys.keep(600000)
-    if (typeof given === 'string') return ask(response, call, keys, () => gone)
+    if (typeof given === 'string') return ask(response, call, keys, () => gone, false)
     busy.add(same)
     try {
-      await ask(response, call, keys, () => gone)
+      await ask(response, call, keys, () => gone, open)
     } finally {
       busy.delete(same)
     }
   }
 
-  async function ask(response: ServerResponse, call: object, { keep, forget }: Keys, gone: () => boolean) {
+  async function ask(response: ServerResponse, call: object, { keep, forget }: Keys, gone: () => boolean, open: boolean) {
     const until = now() + patience
     let answer: any
     try {
       answer = await send('/v1/apis/' + api + '/calls', call)
       while (answer.state === 'pending') {
+        open = true
         keep(86400000)
         if (now() >= until) break
         await wait()
@@ -99,9 +102,9 @@ export function serveApiProxy(
       }
     } catch (error) {
       const { status, message } = error as { status?: number; message: string }
-      // A refusal is an answer: nothing is in doubt.
+      // A refusal answers this attempt only: the broker may refuse before it looks up what an earlier one did.
       if (status && status < 500) {
-        forget()
+        if (!open) forget()
         return refuse(response, status, message)
       }
       keep(600000)

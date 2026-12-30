@@ -110,6 +110,22 @@ test('a program that changes its base address makes the brokered call, once', as
     assert.equal(sent[from + 2][1].idempotency_key, sent[from][1].idempotency_key)
   }
 
+  // A refusal between attempts says nothing about an earlier one whose outcome is open: the key stays.
+  const paused = () => Object.assign(Error('Access is paused'), { status: 403 })
+  for (const [path, open] of [['/v1/lost', Error('connection lost')], ['/v1/held', { state: 'pending' }]] as const) {
+    answers = [open, paused(), answered('ok')]
+    const from: number = sent.length
+    await ask(path, { method: 'POST' })
+    assert.equal((await ask(path, { method: 'POST' })).status, 403)
+    assert.equal((await ask(path, { method: 'POST' })).status, 200)
+    assert.equal(new Set(sent.slice(from).map(([, asked]) => asked.idempotency_key)).size, 1)
+  }
+  // A refusal of a call never attempted before leaves nothing to remember.
+  answers = [paused(), answered('ok')]
+  await ask('/v1/fresh', { method: 'POST' })
+  await ask('/v1/fresh', { method: 'POST' })
+  assert.notEqual(sent.at(-1)[1].idempotency_key, sent.at(-2)[1].idempotency_key)
+
   answers = [Object.assign(Error('No rule allows this call'), { status: 403 })]
   const refused = await ask('/v1/other')
   assert.equal(refused.status, 403)
