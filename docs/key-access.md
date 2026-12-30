@@ -166,14 +166,22 @@ revoke it and remove its computers.
 
 [`deploy/macos/ac.zeo.openpassword.host-bridge.plist`](../deploy/macos/ac.zeo.openpassword.host-bridge.plist) runs the
 bridge as your own LaunchAgent: it starts when you log in and is started again if it stops. Use this or the system daemons
-below, not both. Copy it to `~/Library/LaunchAgents/`, fill in the values its first comment names, then:
+below, not both. Copy it to `~/Library/LaunchAgents/` and fill in the values its first comment names. launchd does not
+pass on your shell's settings: if you connected this computer with `OPENPASSWORD_HOST_HOME` set, or with `ZEO_ROOT` set so
+that its identity is in `$ZEO_ROOT/state/openpassword-host`, add `OPENPASSWORD_HOST_HOME` to the plist's
+`EnvironmentVariables`, naming that folder. Then:
 
 ```sh
 mkdir -p ~/Library/Logs/ac.zeo/openpassword
 mkdir -p -m 700 "$HOME/Library/Application Support/ac.zeo.openpassword"
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ac.zeo.openpassword.host-bridge.plist
-openpassword host status   # with the same OPENPASSWORD_BROKER (and OPENPASSWORD_HOST_HOME, if you set one)
+OPENPASSWORD_BROKER=https://vault.example.com \
+OPENPASSWORD_HOST_SOCKET="$HOME/Library/Application Support/ac.zeo.openpassword/host.sock" \
+openpassword host status
 ```
+
+Give the check the same broker and socket as the plist. Through the socket it fails if the bridge is not running; without
+`OPENPASSWORD_HOST_SOCKET` it would sign with the identity file and succeed either way.
 
 If you already run one as `org.openpassword.host-bridge`, carry its values over, including any `OPENPASSWORD_HOST_HOME`,
 and stop it before starting the new one, so that only one bridge serves the socket:
