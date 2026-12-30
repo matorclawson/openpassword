@@ -162,6 +162,29 @@ A statement connects one computer key to one server, within ten minutes by defau
 A computer it connected has no agent access and matches no standing rule. Revoke the key to stop new connections, or
 revoke it and remove its computers.
 
+## Running in your login session (macOS)
+
+[`deploy/macos/ac.zeo.openpassword.host-bridge.plist`](../deploy/macos/ac.zeo.openpassword.host-bridge.plist) runs the
+bridge as your own LaunchAgent: it starts when you log in and is started again if it stops. Use this or the system daemons
+below, not both. Copy it to `~/Library/LaunchAgents/`, fill in the values its first comment names, then:
+
+```sh
+mkdir -p ~/Library/Logs/ac.zeo/openpassword
+mkdir -p -m 700 "$HOME/Library/Application Support/ac.zeo.openpassword"
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ac.zeo.openpassword.host-bridge.plist
+openpassword host status   # with the same OPENPASSWORD_BROKER (and OPENPASSWORD_HOST_HOME, if you set one)
+```
+
+If you already run one as `org.openpassword.host-bridge`, carry its values over, including any `OPENPASSWORD_HOST_HOME`,
+and stop it before starting the new one, so that only one bridge serves the socket:
+
+```sh
+launchctl bootout gui/$(id -u)/org.openpassword.host-bridge
+rm ~/Library/LaunchAgents/org.openpassword.host-bridge.plist
+```
+
+If you keep the socket at its earlier path, nothing that uses `OPENPASSWORD_HOST_SOCKET` has to change.
+
 ## Running without a login session (macOS)
 
 `deploy/macos/install-daemons.sh`, run once with sudo, installs the bridge and the keeper as system daemons under a named

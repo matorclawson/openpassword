@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A LaunchAgent for the host bridge on macOS.** `deploy/macos/ac.zeo.openpassword.host-bridge.plist` runs `openpassword host serve` in your login session; the guide says how to replace an `org.openpassword.host-bridge` one.
+
 ## 0.5.18 · 2026-12-29
 
 - **`openpassword api`** lists the HTTP APIs an agent may call and calls one: `openpassword api API_ID POST /v1/servers --reason "..." < body.json`. It waits for the owner when a rule asks and prints the answer.
