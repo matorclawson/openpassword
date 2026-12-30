@@ -519,7 +519,12 @@ async function main() {
   }
   if (cmd === 'host' && args[0] === 'proxy') {
     const { serveProxy, proxyListening, publishProxyKey } = await import('./proxy.js')
-    const listening = proxyListening(args.slice(1))
+    // With --api, the door is to one connected HTTP API in place of the model routes.
+    const rest = args.slice(1),
+      at = rest.indexOf('--api'),
+      api = at < 0 ? undefined : rest.splice(at, 2)[1]
+    if (at >= 0 && !/^api_[0-9a-f-]+$/.test(api ?? '')) throw Error('--api takes the id that `openpassword api` lists')
+    const listening = proxyListening(rest)
     if (!process.env.OPENPASSWORD_HOST_SOCKET)
       throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
     // Refused here, before anything listens, when this profile holds no grant.
@@ -530,12 +535,18 @@ async function main() {
     // It is written once this process holds its port: a start that fails touches no running proxy's file.
     const profile = process.env.OPENPASSWORD_AGENT?.trim() ?? ''
     const named = createHash('sha256')
-      .update(JSON.stringify([client.origin, profile]))
+      .update(JSON.stringify(api ? [client.origin, profile, api] : [client.origin, profile]))
       .digest('hex')
       .slice(0, 16)
     const key = 'opx_' + randomBytes(32).toString('base64url')
     const publish = (bound: number) =>
       publishProxyKey({ dir, named, listening, key, bound, explicit: process.env.OPENPASSWORD_PROXY_KEY_FILE })
+    if (api) {
+      const { serveApiProxy } = await import('./api-proxy.js')
+      // Signed in again for each request: a wait for the owner can outlast a token.
+      serveApiProxy(listening, key, publish, api, async (path, body) => agentClient((await tokens()).access_token).request(path, body))
+      return
+    }
     serveProxy(client.origin, listening, key, publish, () => {
       pending ??= tokens()
         .then((t) => t.access_token)
@@ -765,7 +776,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host move OLD_ADDRESS [--old-address-gone] | host socket-path | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | api [API_ID METHOD PATH [--reason TEXT]] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke | migrate-paths',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | auth reset CHALLENGE [--remove-passkeys] [--operator-stdin] | host move OLD_ADDRESS [--old-address-gone] | host socket-path | host connect | host reconnect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] [--bind ADDRESS] [--host-name NAME] [--api API_ID] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper|sign|receipt (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | request SERVICE_REFERENCE [--budget AMOUNTusd] | api [API_ID METHOD PATH [--reason TEXT]] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke | migrate-paths',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A program can use a connected HTTP API by changing its base address.** `openpassword host proxy --api API_ID` is a loopback door to one API: the broker holds the key, and its rules and approvals apply.
+
 ## 0.5.18 · 2026-12-29
 
 - **`openpassword api`** lists the HTTP APIs an agent may call and calls one: `openpassword api API_ID POST /v1/servers --reason "..." < body.json`. It waits for the owner when a rule asks and prints the answer.

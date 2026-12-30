@@ -22,21 +22,21 @@ const routes: Record<string, string> = {
   '/v1/models': 'GET',
 }
 
-function refuse(response: ServerResponse, status: number, message: string) {
+export function refuse(response: ServerResponse, status: number, message: string) {
   response
     .writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     .end(JSON.stringify({ error: { message, type: 'openpassword_proxy' } }))
 }
 // The whole body, or nothing when it is too large. What is over the limit is read and dropped, so the answer arrives.
-function receive(request: IncomingMessage) {
+export function receive(request: IncomingMessage, limit = largest) {
   return new Promise<Buffer | undefined>((resolve, reject) => {
     const parts: Buffer[] = []
     let size = 0
     request.on('data', (part: Buffer) => {
       size += part.length
-      if (size <= largest) parts.push(part)
+      if (size <= limit) parts.push(part)
     })
-    request.on('end', () => resolve(size > largest ? undefined : Buffer.concat(parts)))
+    request.on('end', () => resolve(size > limit ? undefined : Buffer.concat(parts)))
     request.on('error', reject)
   })
 }
@@ -158,21 +158,7 @@ export function serveProxy(
   publish: (bound: number) => () => void,
   access: () => Promise<string>,
 ) {
-  const expected = digest('Bearer ' + key)
-  let own: string[] = []
   async function forward(request: IncomingMessage, response: ServerResponse) {
-    // Only this address by its loopback names: a name made to resolve here is turned away.
-    if (!own.includes(String(request.headers.host)))
-      return refuse(response, 403, 'Address this proxy by the address or host name it was started with')
-    // A browser names the page it acts for. Nothing here is for a web page.
-    if (request.headers.origin !== undefined)
-      return refuse(response, 403, 'This proxy does not serve web pages')
-    // An OpenAI client gives the key as a bearer token; an Anthropic one as x-api-key. Either is this proxy's own key.
-    const given =
-      request.headers.authorization ??
-      (typeof request.headers['x-api-key'] === 'string' ? 'Bearer ' + request.headers['x-api-key'] : undefined)
-    if (!timingSafeEqual(digest(String(given)), expected))
-      return refuse(response, 401, 'Give this proxy’s key as the API key')
     const path = String(request.url),
       method = String(request.method)
     if (!Object.hasOwn(routes, path) || routes[path] !== method)
@@ -232,8 +218,37 @@ export function serveProxy(
     }
     response.end()
   }
+  listenLocal(listening, key, publish, forward, '/v1')
+}
+
+// The loopback listener of either proxy. A request reaches `forward` only when it names this address, comes from no web
+// page and carries this run's key.
+export function listenLocal(
+  listening: Listening,
+  key: string,
+  publish: (bound: number) => () => void,
+  forward: (request: IncomingMessage, response: ServerResponse) => Promise<unknown>,
+  under: string,
+) {
+  const expected = digest('Bearer ' + key)
+  let own: string[] = []
+  async function admit(request: IncomingMessage, response: ServerResponse) {
+    // Only this address by its loopback names: a name made to resolve here is turned away.
+    if (!own.includes(String(request.headers.host)))
+      return refuse(response, 403, 'Address this proxy by the address or host name it was started with')
+    // A browser names the page it acts for. Nothing here is for a web page.
+    if (request.headers.origin !== undefined)
+      return refuse(response, 403, 'This proxy does not serve web pages')
+    // An OpenAI client gives the key as a bearer token; an Anthropic one as x-api-key. Either is this proxy's own key.
+    const given =
+      request.headers.authorization ??
+      (typeof request.headers['x-api-key'] === 'string' ? 'Bearer ' + request.headers['x-api-key'] : undefined)
+    if (!timingSafeEqual(digest(String(given)), expected))
+      return refuse(response, 401, 'Give this proxy’s key as the API key')
+    await forward(request, response)
+  }
   const server = createServer((request, response) => {
-    forward(request, response).catch(() => {
+    admit(request, response).catch(() => {
       // A reply that has begun is cut, so that it cannot pass for a whole one.
       if (response.headersSent) response.destroy()
       else refuse(response, 502, 'The broker or the host bridge could not be reached')
@@ -261,7 +276,7 @@ export function serveProxy(
       server.close()
       return
     }
-    console.log('http://' + host(listening.bind) + '/v1')
+    console.log('http://' + host(listening.bind) + under)
   })
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {
