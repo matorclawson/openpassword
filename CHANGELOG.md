@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A LaunchAgent for the host bridge on macOS.** `deploy/macos/ac.zeo.openpassword.host-bridge.plist` runs `openpassword host serve` in your login session; the guide says how to replace an `org.openpassword.host-bridge` one.
+- **A program can use a connected HTTP API by changing its base address.** `openpassword host proxy --api API_ID` is a loopback door to one API: the broker holds the key, and its rules and approvals apply.
 
 ## 0.5.18 · 2026-12-29
 
