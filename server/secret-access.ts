@@ -287,6 +287,8 @@ export function secretAccess(
     state: stateOf(row),
     expires_at: iso(row.expires),
     approve_url: broker.origin + '/approvals',
+    // Echoed for a typed request, so a client knows the type was taken and not passed over.
+    ...(shapeFor(row.id) ? { type: typeOf(shapeFor(row.id)) } : {}),
     ...(stateOf(row) === 'approved' && releaseRules(row.item) ? { approved_by: approvedBy(row.id) } : {}),
   })
 

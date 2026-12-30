@@ -1426,3 +1426,13 @@ test('a standing rule answers only requests of the shape it was approved for', a
   await a.ask({ use: 'sign' })
   assert.equal((await w.approve(undefined, { shown_type: { use: 'sign' } })).statusCode, 409)
 })
+
+test('`--category` asks with a type, and a broker that cannot take it ends the run', async (t) => {
+  const args = ['--agent', 'typed', '--secret', 'KEY=deploy', '--purpose', 'deploy', '--category', 'api_credentials', '--wait', '0', '--', process.execPath, '-e', '']
+  const off = await world(t)
+  await assert.rejects(off.run('exec', args), /did not take --category/)
+  assert.equal((await off.waiting()).length, 0)
+  const on = await world(t, true)
+  await assert.rejects(on.run('exec', args), waitExit)
+  assert.deepEqual((await on.waiting())[0].type, { categories: ['api_credentials'], use: 'receive' })
+})
