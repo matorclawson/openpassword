@@ -137,4 +137,10 @@ test('the owner changes an item’s category, and the approvals listing names it
   const signer = (await post('/admin/items', { title: 'Signer', username: '', value: document, category: 'release_signing_key' }, owner)).json().id
   const away = await post('/admin/items/' + signer, { category: 'password', expected_version: 1 }, owner)
   assert.equal(away.statusCode, 409, away.body)
+
+  // A document saved before categories existed has none stored, and is still listed as what it is.
+  const legacy = (await post('/admin/items', { title: 'Legacy signer', username: '', value: document }, owner)).json().id
+  const listing = (await get('/admin/secret-access', owner)).json()
+  assert.equal(listing.items.find((i: { id: string }) => i.id === legacy).category, 'release_signing_key')
+  assert.ok(!JSON.stringify(listing).includes(releaseSigningSchema), 'no value is listed')
 })
