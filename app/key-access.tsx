@@ -8,7 +8,7 @@ type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {
   requests: SecretAccessView[]
   rules: SecretRuleView[]
-  items: { id: string; title: string; username: string; release_rules: ReleaseRuleView | null }[]
+  items: { id: string; title: string; username: string; category: string; release_rules: ReleaseRuleView | null }[]
 }
 
 const when = (iso: string) =>

@@ -1289,12 +1289,13 @@ function createService(
           title: name.optional(),
           username: z.string().max(500).optional(),
           value: z.string().min(1).max(64000).optional(),
+          category: z.enum(categories).optional(),
           tags: tagsSchema.optional(),
           fields: fieldsSchema.optional(),
         })
         .strict()
         .refine(
-          (x) => x.title !== undefined || x.username !== undefined || x.value !== undefined || x.tags !== undefined || x.fields !== undefined,
+          (x) => x.title !== undefined || x.username !== undefined || x.value !== undefined || x.category !== undefined || x.tags !== undefined || x.fields !== undefined,
           'Nothing to change',
         )
         .parse(r.body),
@@ -1305,6 +1306,15 @@ function createService(
       const item = get('SELECT * FROM items WHERE id=? AND tenant=?', key, s.tenant) ?? fail(404, 'Item unavailable')
       if (s.role !== 'owner' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(open(item.envelope, key))))
         fail(403, 'Owner required for a release signing key')
+      // The category says what an item may be chosen for, so only the owner changes it.
+      if (b.category !== undefined) {
+        if (s.role !== 'owner') fail(403, 'Owner required to change a category')
+        const value = b.value ?? open(item.envelope, key)
+        if (b.category === 'release_signing_key' && !keyAccess.holdsSigningKey(value))
+          fail(422, 'A release signing key item holds the signing key document')
+        if (b.category !== 'release_signing_key' && (keyAccess.restricted(key) || keyAccess.holdsSigningKey(value)))
+          fail(409, 'This item is a release signing key, so it keeps that category')
+      }
       const version = itemVersion(key)
       if (version !== b.expected_version)
         fail(409, 'This item changed since you opened it. Reload it and edit again (now version ' + version + ')')
@@ -1334,10 +1344,11 @@ function createService(
         const was = itemDocs.read(key, version, true)
         itemDocs.write(key, version + 1, { tags: b.tags ?? was.tags, fields: b.fields ?? was.fields })
       }
+      if (b.category !== undefined) itemDocs.setCategory(key, b.category)
       // Which fields changed is recorded, never their values.
       event(
         s.tenant,
-        'Vault item edited (' + [b.title !== undefined && 'title', b.username !== undefined && 'username', b.value !== undefined && 'value', b.tags !== undefined && 'tags', b.fields !== undefined && 'fields'].filter(Boolean).join(', ') + ')',
+        'Vault item edited (' + [b.title !== undefined && 'title', b.username !== undefined && 'username', b.value !== undefined && 'value', b.category !== undefined && 'category', b.tags !== undefined && 'tags', b.fields !== undefined && 'fields'].filter(Boolean).join(', ') + ')',
         key,
       )
       return { id: key, version: version + 1 }

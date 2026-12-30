@@ -513,14 +513,21 @@ export function secretAccess(
       .map(view),
     rules: db.prepare('SELECT * FROM secret_rules WHERE tenant=? ORDER BY created').all(tenant).map(ruleView),
     items: db
-      .prepare('SELECT id,title,username FROM items WHERE tenant=? ORDER BY title')
+      .prepare(
+        'SELECT i.id,i.title,i.username,m.category FROM items i LEFT JOIN item_meta m ON m.item=i.id WHERE i.tenant=? ORDER BY i.title',
+      )
       .all(tenant)
-      .map((i) => ({
-        id: String(i.id),
-        title: String(i.title),
-        username: String(i.username),
-        release_rules: releaseRuleView(tenant, i.id),
-      })),
+      .map((i) => {
+        const release_rules = releaseRuleView(tenant, i.id)
+        return {
+          id: String(i.id),
+          title: String(i.title),
+          username: String(i.username),
+          // Signing rules outrank the stored label.
+          category: release_rules ? 'release_signing_key' : String(i.category ?? 'password'),
+          release_rules,
+        }
+      }),
   })
   function releaseRuleView(tenant: string, item: unknown): ReleaseRuleView | null {
     const rules = releaseRules(item)
