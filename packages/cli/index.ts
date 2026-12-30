@@ -279,7 +279,7 @@ async function main() {
     return
   }
   if (cmd === 'version' || cmd === '--version' || cmd === '-V') {
-    console.log('OpenPassword CLI 0.5.18 · protocol 1')
+    console.log('OpenPassword CLI 0.5.19 · protocol 1')
     return
   }
   if (cmd === 'migrate-paths') {
