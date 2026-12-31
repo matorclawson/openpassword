@@ -64,6 +64,42 @@ test('one writer checks live policy, spends refused nonces and only replies afte
   )
   assert.equal(db.prepare('SELECT count(*) n FROM claims').get()!.n, 4)
 })
+test('one request that raises an unexpected error does not fail its group', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec('CREATE TABLE claims(id); CREATE TABLE charges(id)')
+  const queue = admissionWriter(db)
+  const submit = (n: number, broken?: 'authorize' | 'reserve') =>
+    queue(
+      () => {
+        db.prepare('INSERT INTO claims VALUES(?)').run(n)
+        if (broken === 'authorize') throw new RangeError('too deep')
+        return n
+      },
+      (id) => {
+        db.prepare('INSERT INTO charges VALUES(?)').run(id)
+        if (broken === 'reserve') throw new RangeError('too deep')
+        return id
+      },
+    )
+  const states = await Promise.allSettled([
+    submit(1),
+    submit(2, 'authorize'),
+    submit(3, 'reserve'),
+    submit(4),
+  ])
+  assert.deepEqual(
+    states.map((r) => r.status),
+    ['fulfilled', 'rejected', 'rejected', 'fulfilled'],
+  )
+  const ids = (table: string) =>
+    db
+      .prepare('SELECT id FROM ' + table)
+      .all()
+      .map((r) => r.id)
+  assert.deepEqual(ids('claims'), [1, 3, 4])
+  assert.deepEqual(ids('charges'), [1, 4])
+})
 test('CLI errors include exit code and bounded diagnostic without secrets', async () => {
   const raw = tail('secret', Buffer.from('x'.repeat(9000) + ' Authorization: Bearer secret\nEPERM'))
   assert.ok(Buffer.byteLength(raw) <= 8192)

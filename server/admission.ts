@@ -48,6 +48,7 @@ export function admissionWriter(
       const until = clock() + 250
       const run = AsyncResource.bind(() => {
         let debit = false
+        db.exec('SAVEPOINT job')
         try {
           if (clock() >= until) throw new Refusal(503, 'Admission queue expired')
           const grant = authorize()
@@ -56,10 +57,16 @@ export function admissionWriter(
           const value = reserve(grant)
           if (value instanceof Promise) throw Error('Asynchronous admission')
           db.exec('RELEASE debit')
+          db.exec('RELEASE job')
           return () => resolve(value)
         } catch (error) {
-          if (!(error instanceof Refusal || error instanceof ZodError)) throw error
+          // A storage failure fails the whole group. Any other error belongs to the request that raised it.
+          if (!db.isTransaction || (error as { code?: unknown })?.code === 'ERR_SQLITE_ERROR')
+            throw error
           if (debit) db.exec('ROLLBACK TO debit; RELEASE debit')
+          else if (!(error instanceof Refusal || error instanceof ZodError))
+            db.exec('ROLLBACK TO job')
+          db.exec('RELEASE job')
           return () => reject(error)
         }
       })

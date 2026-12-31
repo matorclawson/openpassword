@@ -3513,7 +3513,9 @@ function createService(
     let status: number | null = null,
       received: StreamUsage | undefined,
       recorded = false,
-      cut = false
+      cut = false,
+      // Once the request may have reached the provider, what was reserved is spent until the provider says otherwise.
+      dispatched = false
     // Once, into the vault or, after this broker has given it up, into a file for the next one.
     function finish(state: Settlement['outcome'], usage?: unknown) {
       reply.raw.removeListener('close', onClose)
@@ -3521,6 +3523,22 @@ function createService(
       const value = { execution: ex, outcome: state, status, usage }
       if (files && update.phase() === 'released') files.settle(value)
       else settle(g.tenant, op, value)
+      recorded = true
+      update.calls.delete(ex)
+    }
+    // Nothing was sent: the reservation comes back whole.
+    function refund() {
+      reply.raw.removeListener('close', onClose)
+      if (recorded) return
+      if (files && update.phase() === 'released')
+        files.settle({ execution: ex, outcome: 'ambiguous', status, usage: undefined })
+      else
+        tx(() => {
+          usageLedger.finish(ex, 'failed_safe', undefined, status)
+          meter.refund(ex)
+          run("UPDATE runs SET state='failed_safe' WHERE id=?", ex)
+          event(g.tenant, op + ' · refunded', ex)
+        })
       recorded = true
       update.calls.delete(ex)
     }
@@ -3542,6 +3560,7 @@ function createService(
       checkDispatch(g.tenant, c.provider, c.provider + '.chat')
       if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
       attribute(g, c, op, ex, b.model)
+      dispatched = true
       const pending = send(providers[c.provider].origin + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
@@ -3616,7 +3635,8 @@ function createService(
       return shape ? shape.result(result) : result
     } catch {
       abort.abort()
-      finish('ambiguous')
+      if (dispatched) finish('ambiguous')
+      else refund()
       if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
       return fail(502, 'Model call outcome uncertain')
     }
