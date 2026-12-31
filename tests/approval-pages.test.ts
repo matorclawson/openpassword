@@ -81,11 +81,6 @@ test('approval pages bound cold work, keep duplicate titles and authenticate con
   assert.ok(!ids.includes('other'))
   assert.equal((await get('&prefix=z%25_', tag)).json().items.length, 1)
   assert.equal((await get('&after=other')).statusCode, 409)
-  const cursorItem = String(first.json().next).split('~')[0]
-  const title = db.prepare('SELECT title FROM items WHERE id=?').get(cursorItem)!.title as string
-  db.prepare("UPDATE items SET title='zz' WHERE id=?").run(cursorItem)
-  assert.equal((await get('&after=' + first.json().next)).statusCode, 409)
-  db.prepare('UPDATE items SET title=? WHERE id=?').run(title, cursorItem)
   db.exec("UPDATE items SET title='changed' WHERE id='other'")
   assert.equal((await get('', tag)).statusCode, 304)
   db.exec("BEGIN; UPDATE items SET title='changed' WHERE id='item000';ROLLBACK")
@@ -136,4 +131,8 @@ test('approval pages bound cold work, keep duplicate titles and authenticate con
   const page2 = (await get('&category=password&after=' + page1.next)).json()
   assert.equal(new Set([...page1.items, ...page2.items].map((x) => x.id)).size, 100)
   assert.equal((await get('&category=bogus')).statusCode, 422)
+  // A rename of the item a page was cut at is told to the caller, not skipped over.
+  const cut = (await get()).json().next as string
+  db.prepare("UPDATE items SET title='zz' WHERE id=?").run(cut.split('~')[0])
+  assert.equal((await get('&after=' + cut)).statusCode, 409)
 })
