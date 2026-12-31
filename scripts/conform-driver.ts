@@ -11,7 +11,7 @@ import { foreignSocket } from '../tests/fixtures/foreign-socket.ts'
 import { releaseOf, stageOf } from '../server/hold.ts'
 import { HandoverError } from '../server/handover.ts'
 import type { Release } from '../server/release.ts'
-import { OperatorTokenError, StoreFormatError } from '../server/store.ts'
+import { envelope, OperatorTokenError, StoreFormatError } from '../server/store.ts'
 import { repeatedStop } from '../tests/fixtures/repeated-stop.ts'
 
 let api: ReturnType<typeof service> | undefined
@@ -96,6 +96,13 @@ async function handle(q: any): Promise<any> {
     home = q.dir
     api = start()
     await api.ready()
+    return {}
+  }
+  if (q.op === 'seal_fixture' || q.op === 'read_fixture') {
+    const codec = envelope(Buffer.alloc(32, 37))
+    const path = join(home, 'synthetic-envelope')
+    if (q.op === 'read_fixture') return { text: JSON.stringify(codec.open(readFileSync(path, 'utf8'), 'fixture')) }
+    writeFileSync(path, codec.seal(JSON.parse(q.text), 'fixture'), { mode: 0o600 })
     return {}
   }
   if (q.op === 'reopen') {

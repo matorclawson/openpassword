@@ -521,7 +521,8 @@ export function secretAccess(
         const release_rules = releaseRuleView(tenant, i.id)
         // Signing rules and signing documents, however they were stored, outrank the stored label.
         const value = broker.open(String(i.envelope), String(i.id))
-        const signingKey = !!release_rules || (typeof value === 'string' && holdsSigningKey(value))
+        const signing_document = holdsSigningKey(value)
+        const signingKey = !!release_rules || signing_document
         return {
           id: String(i.id),
           title: String(i.title),
@@ -532,6 +533,7 @@ export function secretAccess(
             : i.category === 'release_signing_key'
               ? 'password'
               : String(i.category ?? 'password'),
+          ...(signing_document ? { signing_document: true } : {}),
           release_rules,
         }
       }),

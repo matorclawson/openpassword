@@ -751,3 +751,13 @@ When an inbound page is incomplete, its cursor also carries the message IDs deli
 - **Daily cap.** The grant's `send_limit` caps WhatsApp sends per day, and template and freeform (`twilio.messages.send`) sends share it. A template send on a grant without a cap, or with a cap of zero, is refused before approval with `twilio_send_cap_zero`. The cap counts attempts. Each send is counted just before the provider is called, against the current UTC day, and is not given back if the provider refuses it or its outcome is unknown. The count survives a restart. When today's cap is used up, a new send is refused with `twilio_daily_cap_exhausted` before anyone is asked to approve it. A send approved while the cap still had room is checked again just before it goes out, and refused the same way if other sends used the cap meanwhile. Nothing then reaches the provider. The console asks for the limit when a grant includes a WhatsApp send, and requires it for template sends. A freeform send on a grant without a cap is not counted.
 - **Outcome.** An answer with a message `sid` (`SM`, or `MM` for a message with media, and 32 hex digits in either case) and a short lowercase `status` is confirmed. The result holds `message_sid`, `status` and `confirmation_digest`, the SHA-256 of the canonical `{"message_sid": …}`. A clear provider refusal is `failed_safe` with `twilio_request_refused` or `twilio_credential_refused`. A provider error or an unreadable answer after the call is `ambiguous`: the message may have been sent. That outcome is kept under its invocation key, and asking again under that key returns it without sending. A new key is a new send. Reconcile an ambiguous send by hand, for example with `twilio.outbound_list`, before sending it again.
 
+
+## Native migration coverage
+
+Run `make native-conformance` after setup for the explicit four-case subset. The
+Rust driver refuses unimplemented operations. Only cases with a switch exercise
+the second process. The envelope case creates a synthetic format record, writes
+one sealed UTF-8 JSON value, switches, and reads it with the other codec.
+`seal_fixture` takes `text` already in JSON.stringify form. `read_fixture` returns
+that text. Both drivers use the same fixture-only 32-byte key filled with byte 37
+and context `fixture`. Never point either driver at an installation.

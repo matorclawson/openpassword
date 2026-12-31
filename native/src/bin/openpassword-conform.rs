@@ -1,0 +1,86 @@
+// Synthetic fixtures only. Unsupported operations fail explicitly.
+use openpassword_core::{claim, level, open, seal};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::{
+    io::{self, BufRead},
+    path::PathBuf,
+};
+fn run(home: &mut PathBuf, q: &Value) -> Option<Value> {
+    let text = q["text"].as_str();
+    let attempt = |prefix: &str| {
+        text?.trim().strip_prefix(prefix).filter(|s| {
+            (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    };
+    let fixture = [37; 32];
+    let path = home.join("synthetic-envelope");
+    Some(match q["op"].as_str()? {
+        "open" => {
+            *home = PathBuf::from(q["dir"].as_str()?);
+            if !home.exists() {
+                use ring::rand::{SecureRandom, SystemRandom};
+                use std::io::Write;
+                use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+                std::fs::DirBuilder::new().mode(0o700).create(&*home).ok()?;
+                let mut bytes = [0; 32];
+                SystemRandom::new().fill(&mut bytes).ok()?;
+                let mut f = std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(home.join("master.key"))
+                    .ok()?;
+                for b in bytes {
+                    write!(f, "{b:02x}").ok()?;
+                }
+            }
+            let mut db = Connection::open(home.join("vault.sqlite")).ok()?;
+            claim(&mut db, "openpassword-conform").ok()?;
+            json!({})
+        }
+        "format" => {
+            let n = level(&Connection::open(home.join("vault.sqlite")).ok()?).ok()?;
+            json!({"level":n,"writer_recorded":n.is_some()})
+        }
+        "seal_fixture" => {
+            std::fs::write(
+                path,
+                seal(&fixture, "fixture", q["text"].as_str()?.as_bytes()).ok()?,
+            )
+            .ok()?;
+            json!({})
+        }
+        "read_fixture" => {
+            let data = open(&fixture, "fixture", &std::fs::read_to_string(path).ok()?).ok()?;
+            json!({"text":std::str::from_utf8(&data).ok()?})
+        }
+        "hold_stage" => {
+            let id = attempt("prove ");
+            json!({"attempt":id,"stage":if text.is_none(){"open"}else if id.is_some(){"prove"}else{"wait"}})
+        }
+        "release_request" => json!({"attempt":attempt("release ")}),
+        "listen_plan" => {
+            let own = q["listen_pid"] == "self";
+            let held = own && q["listen_fds"] == "1";
+            json!({"held":held,"refused":(own&&!held).then_some("listen_socket_invalid")})
+        }
+        _ => return None,
+    })
+}
+fn main() {
+    let mut home = PathBuf::new();
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        let result = serde_json::from_str(&line).ok().and_then(|q: Value| {
+            if home.as_os_str().is_empty() && q["op"] != "open" {
+                None
+            } else {
+                run(&mut home, &q)
+            }
+        });
+        println!(
+            "{}",
+            json!({"ok":result.is_some(),"result":result,"message":"unsupported or failed fixture"})
+        );
+    }
+}

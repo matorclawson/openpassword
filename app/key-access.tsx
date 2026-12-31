@@ -8,7 +8,14 @@ type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {
   requests: SecretAccessView[]
   rules: SecretRuleView[]
-  items: { id: string; title: string; username: string; category: string; release_rules: ReleaseRuleView | null }[]
+  items: {
+    id: string
+    title: string
+    username: string
+    category: string
+    signing_document?: boolean
+    release_rules: ReleaseRuleView | null
+  }[]
 }
 
 const when = (iso: string) =>
@@ -22,12 +29,122 @@ const when = (iso: string) =>
   }) + ' UTC'
 const refreshMs = 3000
 
+function ItemPicker({
+  items,
+  r,
+  create,
+}: {
+  items: Listing['items']
+  r: SecretAccessView
+  create?: (category: string) => void
+}) {
+  const login = r.login
+  const [category, filter] = useState('')
+  const [selected, select] = useState('')
+  const eligible = items.filter(
+    (i) => !login || (i.username && !i.release_rules && i.category !== 'release_signing_key'),
+  )
+  const visible = eligible.filter((i) => !category || i.category === category)
+  const current = visible.find(
+    (i) => i.id === selected && (!i.signing_document || i.release_rules?.signer),
+  )
+  return (
+    <>
+      <label>
+        Category
+        <select
+          value={category}
+          onChange={(e) => {
+            filter(e.target.value)
+            select('')
+          }}
+        >
+          <option value="">All categories</option>
+          {[...new Set([...eligible.map((i) => i.category), category])]
+            .filter(Boolean)
+            .sort()
+            .map((c) => (
+              <option key={c} value={c}>
+                {c.replaceAll('_', ' ')}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label>
+        {login ? 'Login item' : 'Vault item'}
+        <select
+          name="item"
+          required
+          value={current?.id ?? ''}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="" disabled>
+            {login ? 'Choose the login to send' : 'Choose the key to send'}
+          </option>
+          {visible.map((i) => (
+            <option
+              key={i.id}
+              value={i.id}
+              disabled={i.signing_document && !i.release_rules?.signer}
+            >
+              {i.title}
+              {i.username ? ' · ' + i.username : ''} · {i.category.replaceAll('_', ' ')} ·{' '}
+              {i.id.slice(-8)}
+              {i.signing_document && !i.release_rules?.signer
+                ? ' · configure signing on this item first'
+                : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      {create && (
+        <button
+          type="button"
+          className="quietLink"
+          onClick={() => create(category || (login ? 'login' : ''))}
+        >
+          Create item
+        </button>
+      )}
+      {current?.release_rules ? (
+        <>
+          <input type="hidden" name="hours" value="1" />
+          <small>
+            One use within ten minutes.{' '}
+            {current.release_rules.signer
+              ? 'The broker signs the approved file. The agent receives the Apple credentials.'
+              : 'The agent receives the key.'}
+          </small>
+        </>
+      ) : (
+        <div key={current?.id ?? ''}>
+          <label>
+            Hours
+            <input name="hours" type="number" min={1} max={720} defaultValue={r.hours} required />
+          </label>
+          <label className="check">
+            <input name="always" type="checkbox" /> Always allow this agent to get “{r.name}”
+            without asking me
+          </label>
+          <small>
+            {r.login
+              ? 'The computer receives the item’s username and its password. Revoking cannot take back what it has read.'
+              : 'The computer receives the key itself. Revoking cannot take back a key it has read.'}
+          </small>
+        </div>
+      )}
+    </>
+  )
+}
+
 export function KeyAccess({
+  create,
   busy,
   request,
   work,
   reload,
 }: {
+  create?: (category: string) => void
   busy: boolean
   request: Request
   work: (f: () => Promise<void>) => Promise<void>
@@ -103,38 +220,7 @@ export function KeyAccess({
               On computer “{r.host.label || r.host.id}” · agent key fingerprint{' '}
               <code>{r.key_fingerprint}</code> · its purpose: {r.purpose}
             </small>
-            <label>
-              {r.login ? 'Login item' : 'Vault item'}
-              <select
-                name="item"
-                required
-                defaultValue={listing.items.find((i) => i.title === r.name && (!r.login || (i.username && !i.release_rules)))?.id ?? ''}
-              >
-                <option value="" disabled>
-                  {r.login ? 'Choose the login to send' : 'Choose the key to send'}
-                </option>
-                {listing.items.map((i) => (
-                  <option key={i.id} value={i.id} disabled={r.login && (!i.username || !!i.release_rules)}>
-                    {i.title}
-                    {i.username ? ' · ' + i.username : ''}
-                    {i.release_rules ? ' · release signing key: one use, within 10 minutes' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Hours
-              <input name="hours" type="number" min={1} max={720} defaultValue={r.hours} required />
-            </label>
-            <label className="check">
-              <input name="always" type="checkbox" /> Always allow this agent to get “{r.name}”
-              without asking me
-            </label>
-            <small>
-              {r.login
-                ? 'The computer receives the item’s username and its password. Revoking cannot take back what it has read.'
-                : 'The computer receives the key itself. Revoking cannot take back a key it has read.'}
-            </small>
+            <ItemPicker items={listing.items} r={r} create={create} />
             <div className="actions">
               <button disabled={busy} type="submit">
                 Approve
@@ -158,8 +244,8 @@ export function KeyAccess({
               {r.item?.title} → {r.agent}
             </strong>
             <small>
-              “{r.name}” on “{r.host.label || r.host.id}”{r.login ? ' · username and password' : ''} · ends{' '}
-              {r.expires_at && when(r.expires_at)} ·{' '}
+              “{r.name}” on “{r.host.label || r.host.id}”{r.login ? ' · username and password' : ''}{' '}
+              · ends {r.expires_at && when(r.expires_at)} ·{' '}
               {r.delivered_at ? 'last sent ' + when(r.delivered_at) : 'not sent yet'}
               {r.released ? ' · file deleted (' + r.released + ')' : ''}
             </small>
