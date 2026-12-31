@@ -5,12 +5,23 @@ import type { DatabaseSync } from 'node:sqlite'
 import { ZodError } from 'zod'
 import { Refusal } from './refusal.ts'
 
-type Job = { run: () => () => void; reject: (error: unknown) => void }
-export function admissionWriter(db: DatabaseSync, limit = 8, capacity = 16) {
+type Job = { weight: number; run: () => () => void; reject: (error: unknown) => void }
+export function admissionWriter(
+  db: DatabaseSync,
+  limit = 32,
+  capacity = 256,
+  clock = () => performance.now(),
+) {
+  let queuedBytes = 0
   const pending: Job[] = []
-  function drain() {
+  function drain(followUp = false) {
     const batch = pending.splice(0, limit)
-    if (pending.length) setImmediate(drain)
+    for (const job of batch) queuedBytes -= job.weight
+    if (pending.length) {
+      // Admit a second group before dispatch callbacks can monopolize the event loop.
+      if (followUp) setImmediate(drain)
+      else queueMicrotask(() => drain(true))
+    }
     try {
       db.exec('BEGIN IMMEDIATE')
       const finish = batch.map((job) => job.run())
@@ -21,12 +32,24 @@ export function admissionWriter(db: DatabaseSync, limit = 8, capacity = 16) {
       for (const job of batch) job.reject(error)
     }
   }
-  return function enqueue<G, T>(authorize: () => G, reserve: (grant: G) => T): Promise<T> {
-    if (pending.length >= capacity) return Promise.reject(new Refusal(503, 'Admission queue full'))
+  return function enqueue<G, T>(
+    authorize: () => G,
+    reserve: (grant: G) => T,
+    weight = 0,
+  ): Promise<T> {
+    if (
+      pending.length >= capacity ||
+      !Number.isSafeInteger(weight) ||
+      weight < 0 ||
+      queuedBytes + weight > 32 * 1024 * 1024
+    )
+      return Promise.reject(new Refusal(503, 'Admission queue full'))
     return new Promise<T>((resolve, reject) => {
+      const until = clock() + 250
       const run = AsyncResource.bind(() => {
         let debit = false
         try {
+          if (clock() >= until) throw new Refusal(503, 'Admission queue expired')
           const grant = authorize()
           db.exec('SAVEPOINT debit')
           debit = true
@@ -40,7 +63,8 @@ export function admissionWriter(db: DatabaseSync, limit = 8, capacity = 16) {
           return () => reject(error)
         }
       })
-      pending.push({ run, reject })
+      queuedBytes += weight
+      pending.push({ run, reject, weight })
       if (pending.length === 1) setImmediate(drain)
     })
   }

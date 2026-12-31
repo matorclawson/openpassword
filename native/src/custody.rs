@@ -9,7 +9,7 @@ use ring::{
 use serde::Deserialize;
 use zeroize::{Zeroize, Zeroizing};
 
-pub struct Custody(Zeroizing<[u8; 32]>);
+pub struct Custody(Zeroizing<[u8; 32]>, Option<String>);
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -36,18 +36,26 @@ struct Delivery {
     notary_issuer: Field,
 }
 
+pub fn unlock_master(material: &str, wrapping: Zeroizing<[u8; 32]>) -> Result<Zeroizing<[u8; 32]>> {
+    let part = material
+        .strip_prefix("openpassword-wrapped-v1:")
+        .ok_or(InvalidEnvelope)?;
+    let raw = decrypt(&wrapping[..], part, "openpassword/master-key/v1".into())?;
+    if raw.len() != 32 {
+        return Err(InvalidEnvelope);
+    }
+    let mut key = Zeroizing::new([0; 32]);
+    key.copy_from_slice(&raw);
+    Ok(key)
+}
 impl Custody {
+    // Separate domain for daemon-generated PKCS#8. Never opens a vault document.
+    pub fn standalone(key: Zeroizing<[u8; 32]>, context: String) -> Self {
+        Self(key, Some(context))
+    }
     pub fn unlock(material: &str, wrapping: Zeroizing<[u8; 32]>) -> Result<Self> {
-        let part = material
-            .strip_prefix("openpassword-wrapped-v1:")
-            .ok_or(InvalidEnvelope)?;
-        let raw = decrypt(&wrapping[..], part, "openpassword/master-key/v1".into())?;
-        if raw.len() != 32 {
-            return Err(InvalidEnvelope);
-        }
-        let mut key = Zeroizing::new([0; 32]);
-        key.copy_from_slice(&raw);
-        Ok(Self(key))
+        let key = unlock_master(material, wrapping)?;
+        Ok(Self(key, None))
     }
 
     /// No delivery export. A digest match alone does not establish authorization.
@@ -60,6 +68,15 @@ impl Custody {
     ) -> Result<[u8; 64]> {
         if digest(&SHA256, content).as_ref() != approved {
             return Err(InvalidEnvelope);
+        }
+        if let Some(context) = &self.1 {
+            let der = open(&self.0, context, envelope)?;
+            let signer = Ed25519KeyPair::from_pkcs8(&der).map_err(|_| InvalidEnvelope)?;
+            return signer
+                .sign(content)
+                .as_ref()
+                .try_into()
+                .map_err(|_| InvalidEnvelope);
         }
         let bytes = open(&self.0, item, envelope)?;
         let json: Field = serde_json::from_slice(&bytes).map_err(|_| InvalidEnvelope)?;

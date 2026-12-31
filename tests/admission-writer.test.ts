@@ -77,3 +77,25 @@ test('CLI errors include exit code and bounded diagnostic without secrets', asyn
   ])
   await assert.rejects(bridgeReady(child), /exit 1.*EPERM/)
 })
+test('bounded admission expires before consuming proof', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  let now = 0,
+    claims = 0
+  const submit = admissionWriter(db, 32, 256, () => now)
+  const send = (size = 10) =>
+    submit(
+      () => ++claims,
+      (x) => x,
+      size,
+    )
+  const burst = Array.from({ length: 256 }, () => send())
+  await assert.rejects(send(), /queue full/)
+  assert.equal((await Promise.all(burst)).length, 256)
+  const slow = send(32 * 1024 * 1024)
+  await assert.rejects(send(), /queue full/)
+  now = 250
+  await assert.rejects(slow, /expired/)
+  assert.equal(claims, 256)
+  assert.equal(await send(), 257)
+})

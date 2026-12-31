@@ -1,6 +1,5 @@
-//! Offline release authorization experiment. All provisioning inputs must come
-//! from the trusted operator. The private connection must never be vault.sqlite.
-//! No HTTP or IPC endpoint is registered.
+//! Release authorization shared by the ceremony tests and local custody service.
+//! Only operator-provisioned roots are trusted. Never use the broker database here.
 use crate::{custody::Custody, InvalidEnvelope, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ring::{
@@ -10,6 +9,16 @@ use ring::{
 };
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+use zeroize::Zeroizing;
+struct Slot {
+    nonce: Zeroizing<[u8; 32]>,
+    expires: i64,
+    deadline: Instant,
+}
 
 pub struct Binding {
     pub workspace: String,
@@ -25,6 +34,7 @@ pub struct Binding {
     pub witness: [u8; 32],
 }
 pub struct Authority {
+    pending: HashMap<String, Slot>,
     private: Connection,
     binding: Binding,
     custody: Custody,
@@ -67,7 +77,7 @@ fn db<T>(result: rusqlite::Result<T>) -> Result<T> {
     result.map_err(|_| InvalidEnvelope)
 }
 fn challenge(b: &Binding, nonce: &[u8], exp: i64, file: &[u8; 32]) -> String {
-    let mut msg = b"op.cap.v1\0release_sign\0".to_vec();
+    let mut msg = b"op.cap.v2\0release_sign\0".to_vec();
     for part in [
         nonce,
         b.workspace.as_bytes(),
@@ -140,37 +150,45 @@ impl Authority {
             return Err(InvalidEnvelope);
         }
         db(private.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-          CREATE TABLE IF NOT EXISTS cap_pending(id TEXT PRIMARY KEY,nonce BLOB NOT NULL,expires INTEGER NOT NULL);
-          CREATE INDEX IF NOT EXISTS cap_expiry ON cap_pending(expires);
+          DROP TABLE IF EXISTS cap_pending;
           CREATE TABLE IF NOT EXISTS cap_counter(root BLOB PRIMARY KEY,value INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS cap_receipt(id TEXT PRIMARY KEY,used INTEGER NOT NULL,artifact BLOB NOT NULL);"))?;
         db(private.execute_batch("CREATE TABLE IF NOT EXISTS cap_result(
             id TEXT PRIMARY KEY REFERENCES cap_receipt(id),scope BLOB NOT NULL,result_sig BLOB NOT NULL CHECK(length(result_sig)=64),expires INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS cap_result_expiry ON cap_result(expires);"))?;
         Ok(Self {
+            pending: HashMap::new(),
             private,
             binding,
             custody,
         })
     }
     pub fn issue(&mut self, file_hash: [u8; 32]) -> Result<String> {
-        let mut nonce = [0; 32];
-        SystemRandom::new()
-            .fill(&mut nonce)
-            .map_err(|_| InvalidEnvelope)?;
+        let started = Instant::now();
         let t = now()?;
+        self.pending.retain(|_, slot| {
+            slot.deadline > started && slot.expires > t && slot.expires <= t + 90
+        });
+        if self.pending.len() >= 256 {
+            return Err(InvalidEnvelope);
+        }
+        let mut nonce = Zeroizing::new([0; 32]);
+        SystemRandom::new()
+            .fill(&mut nonce[..])
+            .map_err(|_| InvalidEnvelope)?;
         db(self
             .private
             .execute("DELETE FROM cap_result WHERE expires<=?", [t]))?;
-        let exp = t + 90;
-        let id = challenge(&self.binding, &nonce, exp, &file_hash);
-        db(self
-            .private
-            .execute("DELETE FROM cap_pending WHERE expires<=?", [t]))?;
-        db(self.private.execute(
-            "INSERT INTO cap_pending VALUES(?,?,?)",
-            params![id, nonce, exp],
-        ))?;
+        let expires = t + 90;
+        let id = challenge(&self.binding, &nonce[..], expires, &file_hash);
+        self.pending.insert(
+            id.clone(),
+            Slot {
+                nonce,
+                expires,
+                deadline: started + Duration::from_secs(90),
+            },
+        );
         Ok(id)
     }
     pub fn approve(&mut self, content: &[u8], proof: Proof<'_>) -> Result<[u8; 64]> {
@@ -214,7 +232,7 @@ impl Authority {
             ("host", b.host, proof.host_signature),
             ("agent", b.agent, proof.agent_signature),
         ] {
-            let message = format!("op.cap.v1/{role}/{id}");
+            let message = format!("op.cap.v2/{role}/{id}");
             UnparsedPublicKey::new(&ED25519, key)
                 .verify(message.as_bytes(), signature)
                 .map_err(|_| InvalidEnvelope)?;
@@ -227,23 +245,24 @@ impl Authority {
         let tx = db(self
             .private
             .transaction_with_behavior(TransactionBehavior::Immediate))?;
-        let (nonce, exp): (Vec<u8>, i64) = db(tx.query_row(
-            "SELECT nonce,expires FROM cap_pending WHERE id=?",
-            [&id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ))?;
+        let slot = self.pending.get(&id).ok_or(InvalidEnvelope)?;
+        let exp = slot.expires;
         let t = now()?;
-        if exp <= t || exp > t + 90 || nonce.len() != 32 || id != challenge(b, &nonce, exp, &file) {
+        if Instant::now() >= slot.deadline
+            || exp <= t
+            || exp > t + 90
+            || id != challenge(b, &slot.nonce[..], exp, &file)
+        {
             return Err(InvalidEnvelope);
         }
         let root = hash(&b.owner_es256);
         let changed=db(tx.execute("INSERT INTO cap_counter VALUES(?1,?2) ON CONFLICT(root) DO UPDATE SET value=?2 WHERE value<?2 OR (value=0 AND ?2=0)",params![root,count]))?;
-        if changed != 1 || db(tx.execute("DELETE FROM cap_pending WHERE id=?", [&id]))? != 1 {
+        if changed != 1 {
             return Err(InvalidEnvelope);
         }
         let signature = self.custody.sign(&b.item, &b.sealed, &file, content)?;
         let used = now()?;
-        if used >= exp {
+        if used >= exp || used < exp - 90 || Instant::now() >= slot.deadline {
             return Err(InvalidEnvelope);
         }
         db(tx.execute(
@@ -260,6 +279,7 @@ impl Authority {
             ],
         ))?;
         db(tx.commit())?;
+        self.pending.remove(&id);
         Ok(signature)
     }
     // Recovery returns a public artifact signature only. No new signing,
@@ -271,7 +291,7 @@ impl Authority {
         let b = &self.binding;
         let statement = b.scope().statement(id, &file);
         for (role, key, proof) in [("host", b.host, host), ("agent", b.agent, agent)] {
-            let msg = [format!("op.cap.recover.v1/{role}/").as_bytes(), &statement].concat();
+            let msg = [format!("op.cap.recover.v2/{role}/").as_bytes(), &statement].concat();
             UnparsedPublicKey::new(&ED25519, key)
                 .verify(&msg, proof)
                 .map_err(|_| InvalidEnvelope)?;
@@ -387,8 +407,8 @@ mod tests {
                 *auth.last_mut().unwrap() = 0xf4
             }
             let w = witness.sign(&a.binding.scope().statement(id, &hash(file)));
-            let h = host.sign(format!("op.cap.v1/host/{id}").as_bytes());
-            let g = agent.sign(format!("op.cap.v1/agent/{id}").as_bytes());
+            let h = host.sign(format!("op.cap.v2/host/{id}").as_bytes());
+            let g = agent.sign(format!("op.cap.v2/agent/{id}").as_bytes());
             a.approve(
                 if variant == "bytes" { b"changed" } else { file },
                 Proof {
@@ -434,12 +454,24 @@ mod tests {
             STANDARD.encode(attempt(&mut a, &id, 1, "ed").unwrap()),
             fixture["signature"]
         );
+        let outstanding = a.issue(hash(file)).unwrap();
         drop(a);
         let mut b = start();
+        assert!(attempt(&mut b, &outstanding, 2, "").is_err());
+        assert_eq!(
+            b.private
+                .query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE name='cap_pending'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
         assert!(attempt(&mut b, &id, 2, "").is_err());
         let statement = b.binding.scope().statement(&id, &hash(file));
-        let h = host.sign(&[&b"op.cap.recover.v1/host/"[..], &statement].concat());
-        let g = agent.sign(&[&b"op.cap.recover.v1/agent/"[..], &statement].concat());
+        let h = host.sign(&[&b"op.cap.recover.v2/host/"[..], &statement].concat());
+        let g = agent.sign(&[&b"op.cap.recover.v2/agent/"[..], &statement].concat());
         assert!(b.recover(&id, hash(file), g.as_ref(), h.as_ref()).is_err());
         assert!(b
             .recover(&id, hash(b"changed"), h.as_ref(), g.as_ref())
@@ -463,9 +495,11 @@ mod tests {
         assert!(attempt(&mut b, &fresh, 0, "").is_err());
         assert!(attempt(&mut b, &fresh, 2, "").is_ok());
         let expired = b.issue(hash(file)).unwrap();
-        b.private
-            .execute_batch("UPDATE cap_pending SET expires=1")
-            .unwrap();
+        b.pending.get_mut(&expired).unwrap().deadline = Instant::now();
+        for _ in 0..256 {
+            b.issue(hash(file)).unwrap();
+        }
+        assert!(b.issue(hash(file)).is_err());
         assert!(attempt(&mut b, &expired, 3, "").is_err());
         assert_eq!(
             b.private

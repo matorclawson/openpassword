@@ -351,8 +351,7 @@ impl ClientApi {
         }
     }
 
-    // Value-only, contiguous records. Wait only for the first record. A frame
-    // is offset (i64 BE), length (u32 BE), then that many bytes.
+    // records1 frames carry i64 BE offset then u32 BE length-prefixed time, id, key and value.
     fn batch(&self, mut w: Response, r: &mut dyn Request, q: &Query) -> Response {
         let (Ok(p), Ok(off), Ok(n @ 1..=256)) =
             (q.partition(), q.number("offset"), q.number("limit"))
@@ -366,47 +365,44 @@ impl ClientApi {
         } else {
             return fail(w, &invalid());
         };
-        let ctx = r.context();
-        let mut body = Vec::new();
-        let mut count = 0;
-        for j in 0..n {
-            let Some(at) = off.checked_add(j) else { break };
-            let wait = j == 0 && ms > 0;
-            let first;
-            let read_ctx = if wait {
-                first = r
-                    .context()
-                    .until(Instant::now() + Duration::from_millis(ms as u64));
-                &first
-            } else {
-                &ctx
-            };
-            let rec = match self.store.read(read_ctx, &p, at, wait) {
-                Ok(rec) => rec,
-                Err(e)
-                    if e.is(Kind::Empty)
-                        || (wait
-                            && timed_out(&e)
-                            && read_ctx.err().is_err_and(|own| timed_out(&own))) =>
-                {
-                    break
-                }
-                Err(e) => return fail(w, &e),
-            };
-            if rec.offset != at {
+        let full = q.has("format");
+        if full {
+            if !matches!(q.text("format").as_deref(), Ok("records1")) {
                 return fail(w, &invalid());
             }
-            let value = rec.value.get().unwrap_or_default();
-            if body.len() + 12 + value.len() > 4 * 1024 * 1024 {
-                if count == 0 {
-                    return fail(w, &limit());
-                }
-                break;
+            w.set("Dostoevsky-Format", "records1");
+        }
+        let mut ctx = r.context();
+        if ms > 0 { ctx = ctx.until(Instant::now() + Duration::from_millis(ms as u64)); }
+        let mut body = Vec::new();
+        let mut count = 0i64;
+        let mut failure = None;
+        let result = self.store.range(&ctx, &p, off, ms > 0, n as usize, &mut |rec| {
+            if Some(rec.offset) != off.checked_add(count) {
+                failure = Some(invalid());
+                return false;
             }
-            body.extend_from_slice(&at.to_be_bytes());
-            body.extend_from_slice(&(value.len() as u32).to_be_bytes());
-            body.extend_from_slice(value);
+            let time = gotime::format_rfc3339_utc(rec.time).unwrap_or_default();
+            let fields = [time.as_bytes(), rec.id.as_bytes(), rec.key.as_bytes(), rec.value.get().unwrap_or_default()];
+            let fields = &fields[if full { 0 } else { 3 }..];
+            let len = 8 + fields.iter().map(|v| 4 + v.len()).sum::<usize>();
+            if body.len() + len > 4 * 1024 * 1024 {
+                if count == 0 { failure = Some(limit()); }
+                return false;
+            }
+            body.extend_from_slice(&rec.offset.to_be_bytes());
+            for field in fields {
+                body.extend_from_slice(&(field.len() as u32).to_be_bytes());
+                body.extend_from_slice(field);
+            }
             count += 1;
+            true
+        });
+        if let Some(e) = failure { return fail(w, &e); }
+        if let Err(e) = result {
+            if !(e.is(Kind::Empty) || (ms > 0 && timed_out(&e) && ctx.err().is_err_and(|own| timed_out(&own)))) {
+                return fail(w, &e);
+            }
         }
         if count == 0 {
             w.status = 204

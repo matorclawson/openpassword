@@ -80,9 +80,64 @@ fn valid_id(s: &str) -> bool {
             }
         })
 }
+// RFC 9987, a single SSH_AGENTC_SIGN_REQUEST with a pinned plain Ed25519
+// public key. No agent enumeration, private key export or fallback.
+#[cfg(unix)]
+fn witnessed(mode: &str, public: &str, message: &[u8]) -> Result<Vec<u8>> {
+    use std::{
+        io::Write,
+        os::unix::{io::AsFd, net::UnixStream},
+    };
+    let raw = URL_SAFE_NO_PAD.decode(public)?;
+    if raw.len() != 32 {
+        return Err("witness key".into());
+    }
+    let mut sock = match mode {
+        "--agent" => UnixStream::connect(env::var_os("SSH_AUTH_SOCK").ok_or("missing agent")?)?,
+        "--agent-stdin" => UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?),
+        _ => return Err("agent required".into()),
+    };
+    sock.set_read_timeout(Some(Duration::from_secs(60)))?;
+    sock.set_write_timeout(Some(Duration::from_secs(5)))?;
+    fn field(out: &mut Vec<u8>, value: &[u8]) {
+        out.extend_from_slice(&(value.len() as u32).to_be_bytes());
+        out.extend_from_slice(value)
+    }
+    let mut key = Vec::new();
+    field(&mut key, b"ssh-ed25519");
+    field(&mut key, &raw);
+    let mut op = vec![13];
+    field(&mut op, &key);
+    field(&mut op, message);
+    op.extend_from_slice(&0u32.to_be_bytes());
+    let mut frame = Vec::new();
+    field(&mut frame, &op);
+    sock.write_all(&frame)?;
+    let mut length = [0; 4];
+    sock.read_exact(&mut length)?;
+    // code + string(string(algorithm),string(64-byte signature))
+    if u32::from_be_bytes(length) != 88 {
+        return Err("agent refusal".into());
+    }
+    let mut response = [0; 88];
+    sock.read_exact(&mut response)?;
+    if &response[..24] != b"\x0e\x00\x00\x00\x53\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x40" {
+        return Err("agent protocol".into());
+    }
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, raw)
+        .verify(message, &response[24..])
+        .map_err(|_| "agent proof")?;
+    Ok(response[24..].to_vec())
+}
+
+#[path = "openpassword/warm.rs"]
+mod warm;
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    if let [command, scope_path, challenge, artifact, expected] = args.as_slice() {
+    if args.len() == 3 && args[0] == "admin" && args[1] == "warm-projections" {
+        return warm::run(&args[2]);
+    }
+    if let [command, scope_path, challenge, artifact, expected, mode, public] = args.as_slice() {
         if command == "release-witness" {
             // Read the independently reviewed scope locally, never from the broker.
             let mut scope_bytes = Vec::new();
@@ -110,17 +165,18 @@ fn run() -> Result<()> {
                 return Err("artifact mismatch".into());
             }
             let statement = scope.statement(challenge, &digest);
-            let signature = agent()?.sign(&statement);
+            let signature = witnessed(mode, public, &statement)?;
             println!(
                 "{}",
                 json!({"scope":scope,"challenge":challenge,"sha256":hex,
-                "witness_signature":URL_SAFE_NO_PAD.encode(signature.as_ref())})
+                "witness_signature":URL_SAFE_NO_PAD.encode(&signature)})
             );
             return Ok(());
         }
     }
     if args.is_empty() || args == ["--help"] {
-        println!("Experimental offline witness: openpassword release-witness TRUSTED_SCOPE.json CHALLENGE FILE EXPECTED_SHA256 (independent operator PKCS#8 PEM on stdin)");
+        println!("openpassword admin warm-projections VAULT_DIR (offline, broker account)");
+        println!("Experimental offline witness: openpassword release-witness TRUSTED_SCOPE.json CHALLENGE FILE EXPECTED_SHA256 --agent WITNESS_PUBLIC_BASE64URL (SSH_AUTH_SOCK)");
         println!("openpassword status ORIGIN REQUEST_ID\nopenpassword request ORIGIN AGENT NAME HOURS PURPOSE\nSupply the agent PKCS#8 PEM on stdin and set OPENPASSWORD_HOST_SOCKET. No secret values are returned.");
         return Ok(());
     }

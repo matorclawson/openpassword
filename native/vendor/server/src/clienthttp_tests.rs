@@ -36,6 +36,10 @@ impl Drop for Opened {
 }
 
 fn open(stem: &str) -> Opened {
+    open_backend(stem, false)
+}
+
+fn open_backend(stem: &str, segmented: bool) -> Opened {
     let mut nodes = Slice::default();
     nodes.set(vec!["n".to_string()]);
     let c = Config {
@@ -44,7 +48,7 @@ fn open(stem: &str) -> Opened {
         topics: Some(vec![("jobs".to_string(), 1)]),
     };
     let dir = own_scratch(stem);
-    let node = Node::open(&dir, &c).unwrap();
+    let node = if segmented { Node::open_segmented(&dir, &c) } else { Node::open(&dir, &c) }.unwrap();
     let api = new(Box::new(node.clone()), TOKEN.as_bytes()).unwrap();
     Opened { node, api, dir }
 }
@@ -141,6 +145,15 @@ fn protocol() {
     for bad in ["0","257","-1","x"] {check(api,"GET",&format!("{batch}{bad}"),b"",400);}
     let one = check(api, "GET", &format!("{batch}256"), b"", 200);
     assert_eq!(one.body, [0u8;12]);
+    check(api, "GET", &format!("{batch}1&format=unknown"), b"", 400);
+    let rich = check(api, "GET", &format!("{batch}1&format=records1"), b"", 200);
+    assert_eq!(rich.get("Dostoevsky-Format"),Some("records1"));
+    let mut expected = vec![0u8;8];
+    for field in [w.get("Dostoevsky-Time").unwrap(), "x", "+/λ", ""] {
+        expected.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        expected.extend_from_slice(field.as_bytes());
+    }
+    assert_eq!(rich.body, expected);
     assert_eq!(one.get("Dostoevsky-Count"),Some("1"));
     check(api, "GET", &format!("{read}9007199254740993"), b"", 204);
     check(api, "GET", &format!("{read}1&wait_ms=10"), b"", 204);
@@ -350,4 +363,21 @@ fn version_requires_auth_and_reports_build_identity() {
             commit
         )
     );
+}
+
+#[test]
+fn segmented_pages_respect_wire_budget_and_resume() {
+    crate::testing::limit();
+    let o = open_backend("segment_range", true);
+    let api = &o.api;
+    for i in 0..5 {
+        check(api, "POST", &format!("publish?topic=jobs&id={i}"), &vec![i; MAX_VALUE], 200);
+    }
+    for (offset, count) in [(0, "3"), (3, "2")] {
+        let page = check(api, "GET",
+            &format!("read-batch?topic=jobs&partition=0&offset={offset}&limit=10&format=records1"), b"", 200);
+        assert_eq!(page.get("Dostoevsky-Count"), Some(count));
+        assert!(page.body.len() <= 4 << 20);
+        assert_eq!(page.body[..8], (offset as i64).to_be_bytes());
+    }
 }

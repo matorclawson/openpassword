@@ -1005,6 +1005,16 @@ impl Node {
 
     /// Returns one record. With `wait` it sleeps until the offset exists or the context ends. Go's `Read`.
     pub fn read(&self, ctx: &Context, p: &Partition, offset: i64, wait: bool) -> Result<Record> {
+        let mut first = None;
+        self.range(ctx, p, offset, wait, 1, &mut |record| {
+            first = Some(record);
+            false
+        })?;
+        first.ok_or_else(empty)
+    }
+
+    // Internal visitors must not block or re-enter the node under its read lock.
+    pub(crate) fn range(&self, ctx: &Context, p: &Partition, offset: i64, wait: bool, count: usize, emit: &mut dyn FnMut(Record) -> bool) -> Result<()> {
         if offset < 0 {
             return Err(invalid());
         }
@@ -1023,11 +1033,25 @@ impl Node {
                     return Err(expired());
                 }
                 if offset < next {
+                    let nread = count.min((next - offset) as usize);
                     if let Some(mut log) = n.seg() {
-                        return Inner::segment_record(&mut log, p, offset);
+                        if count == 1 {
+                            emit(Inner::segment_record(&mut log, p, offset)?);
+                            return Ok(());
+                        }
+                        let limits = crate::batch::Limits { records: nread as i64, bytes: 4 << 20 };
+                        let page = n.read_segment_page(&mut log, ctx, p, offset, limits)?;
+                        drop(log);
+                        for record in page.records {
+                            if !emit(record) { break; }
+                        }
+                        return Ok(());
                     }
-                    let at = n.streams[p].location(offset - base);
-                    return read_record(n.journal(), at);
+                    for i in 0..nread {
+                        let at = n.streams[p].location(offset + i as i64 - base);
+                        if !emit(read_record(n.journal(), at)?) { break; }
+                    }
+                    return Ok(());
                 }
             }
             if !wait {

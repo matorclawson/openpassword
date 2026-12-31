@@ -1,5 +1,5 @@
 //! Small, fail-closed CTAP extension subset. No values affect authorization.
-//! Definite, shortest encodings only. Bound nesting and input before parsing.
+//! Signed opaque outputs only. Definite sizes, shortest integer and length fields.
 pub(crate) fn valid(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > 987 || bytes[0] >> 5 != 5 {
         return false;
@@ -18,6 +18,21 @@ fn value(data: &mut &[u8], depth: u8) -> Option<()> {
     }
     let tag = take(data, 1)?[0];
     let kind = tag >> 5;
+    if kind == 7 {
+        match tag & 31 {
+            0..=23 => {}
+            24 => {
+                if take(data, 1)?[0] < 32 {
+                    return None;
+                }
+            }
+            25..=27 => {
+                take(data, 1 << ((tag & 31) - 24))?;
+            }
+            _ => return None,
+        }
+        return Some(());
+    }
     let size = match tag & 31 {
         n @ 0..=23 => n as u64,
         n @ 24..=27 => {
@@ -47,7 +62,7 @@ fn value(data: &mut &[u8], depth: u8) -> Option<()> {
             }
         }
         5 => {
-            let mut last: &[u8] = &[];
+            let mut keys = std::collections::HashSet::new();
             for _ in 0..size {
                 let start = *data;
                 if depth == 0 && (start.first()? >> 5 != 3 || start[0] == 0x60) {
@@ -55,14 +70,14 @@ fn value(data: &mut &[u8], depth: u8) -> Option<()> {
                 }
                 value(data, depth + 1)?;
                 let key = &start[..start.len() - data.len()];
-                if key <= last {
+                if !keys.insert(key) {
                     return None;
                 }
-                last = key;
+
                 value(data, depth + 1)?;
             }
         }
-        7 if matches!(size, 20..=22) => {}
+        6 => value(data, depth + 1)?,
         _ => return None,
     }
     Some(())
@@ -70,6 +85,7 @@ fn value(data: &mut &[u8], depth: u8) -> Option<()> {
 #[test]
 fn bounded_map() {
     assert!(valid(b"\xa1\x63prf\xa1\x61a\x82\xf5\x42xy"));
+    assert!(valid(b"\xa2\x61b\xc1\xf9\x00\x00\x61a\xf5"));
     for bad in [
         &b""[..],
         b"\xa0\x00",
@@ -77,7 +93,9 @@ fn bounded_map() {
         b"\xa1\x61a",
         b"\xa1\x61a\x18\x01",
         b"\xa2\x61a\x00\x61a\x01",
-        b"\xa2\x61b\x00\x61a\x01",
+        b"\xa1\x61a\xfa\x00",
+        b"\xa1\x61a\xc0",
+        b"\xa1\x61a\xf8\x12",
         b"\xa1\x61\xff\x01",
         b"\xa1\x00\x01",
         b"\xa1\x61a\x81\x81\x81\x81\x81\x81\x81\x81\x01",

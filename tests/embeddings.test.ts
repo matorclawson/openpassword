@@ -352,3 +352,10 @@ test('a concurrent burst reserves before dispatch and records each accepted exec
   assert.equal(b.db.prepare("SELECT count(*) n FROM engine_accounting WHERE kind='meter' AND state='reserved'").get()!.n,2)
   assert.equal(b.db.prepare("SELECT remaining FROM model_leases").get()!.remaining,0)
 })
+
+test('forty simultaneous small model requests fit admission',async t=>{
+ const b=await broker(t,good(1),{calls:40,budget:100000})
+ const results=await Promise.all(Array.from({length:40},()=>b.embed({model,input:'hello'})))
+ assert.ok(results.every(x=>x.statusCode===200),JSON.stringify(results.map(x=>x.statusCode)))
+ assert.equal(b.sent.length,40)
+})
