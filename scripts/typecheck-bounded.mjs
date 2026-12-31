@@ -1,8 +1,6 @@
 // Partition root files, retaining declarations, transitive imports and strict options.
 // Bound checker caches by restarting the compiler between groups of source files.
-import { spawnSync } from 'node:child_process'
 import { relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
 const args = process.argv.slice(2)
 const groups = [
   'app',
@@ -28,22 +26,7 @@ function group(file) {
   return ['app', 'packages'].includes(dir) ? dir : 'other'
 }
 if (!args.length) {
-  for (const name of groups) {
-    const child = spawnSync(
-      process.execPath,
-      [
-        '--max-semi-space-size=1',
-        ['app', 'packages'].includes(name) ? '--max-old-space-size=380' : '--max-old-space-size=410',
-        fileURLToPath(import.meta.url),
-        name,
-      ],
-      { stdio: 'inherit' },
-    )
-    if (child.status !== 0) {
-      console.error(name, child.signal || child.status)
-      process.exitCode = 1
-    }
-  }
+  console.log(groups.join(' '))
 } else {
   if (!groups.includes(args[0])) throw Error('Unknown group')
   const { default: ts } = await import('typescript')

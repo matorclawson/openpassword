@@ -1,4 +1,4 @@
-//! Experimental single-writer queue for synthetic reservations. Inputs are
+//! Experimental single-writer queue for pre-priced model reservations. Inputs are
 //! already verified. This is not a substitute for broker authorization.
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::{
@@ -20,7 +20,8 @@ pub enum Decision {
 pub struct Request {
     pub host: String,
     pub nonce: String,
-    pub workspace: String,
+    pub grant_id: String,
+    pub execution: String,
     pub amount: i64,
     pub expires_ms: i64,
 }
@@ -41,7 +42,7 @@ impl Writer {
                 let mut jobs = vec![first];
                 jobs.extend(recv.try_iter().take(limit - 1));
                 histogram[jobs.len()] += 1;
-                let outcomes = commit_group(&mut db, &jobs);
+                let outcomes = commit_group(&mut db, jobs.iter().map(|job| &job.0));
                 for (i, Job(_, reply)) in jobs.into_iter().enumerate() {
                     let _ =
                         reply.send(outcomes.as_ref().map_or(Decision::StorageFailure, |v| v[i]));
@@ -63,17 +64,29 @@ impl Writer {
         recv
     }
 }
-fn commit_group(db: &mut Connection, jobs: &[Job]) -> rusqlite::Result<Vec<Decision>> {
+pub fn reserve_batch(
+    db: &mut Connection,
+    requests: Vec<Request>,
+) -> rusqlite::Result<Vec<Decision>> {
+    if requests.is_empty() || requests.len() > 128 {
+        return Err(rusqlite::Error::InvalidParameterCount(requests.len(), 128));
+    }
+    commit_group(db, requests.iter())
+}
+fn commit_group<'a>(
+    db: &mut Connection,
+    jobs: impl ExactSizeIterator<Item = &'a Request>,
+) -> rusqlite::Result<Vec<Decision>> {
     use Decision::*;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut result = Vec::with_capacity(jobs.len());
-    for Job(r, _) in jobs {
+    for r in jobs {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| rusqlite::Error::InvalidQuery)?
             .as_millis();
         result.push(
-            if r.amount <= 0 || r.workspace.is_empty() || r.host.is_empty() || r.nonce.is_empty() {
+            if r.amount <= 0 || r.grant_id.is_empty() || r.execution.is_empty() || r.host.is_empty() || r.nonce.is_empty() {
                 Invalid
             } else if r.expires_ms <= 0 || now >= r.expires_ms as u128 {
                 Expired
@@ -86,16 +99,16 @@ fn commit_group(db: &mut Connection, jobs: &[Job]) -> rusqlite::Result<Vec<Decis
             } else {
                 tx.execute_batch("SAVEPOINT debit")?;
                 let changed = tx.execute(
-                    "UPDATE budget SET balance=balance-?1 WHERE id=?2 AND balance>=?1",
-                    params![r.amount, r.workspace],
+                    "UPDATE model_budgets SET available=available-?1 WHERE grant_id=?2 AND available>=?1",
+                    params![r.amount, r.grant_id],
                 )?;
                 if changed == 0 {
                     tx.execute_batch("ROLLBACK TO debit; RELEASE debit")?;
                     Insufficient
                 } else {
                     tx.execute(
-                        "INSERT INTO reservation VALUES(?,?,?,?)",
-                        params![r.host, r.nonce, r.workspace, r.amount],
+                        "INSERT INTO model_charges VALUES(?,?,?,NULL,'reserved',?)",
+                        params![r.execution,r.grant_id,r.amount,now as i64],
                     )?;
                     tx.execute_batch("RELEASE debit")?;
                     Reserved
@@ -114,8 +127,8 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
             "CREATE TABLE host_nonces(host,nonce,expires,PRIMARY KEY(host,nonce));
-        CREATE TABLE reservation(host,nonce,workspace,amount);
-        CREATE TABLE budget(id PRIMARY KEY,balance);INSERT INTO budget VALUES('w',2);",
+        CREATE TABLE model_charges(execution TEXT PRIMARY KEY,grant_id TEXT,reserved INTEGER,charged INTEGER,state TEXT,created INTEGER);
+        CREATE TABLE model_budgets(grant_id TEXT PRIMARY KEY,tariff TEXT,available INTEGER NOT NULL);INSERT INTO model_budgets VALUES('w',NULL,2);",
         )
         .unwrap();
         db
@@ -124,7 +137,8 @@ mod tests {
         Request {
             host: "h".into(),
             nonce: n.into(),
-            workspace: "w".into(),
+            grant_id: "w".into(),
+            execution: n.into(),
             amount,
             expires_ms: i64::MAX,
         }
@@ -140,14 +154,13 @@ mod tests {
             request("b", 2),
             expired,
             request("x", -1),
-        ]
-        .map(|r| Job(r, mpsc::sync_channel(1).0));
+        ];
         assert_eq!(
-            commit_group(&mut db, &jobs).unwrap(),
+            commit_group(&mut db, jobs.iter()).unwrap(),
             [Insufficient, Replay, Reserved, Expired, Invalid]
         );
         assert_eq!(
-            db.query_row("SELECT count(*) FROM reservation", [], |row| row
+            db.query_row("SELECT count(*) FROM model_charges", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
             1
@@ -156,10 +169,10 @@ mod tests {
     #[test]
     fn deferred_commit_error_rolls_back_group() {
         let mut db = setup();
-        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE broken(w REFERENCES budget(id) DEFERRABLE INITIALLY DEFERRED);
-        CREATE TRIGGER bad AFTER INSERT ON reservation BEGIN INSERT INTO broken VALUES('missing'); END;").unwrap();
-        let jobs = [Job(request("a", 1), mpsc::sync_channel(1).0)];
-        assert!(commit_group(&mut db, &jobs).is_err());
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE broken(w REFERENCES model_budgets(grant_id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER bad AFTER INSERT ON model_charges BEGIN INSERT INTO broken VALUES('missing'); END;").unwrap();
+        let jobs = [request("a", 1)];
+        assert!(commit_group(&mut db, jobs.iter()).is_err());
         assert_eq!(
             db.query_row("SELECT count(*) FROM host_nonces", [], |row| row
                 .get::<_, i64>(0))
@@ -167,6 +180,6 @@ mod tests {
             0
         );
         db.execute_batch("DROP TRIGGER bad").unwrap();
-        assert_eq!(commit_group(&mut db, &jobs).unwrap(), [Reserved]);
+        assert_eq!(commit_group(&mut db, jobs.iter()).unwrap(), [Reserved]);
     }
 }

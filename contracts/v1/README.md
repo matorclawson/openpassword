@@ -754,7 +754,7 @@ When an inbound page is incomplete, its cursor also carries the message IDs deli
 
 ## Native migration coverage
 
-Run `make native-conformance` after setup for the explicit five-case subset. The
+Run `make native-conformance` after setup for the explicit seven-case subset. The
 Rust driver refuses unimplemented operations. Only cases with a switch exercise
 the second process. The envelope case creates a synthetic format record, writes
 one sealed UTF-8 JSON value, switches, and reads it with the other codec.
@@ -780,3 +780,14 @@ personal key access and removes standing rules. Restores always do so. Edits
 to title, tags and public fields preserve access and still advance the version.
 The signing-document flag in item_derived_state is a listing optimization.
 The broker opens the selected value again inside the approval transaction.
+
+### Paging the approval picker
+
+An authenticated owner can use these GET views of `/admin/secret-access`.
+
+- `?view=items&prefix=abc&after=id` returns up to 50 items, a nullable `next` item ID and a `tag`. Omit the optional prefix and cursor for the first page. The prefix is literal, with SQLite's default ASCII case folding. The order is title (NOCASE), then ID. A missing or foreign cursor returns 409. Restart after concurrent edits if a stable traversal matters.
+- `?view=detail&item=id` returns the selected item's preview in the items array along with requests and rules.
+- `?view=queue` returns the recent requests, rules and only the titles, IDs and bindings of restricted items. It has a separate tag that expires at the next visible request deadline.
+- The default combined view now returns only the first item page and `next`. Consumers that used the full item array must follow pages. Deploy the updated UI alongside the broker.
+
+Return the exact tag for that view and query as `If-None-Match` to reuse the last successful result on 304. Tags convey no authority. Never reuse them across owner sessions. A tag changes on restart. The picker is a live view and a rename may move an item between pages. The approval write still validates the exact selection.
