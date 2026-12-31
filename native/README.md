@@ -45,3 +45,14 @@ The supplied P16.2 source archive embeds a Rust snapshot at P15/p11/dostoevsky/r
 The subset includes format, core, wire, server, workflow and the gateway portion of cli, with their required unit fixtures. The gateway excludes unrelated memory and tool commands. The server uses rustls 0.23.49 in place of 0.23.46. Optional core compression dependencies are omitted and the corresponding features must stay off. The workflow changes live in vendor/workflow/src/store.rs. They add status and a persisted op-renew transition with format 3 and lease validation on apply and replay. Upstream these changes or reconcile them before syncing, and retain the restart tests. Recheck third-party licenses and publication ages before release.
 
 The experimental custody library verifies synthetic wrapped-key and signing fixtures. It has no service endpoint. See [the follow-up review](../docs/native-review-2.md) for the current boundaries.
+
+## Experimental admission writer
+
+The isolated Rust example creates four synthetic WAL databases in a new, private directory. Use an empty benchmark directory on the volume being measured. Keep these test files away from actual vaults.
+
+```sh
+dir=$(mktemp -d)
+cargo run --locked --manifest-path native/Cargo.toml --example admission -- "$dir"
+```
+
+This experiment takes preverified inputs and toy budgets. It has no broker endpoint. The code in src/admission.rs does not authorize an agent, calculate model charges or dispatch network calls. See [iteration 3](../docs/native-review-3.md) for results and limitations.

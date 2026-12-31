@@ -514,13 +514,38 @@ export function secretAccess(
   const find = (r: FastifyRequest, tenant: string) =>
     db.prepare('SELECT * FROM secret_access WHERE id=? AND tenant=?').get(id.parse(r.params).id, tenant) ??
     fail(404, 'This request is not in this workspace')
-  // item_docs is sparse. Every edit/restore archives one row in item_versions.
-  const previewQuery = `SELECT i.id,i.title,i.username,i.envelope,m.category,
-    1+(SELECT COUNT(*) FROM item_versions v WHERE v.item=i.id) AS version
-    FROM items i LEFT JOIN item_meta m ON m.item=i.id WHERE i.tenant=?`
-  function preview(tenant: string, i: Row) {
-    const release_rules = releaseRuleView(tenant, i.id)
-    const signing_document = holdsSigningKey(broker.open(String(i.envelope), String(i.id)))
+  // This projection is only a display hint. Older writers also fire the
+  // triggers, including on replacement. Never trust the hint at authorization.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS item_derived_state(
+      item TEXT PRIMARY KEY, has_signing_doc INTEGER NOT NULL CHECK(has_signing_doc IN (0,1)));
+    CREATE TRIGGER IF NOT EXISTS op_item_insert AFTER INSERT ON items BEGIN
+      DELETE FROM item_derived_state WHERE item=NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS op_item_delete AFTER DELETE ON items BEGIN
+      DELETE FROM item_derived_state WHERE item=OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS op_item_changed AFTER UPDATE OF id,envelope ON items
+    WHEN OLD.envelope IS NOT NEW.envelope OR OLD.id IS NOT NEW.id BEGIN
+      DELETE FROM item_derived_state WHERE item IN (OLD.id,NEW.id);
+    END;
+  `)
+  const project = db.prepare('INSERT OR REPLACE INTO item_derived_state VALUES (?,?)')
+  function indexValue(item: string, value: unknown) {
+    project.run(item, Number(holdsSigningKey(value)))
+  }
+  // Reads the indexed history tail. item_docs is sparse and cannot be used here.
+  const previewQuery = `SELECT i.id,i.title,i.username,m.category,r.item AS restricted,
+    1+COALESCE((SELECT v.version FROM item_versions v WHERE v.item=i.id
+      ORDER BY v.version DESC LIMIT 1),0) AS version,
+    d.has_signing_doc, CASE WHEN d.item IS NULL THEN i.envelope END AS missing
+    FROM items i LEFT JOIN item_meta m ON m.item=i.id
+    LEFT JOIN item_derived_state d ON d.item=i.id
+    LEFT JOIN item_release_rules r ON r.item=i.id WHERE i.tenant=?`
+  const fill = db.prepare(`INSERT OR IGNORE INTO item_derived_state
+    SELECT id,? FROM items WHERE id=? AND tenant=? AND envelope=?`)
+  function preview(tenant: string, i: Row, signing_document: boolean) {
+    const release_rules = i.restricted == null ? null : releaseRuleView(tenant, i.id)
     return {
       id: String(i.id), title: String(i.title), username: String(i.username),
       version: Number(i.version),
@@ -530,21 +555,40 @@ export function secretAccess(
       release_rules,
     }
   }
+  function listItems(tenant: string) {
+    const rows = db.prepare(previewQuery + ' ORDER BY i.title,i.id').all(tenant)
+    const missing: {id: string; envelope: string; flag: number}[] = []
+    const items = rows.map(i => {
+      if (i.has_signing_doc != null) return preview(tenant, i, i.has_signing_doc === 1)
+      const id = String(i.id)
+      const envelope = String(i.missing)
+      const signing = holdsSigningKey(broker.open(envelope, id))
+      missing.push({id, envelope, flag: Number(signing)})
+      return preview(tenant, i, signing)
+    })
+    // Decrypt outside the writer lock. The ciphertext predicate prevents stale
+    // backfill if another broker changed an item in the meantime.
+    if (missing.length) tx(() => {
+      for (const m of missing) fill.run(m.flag, m.id, tenant, m.envelope)
+    })
+    return items
+  }
   const list = (tenant: string) => ({
     requests: db
       .prepare('SELECT * FROM secret_access WHERE tenant=? ORDER BY created DESC LIMIT 100')
       .all(tenant)
       .map(view),
     rules: db.prepare('SELECT * FROM secret_rules WHERE tenant=? ORDER BY created').all(tenant).map(ruleView),
-    items: db.prepare(previewQuery + ' ORDER BY i.title,i.id').all(tenant).map(i => preview(tenant, i)),
+    items: listItems(tenant),
   })
   const expectedItem = {
     expected_version: z.number().int().positive().safe(),
     expected_category: z.string().min(1).max(64),
   }
   function reviewedItem(tenant: string, id: string, expected: { expected_version: number; expected_category: string }) {
-    const item = db.prepare(previewQuery + ' AND i.id=?').get(tenant, id) ?? fail(404, 'Item unavailable')
-    const seen = preview(tenant, item)
+    const item = itemOf(tenant, id) ?? fail(404, 'Item unavailable')
+    const row = db.prepare(previewQuery + ' AND i.id=?').get(tenant, id) ?? fail(404, 'Item unavailable')
+    const seen = preview(tenant, row, holdsSigningKey(broker.open(String(item.envelope), id)))
     if (seen.version !== expected.expected_version || seen.category !== expected.expected_category)
       fail(409, 'This item changed since you selected it. Reload and choose the item again.')
     return item
@@ -796,6 +840,7 @@ export function secretAccess(
   return {
     // Whether an item is under release signing rules, so that no other way of using it is opened.
     endGrants,
+    indexValue,
     restricted: (item: string) => !!releaseRules(item),
     holdsSigningKey,
     // The requests waiting for this owner, for the Approvals list and its count.

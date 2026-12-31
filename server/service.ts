@@ -1200,7 +1200,7 @@ function createService(
       item =
         get('SELECT id,title,username,updated FROM items WHERE tenant=? AND id=?', s.tenant, id(r)) ??
         fail(404, 'Item unavailable in this workspace')
-    const version = Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', item.id)?.n ?? 0) + 1
+    const version = itemVersion(item.id)
     const doc = itemDocs.visible(item.id, version)
     return { ...item, version, category: itemDocs.category(item.id), tags: doc.tags, fields: doc.fields, secret_fields: itemDocs.secretLabels(item.id, version) }
   })
@@ -1266,6 +1266,7 @@ function createService(
         seal(b.value, key),
         now(),
       )
+      keyAccess.indexValue(key, b.value)
       if (b.category) itemDocs.setCategory(key, b.category as Category)
       if (b.tags?.length || b.fields?.length) itemDocs.write(key, 1, { tags: b.tags ?? [], fields: b.fields ?? [] })
       event(s.tenant, 'Vault item created', key)
@@ -1277,10 +1278,8 @@ function createService(
   db.exec(
     'CREATE TABLE IF NOT EXISTS item_versions(item TEXT NOT NULL, version INTEGER NOT NULL, title TEXT, username TEXT, envelope TEXT NOT NULL, actor TEXT, at INTEGER NOT NULL, PRIMARY KEY(item,version))',
   )
-  const itemVersionOf = (key: string) =>
-    1 + Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', key)?.n ?? 0)
-  const itemVersion = (key: string) =>
-    1 + Number(get('SELECT COUNT(*) AS n FROM item_versions WHERE item=?', key)?.n ?? 0)
+  const tailVersion = db.prepare('SELECT version FROM item_versions WHERE item=? ORDER BY version DESC LIMIT 1')
+  const itemVersion = (key: string) => 1 + Number(tailVersion.get(key)?.version ?? 0)
   api.post('/admin/items/:id', async (r) => {
     const s = session(r),
       b = z
@@ -1348,12 +1347,25 @@ function createService(
         ).changes
       )
         fail(404, 'Item unavailable')
+      // Compare inside the write transaction. No durable fingerprint of a secret.
+      const changedValue = b.value !== undefined && b.value !== open(item.envelope, key)
+      if (b.value !== undefined) keyAccess.indexValue(key, b.value)
+      const changedCategory = b.category !== undefined && b.category !== itemDocs.category(key)
+      let changedFields = false
       if (b.tags !== undefined || b.fields !== undefined) {
         const was = itemDocs.read(key, version, true)
+        if (b.fields !== undefined) {
+          const prior = was.fields.filter(f => f.secret)
+          const next = b.fields.filter(f => f.secret)
+          changedFields = prior.length !== next.length ||
+            prior.some((f, i) => f.label !== next[i].label || f.value !== next[i].value)
+        }
         itemDocs.write(key, version + 1, { tags: b.tags ?? was.tags, fields: b.fields ?? was.fields })
       }
       if (b.category !== undefined) itemDocs.setCategory(key, b.category)
-      keyAccess.endGrants(s.tenant, key)
+      if (changedCategory || changedValue || changedFields ||
+          (b.username !== undefined && b.username !== item.username))
+        keyAccess.endGrants(s.tenant, key)
       // Which fields changed is recorded, never their values.
       event(
         s.tenant,
@@ -1368,7 +1380,7 @@ function createService(
     const s = session(r),
       item = get('SELECT id,title,username,updated FROM items WHERE id=? AND tenant=?', id(r), s.tenant) ?? fail(404, 'Item unavailable')
     const kept = all('SELECT version,title,username,actor,at FROM item_versions WHERE item=? ORDER BY version DESC', item.id)
-    return [{ version: kept.length + 1, title: item.title, username: item.username, at: item.updated, current: true }, ...kept]
+    return [{ version: itemVersion(item.id), title: item.title, username: item.username, at: item.updated, current: true }, ...kept]
   })
   // Restoring makes an earlier value the current one as a new version, so the value it replaces stays restorable too.
   api.post('/admin/items/:id/restore', async (r) => {
@@ -1390,10 +1402,12 @@ function createService(
       run('INSERT INTO item_versions VALUES(?,?,?,?,?,?,?)', key, current, item.title, item.username, item.envelope, profileId(s), now())
       if (!run('UPDATE items SET title=?,username=?,envelope=?,updated=? WHERE id=? AND tenant=?', old.title, old.username, old.envelope, now(), key, s.tenant).changes)
         fail(404, 'Item unavailable')
+      const restored = open(old.envelope, key)
+      keyAccess.indexValue(key, restored)
       itemDocs.write(key, current + 1, itemDocs.read(key, b.version, true))
       // Categories are not versioned: an earlier value that is no signing document does not keep that label. Refusing
       // instead would leave a signing key, which keeps its category, unable to return to any earlier value.
-      if (itemDocs.category(key) === 'release_signing_key' && !keyAccess.holdsSigningKey(open(old.envelope, key)))
+      if (itemDocs.category(key) === 'release_signing_key' && !keyAccess.holdsSigningKey(restored))
         itemDocs.setCategory(key, 'password')
       keyAccess.endGrants(s.tenant, key)
       event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
@@ -1409,7 +1423,7 @@ function createService(
     if (s.role !== 'owner' && (keyAccess.restricted(item.id) || keyAccess.holdsSigningKey(value)))
       fail(403, 'Owner required for a release signing key')
     event(s.tenant, 'Vault item revealed', item.id)
-    const version = itemVersionOf(item.id)
+    const version = itemVersion(item.id)
     return { value, fields: itemDocs.read(item.id, version, true).fields }
   })
   api.delete('/admin/items/:id', async (r) => {

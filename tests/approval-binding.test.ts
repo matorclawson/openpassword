@@ -129,6 +129,16 @@ test('approval pins preview, rejects stale changes and revokes on restore, with 
   assert.equal(db.prepare('SELECT count(*) n FROM secret_approvers').get()!.n, 0)
   const success = await approve({ expected_version: 2, expected_category: 'api_credentials' })
   assert.equal(success.statusCode, 200, success.body)
+  const edit = async (expected_version: number, changes: object) => {
+    const result = await post(change, { expected_version, ...changes })
+    assert.equal(result.statusCode, 200, result.body)
+  }
+  await edit(2, { title: 'Renamed', tags: ['production'] })
+  await edit(3, {
+    value: 'synthetic-v1',
+    fields: [{ label: 'Region', value: 'EU', secret: false }],
+  })
+  assert.equal(db.prepare('SELECT state FROM secret_access WHERE id=?').get(id)!.state, 'approved')
   const stale = { access_id: id, expected_version: 1, expected_category: 'password' }
   const rules = '/admin/secret-items/' + item + '/rules'
   assert.equal((await post(rules, stale, 'PUT')).statusCode, 409)
@@ -141,7 +151,7 @@ test('approval pins preview, rejects stale changes and revokes on restore, with 
 
   assert.equal(db.prepare('SELECT count(*) n FROM secret_rules').get()!.n, 1)
   assert.equal(
-    (await post(change + '/restore', { expected_version: 2, version: 1 })).statusCode,
+    (await post(change + '/restore', { expected_version: 4, version: 1 })).statusCode,
     200,
   )
   assert.equal(db.prepare('SELECT count(*) n FROM secret_rules').get()!.n, 0)
@@ -152,12 +162,85 @@ test('approval pins preview, rejects stale changes and revokes on restore, with 
   assert.ok(!denied.body.includes('synthetic-v1'))
   const latest = (await api.inject({ url: '/admin/secret-access', headers: { cookie } })).json()
     .items[0]
-  const current = { access_id: id, expected_version: 3, expected_category: latest.category }
+  const current = { access_id: id, expected_version: 5, expected_category: latest.category }
   assert.equal(
     (await post('/admin/secret-rules', { ...current, item_id: item, name: 'test', hours: 1 }))
       .statusCode,
     200,
   )
-  assert.equal((await post(rules, current, 'PUT')).statusCode, 200)
+  await edit(5, { fields: [{ label: 'Token', value: 'private', secret: true }] })
   assert.equal(db.prepare('SELECT count(*) n FROM secret_rules').get()!.n, 0)
+  const grant = async (expected_version: number) => {
+    const res = await post('/admin/secret-rules', {
+      ...current,
+      expected_version,
+      item_id: item,
+      name: 'test',
+      hours: 1,
+    })
+    assert.equal(res.statusCode, 200, res.body)
+  }
+  for (const [version, changes] of [
+    [6, { username: 'new-user' }],
+    [7, { value: 'rotated' }],
+    [8, { category: 'password' }],
+  ] as const) {
+    await grant(version)
+    await edit(version, changes)
+    assert.equal(db.prepare('SELECT count(*) n FROM secret_rules').get()!.n, 0)
+  }
+  const final = { access_id: id, expected_version: 9, expected_category: 'password' }
+  assert.equal((await post(rules, final, 'PUT')).statusCode, 200)
+  assert.equal(db.prepare('SELECT count(*) n FROM secret_rules').get()!.n, 0)
+})
+
+test('old writer invalidates signing projection, including edits without item_docs', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-projection-'))
+  const api = service(dir, 'http://localhost:4141')
+  const db = new DatabaseSync(join(dir, 'vault.sqlite'))
+  t.after(async () => {
+    db.close()
+    await api.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const login = await api.inject({
+    method: 'POST',
+    url: '/admin/login',
+    payload: { token: readFileSync(join(dir, 'operator.token'), 'utf8') },
+  })
+  const headers = { cookie: String(login.headers['set-cookie']).split(';')[0] }
+  const item = (
+    await api.inject({
+      method: 'POST',
+      url: '/admin/items',
+      headers,
+      payload: { title: 'Example', username: '', value: 'initial' },
+    })
+  ).json().id
+  const list = async () =>
+    (await api.inject({ url: '/admin/secret-access', headers })).json().items[0]
+  const flag = () =>
+    db.prepare('SELECT has_signing_doc FROM item_derived_state WHERE item=?').get(item)
+      ?.has_signing_doc
+  assert.equal(flag(), 0)
+  const { envelope } = await import('../server/store.ts')
+  const codec = envelope(Buffer.from(readFileSync(join(dir, 'master.key'), 'utf8').trim(), 'hex'))
+  const sealed = codec.seal(JSON.stringify({ schema: 'openpassword.release-signing/1' }), item)
+  db.exec('BEGIN IMMEDIATE')
+  db.prepare(
+    'INSERT INTO item_versions SELECT id,1,title,username,envelope,?,updated FROM items WHERE id=?',
+  ).run('legacy', item)
+  db.prepare('UPDATE items SET envelope=? WHERE id=?').run(sealed, item)
+  db.exec('COMMIT')
+  assert.equal(flag(), undefined)
+  const seen = await list()
+  assert.equal(seen.version, 2)
+  assert.equal(seen.category, 'release_signing_key')
+  assert.equal(flag(), 1)
+  db.exec(
+    "CREATE TRIGGER block_rewrite BEFORE INSERT ON item_derived_state BEGIN SELECT RAISE(ABORT,'unexpected rebuild'); END",
+  )
+  assert.deepEqual(await list(), seen)
+  db.prepare('DELETE FROM items WHERE id=?').run(item)
+  assert.equal(flag(), undefined)
 })

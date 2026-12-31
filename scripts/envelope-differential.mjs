@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { DatabaseSync } from 'node:sqlite'
+import { itemFields } from '../server/item-fields.ts'
 import { envelope } from '../server/store.ts'
 const count = Number(process.argv[2] ?? 100000)
 assert(Number.isSafeInteger(count) && count > 0 && count <= 1000000)
@@ -69,10 +71,51 @@ try {
       )
     }
   }
+  // Keep the original corpus sequence stable. Test mutations separately.
+  const mutations = Math.min(count, 128)
+  const db = new DatabaseSync(join(dir, 'store', 'vault.sqlite'))
+  try {
+    const docs = itemFields(db, codec.seal, codec.open)
+    const fields = (n) => [
+      {
+        label: 'test',
+        secret: true,
+        value: JSON.stringify(vector(n)) + '\u2028\u2029' + String.fromCharCode(0xdead),
+      },
+    ]
+    const pairs = Array.from({ length: mutations }, (_, i) => [fields(i), fields(i + 1)])
+    const body = pairs.map(([before, edited], i) => {
+      docs.write('mut-' + i, 1, { tags: ['test'], fields: before })
+      return codec.seal(edited, 'mut-' + i + '/edit')
+    })
+    assert.equal((await exchange({ op: 'edit_restore_docs', body })).edited, mutations)
+    for (const [i, [before, edited]] of pairs.entries()) {
+      const id = 'mut-' + i
+      for (const [version, expected] of [
+        [1, before],
+        [2, edited],
+        [3, before],
+      ]) {
+        assert.deepEqual(docs.read(id, version, true), { tags: ['test'], fields: expected })
+        const row = db
+          .prepare('SELECT secret FROM item_docs WHERE item=? AND version=?')
+          .get(id, version)
+        assert.throws(() => codec.open(row.secret, id + '/fields/' + (version + 1)))
+      }
+    }
+  } finally {
+    db.close()
+  }
   child.stdin.end()
   assert.equal((await done)[0], 0)
   console.log(
-    JSON.stringify({ vectors: count, seed: '3ea9', node: process.version, mismatches: 0 }),
+    JSON.stringify({
+      vectors: count,
+      mutations,
+      seed: '3ea9',
+      node: process.version,
+      mismatches: 0,
+    }),
   )
 } finally {
   if (child.exitCode === null) child.kill()
