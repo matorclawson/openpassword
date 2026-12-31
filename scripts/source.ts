@@ -7,6 +7,11 @@ const inputs = [
   'public/appearance.js',
   'server/dostoevsky/index.js',
   'deploy/edge/Caddyfile',
+  'deploy/systemd/ac.zeo.openpassword.custody.socket',
+  '.gitattributes',
+  'GLOSSARY.md',
+  'ROUTES.md',
+  'examples/harnesses/python/.gitignore',
   'native/Cargo.lock',
   'README.md',
   'CHANGELOG.md',
@@ -47,6 +52,7 @@ function collect(dir: string) {
 }
 for (const dir of [
   'native',
+  'keeper',
   'app',
   'server',
   'packages',
