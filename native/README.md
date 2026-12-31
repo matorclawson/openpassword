@@ -70,3 +70,11 @@ done
 ```
 
 Each run starts its own loopback gateway and verifies event bytes and offsets. The arrays give p50, p95 and p99 in microseconds. Paced mode waits for delivery before the next publish. Stream mode allows subscriber backlog. Use a quiet runner, reverse the order of builds, and preserve raw output. See [iteration 4](../docs/native-review-4.md) for measurements and the offline capability verifier's trust assumptions.
+
+### Batch comparison and release witness
+
+The vendored gateway adds a separate value-only GET route at `/dostoevsky/client/v1/read-batch`. Supply topic, partition, offset, limit (1 to 256), and optional wait_ms (0 to 30000). Each frame contains a big-endian signed 64-bit offset, big-endian unsigned 32-bit payload size and the payload. The response has a Dostoevsky-Count header. Empty polls return 204. Only the first read waits. The response body is capped at 4 MiB. Use the original single read for larger individual records and for keys, IDs or timestamps. Upstream or preserve this extension when updating vendor/server. Run the existing benchmark with `batch` as the mode and compare with `stream` against the same binary.
+
+The experimental Rust CLI accepts `release-witness SCOPE.json CHALLENGE FILE EXPECTED_SHA256` with an independent operator's Ed25519 PKCS#8 PEM on a private pipe. Obtain the expected SHA-256 and scope from a trusted release process independent of the console. Scope contains workspace, item, version, origin and the two 32-byte arrays host and agent. Use `node scripts/witness-check.mjs` after a debug CLI build for a disposable example. This emits an operator proof. It neither contacts the broker nor signs the release with the vault key. Read [iteration 5](../docs/native-review-5.md) before integration.
+
+For preloaded benchmarks use `drain` or `drain-batch`. Both start their reader after publishing every record. Compare `reader_us_including_warmup` across those two modes, which use zero warmup. For online delivery compare `stream` and `batch`. The poll count includes any response containing at least one measured record. `events_per_poll` counts only measured records in its numerator.

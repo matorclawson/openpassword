@@ -1,7 +1,7 @@
 // Approvals: everything that waits for the owner's yes or no.
 import type { ReactNode } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import type { DepositView } from '../approval-views'
+import type { DepositView } from '../../contracts/console/approval-views'
 import { describeAction } from '../action-words'
 import { requestAnchor } from '../activity-names'
 import { request } from '../console/api'

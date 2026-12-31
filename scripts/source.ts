@@ -19,6 +19,7 @@ const inputs = [
   'tsconfig.json',
   'tsconfig.app.json',
   'tsconfig.server.json',
+  'tsconfig.webhost.json',
   'next-env.d.ts',
   'next.config.ts',
   'postcss.config.mjs',

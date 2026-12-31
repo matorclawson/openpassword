@@ -102,4 +102,33 @@ test('approval pages bound cold work, keep duplicate titles and authenticate con
     ).json().items[0].id,
     'item102',
   )
+
+  const sparse = await get('&category=api_credentials', tag)
+  assert.deepEqual(
+    sparse.json().items.map((item: { id: string }) => item.id),
+    ['item000'],
+  )
+  assert.equal((await get('&category=api_credentials', sparse.json().tag)).statusCode, 304)
+  assert.equal((await get('&category=ssh_key', sparse.json().tag)).statusCode, 200)
+  const signer = JSON.stringify({ schema: 'openpassword.release-signing/1' })
+  for (let n = 0; n < 130; n++) {
+    const id = 'legacy' + String(n).padStart(3, '0')
+    insert.run(id, tenant, 'Legacy ' + id, '', seal(n === 129 ? signer : 'test', id), 0)
+  }
+  const scoped = '&category=release_signing_key&prefix=Legacy'
+  for (let n = 1; n <= 2; n++) {
+    const progress = await get(scoped)
+    assert.equal(progress.json().indexing, true)
+    assert.equal(progress.headers.etag, undefined)
+    assert.equal(flags(), 103 + 64 * n)
+  }
+  const result = await get(scoped)
+  assert.equal(result.json().items[0].id, 'legacy129')
+  assert.equal(result.json().next, null)
+  db.prepare("UPDATE items SET envelope=? WHERE id='legacy129'").run(seal('ordinary', 'legacy129'))
+  assert.deepEqual((await get(scoped, result.json().tag)).json().items, [])
+  const page1 = (await get('&category=password')).json()
+  const page2 = (await get('&category=password&after=' + page1.next)).json()
+  assert.equal(new Set([...page1.items, ...page2.items].map((x) => x.id)).size, 100)
+  assert.equal((await get('&category=bogus')).statusCode, 422)
 })

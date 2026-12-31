@@ -456,7 +456,7 @@ export function hosts(
       )
       .get(id)
     if (!row) deny()
-    if (verified.get(r) === id) return row
+    if (verified.get(r) === id && (!row.revoked || removedOk)) return row
     if (
       rest.length ||
       !/^\d{13}$/.test(time) ||

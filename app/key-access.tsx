@@ -2,7 +2,11 @@
 // Keys that agents ask for by name: what waits for the owner, what is out now, and the standing rules. The list reads
 // itself again every few seconds while the page is visible, so a request appears without a reload.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from './approval-views'
+import type {
+  ReleaseRuleView,
+  SecretAccessView,
+  SecretRuleView,
+} from '../contracts/console/approval-views'
 
 type Request = (path: string, body?: unknown, method?: string, etag?: string) => Promise<any>
 type Listing = {
@@ -49,6 +53,8 @@ function ItemPicker({
   const [selected, select] = useState('')
   const [prefix, search] = useState('')
   const [pages, navigate] = useState([''])
+  const [choices, setChoices] = useState<string[]>([])
+  const [indexing, progress] = useState(false)
   const [result, show] = useState<{ items: Listing['items']; next: string | null }>()
   const [error, problem] = useState('')
   const after = pages[pages.length - 1]
@@ -56,15 +62,28 @@ function ItemPicker({
     let closed = false,
       busy = false,
       tag: string | undefined
+    let resume: ReturnType<typeof setTimeout> | undefined
     show(undefined)
+    progress(false)
     problem('')
-    const path = 'admin/secret-access?' + new URLSearchParams({ view: 'items', prefix, after })
+    const path =
+      'admin/secret-access?' +
+      new URLSearchParams({ view: 'items', prefix, after, ...(category ? { category } : {}) })
     async function update() {
       if (busy || document.hidden) return
       busy = true
       try {
         const next = await request(path, undefined, 'GET', tag)
         if (!closed && next) {
+          setChoices(next.categories)
+          progress(!!next.indexing)
+          if (next.indexing) {
+            show(undefined)
+            tag = undefined
+            clearTimeout(resume)
+            resume = setTimeout(update, 60)
+            return
+          }
           tag = next.tag
           show(next)
           problem('')
@@ -83,15 +102,15 @@ function ItemPicker({
     const poll = setInterval(update, refreshMs)
     return () => {
       closed = true
+      clearTimeout(resume)
       clearTimeout(start)
       clearInterval(poll)
     }
-  }, [request, prefix, after])
+  }, [request, prefix, after, category])
   const items = result?.items ?? []
   function turn(to: string[]) {
     navigate(to)
     select('')
-    filter('')
     show(undefined)
   }
   const eligible = items.filter(
@@ -123,6 +142,7 @@ function ItemPicker({
         />
       </label>
       {error && <small role="alert">{error}</small>}
+      {indexing && <small role="status">Checking older vault items…</small>}
       {pages.length > 1 && (
         <button type="button" onClick={() => turn(pages.slice(0, -1))}>
           Previous items
@@ -134,16 +154,16 @@ function ItemPicker({
         </button>
       )}
       <label>
-        Category on this page
+        Category
         <select
           value={category}
           onChange={(e) => {
             filter(e.target.value)
-            select('')
+            turn([''])
           }}
         >
           <option value="">All categories</option>
-          {[...new Set([...eligible.map((i) => i.category), category])]
+          {[...new Set([...choices.filter((c) => !login || c !== 'release_signing_key'), category])]
             .filter(Boolean)
             .sort()
             .map((c) => (

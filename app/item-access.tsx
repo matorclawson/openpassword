@@ -3,7 +3,7 @@
 // access. The owner's other views of key requests (the approvals queue) are unchanged; this is where access is granted.
 import { useCallback, useEffect, useState } from 'react'
 import { askName, lengths, quickGrants, quickHours } from './item-access-names'
-import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from './approval-views'
+import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from '../contracts/console/approval-views'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {

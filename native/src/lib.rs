@@ -2,6 +2,7 @@
 //! never round-trip through a sorted map or a floating-point serializer.
 pub mod admission;
 pub mod custody;
+mod extensions;
 pub mod capability;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::{

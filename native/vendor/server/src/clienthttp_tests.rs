@@ -137,6 +137,11 @@ fn protocol() {
         .get("Dostoevsky-Time")
         .is_some_and(|t| t.ends_with('Z') && t.len() >= 20));
     assert_eq!(w.body, b"");
+    let batch = "read-batch?topic=jobs&partition=0&offset=0&limit=";
+    for bad in ["0","257","-1","x"] {check(api,"GET",&format!("{batch}{bad}"),b"",400);}
+    let one = check(api, "GET", &format!("{batch}256"), b"", 200);
+    assert_eq!(one.body, [0u8;12]);
+    assert_eq!(one.get("Dostoevsky-Count"),Some("1"));
     check(api, "GET", &format!("{read}9007199254740993"), b"", 204);
     check(api, "GET", &format!("{read}1&wait_ms=10"), b"", 204);
     check(api, "GET", &format!("{read}-1"), b"", 400);

@@ -35,12 +35,15 @@ fn main() {
         .map(|n| n.parse::<usize>().unwrap())
         .unwrap_or(3000);
     assert!((1..=100000).contains(&count));
+    let mode = std::env::args().nth(3).unwrap_or("stream".into());
+    let batch = matches!(mode.as_str(), "batch" | "drain-batch");
+    let drain = matches!(mode.as_str(), "drain" | "drain-batch");
     let paced = match std::env::args().nth(3).as_deref() {
-        None | Some("stream") => false,
+        None | Some("stream" | "batch" | "drain" | "drain-batch") => false,
         Some("paced") => true,
-        _ => panic!("choose stream or paced"),
+        _ => panic!("choose stream, batch, paced, drain or drain-batch"),
     };
-    let warmup = 100;
+    let warmup = if drain { 0 } else { 100 };
     let mut bytes = [0; 32];
     SystemRandom::new().fill(&mut bytes).unwrap();
     let token: String = bytes.iter().map(|x| format!("{x:02x}")).collect();
@@ -81,32 +84,69 @@ fn main() {
     // Paced trials wait for the subscriber before sending the next event.
     // Stream trials include subscriber backlog in end-to-end latency.
     let (sent, received) = std::sync::mpsc::sync_channel(0);
-    let reads = std::thread::scope(|scope| {
+    let (ready, start_read) = std::sync::mpsc::channel();
+    let (reads, polls, largest, reader_us) = std::thread::scope(|scope| {
         let token_ref = &token;
         let base_ref = &base;
         let thread = scope.spawn(move || {
             let (token, base) = (token_ref, base_ref);
+            if drain {
+                start_read.recv().unwrap();
+            }
+            let begin = Instant::now();
             let mut seen = vec![];
-            for i in 0..count + warmup {
+            let (mut i, mut polls, mut largest) = (0, 0, 0);
+            while i < count + warmup {
+                let route = if batch { "read-batch" } else { "read" };
+                let size = if batch { "&limit=256" } else { "" };
                 let resp = reader
                     .get(format!(
-                        "{base}/read?topic=events&partition=0&offset={i}&wait_ms=10000"
+                        "{base}/{route}?topic=events&partition=0&offset={i}&wait_ms=10000{size}"
                     ))
                     .bearer_auth(token)
                     .header(CONTENT_TYPE, "application/octet-stream")
                     .send()
                     .unwrap();
                 assert_eq!(resp.status(), 200);
-                assert_eq!(resp.headers()["Dostoevsky-Offset"], i.to_string());
-                assert_eq!(resp.bytes().unwrap().as_ref(), payload(i).as_bytes());
-                if i >= warmup {
-                    seen.push(now.elapsed().as_micros())
+                let n = if batch {
+                    resp.headers()["Dostoevsky-Count"]
+                        .to_str()
+                        .unwrap()
+                        .parse::<usize>()
+                        .unwrap()
+                } else {
+                    assert_eq!(resp.headers()["Dostoevsky-Offset"], i.to_string());
+                    1
+                };
+                assert!((1..=256).contains(&n) && i + n <= count + warmup);
+                if i + n > warmup {
+                    polls += 1;
+                    largest = largest.max(n.min(i + n - warmup));
                 }
-                if paced {
-                    sent.send(()).unwrap()
+                let bytes = resp.bytes().unwrap();
+                let mut rest = bytes.as_ref();
+                for _ in 0..n {
+                    let len = if batch {
+                        assert_eq!(rest[..8], (i as i64).to_be_bytes());
+                        let len = u32::from_be_bytes(rest[8..12].try_into().unwrap());
+                        rest = &rest[12..];
+                        len as usize
+                    } else {
+                        rest.len()
+                    };
+                    assert_eq!(&rest[..len], payload(i).as_bytes());
+                    rest = &rest[len..];
+                    if i >= warmup {
+                        seen.push(now.elapsed().as_micros())
+                    }
+                    if paced {
+                        sent.send(()).unwrap()
+                    }
+                    i += 1;
                 }
+                assert!(rest.is_empty());
             }
-            seen
+            (seen, polls, largest, begin.elapsed().as_micros())
         });
         for i in 0..count + warmup {
             let t = now.elapsed().as_micros();
@@ -132,6 +172,9 @@ fn main() {
                 received.recv().unwrap()
             }
         }
+        if drain {
+            ready.send(()).unwrap();
+        }
         thread.join().unwrap()
     });
     let elapsed = now.elapsed().as_micros() - starts[0];
@@ -142,6 +185,6 @@ fn main() {
         .collect();
     println!(
         "{}",
-        serde_json::json!({"mode":if paced {"paced"} else {"stream"},"count":count,"warmup":warmup,"events_per_second":count as u128*1000000/elapsed,"publish_us":quantiles(publish),"delivery_us":quantiles(delivery)})
+        serde_json::json!({"polls":polls,"events_per_poll":count as f64/polls as f64,"max_batch":largest,"mode":mode,"reader_us_including_warmup":reader_us,"count":count,"warmup":warmup,"events_per_second":count as u128*1000000/elapsed,"publish_us":quantiles(publish),"delivery_us":quantiles(delivery)})
     );
 }

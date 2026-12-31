@@ -82,7 +82,45 @@ fn valid_id(s: &str) -> bool {
 }
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [command, scope_path, challenge, artifact, expected] = args.as_slice() {
+        if command == "release-witness" {
+            // Read the independently reviewed scope locally, never from the broker.
+            let mut scope_bytes = Vec::new();
+            std::fs::File::open(scope_path)?
+                .take(8193)
+                .read_to_end(&mut scope_bytes)?;
+            if scope_bytes.len() > 8192 || URL_SAFE_NO_PAD.decode(challenge)?.len() != 32 {
+                return Err("invalid scope".into());
+            }
+            let scope: openpassword_core::capability::WitnessScope =
+                serde_json::from_slice(&scope_bytes)?;
+            let mut data = Vec::new();
+            std::fs::File::open(artifact)?
+                .take(8 * 1024 * 1024 + 1)
+                .read_to_end(&mut data)?;
+            if data.is_empty() || data.len() > 8 * 1024 * 1024 {
+                return Err("artifact length".into());
+            }
+            let digest: [u8; 32] = digest(&SHA256, &data).as_ref().try_into()?;
+            let hex = digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            if expected != &hex {
+                return Err("artifact mismatch".into());
+            }
+            let statement = scope.statement(challenge, &digest);
+            let signature = agent()?.sign(&statement);
+            println!(
+                "{}",
+                json!({"scope":scope,"challenge":challenge,"sha256":hex,
+                "witness_signature":URL_SAFE_NO_PAD.encode(signature.as_ref())})
+            );
+            return Ok(());
+        }
+    }
     if args.is_empty() || args == ["--help"] {
+        println!("Experimental offline witness: openpassword release-witness TRUSTED_SCOPE.json CHALLENGE FILE EXPECTED_SHA256 (independent operator PKCS#8 PEM on stdin)");
         println!("openpassword status ORIGIN REQUEST_ID\nopenpassword request ORIGIN AGENT NAME HOURS PURPOSE\nSupply the agent PKCS#8 PEM on stdin and set OPENPASSWORD_HOST_SOCKET. No secret values are returned.");
         return Ok(());
     }

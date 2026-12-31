@@ -791,3 +791,9 @@ An authenticated owner can use these GET views of `/admin/secret-access`.
 - The default combined view now returns only the first item page and `next`. Consumers that used the full item array must follow pages. Deploy the updated UI alongside the broker.
 
 Return the exact tag for that view and query as `If-None-Match` to reuse the last successful result on 304. Tags convey no authority. Never reuse them across owner sessions. A tag changes on restart. The picker is a live view and a rename may move an item between pages. The approval write still validates the exact selection.
+
+### Category filtering
+
+Use `view=items&category=database` to search the tenant by effective category before taking a page. The response includes the vocabulary in `categories`. Omit category for all items. Keep the same category and prefix while following `next`. Changing either starts a new traversal.
+
+On legacy databases a response may carry `indexing: true`. It is intermediate, has no ETag and advances no cursor. Repeat the same request while the picker is visible. A single call resolves at most 64 unknowns. Stop retrying on an error. The ordinary unfiltered page still resolves at most 50. Discard a previous selection when its version or effective category changes.
