@@ -1353,6 +1353,7 @@ function createService(
         itemDocs.write(key, version + 1, { tags: b.tags ?? was.tags, fields: b.fields ?? was.fields })
       }
       if (b.category !== undefined) itemDocs.setCategory(key, b.category)
+      keyAccess.endGrants(s.tenant, key)
       // Which fields changed is recorded, never their values.
       event(
         s.tenant,
@@ -1394,6 +1395,7 @@ function createService(
       // instead would leave a signing key, which keeps its category, unable to return to any earlier value.
       if (itemDocs.category(key) === 'release_signing_key' && !keyAccess.holdsSigningKey(open(old.envelope, key)))
         itemDocs.setCategory(key, 'password')
+      keyAccess.endGrants(s.tenant, key)
       event(s.tenant, 'Vault item restored (version ' + b.version + ')', key)
       return { id: key, version: current + 1 }
     })

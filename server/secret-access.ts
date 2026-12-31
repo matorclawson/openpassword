@@ -117,6 +117,8 @@ export function secretAccess(
     CREATE INDEX IF NOT EXISTS secret_access_tenant ON secret_access(tenant,state);
     CREATE INDEX IF NOT EXISTS secret_access_purpose ON secret_access(host,key,agent,name,purpose);
     CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));
+    CREATE INDEX IF NOT EXISTS secret_access_by_item ON secret_access(item,state,expires);
+    CREATE INDEX IF NOT EXISTS secret_rules_by_item ON secret_rules(item);
     CREATE TABLE IF NOT EXISTS item_release_rules(item TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS secret_logins(access TEXT PRIMARY KEY);
@@ -368,9 +370,12 @@ export function secretAccess(
   })
   api.post('/v1/secrets/requests/:id/issue', async (r: FastifyRequest, reply: FastifyReply) => {
     const b = z.object({ delivery: z.enum(['command', 'file']) }).strict().parse(r.body)
-    const row = own(r)
+    const authenticated = own(r)
     reply.header('Cache-Control', 'no-store')
     return tx(() => {
+      // A committed edit may have revoked the grant since authentication.
+      const row = db.prepare('SELECT * FROM secret_access WHERE id=? AND host=? AND key=?')
+        .get(String(authenticated.id), String(authenticated.host), String(authenticated.key)) ?? fail(404, 'Request unavailable')
       if (broker.paused(String(row.tenant))) fail(423, 'Workspace dispatch paused')
       const rules = releaseRules(row.item)
       if (rules && row.delivered) fail(409, 'This approval was for one use and it has been used. Ask again')
@@ -414,9 +419,12 @@ export function secretAccess(
       .object({ content: z.string().min(4).regex(/^[A-Za-z0-9+/]+={0,2}$/) })
       .strict()
       .parse(r.body)
-    const row = own(r)
+    const authenticated = own(r)
     reply.header('Cache-Control', 'no-store')
     return tx(() => {
+      // A committed edit may have revoked the grant since authentication.
+      const row = db.prepare('SELECT * FROM secret_access WHERE id=? AND host=? AND key=?')
+        .get(String(authenticated.id), String(authenticated.host), String(authenticated.key)) ?? fail(404, 'Request unavailable')
       if (broker.paused(String(row.tenant))) fail(423, 'Workspace dispatch paused')
       const rules = releaseRules(row.item)
       if (row.delivered) fail(409, 'This approval was for one use and it has been used. Ask again')
@@ -506,38 +514,41 @@ export function secretAccess(
   const find = (r: FastifyRequest, tenant: string) =>
     db.prepare('SELECT * FROM secret_access WHERE id=? AND tenant=?').get(id.parse(r.params).id, tenant) ??
     fail(404, 'This request is not in this workspace')
+  // item_docs is sparse. Every edit/restore archives one row in item_versions.
+  const previewQuery = `SELECT i.id,i.title,i.username,i.envelope,m.category,
+    1+(SELECT COUNT(*) FROM item_versions v WHERE v.item=i.id) AS version
+    FROM items i LEFT JOIN item_meta m ON m.item=i.id WHERE i.tenant=?`
+  function preview(tenant: string, i: Row) {
+    const release_rules = releaseRuleView(tenant, i.id)
+    const signing_document = holdsSigningKey(broker.open(String(i.envelope), String(i.id)))
+    return {
+      id: String(i.id), title: String(i.title), username: String(i.username),
+      version: Number(i.version),
+      category: release_rules || signing_document ? 'release_signing_key'
+        : i.category === 'release_signing_key' ? 'password' : String(i.category ?? 'password'),
+      ...(signing_document ? { signing_document: true } : {}),
+      release_rules,
+    }
+  }
   const list = (tenant: string) => ({
     requests: db
       .prepare('SELECT * FROM secret_access WHERE tenant=? ORDER BY created DESC LIMIT 100')
       .all(tenant)
       .map(view),
     rules: db.prepare('SELECT * FROM secret_rules WHERE tenant=? ORDER BY created').all(tenant).map(ruleView),
-    items: db
-      .prepare(
-        'SELECT i.id,i.title,i.username,i.envelope,m.category FROM items i LEFT JOIN item_meta m ON m.item=i.id WHERE i.tenant=? ORDER BY i.title',
-      )
-      .all(tenant)
-      .map((i) => {
-        const release_rules = releaseRuleView(tenant, i.id)
-        // Signing rules and signing documents, however they were stored, outrank the stored label.
-        const value = broker.open(String(i.envelope), String(i.id))
-        const signing_document = holdsSigningKey(value)
-        const signingKey = !!release_rules || signing_document
-        return {
-          id: String(i.id),
-          title: String(i.title),
-          username: String(i.username),
-          // The stored signing key label alone says nothing: an earlier release let the value change under it.
-          category: signingKey
-            ? 'release_signing_key'
-            : i.category === 'release_signing_key'
-              ? 'password'
-              : String(i.category ?? 'password'),
-          ...(signing_document ? { signing_document: true } : {}),
-          release_rules,
-        }
-      }),
+    items: db.prepare(previewQuery + ' ORDER BY i.title,i.id').all(tenant).map(i => preview(tenant, i)),
   })
+  const expectedItem = {
+    expected_version: z.number().int().positive().safe(),
+    expected_category: z.string().min(1).max(64),
+  }
+  function reviewedItem(tenant: string, id: string, expected: { expected_version: number; expected_category: string }) {
+    const item = db.prepare(previewQuery + ' AND i.id=?').get(tenant, id) ?? fail(404, 'Item unavailable')
+    const seen = preview(tenant, item)
+    if (seen.version !== expected.expected_version || seen.category !== expected.expected_category)
+      fail(409, 'This item changed since you selected it. Reload and choose the item again.')
+    return item
+  }
   function releaseRuleView(tenant: string, item: unknown): ReleaseRuleView | null {
     const rules = releaseRules(item)
     if (!rules) return null
@@ -597,6 +608,7 @@ export function secretAccess(
       b = z
         .object({
           item_id: z.string().min(1).max(100),
+          ...expectedItem,
           hours,
           // What the owner was shown: the agent may ask again with another purpose or length while the page is open.
           shown_purpose: z.string().max(200),
@@ -612,7 +624,7 @@ export function secretAccess(
       if (row.purpose !== b.shown_purpose)
         fail(409, 'This is not the request you were shown. Reload the page')
       if (!hostOf(s.tenant, row.host)) fail(409, 'The computer that asked has been removed')
-      const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
+      const item = reviewedItem(s.tenant, b.item_id, b)
       const rules = releaseRules(b.item_id)
       const login = isLogin(row.id)
       if (login && !b.shown_login)
@@ -672,6 +684,7 @@ export function secretAccess(
         .object({
           access_id: z.string().uuid(),
           name: keyName,
+          ...expectedItem,
           item_id: z.string().min(1).max(100),
           hours,
           days: z.number().int().min(1).max(3650).optional(),
@@ -687,7 +700,7 @@ export function secretAccess(
           .prepare("SELECT * FROM secret_access WHERE id=? AND tenant=? AND state IN ('approved','revoked')")
           .get(b.access_id, s.tenant) ?? fail(404, 'Choose an agent you have approved before')
       if (!hostOf(s.tenant, from.host)) fail(409, 'That computer has been removed')
-      const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
+      const item = reviewedItem(s.tenant, b.item_id, b)
       if (b.login && !item.username) fail(409, 'This item has no username')
       if (releaseRules(b.item_id)) fail(409, 'This key asks every time: it cannot have a standing rule')
       // A rule is one per computer, agent key and name, across all items. Writing over it would move the name to this item
@@ -736,14 +749,13 @@ export function secretAccess(
   api.put('/admin/secret-items/:id/rules', async (r) => {
     const s = owner(r),
       item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
-      { access_id, signer } = z
-        .object({ access_id: z.string().uuid(), signer: z.boolean().default(false) })
+      { access_id, signer, ...expected } = z
+        .object({ ...expectedItem, access_id: z.string().uuid(), signer: z.boolean().default(false) })
         .strict()
         .parse(r.body)
     return tx(() => {
-      const held = itemOf(s.tenant, item) ?? fail(404, 'Item unavailable')
+      const held = reviewedItem(s.tenant, item, expected)
       if (signer) {
-        // An item's value cannot be edited, so what is checked here is what will be used.
         const checked = releaseSigner(broker.open(String(held.envelope), String(held.id)))
         if (typeof checked === 'string') fail(422, checked)
       }
@@ -783,6 +795,7 @@ export function secretAccess(
 
   return {
     // Whether an item is under release signing rules, so that no other way of using it is opened.
+    endGrants,
     restricted: (item: string) => !!releaseRules(item),
     holdsSigningKey,
     // The requests waiting for this owner, for the Approvals list and its count.

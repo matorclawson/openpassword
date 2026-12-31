@@ -55,6 +55,38 @@ fn run(home: &mut PathBuf, q: &Value) -> Option<Value> {
             let data = open(&fixture, "fixture", &std::fs::read_to_string(path).ok()?).ok()?;
             json!({"text":std::str::from_utf8(&data).ok()?})
         }
+        "write_doc" => {
+            let db = Connection::open(home.join("vault.sqlite")).ok()?;
+            db.execute_batch("CREATE TABLE IF NOT EXISTS item_docs(item TEXT NOT NULL,version INTEGER NOT NULL,tags TEXT NOT NULL,visible TEXT NOT NULL,secret TEXT NOT NULL,PRIMARY KEY(item,version))").ok()?;
+            let sealed = seal(&fixture, "fixture/fields/1", text?.as_bytes()).ok()?;
+            db.execute(
+                "INSERT INTO item_docs VALUES('fixture',1,?1,'[]',?2)",
+                [r#"["test"]"#, &sealed],
+            )
+            .ok()?;
+            json!({})
+        }
+        "read_doc" => {
+            let db = Connection::open(home.join("vault.sqlite")).ok()?;
+            let (version, tags, encrypted):(i64,String,String)=db.query_row("SELECT version,tags,secret FROM item_docs WHERE item='fixture' AND version<=2 ORDER BY version DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).ok()?;
+            let bytes = open(&fixture, &format!("fixture/fields/{version}"), &encrypted).ok()?;
+            json!({"text":std::str::from_utf8(&bytes).ok()?,"tag":serde_json::from_str::<Value>(&tags).ok()?[0]})
+        }
+        "roundtrip_batch" => {
+            let inputs = q["body"].as_array()?;
+            if inputs.len() > 256 {
+                return None;
+            }
+            let mut results = Vec::new();
+            for v in inputs {
+                let bytes = open(&fixture, "fuzz", v.as_str()?).ok()?;
+                results.push(json!([
+                    std::str::from_utf8(&bytes).ok()?,
+                    seal(&fixture, "fuzz", &bytes).ok()?
+                ]));
+            }
+            Value::Array(results)
+        }
         "hold_stage" => {
             let id = attempt("prove ");
             json!({"attempt":id,"stage":if text.is_none(){"open"}else if id.is_some(){"prove"}else{"wait"}})
@@ -78,9 +110,17 @@ fn main() {
                 run(&mut home, &q)
             }
         });
+        // Node readline also splits on Unicode line and paragraph separators.
+        let frame = match result {
+            Some(data) => json!({"ok":true,"result":data}),
+            None => json!({"ok":false,"message":"unsupported or failed fixture"}),
+        };
         println!(
             "{}",
-            json!({"ok":result.is_some(),"result":result,"message":"unsupported or failed fixture"})
+            frame
+                .to_string()
+                .replace('\u{2028}', "\\u2028")
+                .replace('\u{2029}', "\\u2029")
         );
     }
 }
