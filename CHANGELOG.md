@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **The owner can change an item’s category** through the item’s API (`category` on `POST /admin/items/:id`), and the approvals listing now names each item’s category. A release signing key keeps its category. There is no console control for this yet.
+## 0.5.20 · 2026-12-31
+
+- **The owner can change an item’s category** through the item’s API (`category` on `POST /admin/items/:id`); there is no console control for this yet. The approvals listing names each item’s category. A signing document is listed as a release signing key whatever category is stored, and keeps that category.
 
 ## 0.5.19 · 2026-12-30
 
