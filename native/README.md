@@ -55,4 +55,18 @@ dir=$(mktemp -d)
 cargo run --locked --manifest-path native/Cargo.toml --example admission -- "$dir"
 ```
 
-This experiment takes preverified inputs and toy budgets. It has no broker endpoint. The code in src/admission.rs does not authorize an agent, calculate model charges or dispatch network calls. See [iteration 3](../docs/native-review-3.md) for results and limitations.
+This example takes preverified, prepriced inputs and uses a minimal accounting schema. The admission conformance fixture uses a real broker-created database and accounting outbox triggers. It has no broker endpoint. The code in src/admission.rs does not authorize an agent, calculate model charges or dispatch network calls. See [iteration 3](../docs/native-review-3.md) for results and limitations.
+
+## Gateway benchmark
+
+Build the gateway and run the client with an absolute path to a trusted local binary.
+
+```sh
+cargo build --release --locked --manifest-path native/Cargo.toml -p dostoevsky-cli --bin dostoevsky-gateway
+cargo build --release --locked --manifest-path native/Cargo.toml --example gateway_bench
+for mode in paced stream; do
+  native/target/release/examples/gateway_bench "$PWD/native/target/release/dostoevsky-gateway" 2000 "$mode"
+done
+```
+
+Each run starts its own loopback gateway and verifies event bytes and offsets. The arrays give p50, p95 and p99 in microseconds. Paced mode waits for delivery before the next publish. Stream mode allows subscriber backlog. Use a quiet runner, reverse the order of builds, and preserve raw output. See [iteration 4](../docs/native-review-4.md) for measurements and the offline capability verifier's trust assumptions.

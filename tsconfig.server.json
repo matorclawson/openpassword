@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "incremental": false },
+  "compilerOptions": { "incremental": true, "tsBuildInfoFile": ".typecheck-server.tsbuildinfo" },
   "include": ["server/**/*.ts"]
 }

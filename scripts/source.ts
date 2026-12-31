@@ -17,6 +17,8 @@ const inputs = [
   'package.json',
   'package-lock.json',
   'tsconfig.json',
+  'tsconfig.app.json',
+  'tsconfig.server.json',
   'next-env.d.ts',
   'next.config.ts',
   'postcss.config.mjs',

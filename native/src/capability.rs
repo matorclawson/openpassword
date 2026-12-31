@@ -1,0 +1,339 @@
+//! Offline release authorization experiment. All provisioning inputs must come
+//! from the trusted operator. The private connection must never be vault.sqlite.
+//! No HTTP or IPC endpoint is registered.
+use crate::{custody::Custody, InvalidEnvelope, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ring::{
+    digest::{digest, SHA256},
+    rand::{SecureRandom, SystemRandom},
+    signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1, ED25519},
+};
+use rusqlite::{params, Connection, TransactionBehavior};
+use serde::Deserialize;
+
+pub struct Binding {
+    pub workspace: String,
+    pub item: String,
+    pub version: u64,
+    pub sealed: String,
+    pub rp_id: String,
+    pub origin: String,
+    pub credential_id: Vec<u8>,
+    pub owner_es256: [u8; 65],
+    pub host: [u8; 32],
+    pub agent: [u8; 32],
+}
+pub struct Authority {
+    private: Connection,
+    binding: Binding,
+    custody: Custody,
+}
+pub struct Proof<'a> {
+    pub credential_id: &'a [u8],
+    pub client_json: &'a [u8],
+    pub authenticator: &'a [u8],
+    pub owner_signature: &'a [u8],
+    pub host_signature: &'a [u8],
+    pub agent_signature: &'a [u8],
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientData {
+    #[serde(rename = "type")]
+    kind: String,
+    challenge: String,
+    origin: String,
+    #[serde(default)]
+    cross_origin: bool,
+    top_origin: Option<String>,
+}
+fn hash(data: &[u8]) -> [u8; 32] {
+    digest(&SHA256, data)
+        .as_ref()
+        .try_into()
+        .expect("SHA256 length")
+}
+fn now() -> Result<i64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| InvalidEnvelope)?
+        .as_secs()
+        .try_into()
+        .map_err(|_| InvalidEnvelope)
+}
+fn db<T>(result: rusqlite::Result<T>) -> Result<T> {
+    result.map_err(|_| InvalidEnvelope)
+}
+fn challenge(b: &Binding, nonce: &[u8], exp: i64, file: &[u8; 32]) -> String {
+    let mut msg = b"op.cap.v1\0release_sign\0".to_vec();
+    for part in [
+        nonce,
+        b.workspace.as_bytes(),
+        b.item.as_bytes(),
+        &b.version.to_be_bytes(),
+        &hash(b.sealed.as_bytes()),
+        b.rp_id.as_bytes(),
+        b.origin.as_bytes(),
+        &b.credential_id,
+        &b.owner_es256,
+        &b.host,
+        &b.agent,
+        &exp.to_be_bytes(),
+        file,
+    ] {
+        msg.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        msg.extend_from_slice(part);
+    }
+    URL_SAFE_NO_PAD.encode(hash(&msg))
+}
+impl Authority {
+    pub fn new(private: Connection, binding: Binding, custody: Custody) -> Result<Self> {
+        if binding.version == 0
+            || binding.credential_id.is_empty()
+            || binding.workspace.is_empty()
+            || binding.item.is_empty()
+            || binding.host == binding.agent
+            || binding.rp_id.is_empty()
+            || binding.origin != format!("https://{}", binding.rp_id)
+        {
+            return Err(InvalidEnvelope);
+        }
+        db(private.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+          CREATE TABLE IF NOT EXISTS cap_pending(id TEXT PRIMARY KEY,nonce BLOB NOT NULL,expires INTEGER NOT NULL);
+          CREATE INDEX IF NOT EXISTS cap_expiry ON cap_pending(expires);
+          CREATE TABLE IF NOT EXISTS cap_counter(root BLOB PRIMARY KEY,value INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS cap_receipt(id TEXT PRIMARY KEY,used INTEGER NOT NULL,artifact BLOB NOT NULL);"))?;
+        Ok(Self {
+            private,
+            binding,
+            custody,
+        })
+    }
+    pub fn issue(&mut self, file_hash: [u8; 32]) -> Result<String> {
+        let mut nonce = [0; 32];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| InvalidEnvelope)?;
+        let t = now()?;
+        let exp = t + 90;
+        let id = challenge(&self.binding, &nonce, exp, &file_hash);
+        db(self
+            .private
+            .execute("DELETE FROM cap_pending WHERE expires<=?", [t]))?;
+        db(self.private.execute(
+            "INSERT INTO cap_pending VALUES(?,?,?)",
+            params![id, nonce, exp],
+        ))?;
+        Ok(id)
+    }
+    pub fn approve(&mut self, content: &[u8], proof: Proof<'_>) -> Result<[u8; 64]> {
+        let b = &self.binding;
+        let auth = proof.authenticator;
+        if content.is_empty()
+            || content.len() > 8 * 1024 * 1024
+            || proof.client_json.len() > 4096
+            || proof.credential_id != b.credential_id
+            || auth.len() != 37
+            || auth[..32] != hash(b.rp_id.as_bytes())
+            || auth[32] & 5 != 5
+            || auth[32] & !0x1d != 0
+            || (auth[32] & 16 != 0 && auth[32] & 8 == 0)
+        {
+            return Err(InvalidEnvelope);
+        }
+        let client: ClientData =
+            serde_json::from_slice(proof.client_json).map_err(|_| InvalidEnvelope)?;
+        if client.kind != "webauthn.get"
+            || client.cross_origin
+            || client.top_origin.is_some()
+            || client.origin != b.origin
+            || client.challenge.len() != 43
+        {
+            return Err(InvalidEnvelope);
+        }
+        let id = client.challenge;
+        let file = hash(content);
+        let mut signed = auth.to_vec();
+        signed.extend_from_slice(&hash(proof.client_json));
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, b.owner_es256)
+            .verify(&signed, proof.owner_signature)
+            .map_err(|_| InvalidEnvelope)?;
+        for (role, key, signature) in [
+            ("host", b.host, proof.host_signature),
+            ("agent", b.agent, proof.agent_signature),
+        ] {
+            let message = format!("op.cap.v1/{role}/{id}");
+            UnparsedPublicKey::new(&ED25519, key)
+                .verify(message.as_bytes(), signature)
+                .map_err(|_| InvalidEnvelope)?;
+        }
+        let count = u32::from_be_bytes(auth[33..37].try_into().map_err(|_| InvalidEnvelope)?);
+        let tx = db(self
+            .private
+            .transaction_with_behavior(TransactionBehavior::Immediate))?;
+        let (nonce, exp): (Vec<u8>, i64) = db(tx.query_row(
+            "SELECT nonce,expires FROM cap_pending WHERE id=?",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ))?;
+        let t = now()?;
+        if exp <= t || exp > t + 90 || nonce.len() != 32 || id != challenge(b, &nonce, exp, &file) {
+            return Err(InvalidEnvelope);
+        }
+        let root = hash(&b.owner_es256);
+        let changed=db(tx.execute("INSERT INTO cap_counter VALUES(?1,?2) ON CONFLICT(root) DO UPDATE SET value=?2 WHERE value<?2 OR (value=0 AND ?2=0)",params![root,count]))?;
+        if changed != 1 || db(tx.execute("DELETE FROM cap_pending WHERE id=?", [&id]))? != 1 {
+            return Err(InvalidEnvelope);
+        }
+        let signature = self.custody.sign(&b.item, &b.sealed, &file, content)?;
+        let used = now()?;
+        if used >= exp {
+            return Err(InvalidEnvelope);
+        }
+        db(tx.execute(
+            "INSERT INTO cap_receipt VALUES(?,?,?)",
+            params![id, used, file],
+        ))?;
+        db(tx.commit())?;
+        Ok(signature)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use ring::signature::{EcdsaKeyPair, Ed25519KeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+    use zeroize::Zeroizing;
+    #[test]
+    fn verifies_all_three_and_consumes_only_after_commit() {
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_ASN1_SIGNING;
+        let owner = EcdsaKeyPair::from_pkcs8(
+            algorithm,
+            EcdsaKeyPair::generate_pkcs8(algorithm, &rng)
+                .unwrap()
+                .as_ref(),
+            &rng,
+        )
+        .unwrap();
+        let key = || {
+            Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref())
+                .unwrap()
+        };
+        let host = key();
+        let agent = key();
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("node-signer.json")).unwrap();
+        let file = b"synthetic release";
+        let path =
+            std::env::temp_dir().join(format!("cap-{}-{}", std::process::id(), now().unwrap()));
+        std::fs::create_dir(&path).unwrap();
+        let start = || {
+            let b = Binding {
+                workspace: "workspace".into(),
+                item: "test".into(),
+                version: 1,
+                sealed: fixture["sealed"].as_str().unwrap().into(),
+                origin: "https://example.test".into(),
+                rp_id: "example.test".into(),
+                credential_id: b"id".to_vec(),
+                owner_es256: owner.public_key().as_ref().try_into().unwrap(),
+                host: host.public_key().as_ref().try_into().unwrap(),
+                agent: agent.public_key().as_ref().try_into().unwrap(),
+            };
+            Authority::new(
+                Connection::open(path.join("private.sqlite")).unwrap(),
+                b,
+                Custody::unlock(
+                    fixture["wrapped"].as_str().unwrap(),
+                    Zeroizing::new([7; 32]),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let mut a = start();
+        let id = a.issue(hash(file)).unwrap();
+        let attempt = |a: &mut Authority, id: &str, count: u32, variant: &str| {
+            let origin = if variant == "origin" {
+                "https://wrong.test"
+            } else {
+                "https://example.test"
+            };
+            let client=serde_json::to_vec(&serde_json::json!({"origin":origin,"type":"webauthn.get","challenge":id,"crossOrigin":variant=="cross"})).unwrap();
+            let mut auth = hash(if variant == "rp" {
+                b"wrong"
+            } else {
+                b"example.test"
+            })
+            .to_vec();
+            auth.push(if variant == "uv" { 1 } else { 5 });
+            auth.extend_from_slice(&count.to_be_bytes());
+            let proof = owner
+                .sign(&rng, &[auth.as_slice(), &hash(&client)].concat())
+                .unwrap();
+            let h = host.sign(format!("op.cap.v1/host/{id}").as_bytes());
+            let g = agent.sign(format!("op.cap.v1/agent/{id}").as_bytes());
+            a.approve(
+                if variant == "bytes" { b"changed" } else { file },
+                Proof {
+                    credential_id: b"id",
+                    authenticator: &auth,
+                    client_json: &client,
+                    owner_signature: if variant == "owner" {
+                        &[]
+                    } else {
+                        proof.as_ref()
+                    },
+                    host_signature: if variant == "host" {
+                        g.as_ref()
+                    } else {
+                        h.as_ref()
+                    },
+                    agent_signature: if variant == "agent" {
+                        h.as_ref()
+                    } else {
+                        g.as_ref()
+                    },
+                },
+            )
+        };
+        for v in [
+            "origin", "cross", "rp", "uv", "owner", "host", "agent", "bytes",
+        ] {
+            assert!(attempt(&mut a, &id, 1, v).is_err(), "{v}");
+        }
+        a.binding.version += 1;
+        assert!(attempt(&mut a, &id, 1, "").is_err());
+        a.binding.version -= 1;
+        a.private.execute_batch("CREATE TRIGGER stop BEFORE INSERT ON cap_receipt BEGIN SELECT RAISE(ABORT,'fault'); END;").unwrap();
+        assert!(attempt(&mut a, &id, 1, "").is_err());
+        a.private.execute_batch("DROP TRIGGER stop").unwrap();
+        assert_eq!(
+            STANDARD.encode(attempt(&mut a, &id, 1, "").unwrap()),
+            fixture["signature"]
+        );
+        drop(a);
+        let mut b = start();
+        assert!(attempt(&mut b, &id, 2, "").is_err());
+        let fresh = b.issue(hash(file)).unwrap();
+        assert_ne!(id, fresh);
+        assert!(attempt(&mut b, &fresh, 1, "").is_err());
+        assert!(attempt(&mut b, &fresh, 0, "").is_err());
+        assert!(attempt(&mut b, &fresh, 2, "").is_ok());
+        let expired = b.issue(hash(file)).unwrap();
+        b.private
+            .execute_batch("UPDATE cap_pending SET expires=1")
+            .unwrap();
+        assert!(attempt(&mut b, &expired, 3, "").is_err());
+        assert_eq!(
+            b.private
+                .query_row("SELECT count(*) FROM cap_receipt", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        drop(b);
+        std::fs::remove_dir_all(path).unwrap()
+    }
+}

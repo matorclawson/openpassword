@@ -39,6 +39,48 @@ fn run(home: &mut PathBuf, q: &Value) -> Option<Value> {
             claim(&mut db, "openpassword-conform").ok()?;
             json!({})
         }
+        "admission_group" => {
+            use openpassword_core::admission::{reserve_batch, Request};
+            let mut db = Connection::open(home.join("vault.sqlite")).ok()?;
+            let expires_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis() as i64
+                + 60000;
+            let requests = ["a", "a", "b", "b"]
+                .into_iter()
+                .map(|n| Request {
+                    nonce: n.into(),
+                    host: "fixture".into(),
+                    grant_id: "fixture".into(),
+                    execution: n.into(),
+                    amount: 5,
+                    expires_ms,
+                })
+                .collect();
+            let results = reserve_batch(&mut db, requests).ok()?;
+            json!({"outcomes":results.iter().map(|d|format!("{d:?}").to_lowercase()).collect::<Vec<_>>()})
+        }
+        "admission_read" => {
+            let db = Connection::open(home.join("vault.sqlite")).ok()?;
+            db.query_row("SELECT available,
+              (SELECT count(*) FROM host_nonces WHERE host='fixture'),
+              (SELECT count(*) FROM model_charges WHERE grant_id='fixture' AND reserved=5 AND state IN ('held','reserved')),
+              (SELECT count(*) FROM engine_events e JOIN engine_accounting a USING(seq)
+                JOIN model_charges c ON c.rowid=a.source WHERE e.kind='meter' AND a.kind='meter' AND e.source=a.source
+                AND a.state='reserved' AND a.reserved=5 AND c.grant_id='fixture')
+              FROM model_budgets WHERE grant_id='fixture'",[],|r|Ok(json!({
+                "available":r.get::<_,i64>(0)?,"claims":r.get::<_,i64>(1)?,"charges":r.get::<_,i64>(2)?,"outbox":r.get::<_,i64>(3)?
+            }))).ok()?
+        }
+        "damage_format" if q["how"] == "unsafe_level" => {
+            Connection::open(home.join("vault.sqlite")).ok()?.execute_batch("DROP TABLE store_format; CREATE TABLE store_format(id,level,writer,written);INSERT INTO store_format VALUES(1,1e300,'0.0.0',1)").ok()?;
+            json!({})
+        }
+        "reopen" => {
+            let mut db = Connection::open(home.join("vault.sqlite")).ok()?;
+            json!({"refused":claim(&mut db,"openpassword-conform").err()})
+        }
         "format" => {
             let n = level(&Connection::open(home.join("vault.sqlite")).ok()?).ok()?;
             json!({"level":n,"writer_recorded":n.is_some()})

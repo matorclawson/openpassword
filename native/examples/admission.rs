@@ -11,8 +11,8 @@ fn main() {
         db.execute_batch("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;
         CREATE TABLE host_nonces(host TEXT,nonce TEXT,expires INTEGER,PRIMARY KEY(host,nonce));
         CREATE INDEX nonce_expiry ON host_nonces(expires);
-        CREATE TABLE reservation(host TEXT,nonce TEXT,workspace TEXT,amount INTEGER);
-        CREATE TABLE budget(id TEXT PRIMARY KEY,balance INTEGER);INSERT INTO budget VALUES('w',2048);").unwrap();
+        CREATE TABLE model_charges(execution TEXT PRIMARY KEY,grant_id TEXT,reserved INTEGER,charged INTEGER,state TEXT,created INTEGER);
+        CREATE TABLE model_budgets(grant_id TEXT PRIMARY KEY,tariff TEXT,available INTEGER NOT NULL);INSERT INTO model_budgets VALUES('w',NULL,2048);").unwrap();
         let (writer, handle) = Writer::start(db, 128, limit);
         let start = Instant::now();
         let mut queue = VecDeque::new();
@@ -36,7 +36,8 @@ fn main() {
                     writer.submit(Request {
                         host: "host".into(),
                         nonce: format!("{key:022}"),
-                        workspace: "w".into(),
+                        grant_id: "w".into(),
+                        execution: n.to_string(),
                         amount: 1,
                         expires_ms: i64::MAX,
                     }),
@@ -48,7 +49,7 @@ fn main() {
         let hist = handle.join().unwrap();
         let db = Connection::open(path).unwrap();
         assert_eq!(reserved, 2048);
-        let stats=db.query_row("SELECT (SELECT count(*) FROM host_nonces),(SELECT count(*) FROM reservation),balance FROM budget",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap();
+        let stats=db.query_row("SELECT (SELECT count(*) FROM host_nonces),(SELECT count(*) FROM model_charges),available FROM model_budgets",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap();
         assert_eq!(stats, (3072, 2048, 0));
         times.sort_unstable();
         println!(

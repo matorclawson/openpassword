@@ -124,3 +124,5 @@ See the [engineering review](docs/native-review.md) for build changes, backup co
 See the [follow-up review](docs/native-review-2.md) for approval changes, Rust signer scope, Dostoevsky measurements and outstanding release checks.
 
 [Iteration 3](docs/native-review-3.md) covers selective access revocation, cached approval listings, native admission experiments and current runner checks.
+
+[Iteration 4](docs/native-review-4.md) covers paged approvals, private signing proofs, accounting handoffs and the Rust gateway benchmark.

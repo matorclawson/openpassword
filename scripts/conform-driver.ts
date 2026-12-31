@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { billing } from '../server/billing.ts'
+import { Refusal } from '../server/refusal.ts'
 import { service } from '../server/service.ts'
 import { heldSocket, ListenError } from '../server/listen.ts'
 import { foreignSocket } from '../tests/fixtures/foreign-socket.ts'
@@ -98,6 +100,50 @@ async function handle(q: any): Promise<any> {
     api = start()
     await api.ready()
     return {}
+  }
+  if (q.op === 'admission_group' || q.op === 'admission_read') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      if (q.op === 'admission_read')
+        return db
+          .prepare(
+            `SELECT available,
+        (SELECT count(*) FROM host_nonces WHERE host='fixture') AS claims,
+        (SELECT count(*) FROM model_charges WHERE grant_id='fixture' AND reserved=5 AND state IN ('reserved','held')) AS charges,
+        (SELECT count(*) FROM engine_events e JOIN engine_accounting a USING(seq)
+         JOIN model_charges c ON c.rowid=a.source WHERE e.kind='meter' AND a.kind='meter' AND e.source=a.source
+         AND a.state='reserved' AND a.reserved=5 AND c.grant_id='fixture') AS outbox
+         FROM model_budgets WHERE grant_id='fixture'`,
+          )
+          .get()
+      const meter = billing(db)
+      db.exec('BEGIN IMMEDIATE')
+      const outcomes = []
+      for (const nonce of ['a', 'a', 'b', 'b']) {
+        if (
+          !db
+            .prepare("INSERT OR IGNORE INTO host_nonces VALUES('fixture',?,?)")
+            .run(nonce, Date.now() + 60000).changes
+        ) {
+          outcomes.push('replay')
+          continue
+        }
+        db.exec('SAVEPOINT debit')
+        try {
+          if (!meter.claimEmbedding('fixture', nonce, 1, 1)) throw Error('Missing budget')
+          outcomes.push('reserved')
+        } catch (error) {
+          if (!(error instanceof Refusal) || error.statusCode !== 402) throw error
+          db.exec('ROLLBACK TO debit')
+          outcomes.push('insufficient')
+        }
+        db.exec('RELEASE debit')
+      }
+      db.exec('COMMIT')
+      return { outcomes }
+    } finally {
+      db.close()
+    }
   }
   if (q.op === 'write_doc' || q.op === 'read_doc') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))

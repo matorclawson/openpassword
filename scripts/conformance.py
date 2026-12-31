@@ -76,6 +76,8 @@ def run(case, writer, reader):
     saved = {}
     with tempfile.TemporaryDirectory(prefix="op-conform-") as directory:
         store = os.path.join(directory, "store")
+        if case["steps"][0].get("op") == "admission_group":
+            subprocess.run(["node","--import","tsx",os.path.join(os.path.dirname(__file__), "admission-fixture.ts"),store],check=True)
         driver = Driver(writer, store)
         try:
             for number, step in enumerate(case["steps"], 1):

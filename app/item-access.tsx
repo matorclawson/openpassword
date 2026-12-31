@@ -3,7 +3,7 @@
 // access. The owner's other views of key requests (the approvals queue) are unchanged; this is where access is granted.
 import { useCallback, useEffect, useState } from 'react'
 import { askName, lengths, quickGrants, quickHours } from './item-access-names'
-import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from '../server/secret-access'
+import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from './approval-views'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {
@@ -53,11 +53,11 @@ export function ItemAccess({
   const [busy, setBusy] = useState(false)
   const read = useCallback(
     () =>
-      request('admin/secret-access').then(
+      request('admin/secret-access?view=detail&item=' + encodeURIComponent(itemId)).then(
         (l: Listing) => setListing(l),
         (e: Error) => setNote(e.message),
       ),
-    [request],
+    [request,itemId],
   )
   useEffect(() => {
     void read()

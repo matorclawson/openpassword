@@ -296,7 +296,7 @@ export function service(
   relay = process.env.OPENPASSWORD_YOUTUBE_RELAY === '1',
   initializeHostPolicy = false,
   limits: Limits = {},
-) {
+): import('fastify').FastifyInstance {
   // One broker a vault: a second one would mark the first one's live calls as lost.
   const owner = claimEngineOwner(dir)
   try {
@@ -314,7 +314,7 @@ function createService(
   initializeHostPolicy = false,
   limits: Limits,
   owner: ReturnType<typeof claimEngineOwner> | undefined,
-) {
+): import('fastify').FastifyInstance {
   // The per-grant ceiling counts authenticated /v1 requests per grant per minute (default 600; 0 turns it off).
   // An empty or blank OPENPASSWORD_GRANT_RATE is refused: only an explicit 0 turns the ceiling off, and it says so.
   const grantPerMinute = limits.grantPerMinute ?? grantRate(process.env.OPENPASSWORD_GRANT_RATE)
