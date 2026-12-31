@@ -691,7 +691,7 @@ function EditItem({
               onChange={(e) => setForm({ ...form, tags: e.target.value })}
             />
           </label>
-          <small>Saving keeps the earlier version, so you can restore it.</small>
+          <small>Saving keeps the earlier version and revokes active key requests and standing rules for this item.</small>
           <div className="fieldActions">
             <button
               type="button"
@@ -1022,6 +1022,7 @@ function Detail({
                     {owner && (
                       <ItemAccess
                         itemId={id}
+                        version={item.version}
                         title={item.title}
                         category={item.category}
                         request={request}

@@ -754,10 +754,25 @@ When an inbound page is incomplete, its cursor also carries the message IDs deli
 
 ## Native migration coverage
 
-Run `make native-conformance` after setup for the explicit four-case subset. The
+Run `make native-conformance` after setup for the explicit five-case subset. The
 Rust driver refuses unimplemented operations. Only cases with a switch exercise
 the second process. The envelope case creates a synthetic format record, writes
 one sealed UTF-8 JSON value, switches, and reads it with the other codec.
 `seal_fixture` takes `text` already in JSON.stringify form. `read_fixture` returns
 that text. Both drivers use the same fixture-only 32-byte key filled with byte 37
 and context `fixture`. Never point either driver at an installation.
+
+The second storage fixture writes an encrypted field at version 1 and reads the
+inherited document at version 2. Its context is `fixture/fields/1`. A switch
+closes the writer, checkpoints the SQLite WAL and starts the reader. The three
+parser cases run once per driver. Use `make envelope-differential` for byte
+interoperability over a generated corpus. This does not test native JSON mutation.
+
+## Owner approval preview
+
+The console reads `version` and the effective `category` from each item in
+`GET /admin/secret-access`. Send them as `expected_version` and `expected_category`
+on request approval, standing rule creation and release rule configuration.
+The item ID is in the request body or the release rule path. A stale preview
+returns 409. Ask the owner to review again. Never silently retry with newer fields.
+Edits and restores end active personal key access and remove standing rules.

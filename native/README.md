@@ -21,6 +21,7 @@ cargo test --manifest-path native/Cargo.toml --locked -p dostoevsky-workflow
 cargo build --manifest-path native/Cargo.toml --locked --bin openpassword
 native/target/debug/openpassword --help
 make native-conformance
+make envelope-differential
 make conformance
 node --import tsx --test tests/dogfood.test.ts tests/item-templates.test.ts
 make acceptance
@@ -33,7 +34,7 @@ For cross-language coverage see contracts/v1/README.md.
 
 ## Rollout and rollback
 
-Finish all active backup jobs with their originating release before switching in either direction. The historical workflow.sqlite pathname now holds a private directory for new jobs. A legacy file cannot be resumed by the native worker. Never rename, delete or convert that file to get past a refusal. Keep the old release available for those jobs. The vault schema is unchanged. Do not carry disposable worker epochs across releases. The new renewal transition is specific to these job directories. A stock reader cannot be assumed to understand it.
+Finish all active backup jobs with their originating release before switching in either direction. The historical workflow.sqlite pathname now holds a private directory for new jobs. A legacy file cannot be resumed by the native worker. Never rename, delete or convert that file to get past a refusal. Keep the old release available for those jobs. The vault stays at format 1 with two additional indexes. Refresh the console with the broker. Older brokers do not enforce the preview guard. Do not carry disposable worker epochs across releases. The new renewal transition is specific to these job directories. A stock reader cannot be assumed to understand it.
 
 Do not publish from this checkout until all release gates have run. No change to the console updater, origin, release identity, manifest or signing policy is implied.
 
@@ -42,3 +43,5 @@ Do not publish from this checkout until all release gates have run. No change to
 The supplied P16.2 source archive embeds a Rust snapshot at P15/p11/dostoevsky/rust/crates. Its outer workspace builds a timeline reader and writer. The nested parent manifest was absent. We reconstructed local workspace metadata and use a placeholder version 0.0.0+p16.2 for the vendored packages. This is not an upstream release identifier. Each crate includes its MIT license. No prebuilt binary was imported.
 
 The subset includes format, core, wire, server, workflow and the gateway portion of cli, with their required unit fixtures. The gateway excludes unrelated memory and tool commands. The server uses rustls 0.23.49 in place of 0.23.46. Optional core compression dependencies are omitted and the corresponding features must stay off. The workflow changes live in vendor/workflow/src/store.rs. They add status and a persisted op-renew transition with format 3 and lease validation on apply and replay. Upstream these changes or reconcile them before syncing, and retain the restart tests. Recheck third-party licenses and publication ages before release.
+
+The experimental custody library verifies synthetic wrapped-key and signing fixtures. It has no service endpoint. See [the follow-up review](../docs/native-review-2.md) for the current boundaries.

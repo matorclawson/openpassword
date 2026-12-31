@@ -120,3 +120,5 @@ For the supplied Linux services, on the server as root, install the exact gate-b
 ## Native migration
 
 See the [engineering review](docs/native-review.md) for build changes, backup compatibility and release gates.
+
+See the [follow-up review](docs/native-review-2.md) for approval changes, Rust signer scope, Dostoevsky measurements and outstanding release checks.

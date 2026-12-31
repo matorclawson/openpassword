@@ -12,6 +12,8 @@ type Listing = {
   items: {
     id: string
     title: string
+    version: number
+    category: string
     username: string
     signing_document?: boolean
     release_rules: ReleaseRuleView | null
@@ -29,12 +31,14 @@ const when = (iso: string) =>
 
 export function ItemAccess({
   itemId,
+  version,
   title,
   category,
   request,
   changed,
 }: {
   itemId: string
+  version?: number
   title: string
   category?: string
   request: Request
@@ -83,6 +87,9 @@ export function ItemAccess({
     .slice(0, 5)
   const rules = listing.rules.filter((r) => r.item?.id === itemId)
   const item = listing.items.find((i) => i.id === itemId)
+  if (!item || !version || item.version !== version)
+    return <p role="alert">This item changed. Reopen it to manage access.</p>
+  const expected = { expected_version: version, expected_category: item.category }
   const signer = item?.signing_document === true
   const signing = item?.release_rules ?? null
   const length = signer ? 'signing' : duration
@@ -118,6 +125,7 @@ export function ItemAccess({
                       access_id: r.id,
                       name: askName(title),
                       item_id: itemId,
+                      ...expected,
                       hours: quickHours,
                       only_new: true,
                     }),
@@ -146,13 +154,14 @@ export function ItemAccess({
                 way.id === 'signing'
                   ? request(
                       'admin/secret-items/' + itemId + '/rules',
-                      { access_id: chosen.id, signer },
+                      { ...expected, access_id: chosen.id, signer },
                       'PUT',
                     )
                   : request('admin/secret-rules', {
                       access_id: chosen.id,
                       name,
                       item_id: itemId,
+                      ...expected,
                       hours: way.hours,
                     }),
               way.id === 'signing'

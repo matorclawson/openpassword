@@ -11,6 +11,7 @@ import { foreignSocket } from '../tests/fixtures/foreign-socket.ts'
 import { releaseOf, stageOf } from '../server/hold.ts'
 import { HandoverError } from '../server/handover.ts'
 import type { Release } from '../server/release.ts'
+import { itemFields } from '../server/item-fields.ts'
 import { envelope, OperatorTokenError, StoreFormatError } from '../server/store.ts'
 import { repeatedStop } from '../tests/fixtures/repeated-stop.ts'
 
@@ -97,6 +98,19 @@ async function handle(q: any): Promise<any> {
     api = start()
     await api.ready()
     return {}
+  }
+  if (q.op === 'write_doc' || q.op === 'read_doc') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      const codec = envelope(Buffer.alloc(32, 37))
+      const docs = itemFields(db, codec.seal, codec.open)
+      if (q.op === 'write_doc') {
+        docs.write('fixture', 1, { tags: ['test'], fields: JSON.parse(q.text) })
+        return {}
+      }
+      const doc = docs.read('fixture', 2, true)
+      return { text: JSON.stringify(doc.fields), tag: doc.tags[0] }
+    } finally { db.close() }
   }
   if (q.op === 'seal_fixture' || q.op === 'read_fixture') {
     const codec = envelope(Buffer.alloc(32, 37))

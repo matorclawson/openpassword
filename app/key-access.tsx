@@ -12,6 +12,7 @@ type Listing = {
     id: string
     title: string
     username: string
+    version: number
     category: string
     signing_document?: boolean
     release_rules: ReleaseRuleView | null
@@ -28,6 +29,9 @@ const when = (iso: string) =>
     hourCycle: 'h23',
   }) + ' UTC'
 const refreshMs = 3000
+
+// A poll must never silently advance the version that the owner selected.
+const selection = (i: Listing['items'][number]) => JSON.stringify([i.id, i.version, i.category, i.release_rules])
 
 function ItemPicker({
   items,
@@ -46,7 +50,7 @@ function ItemPicker({
   )
   const visible = eligible.filter((i) => !category || i.category === category)
   const current = visible.find(
-    (i) => i.id === selected && (!i.signing_document || i.release_rules?.signer),
+    (i) => selection(i) === selected && (!i.signing_document || i.release_rules?.signer),
   )
   return (
     <>
@@ -75,7 +79,7 @@ function ItemPicker({
         <select
           name="item"
           required
-          value={current?.id ?? ''}
+          value={current ? selected : ''}
           onChange={(e) => select(e.target.value)}
         >
           <option value="" disabled>
@@ -84,12 +88,12 @@ function ItemPicker({
           {visible.map((i) => (
             <option
               key={i.id}
-              value={i.id}
+              value={selection(i)}
               disabled={i.signing_document && !i.release_rules?.signer}
             >
               {i.title}
               {i.username ? ' · ' + i.username : ''} · {i.category.replaceAll('_', ' ')} ·{' '}
-              {i.id.slice(-8)}
+              {i.id.slice(-8)} · v{i.version}
               {i.signing_document && !i.release_rules?.signer
                 ? ' · configure signing on this item first'
                 : ''}
@@ -97,6 +101,7 @@ function ItemPicker({
           ))}
         </select>
       </label>
+      {selected && !current && <small role="alert">Item changed. Choose it again before approving.</small>}
       {create && (
         <button
           type="button"
@@ -204,8 +209,12 @@ export function KeyAccess({
             onSubmit={(e) => {
               e.preventDefault()
               const f = new FormData(e.currentTarget)
+              const chosen = listing.items.find(i => selection(i) === f.get('item'))
+              if (!chosen) return
               act('admin/secret-access/' + r.id + '/approve', {
-                item_id: String(f.get('item')),
+                item_id: chosen.id,
+                expected_version: chosen.version,
+                expected_category: chosen.category,
                 hours: Number(f.get('hours')),
                 shown_purpose: r.purpose,
                 shown_login: r.login,
