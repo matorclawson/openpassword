@@ -659,12 +659,17 @@ export function secretAccess(
   const pageQuery = z
     .object({
       view: z.enum(['items', 'queue', 'detail']).optional(),
-      after: z.string().max(100).optional(),
+      after: z.string().max(120).optional(),
       category: z.enum(categories).optional(),
       prefix: z.string().max(200).optional(),
       item: z.string().min(1).max(100).optional(),
     })
     .strict()
+  // A page starts after a title, so the cursor marks the title it was cut at: a rename in between is told, not skipped.
+  const titleOf = db.prepare('SELECT title FROM items WHERE tenant=? AND id=?')
+  const mark = (title: unknown) => digest(String(title)).slice(0, 16)
+  const cursorAt = (tenant: string, id: unknown) =>
+    String(id) + '~' + mark(titleOf.get(tenant, String(id))!.title)
   function listing(r: FastifyRequest, reply: FastifyReply) {
     const { tenant } = owner(r)
     const q = pageQuery.parse(r.query)
@@ -727,12 +732,13 @@ export function secretAccess(
       params.push(prefix.replace(/[!%_]/g, '!$&') + '%')
     }
     if (q.after) {
-      const last = db
-        .prepare('SELECT title FROM items WHERE tenant=? AND id=?')
-        .get(tenant, q.after)
-      if (!last) fail(409, 'The list changed. Return to the first page.')
+      const cut = q.after.lastIndexOf('~'),
+        id = q.after.slice(0, cut),
+        last = cut < 0 ? undefined : titleOf.get(tenant, id)
+      if (!last || mark(last.title) !== q.after.slice(cut + 1))
+        fail(409, 'The list changed. Return to the first page.')
       sql += ' AND (i.title COLLATE NOCASE,i.id)>(?,?)'
-      params.push(String(last!.title), q.after)
+      params.push(String(last!.title), id)
     }
     if (q.category && q.view === 'items') {
       const category = q.category
@@ -773,7 +779,7 @@ export function secretAccess(
       const matches = unknown.length ? seek(category, 51) : known
       return {
         items: describeItems(tenant, fetchRows(matches.slice(0, 50))),
-        next: matches.length > 50 ? matches[49].id : null,
+        next: matches.length > 50 ? cursorAt(tenant, matches[49].id) : null,
         categories,
         tag: reply.getHeader('etag'),
       }
@@ -781,7 +787,7 @@ export function secretAccess(
     const rows = db.prepare(sql + ' ORDER BY i.title COLLATE NOCASE,i.id LIMIT 51').all(...params)
     const page = {
       items: describeItems(tenant, rows.slice(0, 50)),
-      next: rows.length > 50 ? rows[49].id : null,
+      next: rows.length > 50 ? cursorAt(tenant, rows[49].id) : null,
     }
     return q.view === 'items'
       ? { ...page, categories, tag: reply.getHeader('etag') }
@@ -790,6 +796,12 @@ export function secretAccess(
   const expectedItem = {
     expected_version: z.number().int().positive().safe(),
     expected_category: z.string().min(1).max(64),
+  }
+  // A console page loaded before an upgrade does not say what it showed.
+  function currentPage(body: unknown) {
+    const sent = (body ?? {}) as Record<string, unknown>
+    if (sent.expected_version === undefined || sent.expected_category === undefined)
+      fail(409, 'This page is out of date. Reload it and choose the item again.')
   }
   function reviewedItem(tenant: string, id: string, expected: { expected_version: number; expected_category: string }) {
     const item = itemOf(tenant, id) ?? fail(404, 'Item unavailable')
@@ -854,8 +866,9 @@ export function secretAccess(
 
   api.get('/admin/secret-access', async (r, reply) => listing(r, reply))
   api.post('/admin/secret-access/:id/approve', async (r) => {
-    const s = owner(r),
-      b = z
+    const s = owner(r)
+    currentPage(r.body)
+    const b = z
         .object({
           item_id: z.string().min(1).max(100),
           ...expectedItem,
@@ -929,8 +942,9 @@ export function secretAccess(
   })
   // A standing rule for an agent the owner has approved before (its key is the one approved), for any name.
   api.post('/admin/secret-rules', async (r) => {
-    const s = owner(r),
-      b = z
+    const s = owner(r)
+    currentPage(r.body)
+    const b = z
         .object({
           access_id: z.string().uuid(),
           name: keyName,
@@ -997,8 +1011,9 @@ export function secretAccess(
 
   // Release signing rules for an item. The computer and agent key are those of a request the owner has seen.
   api.put('/admin/secret-items/:id/rules', async (r) => {
-    const s = owner(r),
-      item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
+    const s = owner(r)
+    currentPage(r.body)
+    const item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
       { access_id, signer, ...expected } = z
         .object({ ...expectedItem, access_id: z.string().uuid(), signer: z.boolean().default(false) })
         .strict()

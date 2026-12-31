@@ -117,7 +117,7 @@ test('approval pins preview, rejects stale changes and revokes on restore, with 
     (await post(change, { expected_version: 1, category: 'api_credentials' })).statusCode,
     200,
   )
-  assert.ok((await approve({})).statusCode >= 400)
+  assert.equal((await approve({})).statusCode, 409)
   for (const [expected_version, expected_category] of [
     [1, 'password'],
     [2, 'password'],
