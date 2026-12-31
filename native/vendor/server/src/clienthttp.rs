@@ -2,7 +2,7 @@
 //!
 //! The public binary HTTP API for clients that are not written against the store: publish, read, position and
 //! commit under `/dostoevsky/client/v1/`. Go builds it from `net/http`'s router; what that router answers for
-//! this handler's four routes is written out here ([`route`]).
+//! the original routes is written out here ([`route`]).
 
 use dostoevsky_core::errors::{Error, Kind};
 use dostoevsky_core::gohttp::{same_bytes, BodyError, Handler, Request, Response};
@@ -14,12 +14,13 @@ use std::time::{Duration, Instant};
 /// Go's `Prefix`.
 pub const PREFIX: &str = "/dostoevsky/client/v1/";
 
-/// The four routes: the path after the prefix and the method. A route for GET also serves HEAD.
-const ROUTES: [(&str, &str); 4] = [
+/// Routes (including the OpenPassword batch extension): the path after the prefix and the method. A route for GET also serves HEAD.
+const ROUTES: [(&str, &str); 5] = [
     ("publish", "POST"),
     ("read", "GET"),
     ("position", "GET"),
     ("commit", "POST"),
+    ("read-batch", "GET"),
 ];
 
 /// The handler for a node or a mesh. The token grants access to the whole store.
@@ -128,7 +129,10 @@ impl Query {
         if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
             return Err(invalid());
         }
-        match std::str::from_utf8(text).ok().and_then(|t| t.parse::<i64>().ok()) {
+        match std::str::from_utf8(text)
+            .ok()
+            .and_then(|t| t.parse::<i64>().ok())
+        {
             Some(n) if n >= 0 => Ok(n),
             _ => Err(invalid()),
         }
@@ -347,6 +351,71 @@ impl ClientApi {
         }
     }
 
+    // Value-only, contiguous records. Wait only for the first record. A frame
+    // is offset (i64 BE), length (u32 BE), then that many bytes.
+    fn batch(&self, mut w: Response, r: &mut dyn Request, q: &Query) -> Response {
+        let (Ok(p), Ok(off), Ok(n @ 1..=256)) =
+            (q.partition(), q.number("offset"), q.number("limit"))
+        else {
+            return fail(w, &invalid());
+        };
+        let ms = if !q.has("wait_ms") {
+            0
+        } else if let Ok(ms @ 0..=30000) = q.number("wait_ms") {
+            ms
+        } else {
+            return fail(w, &invalid());
+        };
+        let ctx = r.context();
+        let mut body = Vec::new();
+        let mut count = 0;
+        for j in 0..n {
+            let Some(at) = off.checked_add(j) else { break };
+            let wait = j == 0 && ms > 0;
+            let first;
+            let read_ctx = if wait {
+                first = r
+                    .context()
+                    .until(Instant::now() + Duration::from_millis(ms as u64));
+                &first
+            } else {
+                &ctx
+            };
+            let rec = match self.store.read(read_ctx, &p, at, wait) {
+                Ok(rec) => rec,
+                Err(e)
+                    if e.is(Kind::Empty)
+                        || (wait
+                            && timed_out(&e)
+                            && read_ctx.err().is_err_and(|own| timed_out(&own))) =>
+                {
+                    break
+                }
+                Err(e) => return fail(w, &e),
+            };
+            if rec.offset != at {
+                return fail(w, &invalid());
+            }
+            let value = rec.value.get().unwrap_or_default();
+            if body.len() + 12 + value.len() > 4 * 1024 * 1024 {
+                if count == 0 {
+                    return fail(w, &limit());
+                }
+                break;
+            }
+            body.extend_from_slice(&at.to_be_bytes());
+            body.extend_from_slice(&(value.len() as u32).to_be_bytes());
+            body.extend_from_slice(value);
+            count += 1;
+        }
+        if count == 0 {
+            w.status = 204
+        }
+        w.set("Dostoevsky-Count", count.to_string());
+        w.body = body;
+        w
+    }
+
     fn position(&self, mut w: Response, r: &mut dyn Request, q: &Query) -> Response {
         let asked = q
             .partition()
@@ -373,7 +442,8 @@ impl ClientApi {
         };
         let done = body(r).and_then(|state| {
             let group = q.text("group")?;
-            self.store.commit(&r.context(), &p, &group, off, Some(&state))
+            self.store
+                .commit(&r.context(), &p, &group, off, Some(&state))
         });
         match done {
             Err(e) => fail(w, &e),
@@ -399,7 +469,11 @@ impl Handler for ClientApi {
                 return w.error("Method Not Allowed", 405);
             }
             let commit = option_env!("DOST_RELEASE_COMMIT")
-                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                .filter(|s| {
+                    s.len() == 40
+                        && s.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
                 .unwrap_or("unknown");
             w.set("Content-Type", "application/json");
             w.body = format!(
@@ -429,6 +503,7 @@ impl Handler for ClientApi {
             Routed::To(0) => self.publish(w, r, &q),
             Routed::To(1) => self.read(w, r, &q),
             Routed::To(2) => self.position(w, r, &q),
+            Routed::To(4) => self.batch(w, r, &q),
             Routed::To(_) => self.commit(w, r, &q),
             Routed::Moved(to) => {
                 // Go's redirect writes a body only where no content type is set, and here one is.

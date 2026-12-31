@@ -1,3 +1,4 @@
+import { categories } from './item-fields.ts'
 // An agent asks for a key by name; the owner approves once (or a standing rule of the owner's does); the agent's computer
 // then receives the key, for one command or for a file that is deleted when the access ends.
 //
@@ -50,8 +51,8 @@ export const agentKeyFingerprint = (key: string) =>
     .slice(0, 16)
     .replace(/(.{4})(?!$)/g, '$1 ')
 
-import type { SecretAccessState, SecretAccessView, ReleaseRuleView, SecretRuleView } from '../app/approval-views.ts'
-export type { SecretAccessState, SecretAccessView, ReleaseRuleView, SecretRuleView } from '../app/approval-views.ts'
+import type { SecretAccessState, SecretAccessView, ReleaseRuleView, SecretRuleView } from '../contracts/console/approval-views.ts'
+export type { SecretAccessState, SecretAccessView, ReleaseRuleView, SecretRuleView } from '../contracts/console/approval-views.ts'
 export const releaseReceiptSchema = 'openpassword.release-receipt/1'
 // The end `openpassword secret sign` puts on a purpose.
 const namesFile = (purpose: unknown) => /(^| )sha256:[0-9a-f]{64}$/.test(String(purpose))
@@ -592,6 +593,38 @@ export function secretAccess(
         BEGIN ${changes.join(' ')} END`)
     }
   }
+  // A blank category denotes an unresolved legacy envelope. Never treat it
+  // as a password or let a cursor jump past a possible match.
+  tx(() => {
+    const create = !db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='picker_entries'")
+      .get()
+    db.exec(`CREATE TABLE IF NOT EXISTS picker_entries(
+        id TEXT PRIMARY KEY,tenant TEXT NOT NULL,title TEXT COLLATE NOCASE NOT NULL,
+        category TEXT NOT NULL,base TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS picker_by_category ON picker_entries(tenant,category,title,id);
+      CREATE INDEX IF NOT EXISTS picker_by_base ON picker_entries(tenant,category,base,title,id);
+      CREATE VIEW IF NOT EXISTS picker_projection AS
+      SELECT i.id,i.tenant,i.title,
+        CASE WHEN d.has_signing_doc=1 THEN 'release_signing_key'
+          WHEN d.item IS NULL THEN '' ELSE base END category,base
+      FROM (SELECT x.id,x.title,x.tenant,CASE WHEN r.item IS NOT NULL THEN 'release_signing_key'
+        WHEN m.category='release_signing_key' THEN 'password' ELSE COALESCE(m.category,'password') END base
+        FROM items x LEFT JOIN item_meta m ON m.item=x.id LEFT JOIN item_release_rules r ON r.item=x.id) i
+      LEFT JOIN item_derived_state d ON d.item=i.id;`)
+    if (create) db.exec('INSERT INTO picker_entries SELECT * FROM picker_projection')
+    for (const table of ['items', 'item_meta', 'item_derived_state', 'item_release_rules']) {
+      const column = table === 'items' ? 'id' : 'item'
+      for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+        const refs = op === 'UPDATE' ? ['OLD', 'NEW'] : [op === 'INSERT' ? 'NEW' : 'OLD']
+        const ids = refs.map((ref) => ref + '.' + column).join(',')
+        db.exec(`CREATE TRIGGER IF NOT EXISTS project_${table}_${op} AFTER ${op} ON ${table} BEGIN
+          DELETE FROM picker_entries WHERE id IN (${ids});
+          INSERT INTO picker_entries SELECT * FROM picker_projection WHERE id IN (${ids});
+        END`)
+      }
+    }
+  })
   const epoch = randomUUID()
   const revision = db.prepare('SELECT seq FROM vault_ui_seq WHERE tenant=?')
   // A wall-clock expiry changes the view even in the absence of any write.
@@ -600,6 +633,7 @@ export function secretAccess(
     .object({
       view: z.enum(['items', 'queue', 'detail']).optional(),
       after: z.string().max(100).optional(),
+      category: z.enum(categories).optional(),
       prefix: z.string().max(200).optional(),
       item: z.string().min(1).max(100).optional(),
     })
@@ -652,7 +686,8 @@ export function secretAccess(
     const prefix = q.prefix ?? ''
     if (q.view === 'items') {
       const seq = revision.get(tenant)?.seq ?? 0
-      const tag = '"' + digest(JSON.stringify([epoch, tenant, seq, prefix, q.after])) + '"'
+      const tag =
+        '"' + digest(JSON.stringify([epoch, tenant, seq, prefix, q.after, q.category])) + '"'
       reply.header('ETag', tag)
       if (r.headers['if-none-match'] === tag) return reply.code(304).send()
     }
@@ -670,13 +705,57 @@ export function secretAccess(
       sql += ' AND (i.title COLLATE NOCASE,i.id)>(?,?)'
       params.push(String(last!.title), q.after)
     }
+    if (q.category && q.view === 'items') {
+      const category = q.category
+      const suffix = sql
+        .slice(previewQuery.length)
+        .replaceAll('i.title COLLATE NOCASE', 'p.title')
+        .replaceAll('i.', 'p.')
+      function seek(kind: string, limit: number, before?: Row) {
+        const base = kind === '' && category !== 'release_signing_key'
+        return db
+          .prepare(
+            `SELECT p.id,p.title FROM picker_entries p
+          WHERE p.tenant=? AND p.category=? ${base ? 'AND p.base=?' : ''} ${suffix}
+          ${before ? 'AND (p.title,p.id)<(?,?)' : ''}
+          ORDER BY p.title,p.id LIMIT ?`,
+          )
+          .all(
+            tenant,
+            kind,
+            ...(base ? [category] : []),
+            ...params.slice(1),
+            ...(before ? [String(before.title), String(before.id)] : []),
+            limit,
+          )
+      }
+      // Once 51 matches are known, later unresolved rows cannot affect this page.
+      const known = seek(category, 51)
+      const unknown = seek('', 65, known[50])
+      const load = db.prepare(previewQuery + ' AND i.id=?')
+      const fetchRows = (ids: Row[]) => ids.map(({ id }) => load.get(tenant, String(id))!)
+      if (unknown.length) {
+        describeItems(tenant, fetchRows(unknown.slice(0, 64)))
+        if (unknown.length > 64) {
+          reply.removeHeader('ETag')
+          return { indexing: true, items: [], next: null, categories }
+        }
+      }
+      const matches = unknown.length ? seek(category, 51) : known
+      return {
+        items: describeItems(tenant, fetchRows(matches.slice(0, 50))),
+        next: matches.length > 50 ? matches[49].id : null,
+        categories,
+        tag: reply.getHeader('etag'),
+      }
+    }
     const rows = db.prepare(sql + ' ORDER BY i.title COLLATE NOCASE,i.id LIMIT 51').all(...params)
     const page = {
       items: describeItems(tenant, rows.slice(0, 50)),
       next: rows.length > 50 ? rows[49].id : null,
     }
     return q.view === 'items'
-      ? { ...page, tag: reply.getHeader('etag') }
+      ? { ...page, categories, tag: reply.getHeader('etag') }
       : { ...queue(tenant), ...page }
   }
   const expectedItem = {

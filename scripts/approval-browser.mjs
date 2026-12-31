@@ -70,6 +70,10 @@ try {
     "INSERT INTO secret_access(id,tenant,host,agent,key,name,purpose,hours,state,created) VALUES('pending',?,'host','agent','key','demo','test',1,'waiting',?)",
   ).run(tenant, Date.now())
   db.exec("INSERT INTO secret_logins VALUES('pending')")
+  db.prepare('INSERT INTO item_meta(item,category) VALUES(?,?)').run(
+    (await seed.json()).id,
+    'database',
+  )
   const hits = new Set()
   page.on('response', (r) => {
     if (r.status() === 304 && r.url().includes('/admin/secret-access?'))
@@ -82,6 +86,9 @@ try {
   const login = select.locator('option', { hasText: 'zzz login' })
   await login.waitFor({ state: 'attached' })
   await page.getByText('Previous items', { exact: true }).click()
+  await page.getByRole('combobox', { name: 'Category' }).selectOption('database')
+  await login.waitFor({ state: 'attached' })
+  assert.equal(await select.locator('option').count(), 2)
   await page.getByLabel('Find by title').fill('zzz')
   await select.selectOption(await login.getAttribute('value'))
   for (let i = 0; i < 100 && hits.size < 2; i++) await sleep(100)
@@ -93,7 +100,7 @@ try {
   await page.getByText('Item changed. Choose it again before approving.').waitFor()
   assert.equal(await select.inputValue(), '')
   console.log(
-    'PASS: disabled login, pagination, prefix, queue and picker 304, stale selection cleared',
+    'PASS: disabled login, pagination, sparse category, prefix, queue and picker 304, stale selection cleared',
   )
 } finally {
   await browser?.close()

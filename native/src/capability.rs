@@ -22,6 +22,7 @@ pub struct Binding {
     pub owner_es256: [u8; 65],
     pub host: [u8; 32],
     pub agent: [u8; 32],
+    pub witness: [u8; 32],
 }
 pub struct Authority {
     private: Connection,
@@ -35,6 +36,7 @@ pub struct Proof<'a> {
     pub owner_signature: &'a [u8],
     pub host_signature: &'a [u8],
     pub agent_signature: &'a [u8],
+    pub witness_signature: &'a [u8],
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +80,7 @@ fn challenge(b: &Binding, nonce: &[u8], exp: i64, file: &[u8; 32]) -> String {
         &b.owner_es256,
         &b.host,
         &b.agent,
+        &b.witness,
         &exp.to_be_bytes(),
         file,
     ] {
@@ -86,12 +89,50 @@ fn challenge(b: &Binding, nonce: &[u8], exp: i64, file: &[u8; 32]) -> String {
     }
     URL_SAFE_NO_PAD.encode(hash(&msg))
 }
+// Local operator supplies the expected scope independently of the browser.
+// The authority reconstructs it from the pinned binding and actual file.
+#[derive(serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WitnessScope {
+    pub workspace: String,
+    pub item: String,
+    pub version: u64,
+    pub origin: String,
+    pub host: [u8; 32],
+    pub agent: [u8; 32],
+}
+impl WitnessScope {
+    pub fn statement(&self, id: &str, artifact: &[u8; 32]) -> Vec<u8> {
+        serde_json::to_vec(&(
+            "op.cap.witness.v1",
+            "release_sign",
+            self,
+            id,
+            URL_SAFE_NO_PAD.encode(artifact),
+        ))
+        .expect("primitive tuple")
+    }
+}
+impl Binding {
+    fn scope(&self) -> WitnessScope {
+        WitnessScope {
+            workspace: self.workspace.clone(),
+            item: self.item.clone(),
+            version: self.version,
+            origin: self.origin.clone(),
+            host: self.host,
+            agent: self.agent,
+        }
+    }
+}
 impl Authority {
     pub fn new(private: Connection, binding: Binding, custody: Custody) -> Result<Self> {
         if binding.version == 0
             || binding.credential_id.is_empty()
             || binding.workspace.is_empty()
             || binding.item.is_empty()
+            || binding.witness == binding.agent
+            || binding.witness == binding.host
             || binding.host == binding.agent
             || binding.rp_id.is_empty()
             || binding.origin != format!("https://{}", binding.rp_id)
@@ -103,6 +144,9 @@ impl Authority {
           CREATE INDEX IF NOT EXISTS cap_expiry ON cap_pending(expires);
           CREATE TABLE IF NOT EXISTS cap_counter(root BLOB PRIMARY KEY,value INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS cap_receipt(id TEXT PRIMARY KEY,used INTEGER NOT NULL,artifact BLOB NOT NULL);"))?;
+        db(private.execute_batch("CREATE TABLE IF NOT EXISTS cap_result(
+            id TEXT PRIMARY KEY REFERENCES cap_receipt(id),scope BLOB NOT NULL,result_sig BLOB NOT NULL CHECK(length(result_sig)=64),expires INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS cap_result_expiry ON cap_result(expires);"))?;
         Ok(Self {
             private,
             binding,
@@ -115,6 +159,9 @@ impl Authority {
             .fill(&mut nonce)
             .map_err(|_| InvalidEnvelope)?;
         let t = now()?;
+        db(self
+            .private
+            .execute("DELETE FROM cap_result WHERE expires<=?", [t]))?;
         let exp = t + 90;
         let id = challenge(&self.binding, &nonce, exp, &file_hash);
         db(self
@@ -133,10 +180,15 @@ impl Authority {
             || content.len() > 8 * 1024 * 1024
             || proof.client_json.len() > 4096
             || proof.credential_id != b.credential_id
-            || auth.len() != 37
+            || !(37..=1024).contains(&auth.len())
+            || if auth[32] & 0x80 == 0 {
+                auth.len() != 37
+            } else {
+                !crate::extensions::valid(&auth[37..])
+            }
             || auth[..32] != hash(b.rp_id.as_bytes())
             || auth[32] & 5 != 5
-            || auth[32] & !0x1d != 0
+            || auth[32] & !0x9d != 0
             || (auth[32] & 16 != 0 && auth[32] & 8 == 0)
         {
             return Err(InvalidEnvelope);
@@ -167,6 +219,10 @@ impl Authority {
                 .verify(message.as_bytes(), signature)
                 .map_err(|_| InvalidEnvelope)?;
         }
+        let statement = b.scope().statement(&id, &file);
+        UnparsedPublicKey::new(&ED25519, b.witness)
+            .verify(&statement, proof.witness_signature)
+            .map_err(|_| InvalidEnvelope)?;
         let count = u32::from_be_bytes(auth[33..37].try_into().map_err(|_| InvalidEnvelope)?);
         let tx = db(self
             .private
@@ -194,8 +250,40 @@ impl Authority {
             "INSERT INTO cap_receipt VALUES(?,?,?)",
             params![id, used, file],
         ))?;
+        db(tx.execute(
+            "INSERT INTO cap_result VALUES(?,?,?,?)",
+            params![
+                id,
+                challenge(b, b"receipt", 0, &file),
+                signature.as_slice(),
+                used + 600
+            ],
+        ))?;
         db(tx.commit())?;
         Ok(signature)
+    }
+    // Recovery returns a public artifact signature only. No new signing,
+    // counter change, challenge consumption or extension of the deadline.
+    pub fn recover(&self, id: &str, file: [u8; 32], host: &[u8], agent: &[u8]) -> Result<[u8; 64]> {
+        if id.len() != 43 {
+            return Err(InvalidEnvelope);
+        }
+        let b = &self.binding;
+        let statement = b.scope().statement(id, &file);
+        for (role, key, proof) in [("host", b.host, host), ("agent", b.agent, agent)] {
+            let msg = [format!("op.cap.recover.v1/{role}/").as_bytes(), &statement].concat();
+            UnparsedPublicKey::new(&ED25519, key)
+                .verify(&msg, proof)
+                .map_err(|_| InvalidEnvelope)?;
+        }
+        let t = now()?;
+        let result: Vec<u8> = db(self.private.query_row(
+            "SELECT result_sig FROM cap_result JOIN cap_receipt USING(id)
+            WHERE id=? AND scope=? AND artifact=? AND used<=? AND expires>? AND expires=used+600",
+            params![id, challenge(b, b"receipt", 0, &file), file, t, t],
+            |r| r.get(0),
+        ))?;
+        result.try_into().map_err(|_| InvalidEnvelope)
     }
 }
 #[cfg(test)]
@@ -222,6 +310,7 @@ mod tests {
         };
         let host = key();
         let agent = key();
+        let witness = key();
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("node-signer.json")).unwrap();
         let file = b"synthetic release";
@@ -239,6 +328,7 @@ mod tests {
                 credential_id: b"id".to_vec(),
                 owner_es256: owner.public_key().as_ref().try_into().unwrap(),
                 host: host.public_key().as_ref().try_into().unwrap(),
+                witness: witness.public_key().as_ref().try_into().unwrap(),
                 agent: agent.public_key().as_ref().try_into().unwrap(),
             };
             Authority::new(
@@ -269,15 +359,45 @@ mod tests {
             .to_vec();
             auth.push(if variant == "uv" { 1 } else { 5 });
             auth.extend_from_slice(&count.to_be_bytes());
+            match variant {
+                "ed" => {
+                    auth[32] |= 128;
+                    auth.extend_from_slice(b"\xa1\x61x\xf5")
+                }
+                "bad-map" => {
+                    auth[32] |= 128;
+                    auth.extend_from_slice(b"\xa0\x00")
+                }
+                "at" => auth[32] |= 64,
+                "unmarked" => auth.push(0xa0),
+                "tampered" => {
+                    auth[32] |= 128;
+                    auth.extend_from_slice(b"\xa1\x61x\xf5")
+                }
+                "large" => {
+                    auth[32] |= 128;
+                    auth.resize(1025, 0)
+                }
+                _ => {}
+            }
             let proof = owner
                 .sign(&rng, &[auth.as_slice(), &hash(&client)].concat())
                 .unwrap();
+            if variant == "tampered" {
+                *auth.last_mut().unwrap() = 0xf4
+            }
+            let w = witness.sign(&a.binding.scope().statement(id, &hash(file)));
             let h = host.sign(format!("op.cap.v1/host/{id}").as_bytes());
             let g = agent.sign(format!("op.cap.v1/agent/{id}").as_bytes());
             a.approve(
                 if variant == "bytes" { b"changed" } else { file },
                 Proof {
                     credential_id: b"id",
+                    witness_signature: if variant == "witness" {
+                        &[]
+                    } else {
+                        w.as_ref()
+                    },
                     authenticator: &auth,
                     client_json: &client,
                     owner_signature: if variant == "owner" {
@@ -299,7 +419,8 @@ mod tests {
             )
         };
         for v in [
-            "origin", "cross", "rp", "uv", "owner", "host", "agent", "bytes",
+            "origin", "cross", "rp", "uv", "owner", "host", "agent", "bytes", "at", "bad-map",
+            "unmarked", "tampered", "large", "witness",
         ] {
             assert!(attempt(&mut a, &id, 1, v).is_err(), "{v}");
         }
@@ -310,12 +431,32 @@ mod tests {
         assert!(attempt(&mut a, &id, 1, "").is_err());
         a.private.execute_batch("DROP TRIGGER stop").unwrap();
         assert_eq!(
-            STANDARD.encode(attempt(&mut a, &id, 1, "").unwrap()),
+            STANDARD.encode(attempt(&mut a, &id, 1, "ed").unwrap()),
             fixture["signature"]
         );
         drop(a);
         let mut b = start();
         assert!(attempt(&mut b, &id, 2, "").is_err());
+        let statement = b.binding.scope().statement(&id, &hash(file));
+        let h = host.sign(&[&b"op.cap.recover.v1/host/"[..], &statement].concat());
+        let g = agent.sign(&[&b"op.cap.recover.v1/agent/"[..], &statement].concat());
+        assert!(b.recover(&id, hash(file), g.as_ref(), h.as_ref()).is_err());
+        assert!(b
+            .recover(&id, hash(b"changed"), h.as_ref(), g.as_ref())
+            .is_err());
+        for _ in 0..2 {
+            assert_eq!(
+                STANDARD.encode(b.recover(&id, hash(file), h.as_ref(), g.as_ref()).unwrap()),
+                fixture["signature"]
+            );
+        }
+        b.binding.version += 1;
+        assert!(b.recover(&id, hash(file), h.as_ref(), g.as_ref()).is_err());
+        b.binding.version -= 1;
+        b.private
+            .execute_batch("UPDATE cap_result SET expires=1;UPDATE cap_receipt SET used=-599")
+            .unwrap();
+        assert!(b.recover(&id, hash(file), h.as_ref(), g.as_ref()).is_err());
         let fresh = b.issue(hash(file)).unwrap();
         assert_ne!(id, fresh);
         assert!(attempt(&mut b, &fresh, 1, "").is_err());

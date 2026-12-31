@@ -1,3 +1,4 @@
+import { admissionWriter } from './admission.ts'
 import { engines, claimEngineOwner } from './engines.ts'
 import { itemFields, categories, fields as fieldsSchema, tags as tagsSchema, type Category } from './item-fields.ts'
 import { updates } from './updates.ts'
@@ -3125,92 +3126,88 @@ function createService(
     })
     scope.post('/v1/chat/completions', { bodyLimit: chatLimits.bytes }, (r, reply) => chatCompletions(r, reply))
     // The Anthropic Messages API, translated onto the chat route (server/messages.ts).
-    scope.post('/v1/messages', { bodyLimit: chatLimits.bytes }, async (r, reply) => {
-      // Who is asking comes before anything is said about what they asked: the grant is checked (and counted once) first.
-      grant(r)
-      const asked = r.body as { model?: unknown }
-      const translated = messagesToChat(r.body)
-      // The chat route forwards the bytes it was given, so the translated request is what it is given.
-      r.body = translated
-      bodies.set(r, Buffer.from(JSON.stringify(translated)))
-      const model = String(asked.model)
-      return chatCompletions(r, reply, {
-        result: (done) => chatToMessage(done, model),
-        stream: (events) => chatToMessageStream(events, model),
-      })
-    })
+    scope.post('/v1/messages', { bodyLimit: chatLimits.bytes }, (r, reply) => chatCompletions(r, reply, true))
     scope.post('/v1/embeddings', { bodyLimit: embeddingLimits.bytes }, createEmbeddings)
   })
+  const admitModel = admissionWriter(db)
   async function createEmbeddings(r: FastifyRequest, reply: import('fastify').FastifyReply) {
-    const g = grant(r),
-      c = conn(g.tenant, g.connection_id),
-      b = embeddings.parse(r.body)
-    if (
-      !c.active ||
-      !embeddingProviders.includes(c.provider) ||
-      !JSON.parse(g.ops).includes(c.provider + '.chat')
-    )
-      fail(403, 'Agent access to models required')
-    const length = embeddingOffer.get(b.model)
-    if (length === undefined) fail(403, 'Model is not offered for embeddings')
-    // One entry for each vector asked for: texts, or arrays of token ids, whose count is then known exactly.
-    const list: unknown[] = typeof b.input === 'string' ? [b.input] : b.input
-    const arrays =
-      typeof list[0] === 'string'
-        ? undefined
-        : typeof list[0] === 'number'
-          ? [list as number[]]
-          : (list as number[][])
-    const texts = arrays ? [] : (list as string[])
-    const wanted = (arrays ?? texts).length,
-      tokens = arrays?.reduce((n, x) => n + x.length, 0) ?? 0
-    if (
-      wanted > embeddingLimits.items ||
-      texts.some((x) => x.length > embeddingLimits.item) ||
-      texts.reduce((n, x) => n + x.length, 0) > embeddingLimits.chars ||
-      arrays?.some((x) => x.length > embeddingLimits.itemTokens) ||
-      tokens > embeddingLimits.tokens
-    )
-      fail(413, 'Embedding input is too large')
-    checkDispatch(g.tenant, c.provider, c.provider + '.chat')
-    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
-    const key =
-      r.headers['idempotency-key'] === undefined
-        ? randomUUID()
-        : name.parse(r.headers['idempotency-key'])
-    const ex = 'exec_' + randomUUID(),
-      op = c.provider + '.embeddings'
-    // The provider is sent the caller's own bytes. With no format named, it answers in floats.
-    const wire = exactText(bodies.get(r), b, canonical)
-    tx(() => {
-      if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
-        fail(409, 'Model request already claimed')
-      // Reserved before the provider is asked, from the size of the input; settled on the tokens it reports.
-      if (arrays) meter.claimEmbedding(g.id, ex, tokens, 0)
-      else meter.claimEmbedding(g.id, ex, Buffer.byteLength(texts.join('')), texts.length)
-      if (
-        !run(
-          'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND remaining>0',
+    const reservation = await admitModel(
+      () => {
+        if (reply.raw.destroyed) fail(499, 'Request closed')
+        return grant(r)
+      },
+      (g) => {
+        const c = conn(g.tenant, g.connection_id),
+          b = embeddings.parse(r.body)
+        if (
+          !c.active ||
+          !embeddingProviders.includes(c.provider) ||
+          !JSON.parse(g.ops).includes(c.provider + '.chat')
+        )
+          fail(403, 'Agent access to models required')
+        const length = embeddingOffer.get(b.model)
+        if (length === undefined) fail(403, 'Model is not offered for embeddings')
+        // One entry for each vector asked for: texts, or arrays of token ids, whose count is then known exactly.
+        const list: unknown[] = typeof b.input === 'string' ? [b.input] : b.input
+        const arrays =
+          typeof list[0] === 'string'
+            ? undefined
+            : typeof list[0] === 'number'
+              ? [list as number[]]
+              : (list as number[][])
+        const texts = arrays ? [] : (list as string[])
+        const wanted = (arrays ?? texts).length,
+          tokens = arrays?.reduce((n, x) => n + x.length, 0) ?? 0
+        if (
+          wanted > embeddingLimits.items ||
+          texts.some((x) => x.length > embeddingLimits.item) ||
+          texts.reduce((n, x) => n + x.length, 0) > embeddingLimits.chars ||
+          arrays?.some((x) => x.length > embeddingLimits.itemTokens) ||
+          tokens > embeddingLimits.tokens
+        )
+          fail(413, 'Embedding input is too large')
+        checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+        if (update.phase() !== 'serving') return null
+        const key =
+          r.headers['idempotency-key'] === undefined
+            ? randomUUID()
+            : name.parse(r.headers['idempotency-key'])
+        const ex = 'exec_' + randomUUID(),
+          op = c.provider + '.embeddings'
+        // The provider is sent the caller's own bytes. With no format named, it answers in floats.
+        const wire = exactText(bodies.get(r), b, canonical)
+        if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
+          fail(409, 'Model request already claimed')
+        // Reserved before the provider is asked, from the size of the input; settled on the tokens it reports.
+        if (arrays) meter.claimEmbedding(g.id, ex, tokens, 0)
+        else meter.claimEmbedding(g.id, ex, Buffer.byteLength(texts.join('')), texts.length)
+        if (
+          !run(
+            'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND remaining>0',
+            g.id,
+            b.model,
+          ).changes
+        )
+          fail(403, 'Model lease exhausted or out of scope')
+        run(
+          "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?, 'running',?,NULL,?)",
+          ex,
+          g.tenant,
           g.id,
-          b.model,
-        ).changes
-      )
-        fail(403, 'Model lease exhausted or out of scope')
-      run(
-        "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?, 'running',?,NULL,?)",
-        ex,
-        g.tenant,
-        g.id,
-        c.id,
-        op,
-        key,
-        digest(canonical(b)),
-        c.revision,
-        seal({}, ex + '/preview'),
-        now(),
-      )
-      event(g.tenant, 'Model request claimed', ex)
-    })
+          c.id,
+          op,
+          key,
+          digest(canonical(b)),
+          c.revision,
+          seal({}, ex + '/preview'),
+          now(),
+        )
+        event(g.tenant, 'Model request claimed', ex)
+        return { g, c, b, length, wanted, ex, op, wire }
+      },
+    )
+    if (!reservation) return refuseUpdating(reply, 'broker_updating')
+    const { g, c, b, length, wanted, ex, op, wire } = reservation
     const abort = new AbortController()
     const onClose = () => abort.abort()
     reply.raw.once('close', onClose)
@@ -3234,7 +3231,8 @@ function createService(
     function refund() {
       reply.raw.removeListener('close', onClose)
       if (recorded) return
-      if (files && update.phase() === 'released') files.settle({ execution: ex, outcome: 'ambiguous', status, usage: undefined })
+      if (files && update.phase() === 'released')
+        files.settle({ execution: ex, outcome: 'ambiguous', status, usage: undefined })
       else
         tx(() => {
           usageLedger.finish(ex, 'failed_safe', undefined, status)
@@ -3258,7 +3256,9 @@ function createService(
       },
     })
     try {
+      if (reply.raw.destroyed) fail(499, 'Request closed')
       const secret = await credential(c)
+      if (reply.raw.destroyed || abort.signal.aborted) fail(499, 'Request closed')
       grant(r)
       checkDispatch(g.tenant, c.provider, c.provider + '.chat')
       if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')
@@ -3302,7 +3302,10 @@ function createService(
       const live = conn(g.tenant, c.id)
       if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
       const raw = JSON.parse(Buffer.concat(chunks).toString())
-      const count = z.object({ prompt_tokens: z.number().int().nonnegative(), total_tokens: z.number().int().nonnegative() })
+      const count = z.object({
+        prompt_tokens: z.number().int().nonnegative(),
+        total_tokens: z.number().int().nonnegative(),
+      })
       const used = count.safeParse(raw?.usage)
       const vectors = z
         .array(
@@ -3318,7 +3321,8 @@ function createService(
         // What came back is not what was asked for. Nothing is returned or kept. What the provider says it used is
         // charged; without a count the spend is unknown, and what was reserved stays held.
         refused = true
-        if (used.success) finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
+        if (used.success)
+          finish('confirmed', { prompt_tokens: used.data.prompt_tokens, completion_tokens: 0 })
         else finish('ambiguous')
         throw Error('Unexpected embedding response')
       }
@@ -3335,7 +3339,10 @@ function createService(
       if (dispatched) finish('ambiguous')
       else refund()
       if (cut) return refuseUpdating(reply, 'broker_update_interrupted')
-      return fail(502, refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain')
+      return fail(
+        502,
+        refused ? 'Embedding provider refused the request' : 'Model call outcome uncertain',
+      )
     }
   }
   // `shape`, for a front door that speaks another API: it turns the finished reply, or the event stream, into that API's own.
@@ -3347,124 +3354,151 @@ function createService(
   async function chatCompletions(
     r: FastifyRequest,
     reply: import('fastify').FastifyReply,
-    shape?: ChatShape,
+    messages = false,
   ) {
-    const g = grant(r),
-      c = conn(g.tenant, g.connection_id),
-      b = chat.parse(r.body)
-    if (!c.active || !JSON.parse(g.ops).includes(c.provider + '.chat'))
-      fail(403, 'Agent access to models required')
-    const remoteModel = c.provider === 'remote_gateway'
-    if (
-      remoteModel &&
-      (!remote ||
-        get('SELECT origin FROM model_custodians WHERE connection=?', c.id)?.origin !== remote)
-    )
-      fail(403, 'Model custodian binding changed')
-    checkDispatch(g.tenant, c.provider, c.provider + '.chat')
-    // A broker that is releasing starts no model call: nothing is claimed, so the caller can simply send it again.
-    if (update.phase() !== 'serving') return refuseUpdating(reply, 'broker_updating')
-    const key =
-      r.headers['idempotency-key'] === undefined
-        ? randomUUID()
-        : name.parse(r.headers['idempotency-key'])
-    const ex = 'exec_' + randomUUID(),
-      op = c.provider + '.chat'
-    // The bound on what the model may write: one of two fields, never both. It is held to the lease and reserved
-    // against the budget the same way whichever field carries it.
-    if (b.max_tokens !== undefined && b.max_completion_tokens !== undefined)
-      fail(422, 'Give max_tokens or max_completion_tokens, not both')
-    const stated = b.max_completion_tokens ?? b.max_tokens
-    // A request that states no bound is refused, unless the grant says to use its own limit.
-    const setting = get(
-      'SELECT l.max_tokens FROM model_leases l JOIN model_lease_defaults d ON d.grant_id=l.grant_id WHERE l.grant_id=?',
-      g.id,
-    )
-    const added = stated === undefined && setting ? Number(setting.max_tokens) : undefined
-    const bound = stated ?? added
-    if (bound === undefined) fail(422, 'max_tokens or max_completion_tokens is required')
-    if (
-      (b.reasoning_effort !== undefined || b.max_completion_tokens !== undefined) &&
-      !reasoningProviders.includes(c.provider)
-    )
-      fail(422, 'reasoning_effort and max_completion_tokens are not available for this provider')
-    if (b.response_format !== undefined && !reasoningProviders.includes(c.provider))
-      fail(422, 'response_format is not available for this provider')
-    const addedAs = completionLimitProviders.includes(c.provider)
-      ? 'max_completion_tokens'
-      : 'max_tokens'
-    // The request as it was read, with the added bound and nothing else changed.
-    const outgoing =
-      added === undefined
-        ? b
-        : addedAs === 'max_completion_tokens'
-          ? { ...b, max_completion_tokens: added }
-          : { ...b, max_tokens: added }
-    // A spending limit is settled from the usage the provider reports, so on such a grant it cannot be turned off.
-    if (
-      b.stream_options?.include_usage === false &&
-      get('SELECT 1 FROM model_budgets WHERE grant_id=?', g.id)
-    )
-      fail(422, 'On agent access with a spending limit, leave include_usage out or make it true')
-    // A streamed reply is asked to end with its usage, unless the caller has already said.
-    const askUsage = b.stream && !remoteModel && b.stream_options === undefined
-    // What goes to the provider. On a grant with the length-limit setting, for a request with a response format, and
-    // for a streamed request that asks for its usage, it is the caller's own bytes, with at most the missing members put
-    // in: the added bound, and the request for usage. Every other request is sent as the broker writes what it read.
-    const verbatim =
-      !remoteModel &&
-      (!!setting || b.response_format !== undefined || b.stream_options?.include_usage === true)
-    let wire: string
-    if (verbatim) {
-      wire = exactText(bodies.get(r), b, canonical, { stream: false })
-      if (added !== undefined) wire = withMember(wire, addedAs, added)
-      if (askUsage) wire = withMember(wire, 'stream_options', { include_usage: true })
-    } else
-      wire = JSON.stringify(
-        askUsage ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
-      )
-    // Reserved from at least the bytes sent, and never from less than the plain writing of what was read.
-    const size = Math.max(Buffer.byteLength(canonical(outgoing)), Buffer.byteLength(wire))
-
-    tx(() => {
-      if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
-        fail(409, 'Model request already claimed')
-      if (embeddingOffer.has(b.model)) fail(403, 'Use the embeddings route for this model')
-      meter.claim(
-        g.id,
-        ex,
-        { messages: b.messages, max_tokens: bound! },
-        size,
-        // Only where this route takes the field from a caller is it relied on to include reasoning; elsewhere the
-        // tariff's allowance for reasoning is reserved on top.
-        outgoing.max_completion_tokens !== undefined && reasoningProviders.includes(c.provider),
-      )
-      if (
-        !run(
-          'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND max_tokens>=? AND remaining>0',
+    const reservation = await admitModel(
+      () => {
+        if (reply.raw.destroyed) fail(499, 'Request closed')
+        return grant(r)
+      },
+      (g) => {
+        // Verify the original host proof before translating the messages body.
+        let shape: ChatShape | undefined
+        if (messages) {
+          const asked = r.body as { model?: unknown }
+          const translated = messagesToChat(r.body)
+          r.body = translated
+          bodies.set(r, Buffer.from(JSON.stringify(translated)))
+          const model = String(asked.model)
+          shape = {
+            result: (done) => chatToMessage(done, model),
+            stream: (events) => chatToMessageStream(events, model),
+          }
+        }
+        const c = conn(g.tenant, g.connection_id),
+          b = chat.parse(r.body)
+        if (!c.active || !JSON.parse(g.ops).includes(c.provider + '.chat'))
+          fail(403, 'Agent access to models required')
+        const remoteModel = c.provider === 'remote_gateway'
+        if (
+          remoteModel &&
+          (!remote ||
+            get('SELECT origin FROM model_custodians WHERE connection=?', c.id)?.origin !== remote)
+        )
+          fail(403, 'Model custodian binding changed')
+        checkDispatch(g.tenant, c.provider, c.provider + '.chat')
+        // A broker that is releasing starts no model call: nothing is claimed, so the caller can simply send it again.
+        if (update.phase() !== 'serving') return null
+        const key =
+          r.headers['idempotency-key'] === undefined
+            ? randomUUID()
+            : name.parse(r.headers['idempotency-key'])
+        const ex = 'exec_' + randomUUID(),
+          op = c.provider + '.chat'
+        // The bound on what the model may write: one of two fields, never both. It is held to the lease and reserved
+        // against the budget the same way whichever field carries it.
+        if (b.max_tokens !== undefined && b.max_completion_tokens !== undefined)
+          fail(422, 'Give max_tokens or max_completion_tokens, not both')
+        const stated = b.max_completion_tokens ?? b.max_tokens
+        // A request that states no bound is refused, unless the grant says to use its own limit.
+        const setting = get(
+          'SELECT l.max_tokens FROM model_leases l JOIN model_lease_defaults d ON d.grant_id=l.grant_id WHERE l.grant_id=?',
           g.id,
-          b.model,
-          bound!,
-        ).changes
-      )
-        fail(403, 'Model lease exhausted or out of scope')
-      run(
-        "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?, 'running',?,NULL,?)",
-        ex,
-        g.tenant,
-        g.id,
-        c.id,
-        op,
-        key,
-        // The digest is of what the caller asked; an added bound is recorded beside the call.
-        digest(canonical(b)),
-        c.revision,
-        seal({}, ex + '/preview'),
-        now(),
-      )
-      if (added !== undefined) usageLedger.limitAdded(ex, added)
-      event(g.tenant, 'Model request claimed' + usageLedger.limitNote(ex), ex)
-    })
+        )
+        const added = stated === undefined && setting ? Number(setting.max_tokens) : undefined
+        const bound = stated ?? added
+        if (bound === undefined) fail(422, 'max_tokens or max_completion_tokens is required')
+        if (
+          (b.reasoning_effort !== undefined || b.max_completion_tokens !== undefined) &&
+          !reasoningProviders.includes(c.provider)
+        )
+          fail(
+            422,
+            'reasoning_effort and max_completion_tokens are not available for this provider',
+          )
+        if (b.response_format !== undefined && !reasoningProviders.includes(c.provider))
+          fail(422, 'response_format is not available for this provider')
+        const addedAs = completionLimitProviders.includes(c.provider)
+          ? 'max_completion_tokens'
+          : 'max_tokens'
+        // The request as it was read, with the added bound and nothing else changed.
+        const outgoing =
+          added === undefined
+            ? b
+            : addedAs === 'max_completion_tokens'
+              ? { ...b, max_completion_tokens: added }
+              : { ...b, max_tokens: added }
+        // A spending limit is settled from the usage the provider reports, so on such a grant it cannot be turned off.
+        if (
+          b.stream_options?.include_usage === false &&
+          get('SELECT 1 FROM model_budgets WHERE grant_id=?', g.id)
+        )
+          fail(
+            422,
+            'On agent access with a spending limit, leave include_usage out or make it true',
+          )
+        // A streamed reply is asked to end with its usage, unless the caller has already said.
+        const askUsage = b.stream && !remoteModel && b.stream_options === undefined
+        // What goes to the provider. On a grant with the length-limit setting, for a request with a response format, and
+        // for a streamed request that asks for its usage, it is the caller's own bytes, with at most the missing members put
+        // in: the added bound, and the request for usage. Every other request is sent as the broker writes what it read.
+        const verbatim =
+          !remoteModel &&
+          (!!setting || b.response_format !== undefined || b.stream_options?.include_usage === true)
+        let wire: string
+        if (verbatim) {
+          wire = exactText(bodies.get(r), b, canonical, { stream: false })
+          if (added !== undefined) wire = withMember(wire, addedAs, added)
+          if (askUsage) wire = withMember(wire, 'stream_options', { include_usage: true })
+        } else
+          wire = JSON.stringify(
+            askUsage ? { ...outgoing, stream_options: { include_usage: true } } : outgoing,
+          )
+        // Reserved from at least the bytes sent, and never from less than the plain writing of what was read.
+        const size = Math.max(Buffer.byteLength(canonical(outgoing)), Buffer.byteLength(wire))
+
+        if (get('SELECT id FROM runs WHERE actor=? AND conn=? AND idem=?', g.id, c.id, key))
+          fail(409, 'Model request already claimed')
+        if (embeddingOffer.has(b.model)) fail(403, 'Use the embeddings route for this model')
+        meter.claim(
+          g.id,
+          ex,
+          { messages: b.messages, max_tokens: bound! },
+          size,
+          // Only where this route takes the field from a caller is it relied on to include reasoning; elsewhere the
+          // tariff's allowance for reasoning is reserved on top.
+          outgoing.max_completion_tokens !== undefined && reasoningProviders.includes(c.provider),
+        )
+        if (
+          !run(
+            'UPDATE model_leases SET remaining=remaining-1 WHERE grant_id=? AND model=? AND max_tokens>=? AND remaining>0',
+            g.id,
+            b.model,
+            bound!,
+          ).changes
+        )
+          fail(403, 'Model lease exhausted or out of scope')
+        run(
+          "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?, 'running',?,NULL,?)",
+          ex,
+          g.tenant,
+          g.id,
+          c.id,
+          op,
+          key,
+          // The digest is of what the caller asked; an added bound is recorded beside the call.
+          digest(canonical(b)),
+          c.revision,
+          seal({}, ex + '/preview'),
+          now(),
+        )
+        if (added !== undefined) usageLedger.limitAdded(ex, added)
+        event(g.tenant, 'Model request claimed' + usageLedger.limitNote(ex), ex)
+        return { g, c, b, ex, op, wire, shape }
+      },
+    )
+    if (!reservation) return refuseUpdating(reply, 'broker_updating')
+    const { g, c, b, ex, op, wire, shape } = reservation
     function authorizeResult() {
       grant(r)
       checkDispatch(g.tenant, c.provider, c.provider + '.chat')
@@ -3501,6 +3535,7 @@ function createService(
     })
     try {
       const secret = await credential(c)
+      if (reply.raw.destroyed || abort.signal.aborted) fail(499, 'Request closed')
       grant(r)
       checkDispatch(g.tenant, c.provider, c.provider + '.chat')
       if (conn(g.tenant, c.id).revision !== c.revision) fail(409, 'Connection changed')

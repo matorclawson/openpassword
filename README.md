@@ -126,3 +126,5 @@ See the [follow-up review](docs/native-review-2.md) for approval changes, Rust s
 [Iteration 3](docs/native-review-3.md) covers selective access revocation, cached approval listings, native admission experiments and current runner checks.
 
 [Iteration 4](docs/native-review-4.md) covers paged approvals, private signing proofs, accounting handoffs and the Rust gateway benchmark.
+
+[Iteration 5](docs/native-review-5.md) covers broker admission, indexed approval categories, the offline Rust witness, batch reads and TypeScript boundaries. Run `npm run typecheck:split` for the console contracts, web UI, broker and web host. Keep `npm run typecheck` for the complete repository.

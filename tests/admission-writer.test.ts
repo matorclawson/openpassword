@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { admissionWriter } from '../server/admission.ts'
+import { Refusal } from '../server/refusal.ts'
+import { diagnostic, tail, cliFailure, bridgeReady } from '../scripts/cli-diagnostics.ts'
+import { spawn } from 'node:child_process'
+
+test('one writer checks live policy, spends refused nonces and only replies after commit', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec('CREATE TABLE claims(id); CREATE TABLE charges(id); CREATE TABLE paused(id)')
+  const queue = admissionWriter(db, 4, 4)
+  const context = new AsyncLocalStorage<number>()
+  const submit = (n: number) =>
+    context.run(n, () =>
+      queue(
+        () => {
+          assert.equal(context.getStore(), n)
+          assert.ok(db.isTransaction)
+          db.prepare('INSERT INTO claims VALUES(?)').run(n)
+          if (db.prepare('SELECT id FROM paused WHERE id=?').get(n))
+            throw new Refusal(423, 'Paused')
+          return n
+        },
+        (id) => {
+          db.prepare('INSERT INTO charges VALUES(?)').run(id)
+          if (id === 2) throw new Refusal(402, 'Refused')
+          return id
+        },
+      ).then((id) => {
+        assert.ok(!db.isTransaction)
+        return id
+      }),
+    )
+  const all = Promise.allSettled([1, 2, 3, 4, 5].map(submit))
+  db.exec('INSERT INTO paused VALUES(3)')
+  const states = await all
+  assert.deepEqual(
+    states.map((r) => (r.status === 'fulfilled' ? r.value : r.reason.statusCode)),
+    [1, 402, 423, 4, 503],
+  )
+  assert.deepEqual(
+    db
+      .prepare('SELECT id FROM claims')
+      .all()
+      .map((r) => r.id),
+    [1, 2, 3, 4],
+  )
+  assert.deepEqual(
+    db
+      .prepare('SELECT id FROM charges')
+      .all()
+      .map((r) => r.id),
+    [1, 4],
+  )
+  db.exec(
+    "CREATE TRIGGER broken AFTER INSERT ON charges WHEN NEW.id=7 BEGIN SELECT RAISE(ABORT,'storage'); END",
+  )
+  assert.deepEqual(
+    (await Promise.allSettled([submit(6), submit(7)])).map((r) => r.status),
+    ['rejected', 'rejected'],
+  )
+  assert.equal(db.prepare('SELECT count(*) n FROM claims').get()!.n, 4)
+})
+test('CLI errors include exit code and bounded diagnostic without secrets', async () => {
+  const raw = tail('secret', Buffer.from('x'.repeat(9000) + ' Authorization: Bearer secret\nEPERM'))
+  assert.ok(Buffer.byteLength(raw) <= 8192)
+  const error = cliFailure(Object.assign(Error('private argv'), { code: 7 }), raw)
+  assert.match(error.message, /exit 7.*EPERM/)
+  assert.doesNotMatch(error.message, /secret|private/)
+  assert.equal(diagnostic('token=secret'), 'no recognized diagnostic')
+  const child = spawn(process.execPath, [
+    '-e',
+    "console.error('EPERM Host bridge could not listen.');process.exitCode=1",
+  ])
+  await assert.rejects(bridgeReady(child), /exit 1.*EPERM/)
+})
