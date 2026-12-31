@@ -3205,6 +3205,7 @@ function createService(
         event(g.tenant, 'Model request claimed', ex)
         return { g, c, b, length, wanted, ex, op, wire }
       },
+      bodies.get(r)?.byteLength,
     )
     if (!reservation) return refuseUpdating(reply, 'broker_updating')
     const { g, c, b, length, wanted, ex, op, wire } = reservation
@@ -3496,6 +3497,7 @@ function createService(
         event(g.tenant, 'Model request claimed' + usageLedger.limitNote(ex), ex)
         return { g, c, b, ex, op, wire, shape }
       },
+      bodies.get(r)?.byteLength,
     )
     if (!reservation) return refuseUpdating(reply, 'broker_updating')
     const { g, c, b, ex, op, wire, shape } = reservation
@@ -4339,7 +4341,7 @@ function createService(
           await res.body?.cancel()
           throw Error('Campaign unavailable')
         }
-        const d = await res.json()
+        const d = z.object({ id: z.string(), status: z.string() }).parse(await res.json())
         if (d.id !== b.arguments.campaign_id || d.status !== 'Draft')
           throw Error('Campaign is no longer a draft')
       }
@@ -4380,8 +4382,11 @@ function createService(
           await check.body?.cancel()
           throw Error('Playlist is not private')
         }
-        const found = (await check.json()) as { items?: { status?: { privacyStatus?: string } }[] }
-        if (found.items?.[0]?.status?.privacyStatus !== 'private') throw Error('Playlist is not private')
+        const found = z
+          .object({ items: z.array(z.object({ status: z.object({ privacyStatus: z.string() }) })) })
+          .parse(await check.json())
+        if (found.items?.[0]?.status?.privacyStatus !== 'private')
+          throw Error('Playlist is not private')
         // The grant, the dispatch policy and the connection may have changed while that answer was awaited.
         grant(r)
         checkDispatch(g.tenant, c.provider, a.id)
@@ -4399,7 +4404,15 @@ function createService(
           await before.body?.cancel()
           throw Error('Draft unavailable')
         }
-        const prior = await before.json()
+        const prior = z
+          .object({
+            id: z.union([z.string(), z.number().int()]),
+            state: z.string(),
+            type: z.string(),
+            isPublished: z.boolean().optional(),
+            isTransactional: z.boolean().optional(),
+          })
+          .parse(await before.json())
         if (
           String(prior.id) !== draftId ||
           !['DRAFT', 'AUTOMATED_DRAFT'].includes(prior.state) ||

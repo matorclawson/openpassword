@@ -127,4 +127,6 @@ See the [follow-up review](docs/native-review-2.md) for approval changes, Rust s
 
 [Iteration 4](docs/native-review-4.md) covers paged approvals, private signing proofs, accounting handoffs and the Rust gateway benchmark.
 
+[Iteration 6](docs/native-review-6.md) adds an opt-in Rust release signer, a resumable picker upgrade, bounded admission and a metadata-preserving Dostoevsky subscriber. Read the deployment gates before enrolling a key.
+
 [Iteration 5](docs/native-review-5.md) covers broker admission, indexed approval categories, the offline Rust witness, batch reads and TypeScript boundaries. Run `npm run typecheck:split` for the console contracts, web UI, broker and web host. Keep `npm run typecheck` for the complete repository.

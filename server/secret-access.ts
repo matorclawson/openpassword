@@ -555,7 +555,7 @@ export function secretAccess(
   })
   // Keep the revision tenant-local. Triggers also cover older writers and roll back with their changes.
   db.exec(`CREATE TABLE IF NOT EXISTS vault_ui_seq(tenant TEXT PRIMARY KEY, seq INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS picker_title ON items(tenant,title COLLATE NOCASE,id);
+    DROP INDEX IF EXISTS picker_title;
     CREATE INDEX IF NOT EXISTS picker_releases ON item_release_rules(tenant,item);`)
   for (const table of [
     'items',
@@ -596,9 +596,6 @@ export function secretAccess(
   // A blank category denotes an unresolved legacy envelope. Never treat it
   // as a password or let a cursor jump past a possible match.
   tx(() => {
-    const create = !db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='picker_entries'")
-      .get()
     db.exec(`CREATE TABLE IF NOT EXISTS picker_entries(
         id TEXT PRIMARY KEY,tenant TEXT NOT NULL,title TEXT COLLATE NOCASE NOT NULL,
         category TEXT NOT NULL,base TEXT NOT NULL);
@@ -612,7 +609,9 @@ export function secretAccess(
         WHEN m.category='release_signing_key' THEN 'password' ELSE COALESCE(m.category,'password') END base
         FROM items x LEFT JOIN item_meta m ON m.item=x.id LEFT JOIN item_release_rules r ON r.item=x.id) i
       LEFT JOIN item_derived_state d ON d.item=i.id;`)
-    if (create) db.exec('INSERT INTO picker_entries SELECT * FROM picker_projection')
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS picker_progress(tenant TEXT PRIMARY KEY,title TEXT,id TEXT,done INTEGER NOT NULL)',
+    )
     for (const table of ['items', 'item_meta', 'item_derived_state', 'item_release_rules']) {
       const column = table === 'items' ? 'id' : 'item'
       for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -625,6 +624,34 @@ export function secretAccess(
       }
     }
   })
+  // Triggers maintain rows moved behind a persisted keyset during the upgrade.
+  function ready(tenant: string) {
+    const read = db.prepare('SELECT * FROM picker_progress WHERE tenant=?')
+    if (read.get(tenant)?.done) return true
+    return tx(() => {
+      const cursor = read.get(tenant)
+      if (cursor?.done) return true
+      const rows = db
+        .prepare(
+          `SELECT id,title FROM items WHERE tenant=?
+        ${cursor ? 'AND (title COLLATE NOCASE,id)>(?,?)' : ''}
+        ORDER BY title COLLATE NOCASE,id LIMIT 257`,
+        )
+        .all(tenant, ...(cursor ? [String(cursor.title), String(cursor.id)] : []))
+      const insert = db.prepare(
+        'INSERT OR IGNORE INTO picker_entries SELECT * FROM picker_projection WHERE id=?',
+      )
+      for (const row of rows.slice(0, 256)) insert.run(row.id)
+      const last = rows[255]
+      db.prepare('INSERT OR REPLACE INTO picker_progress VALUES(?,?,?,?)').run(
+        tenant,
+        last?.title ?? null,
+        last?.id ?? null,
+        Number(rows.length <= 256),
+      )
+      return rows.length <= 256
+    })
+  }
   const epoch = randomUUID()
   const revision = db.prepare('SELECT seq FROM vault_ui_seq WHERE tenant=?')
   // A wall-clock expiry changes the view even in the absence of any write.
@@ -683,6 +710,8 @@ export function secretAccess(
         items: describeItems(tenant, db.prepare(previewQuery + ' AND i.id=?').all(tenant, q.item!)),
       }
     }
+    if (q.view === 'items' && q.category && !ready(tenant))
+      return { indexing: true, items: [], next: null, categories }
     const prefix = q.prefix ?? ''
     if (q.view === 'items') {
       const seq = revision.get(tenant)?.seq ?? 0

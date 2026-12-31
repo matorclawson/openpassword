@@ -12,6 +12,17 @@ pub trait Publisher {
 /// Go's `Reader`.
 pub trait Reader {
     fn read(&self, ctx: &Context, p: &Partition, offset: i64, wait: bool) -> Result<Record>;
+    fn range(&self, ctx: &Context, p: &Partition, offset: i64, wait: bool, count: usize, emit: &mut dyn FnMut(Record) -> bool) -> Result<()> {
+        for i in 0..count {
+            let Some(off) = offset.checked_add(i as i64) else { break };
+            match self.read(ctx, p, off, wait && i == 0) {
+                Ok(r) => if !emit(r) { break },
+                Err(e) if i != 0 && e.is(Kind::Empty) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Go's `Checkpointer`.
@@ -33,6 +44,9 @@ impl Publisher for Arc<Node> {
 impl Reader for Arc<Node> {
     fn read(&self, ctx: &Context, p: &Partition, offset: i64, wait: bool) -> Result<Record> {
         Node::read(self, ctx, p, offset, wait)
+    }
+    fn range(&self, ctx: &Context, p: &Partition, offset: i64, wait: bool, count: usize, emit: &mut dyn FnMut(Record) -> bool) -> Result<()> {
+        Node::range(self, ctx, p, offset, wait, count, emit)
     }
 }
 
