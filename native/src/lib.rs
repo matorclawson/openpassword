@@ -1,5 +1,6 @@
 //! Format-1 primitives. Callers supply the exact UTF-8 JSON bytes. In particular
 //! never round-trip through a sorted map or a floating-point serializer.
+pub mod admission;
 pub mod custody;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::{

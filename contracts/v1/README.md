@@ -775,4 +775,8 @@ The console reads `version` and the effective `category` from each item in
 on request approval, standing rule creation and release rule configuration.
 The item ID is in the request body or the release rule path. A stale preview
 returns 409. Ask the owner to review again. Never silently retry with newer fields.
-Edits and restores end active personal key access and remove standing rules.
+Changing the username, primary value, secret fields or category ends active
+personal key access and removes standing rules. Restores always do so. Edits
+to title, tags and public fields preserve access and still advance the version.
+The signing-document flag in item_derived_state is a listing optimization.
+The broker opens the selected value again inside the approval transaction.

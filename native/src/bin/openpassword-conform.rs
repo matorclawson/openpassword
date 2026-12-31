@@ -72,6 +72,35 @@ fn run(home: &mut PathBuf, q: &Value) -> Option<Value> {
             let bytes = open(&fixture, &format!("fixture/fields/{version}"), &encrypted).ok()?;
             json!({"text":std::str::from_utf8(&bytes).ok()?,"tag":serde_json::from_str::<Value>(&tags).ok()?[0]})
         }
+        "edit_restore_docs" => {
+            // Isolated fixture. Open v1, replace its fields at v2, then
+            // restore the authenticated original at v3 under fresh AAD.
+            let mut db = Connection::open(home.join("vault.sqlite")).ok()?;
+            let tx = db.transaction().ok()?;
+            let changes = q["body"].as_array()?;
+            if changes.len() > 128 {
+                return None;
+            }
+            for (n, pair) in changes.iter().enumerate() {
+                let id = format!("mut-{n}");
+                let original: String = tx
+                    .query_row(
+                        "SELECT secret FROM item_docs WHERE item=? AND version=1",
+                        [&id],
+                        |row| row.get(0),
+                    )
+                    .ok()?;
+                let archived = open(&fixture, &format!("{id}/fields/1"), &original).ok()?;
+                let edited = open(&fixture, &format!("{id}/edit"), pair.as_str()?).ok()?;
+                for (version, bytes) in [(2, edited), (3, archived)] {
+                    let ciphertext =
+                        seal(&fixture, &format!("{id}/fields/{version}"), &bytes).ok()?;
+                    tx.execute("INSERT INTO item_docs SELECT item,?1,tags,visible,?2 FROM item_docs WHERE item=?3 AND version=1",rusqlite::params![version,ciphertext,id]).ok()?;
+                }
+            }
+            tx.commit().ok()?;
+            json!({"edited":changes.len()})
+        }
         "roundtrip_batch" => {
             let inputs = q["body"].as_array()?;
             if inputs.len() > 256 {
