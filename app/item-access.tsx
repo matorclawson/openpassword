@@ -9,7 +9,13 @@ type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {
   requests: SecretAccessView[]
   rules: SecretRuleView[]
-  items: { id: string; title: string; username: string; release_rules: ReleaseRuleView | null }[]
+  items: {
+    id: string
+    title: string
+    username: string
+    signing_document?: boolean
+    release_rules: ReleaseRuleView | null
+  }[]
 }
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', {
@@ -36,7 +42,7 @@ export function ItemAccess({
 }) {
   const [listing, setListing] = useState<Listing>()
   const [open, setOpen] = useState(false)
-  const [length, setLength] = useState<(typeof lengths)[number]['id']>('8')
+  const [duration, setLength] = useState<(typeof lengths)[number]['id']>('8')
   const [agent, setAgent] = useState('')
   const [name, setName] = useState(askName(title))
   const [note, setNote] = useState('')
@@ -76,15 +82,19 @@ export function ItemAccess({
     .filter((r) => r.state !== 'approved' && r.state !== 'waiting' && r.item?.id === itemId)
     .slice(0, 5)
   const rules = listing.rules.filter((r) => r.item?.id === itemId)
-  const signing = listing.items.find((i) => i.id === itemId)?.release_rules ?? null
+  const item = listing.items.find((i) => i.id === itemId)
+  const signer = item?.signing_document === true
+  const signing = item?.release_rules ?? null
+  const length = signer ? 'signing' : duration
   // Every computer and agent key that has asked for any key, once each.
   const askers = [
     ...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values(),
   ]
   const chosen = askers.find((a) => a.id === agent) ?? askers[0]
-  const quick = signing
-    ? []
-    : quickGrants(listing.requests, listing.rules, itemId, askName(title), category)
+  const quick =
+    signing || signer
+      ? []
+      : quickGrants(listing.requests, listing.rules, itemId, askName(title), category)
   return (
     <section className="itemAccess" aria-label="Agent access to this item">
       <div className="cardTitle">
@@ -136,7 +146,7 @@ export function ItemAccess({
                 way.id === 'signing'
                   ? request(
                       'admin/secret-items/' + itemId + '/rules',
-                      { access_id: chosen.id, signer: false },
+                      { access_id: chosen.id, signer },
                       'PUT',
                     )
                   : request('admin/secret-rules', {
@@ -186,22 +196,26 @@ export function ItemAccess({
                 />
               </label>
               <div role="radiogroup" aria-label="How long" className="pills">
-                {lengths.map((l) => (
-                  <button
-                    key={l.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={length === l.id}
-                    className={length === l.id ? 'pill ok' : 'pill'}
-                    onClick={() => setLength(l.id)}
-                  >
-                    {l.label}
-                  </button>
-                ))}
+                {lengths
+                  .filter((l) => !signer || l.id === 'signing')
+                  .map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={length === l.id}
+                      className={length === l.id ? 'pill ok' : 'pill'}
+                      onClick={() => setLength(l.id)}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
               </div>
               {length === 'signing' && (
                 <small>
-                  Every use needs your approval, lasts 10 minutes and can be fetched once.
+                  Every use needs your approval and expires in ten minutes.
+                  {signer &&
+                    ' The broker signs the approved file and sends only the Apple credentials to this agent.'}
                 </small>
               )}
               <button className="primary" disabled={busy} type="submit">
