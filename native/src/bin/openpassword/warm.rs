@@ -1,5 +1,6 @@
 //! Offline vault maintenance under the vault account. No custody database access.
 use super::*;
+mod surrogates;
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use std::{
     fs::File,
@@ -71,10 +72,14 @@ pub(super) fn run(dir: &str) -> Result<()> {
         for (id, env) in &rows {
             if let Some(env) = env {
                 let raw = openpassword_core::open(&master, id, env).map_err(|_| "envelope")?;
-                let value: Value = serde_json::from_slice(&raw)?;
+                let text = std::str::from_utf8(&raw)?;
+                let value: Value =
+                    serde_json::from_str(&surrogates::without_lone_surrogates(text))?;
                 let signing = value
                     .as_str()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|s| {
+                        serde_json::from_str::<Value>(&surrogates::without_lone_surrogates(s)).ok()
+                    })
                     .is_some_and(|v| {
                         v.get("schema").and_then(Value::as_str)
                             == Some("openpassword.release-signing/1")

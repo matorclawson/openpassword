@@ -35,7 +35,15 @@ try {
       tenant,
       'same',
       '',
-      seal(i === 519 ? '{"schema":"openpassword.release-signing/1"}' : 'synthetic', id),
+      // seal writes JSON, where JavaScript keeps an unpaired surrogate as an escape.
+      seal(
+        i === 519
+          ? '{"schema":"openpassword.release-signing/1","note":"\\ud800"}'
+          : i === 518
+            ? 'synthetic\ud800'
+            : 'synthetic',
+        id,
+      ),
       0,
     )
   }
