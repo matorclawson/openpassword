@@ -69,6 +69,8 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 | `write_in_progress` | 409 | The first attempt is still running. |
 | `write_outcome_unknown` | 409 | The first attempt was interrupted or failed with a server error. It is not run again. |
 | `write_answer_expired` | 409 | The first attempt was answered, with success or refusal, and the answer is no longer kept. |
+| `list_moved` | 409 | The item a page cursor was cut at is gone or renamed. The owner returns to the first page. |
+| `page_out_of_date` | 409 | An approval or rule does not say which item version and category the console showed. The page is reloaded. |
 
 ## Protocol version
 

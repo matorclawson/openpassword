@@ -736,7 +736,7 @@ export function secretAccess(
         id = q.after.slice(0, cut),
         last = cut < 0 ? undefined : titleOf.get(tenant, id)
       if (!last || mark(last.title) !== q.after.slice(cut + 1))
-        fail(409, 'The list changed. Return to the first page.')
+        throw new Refusal(409, 'The list changed. Return to the first page.', 'list_moved')
       sql += ' AND (i.title COLLATE NOCASE,i.id)>(?,?)'
       params.push(String(last!.title), id)
     }
@@ -801,7 +801,11 @@ export function secretAccess(
   function currentPage(body: unknown) {
     const sent = (body ?? {}) as Record<string, unknown>
     if (sent.expected_version === undefined || sent.expected_category === undefined)
-      fail(409, 'This page is out of date. Reload it and choose the item again.')
+      throw new Refusal(
+        409,
+        'This page is out of date. Reload it and choose the item again.',
+        'page_out_of_date',
+      )
   }
   function reviewedItem(tenant: string, id: string, expected: { expected_version: number; expected_category: string }) {
     const item = itemOf(tenant, id) ?? fail(404, 'Item unavailable')

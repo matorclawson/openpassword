@@ -117,7 +117,9 @@ test('approval pins preview, rejects stale changes and revokes on restore, with 
     (await post(change, { expected_version: 1, category: 'api_credentials' })).statusCode,
     200,
   )
-  assert.equal((await approve({})).statusCode, 409)
+  const stalePage = await approve({})
+  assert.equal(stalePage.statusCode, 409)
+  assert.equal(stalePage.json().code, 'page_out_of_date')
   for (const [expected_version, expected_category] of [
     [1, 'password'],
     [2, 'password'],

@@ -134,5 +134,7 @@ test('approval pages bound cold work, keep duplicate titles and authenticate con
   // A rename of the item a page was cut at is told to the caller, not skipped over.
   const cut = (await get()).json().next as string
   db.prepare("UPDATE items SET title='zz' WHERE id=?").run(cut.split('~')[0])
-  assert.equal((await get('&after=' + cut)).statusCode, 409)
+  const moved = await get('&after=' + cut)
+  assert.equal(moved.statusCode, 409)
+  assert.equal(moved.json().code, 'list_moved')
 })
