@@ -56,6 +56,10 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
     root = join(base, 'root')
   mkdirSync(data)
   mkdirSync(root, { mode: 0o755 })
+  // A home of its own: state an earlier release left in the account's real home would be used instead of `root`'s.
+  const home = join(base, 'home'),
+    realHome = process.env.HOME
+  process.env.HOME = home
   const port = await freePort(),
     origin = 'http://localhost:' + port
   const api = service(data, origin)
@@ -140,6 +144,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
     return {
       origin,
       env: {
+        HOME: home,
         ZEO_ROOT: root,
         PATH: process.env.PATH,
         ...(state === 'account' ? {} : { OPENPASSWORD_AGENT_HOME: join(base, state) }),
@@ -154,6 +159,8 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const earlier = process.env.OPENPASSWORD_HOST_SOCKET
   t.after(async () => {
     process.env.OPENPASSWORD_HOST_SOCKET = earlier
+    if (realHome === undefined) delete process.env.HOME
+    else process.env.HOME = realHome
     computers.forEach((c) => c.close())
     await api.close()
     // A detached keeper may still be writing its last lines here.
