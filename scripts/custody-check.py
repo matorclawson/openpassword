@@ -104,7 +104,7 @@ def witness(directory, challenge, artifact, scope, key, invalid=False):
 
 
 with tempfile.TemporaryDirectory() as d:
-    directory = Path(d)
+    directory = Path(d).resolve()
     root = directory / "state"
     host, agent, operator = [ed25519.Ed25519PrivateKey.generate() for _ in range(3)]
     owner = ec.generate_private_key(ec.SECP256R1())
