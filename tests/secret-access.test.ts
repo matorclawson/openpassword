@@ -59,6 +59,11 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   // A home of its own: state an earlier release left in the account's real home would be used instead of `root`'s.
   const home = join(base, 'home'),
     realHome = process.env.HOME
+  // Registered first: setup below can fail.
+  t.after(async () => {
+    if (realHome === undefined) delete process.env.HOME
+    else process.env.HOME = realHome
+  })
   process.env.HOME = home
   const port = await freePort(),
     origin = 'http://localhost:' + port
@@ -159,8 +164,6 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const earlier = process.env.OPENPASSWORD_HOST_SOCKET
   t.after(async () => {
     process.env.OPENPASSWORD_HOST_SOCKET = earlier
-    if (realHome === undefined) delete process.env.HOME
-    else process.env.HOME = realHome
     computers.forEach((c) => c.close())
     await api.close()
     // A detached keeper may still be writing its last lines here.
