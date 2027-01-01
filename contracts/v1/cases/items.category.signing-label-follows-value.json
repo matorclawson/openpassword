@@ -1,0 +1,116 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/items",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "title": "Example key",
+        "username": "",
+        "value": "{\"schema\":\"openpassword.release-signing/1\"}"
+      },
+      "save": {
+        "item": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/secret-access",
+      "expect": {
+        "status": 200,
+        "body.items.0.category": "release_signing_key"
+      },
+      "cookie": "$cookie"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/items/${item}",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "expected_version": 1,
+        "category": "release_signing_key"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/items/${item}",
+      "expect": {
+        "status": 422
+      },
+      "cookie": "$cookie",
+      "body": {
+        "expected_version": 2,
+        "value": "synthetic"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/secret-access",
+      "expect": {
+        "status": 200,
+        "body.items.0.category": "release_signing_key"
+      },
+      "cookie": "$cookie"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/items/${item}",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "expected_version": 2,
+        "value": "synthetic",
+        "category": "password"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/secret-access",
+      "expect": {
+        "status": 200,
+        "body.items.0.category": "password"
+      },
+      "cookie": "$cookie"
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/secret-access",
+      "expect": {
+        "status": 200,
+        "body.items.0.category": "password"
+      },
+      "cookie": "$cookie"
+    }
+  ]
+}
