@@ -137,4 +137,12 @@ test('approval pages bound cold work, keep duplicate titles and authenticate con
   const moved = await get('&after=' + cut)
   assert.equal(moved.statusCode, 409)
   assert.equal(moved.json().code, 'list_moved')
+  // So is a rename of an item not yet shown, which would otherwise move behind the cursor unseen.
+  const next = (await get()).json().next as string
+  db.exec("UPDATE items SET title='a' WHERE id='item101'")
+  assert.equal((await get('&after=' + next)).json().code, 'list_moved')
+  // A key request moves nothing, so the traversal goes on.
+  const kept = (await get()).json().next as string
+  db.exec("UPDATE secret_access SET purpose='changed' WHERE id='pending'")
+  assert.equal((await get('&after=' + kept)).statusCode, 200)
 })

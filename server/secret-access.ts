@@ -593,6 +593,23 @@ export function secretAccess(
         BEGIN ${changes.join(' ')} END`)
     }
   }
+  // Only what can move an item in the picker: a key request or a host check-in must not end a traversal.
+  db.exec('CREATE TABLE IF NOT EXISTS picker_list_seq(tenant TEXT PRIMARY KEY, seq INTEGER NOT NULL)')
+  for (const table of ['items', 'item_meta', 'item_release_rules']) {
+    for (const op of ['INSERT', 'DELETE', 'UPDATE']) {
+      const refs = op === 'UPDATE' ? ['OLD', 'NEW'] : [op === 'INSERT' ? 'NEW' : 'OLD']
+      const changes = refs.map((ref) => {
+        const tenant =
+          table === 'item_meta'
+            ? '(SELECT tenant FROM items WHERE id=' + ref + '.item)'
+            : ref + '.tenant'
+        return `INSERT INTO picker_list_seq SELECT ${tenant},1 WHERE ${tenant} IS NOT NULL
+          ON CONFLICT(tenant) DO UPDATE SET seq=seq+1;`
+      })
+      db.exec(`CREATE TRIGGER IF NOT EXISTS list_${table}_${op} AFTER ${op} ON ${table}
+        BEGIN ${changes.join(' ')} END`)
+    }
+  }
   // A blank category denotes an unresolved legacy envelope. Never treat it
   // as a password or let a cursor jump past a possible match.
   tx(() => {
@@ -665,11 +682,11 @@ export function secretAccess(
       item: z.string().min(1).max(100).optional(),
     })
     .strict()
-  // A page starts after a title, so the cursor marks the title it was cut at: a rename in between is told, not skipped.
+  // A page starts after a title, and any item can be renamed across that boundary: the cursor holds the list revision.
   const titleOf = db.prepare('SELECT title FROM items WHERE tenant=? AND id=?')
-  const mark = (title: unknown) => digest(String(title)).slice(0, 16)
-  const cursorAt = (tenant: string, id: unknown) =>
-    String(id) + '~' + mark(titleOf.get(tenant, String(id))!.title)
+  const listRevision = db.prepare('SELECT seq FROM picker_list_seq WHERE tenant=?')
+  const mark = (tenant: string) => String(listRevision.get(tenant)?.seq ?? 0)
+  const cursorAt = (tenant: string, id: unknown) => String(id) + '~' + mark(tenant)
   function listing(r: FastifyRequest, reply: FastifyReply) {
     const { tenant } = owner(r)
     const q = pageQuery.parse(r.query)
@@ -735,7 +752,7 @@ export function secretAccess(
       const cut = q.after.lastIndexOf('~'),
         id = q.after.slice(0, cut),
         last = cut < 0 ? undefined : titleOf.get(tenant, id)
-      if (!last || mark(last.title) !== q.after.slice(cut + 1))
+      if (!last || mark(tenant) !== q.after.slice(cut + 1))
         throw new Refusal(409, 'The list changed. Return to the first page.', 'list_moved')
       sql += ' AND (i.title COLLATE NOCASE,i.id)>(?,?)'
       params.push(String(last!.title), id)

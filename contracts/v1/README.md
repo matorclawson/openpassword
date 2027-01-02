@@ -69,7 +69,7 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 | `write_in_progress` | 409 | The first attempt is still running. |
 | `write_outcome_unknown` | 409 | The first attempt was interrupted or failed with a server error. It is not run again. |
 | `write_answer_expired` | 409 | The first attempt was answered, with success or refusal, and the answer is no longer kept. |
-| `list_moved` | 409 | The item a page cursor was cut at is gone or renamed. The owner returns to the first page. |
+| `list_moved` | 409 | An item was added, changed or removed after the page cursor was issued. The owner returns to the first page. |
 | `page_out_of_date` | 409 | An approval or rule does not say which item version and category the console showed. The page is reloaded. |
 
 ## Protocol version
@@ -787,12 +787,12 @@ The broker opens the selected value again inside the approval transaction.
 
 An authenticated owner can use these GET views of `/admin/secret-access`.
 
-- `?view=items&prefix=abc&after=id` returns up to 50 items, a nullable `next` item ID and a `tag`. Omit the optional prefix and cursor for the first page. The prefix is literal, with SQLite's default ASCII case folding. The order is title (NOCASE), then ID. A missing or foreign cursor returns 409. Restart after concurrent edits if a stable traversal matters.
+- `?view=items&prefix=abc&after=id` returns up to 50 items, a nullable `next` item ID and a `tag`. Omit the optional prefix and cursor for the first page. The prefix is literal, with SQLite's default ASCII case folding. The order is title (NOCASE), then ID. The cursor is opaque and bound to the item list's revision. A missing, foreign or stale cursor returns 409 `list_moved`: any item added, changed or removed in the workspace makes it stale. Return to the first page.
 - `?view=detail&item=id` returns the selected item's preview in the items array along with requests and rules.
 - `?view=queue` returns the recent requests, rules and only the titles, IDs and bindings of restricted items. It has a separate tag that expires at the next visible request deadline.
 - The default combined view now returns only the first item page and `next`. Consumers that used the full item array must follow pages. Deploy the updated UI alongside the broker.
 
-Return the exact tag for that view and query as `If-None-Match` to reuse the last successful result on 304. Tags convey no authority. Never reuse them across owner sessions. A tag changes on restart. The picker is a live view and a rename may move an item between pages. The approval write still validates the exact selection.
+Return the exact tag for that view and query as `If-None-Match` to reuse the last successful result on 304. Tags convey no authority. Never reuse them across owner sessions. A tag changes on restart. The picker is a live view, so the first page follows edits. The approval write still validates the exact selection.
 
 ### Category filtering
 

@@ -92,7 +92,11 @@ function ItemPicker({
         if (!closed) {
           tag = undefined
           show(undefined)
-          problem((e as Error).message)
+          // The list changed under a later page: start again from the first.
+          if (after && (e as { status?: number }).status === 409) {
+            select('')
+            navigate([''])
+          } else problem((e as Error).message)
         }
       } finally {
         busy = false
